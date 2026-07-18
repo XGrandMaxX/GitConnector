@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const { uploadAll, exists, rangeWorks } = require('./upload-gitlab');
 
 const DESKTOP = path.join(__dirname, '..');
@@ -23,17 +23,19 @@ const ROOT = path.join(DESKTOP, '..');
 const OUT = path.join(DESKTOP, 'release');
 const NOTES = path.join(ROOT, 'RELEASE_NOTES.md');
 
-// npm/npx are .cmd shims on Windows; resolving them directly avoids `shell: true`,
-// which Node deprecates for argument lists (DEP0190) because args are concatenated
-// rather than escaped.
-function bin(cmd) {
-  return process.platform === 'win32' && /^(npm|npx)$/.test(cmd) ? `${cmd}.cmd` : cmd;
-}
+// Everything here is invoked as a real executable (node, git) - never through npm/npx.
+// On Windows those are .cmd shims, and current Node refuses to spawn a .cmd without a
+// shell (EINVAL, a fix for CVE-2024-27980) while spawning it WITH a shell is deprecated
+// for argument lists (DEP0190). Calling the tool's own JS entry point sidesteps both.
 function run(cmd, args, opts = {}) {
-  return execFileSync(bin(cmd), args, { cwd: DESKTOP, stdio: 'inherit', ...opts });
+  return execFileSync(cmd, args, { cwd: DESKTOP, stdio: 'inherit', ...opts });
 }
 function capture(cmd, args, cwd = ROOT) {
-  return execFileSync(bin(cmd), args, { cwd, encoding: 'utf8' }).trim();
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8' }).trim();
+}
+/** Absolute path to electron-builder's CLI, so we can run it with plain `node`. */
+function electronBuilderCli() {
+  return require.resolve('electron-builder/out/cli/cli.js', { paths: [DESKTOP] });
 }
 function die(msg) {
   console.error('\n  RELEASE ABORTED: ' + msg + '\n');
@@ -48,6 +50,19 @@ function step(n, msg) {
 function ask(question) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((res) => rl.question(question, (a) => { rl.close(); res(a.trim().toLowerCase()); }));
+}
+
+/**
+ * Path out of one `git status --porcelain` line.
+ *
+ * Not a plain slice(3): the status prefix is two columns plus a space, but an unstaged
+ * change starts with a SPACE (" M file"), and any trim of the overall output silently
+ * eats it - which chopped the first letter off the first filename.
+ */
+function statusPath(line) {
+  const p = line.trim().replace(/^[MADRCU?! ]{1,2}\s+/, '');
+  const arrow = p.indexOf(' -> '); // renames: "old -> new"
+  return (arrow >= 0 ? p.slice(arrow + 4) : p).replace(/^"|"$/g, '');
 }
 
 /** The last shipped version, from git tags - what clients will be diffing against. */
@@ -93,7 +108,7 @@ async function main() {
     // retry on those would make one cancelled smoke test require a manual cleanup
     // before you could try again.
     const OURS = ['desktop/package.json', 'package.json', '.claude-plugin/plugin.json', 'desktop/package-lock.json'];
-    const changed = dirty.split('\n').map((l) => l.slice(3).trim().replace(/^"|"$/g, ''));
+    const changed = dirty.split('\n').filter(Boolean).map(statusPath);
     const foreign = changed.filter((f) => !OURS.includes(f));
     if (foreign.length) {
       die('the working tree has uncommitted changes. Commit or stash first:\n  ' + foreign.join('\n  '));
@@ -118,7 +133,7 @@ async function main() {
 
   step(5, 'Build installer');
   fs.rmSync(OUT, { recursive: true, force: true });
-  run('npx', ['electron-builder', '--win', 'nsis', '--publish', 'never']);
+  run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
 
   step(6, 'Verify the feed manifest against the artifact on disk');
   const ymlPath = path.join(OUT, 'latest.yml');
@@ -141,8 +156,9 @@ async function main() {
   console.log('  Launching the installer for you - nothing needs to be pasted here.');
   console.log('  ' + exePath);
   try {
-    // Detached, so closing it does not take this script down with it.
-    execFileSync('cmd', ['/c', 'start', '', exePath], { stdio: 'ignore' });
+    // Spawn the installer directly and detached: going through `cmd /c start` would
+    // drag in cmd's own quoting rules for a path we do not control.
+    spawn(exePath, [], { detached: true, stdio: 'ignore' }).unref();
   } catch {
     console.log('  (could not launch it automatically - open the path above by hand)');
   }
