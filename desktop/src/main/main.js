@@ -12,6 +12,7 @@ const { RepoManager } = require('./repo-manager');
 const { registerIpc } = require('./ipc');
 const { LockService } = require('./lock-service');
 const appSettings = require('./app-settings');
+const updater = require('./updater');
 
 // This is a lightweight local git UI - it needs no GPU acceleration or HTTP disk
 // cache. Disabling them avoids the noisy Chromium "Unable to create/move cache"
@@ -98,6 +99,9 @@ function createTray() {
     { label: 'Open GitConnector', click: () => showWindow() },
     { label: 'Sync active repo', click: () => activeRepo && LockService.sync(activeRepo, 20000) },
     { type: 'separator' },
+    { label: 'Check for updates', click: () => { showWindow(); updater.check({ silent: false }); } },
+    { label: 'About', click: () => showAbout() },
+    { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]);
   tray.setToolTip('GitConnector Desktop');
@@ -115,6 +119,28 @@ function showWindow() {
 
 function notify(title, body) {
   if (Notification.isSupported()) new Notification({ title, body, icon: ICON }).show();
+}
+
+/**
+ * The app had no way to report its own version, which makes every support
+ * conversation guesswork. "Last checked" is here too: a silently dead update feed
+ * (revoked token, frozen manifest) is otherwise invisible for months.
+ */
+function showAbout() {
+  const u = updater.publicState();
+  const last = u.lastSuccessfulCheckAt ? new Date(u.lastSuccessfulCheckAt).toLocaleString() : 'never';
+  dialog.showMessageBox(win, {
+    type: 'info',
+    title: 'About GitConnector Desktop',
+    message: `GitConnector Desktop ${app.getVersion()}`,
+    detail:
+      `Electron ${process.versions.electron} · Node ${process.versions.node}\n` +
+      `Updates: ${u.enabled ? 'enabled' : 'disabled'}\n` +
+      `Last successful check: ${last}` +
+      (u.transfer ? `\nLast download: ${u.transfer}` : '') +
+      (u.lastError ? `\nLast error: ${u.lastError}` : ''),
+    buttons: ['OK'],
+  });
 }
 
 // Queue notifications, deduped per repo. The rule: notify when something becomes
@@ -240,6 +266,16 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
+
+  // Update checks start a minute after launch, never during window creation.
+  // `isBusy` gates the install: quitAndInstall kills the process, and this app may be
+  // holding a half-written coordination registry.
+  updater.init({ window: win, isBusy: () => polling });
+  ipcMain.handle('update:state', () => ({ ok: true, data: updater.publicState() }));
+  ipcMain.handle('update:check', () => updater.check({ silent: false }).then((d) => ({ ok: true, data: d })));
+  ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
+  ipcMain.handle('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
+  ipcMain.handle('app:version', () => ({ ok: true, data: app.getVersion() }));
 
   // Self-scheduling poll loop so the interval honours the current pollSeconds setting
   // (lower = teammates' locks show up faster). Bounded, non-overlapping.

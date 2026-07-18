@@ -1060,6 +1060,58 @@ async function setPolicy() {
   toast('Policy updated', 'ok');
 }
 
+// ---- Updates -------------------------------------------------------------
+/**
+ * Update UI: a dismissible bar, never a modal. The user decides when to download and
+ * when to restart - an update that interrupts a commit is worse than a late update.
+ */
+function wireUpdates() {
+  const bar = $('update-bar');
+  const text = $('update-text');
+  const go = $('update-go');
+  const notesBtn = $('update-notes');
+  let pending = null;
+  let notes = '';
+
+  const show = (msg) => { text.textContent = msg; bar.classList.remove('hidden'); };
+
+  $('update-later').onclick = () => bar.classList.add('hidden');
+  notesBtn.onclick = () => alert(notes || 'No release notes for this version.');
+
+  window.api.on('update:available', (info) => {
+    pending = info;
+    notes = (info && info.releaseNotes) || '';
+    notesBtn.classList.toggle('hidden', !notes);
+    go.textContent = 'Download';
+    go.disabled = false;
+    show(`Version ${info.version} is available.`);
+  });
+  window.api.on('update:progress', ({ percent }) => {
+    go.disabled = true;
+    go.textContent = `${percent}%`;
+    show(`Downloading ${pending ? pending.version : 'update'}…`);
+  });
+  window.api.on('update:downloaded', ({ version, transfer }) => {
+    go.disabled = false;
+    go.textContent = 'Restart now';
+    notesBtn.classList.toggle('hidden', !notes);
+    // "Later" installs it on exit, so say that rather than implying it is lost.
+    show(`Version ${version} is ready — restart now, or it installs when you close the app.` +
+      (transfer ? `  (${transfer})` : ''));
+  });
+
+  go.onclick = async () => {
+    if (go.textContent === 'Restart now') {
+      const r = await invoke('update:install');
+      // Refused because a git/lock operation is in flight - it installs on next start.
+      if (r && r.ok === false && r.reason === 'busy') bar.classList.add('hidden');
+      return;
+    }
+    go.disabled = true;
+    await invoke('update:download');
+  };
+}
+
 // ---- Toolbar -------------------------------------------------------------
 /**
  * Push dialog, laid out like Fork: pick the LOCAL branch, then pick the target as a
@@ -1223,6 +1275,7 @@ function wire() {
   $('push-close').onclick = closePush;
   $('push-cancel').onclick = closePush;
   $('push-go').onclick = doPush;
+  wireUpdates();
   $('ho-close').onclick = closeHandoff;
   $('ho-cancel').onclick = closeHandoff;
   $('ho-go').onclick = doHandoff;

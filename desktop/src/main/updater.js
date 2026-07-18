@@ -1,0 +1,231 @@
+'use strict';
+
+/**
+ * Auto-update client (electron-updater over a GitLab generic package feed).
+ *
+ * Design rules, each of them a decision rather than a default:
+ *
+ *  - autoDownload = false. An update is offered, never imposed; one developer here
+ *    has connectivity that drops, and a surprise 78 MB download is hostile.
+ *  - Automatic checks fail SILENTLY (logged only). Only a check the user asked for
+ *    reports errors. A modal on launch because a check timed out is worse than no
+ *    updater at all.
+ *  - Installing quits the app, so it is gated behind a quiescence check: this app
+ *    coordinates git state and holds soft locks, and being killed mid-write is the
+ *    one failure users would never forgive.
+ *  - allowDowngrade = true from day one. It is the only rollback lever that exists:
+ *    without it, re-publishing an older version does nothing for clients that already
+ *    took the bad one.
+ */
+
+const path = require('path');
+const fs = require('fs');
+const { dialog, shell } = require('electron');
+
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null; // not installed (e.g. a stripped dev checkout)
+}
+
+const CHECK_DELAY_MS = 60 * 1000; // never during window creation
+const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+
+const state = {
+  enabled: false,
+  checking: false,
+  available: null, // { version, releaseNotes }
+  downloaded: false,
+  lastSuccessfulCheckAt: null,
+  lastError: null,
+  progress: 0,
+  transfer: null, // human-readable: how much actually had to be downloaded
+};
+
+// Small rolling log, surfaced in About. Support questions about updates are
+// unanswerable without it.
+const LOG_MAX = 60;
+const logLines = [];
+function log(line) {
+  logLines.push(`${new Date().toISOString().slice(11, 19)} ${line}`);
+  if (logLines.length > LOG_MAX) logLines.shift();
+}
+
+let win = null;
+let isBusy = () => false; // set by the host: "a git/lock operation is in flight"
+let timer = null;
+
+function readToken() {
+  // Written into the packaged app by build/stage.js from the environment.
+  try {
+    const file = path.join(__dirname, 'update-config.json');
+    const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return cfg.readToken || '';
+  } catch {
+    return '';
+  }
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+/**
+ * @param {object} opts
+ * @param {BrowserWindow} opts.window
+ * @param {() => boolean} opts.isBusy  true while it would be unsafe to quit
+ */
+function init(opts = {}) {
+  win = opts.window || null;
+  if (typeof opts.isBusy === 'function') isBusy = opts.isBusy;
+
+  if (!autoUpdater) {
+    state.lastError = 'electron-updater is not available in this build';
+    return state;
+  }
+  const token = readToken();
+  if (!token) {
+    // No token means the feed is unreachable; say so once instead of retrying forever.
+    state.lastError = 'no update token in this build (updates disabled)';
+    return state;
+  }
+
+  // GitLab's package registry authenticates with PRIVATE-TOKEN / JOB-TOKEN headers.
+  // addAuthHeader() can only set `authorization`, so requestHeaders is the right hook.
+  autoUpdater.requestHeaders = { 'PRIVATE-TOKEN': token };
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false; // flipped on once an update is downloaded
+  autoUpdater.allowDowngrade = true;
+
+  // Updates are delivered as block-level diffs: only the changed parts of the
+  // installer are fetched. Whether that actually happened is reported ONLY through
+  // the logger - there is no event for it - so a silent fallback to a full 75 MB
+  // download would otherwise be invisible. These three lines are the whole signal.
+  autoUpdater.logger = {
+    info: (m) => {
+      const s = String(m);
+      if (s.startsWith('To download:') || s.includes('To download:')) state.transfer = s;
+      if (s.startsWith('Download block maps')) state.transfer = 'computing differences…';
+      log(s);
+    },
+    warn: (m) => log(String(m)),
+    error: (m) => {
+      const s = String(m);
+      if (s.includes('fallback to full download')) state.transfer = 'full download (no usable diff)';
+      log(s);
+    },
+    debug: () => {},
+  };
+
+  autoUpdater.on('checking-for-update', () => {
+    state.checking = true;
+    send('update:state', publicState());
+  });
+  autoUpdater.on('update-available', (info) => {
+    state.checking = false;
+    state.lastSuccessfulCheckAt = Date.now();
+    state.available = { version: info.version, releaseNotes: info.releaseNotes || '' };
+    send('update:available', state.available);
+  });
+  autoUpdater.on('update-not-available', () => {
+    state.checking = false;
+    state.lastSuccessfulCheckAt = Date.now();
+    state.available = null;
+    send('update:state', publicState());
+  });
+  autoUpdater.on('download-progress', (p) => {
+    state.progress = Math.round(p.percent || 0);
+    send('update:progress', { percent: state.progress });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    state.downloaded = true;
+    state.progress = 100;
+    // "Later" should mean "install when I close the app", not "hold this forever":
+    // a downloaded-but-uninstalled update left sitting across the NEXT release makes
+    // the cached installer and the running version disagree, and the following update
+    // then cannot diff against anything and falls back to a full download.
+    autoUpdater.autoInstallOnAppQuit = true;
+    send('update:downloaded', { version: info.version, transfer: state.transfer });
+  });
+  autoUpdater.on('error', (err) => {
+    state.checking = false;
+    state.lastError = err && err.message ? err.message : String(err);
+    send('update:state', publicState());
+  });
+
+  state.enabled = true;
+  timer = setTimeout(function tick() {
+    check({ silent: true });
+    timer = setTimeout(tick, CHECK_EVERY_MS);
+  }, CHECK_DELAY_MS);
+
+  return state;
+}
+
+function publicState() {
+  return { ...state, log: logLines.slice(-12) };
+}
+
+async function check({ silent = true } = {}) {
+  if (!state.enabled || state.checking) return publicState();
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (err) {
+    state.lastError = err && err.message ? err.message : String(err);
+    if (!silent) {
+      dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Could not check for updates',
+        message: state.lastError,
+        detail: 'Your work is unaffected. This is only the update check.',
+        buttons: ['OK'],
+      });
+    }
+  }
+  return publicState();
+}
+
+async function download() {
+  if (!state.enabled || !state.available) return publicState();
+  try {
+    await autoUpdater.downloadUpdate();
+  } catch (err) {
+    state.lastError = err && err.message ? err.message : String(err);
+    send('update:state', publicState());
+  }
+  return publicState();
+}
+
+/**
+ * Install and restart. Refuses while the app is mid-operation: quitAndInstall kills
+ * the process, and this app may be holding a half-written coordination registry.
+ */
+async function install() {
+  if (!state.downloaded) return { ok: false, reason: 'nothing downloaded' };
+  if (isBusy()) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'Busy right now',
+      message: 'A git or lock operation is still running.',
+      detail: 'The update is downloaded and will install the next time you restart.',
+      buttons: ['OK'],
+    });
+    void response;
+    return { ok: false, reason: 'busy' };
+  }
+  setImmediate(() => autoUpdater.quitAndInstall(false, true));
+  return { ok: true };
+}
+
+function stop() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+}
+
+/** Fallback for builds with no working feed: send the user somewhere useful. */
+function openReleasesPage(url) {
+  if (url) shell.openExternal(url);
+}
+
+module.exports = { init, check, download, install, stop, publicState, openReleasesPage };

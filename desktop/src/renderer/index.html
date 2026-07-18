@@ -191,6 +191,16 @@
         </main>
       </div>
 
+      <!-- Update bar: never modal, never steals focus. Dismissible. -->
+      <div id="update-bar" class="update-bar hidden">
+        <span id="update-text"></span>
+        <span class="update-actions">
+          <button id="update-notes" class="link hidden">What's new</button>
+          <button id="update-go" class="accent">Download</button>
+          <button id="update-later">Later</button>
+        </span>
+      </div>
+
       <div id="toast" class="toast hidden"></div>
 
       <!-- Settings (GitConnector-only; never touches git config or Fork) -->

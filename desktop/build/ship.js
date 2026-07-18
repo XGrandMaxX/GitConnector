@@ -1,0 +1,163 @@
+'use strict';
+
+/**
+ * One command to release: verify, build, prove, ask, upload, tag.
+ *
+ *   npm run ship -- 0.12.0        (or: ship.bat 0.12.0 from the repo root)
+ *
+ * The step people will want to remove is the mandatory smoke test in the middle.
+ * Don't. Obfuscation is not deterministic and this pipeline pushes to EVERY install at
+ * once - without a human confirming the built app actually starts, one bad build is a
+ * simultaneous remote brick rather than an embarrassing email.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const readline = require('readline');
+const { execFileSync } = require('child_process');
+const { uploadAll, exists, rangeWorks } = require('./upload-gitlab');
+
+const DESKTOP = path.join(__dirname, '..');
+const ROOT = path.join(DESKTOP, '..');
+const OUT = path.join(DESKTOP, 'release');
+const NOTES = path.join(ROOT, 'RELEASE_NOTES.md');
+
+function run(cmd, args, opts = {}) {
+  return execFileSync(cmd, args, { cwd: DESKTOP, stdio: 'inherit', shell: process.platform === 'win32', ...opts });
+}
+function capture(cmd, args, cwd = ROOT) {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' }).trim();
+}
+function die(msg) {
+  console.error('\n  RELEASE ABORTED: ' + msg + '\n');
+  process.exit(1);
+}
+function step(n, msg) {
+  console.log(`\n[${n}] ${msg}`);
+}
+
+function ask(question) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((res) => rl.question(question, (a) => { rl.close(); res(a.trim().toLowerCase()); }));
+}
+
+/** The last shipped version, from git tags - what clients will be diffing against. */
+function previousVersion() {
+  try {
+    const tag = capture('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*']);
+    return tag.replace(/^v/, '') || null;
+  } catch {
+    return null; // no tags yet: first release
+  }
+}
+
+function feedUrl() {
+  const cfg = require(path.join(DESKTOP, 'package.json'));
+  const url = cfg.build && cfg.build.publish && cfg.build.publish.url;
+  if (!url || url.includes('PROJECT_ID')) {
+    die(
+      'the update feed URL is still a placeholder.\n' +
+        '  Edit desktop/package.json > build.publish.url and put your dist project id in it.'
+    );
+  }
+  return url;
+}
+
+async function main() {
+  const version = process.argv[2];
+  if (!version) die('usage: npm run ship -- <version>    e.g. npm run ship -- 0.12.0');
+
+  step(1, 'Preflight');
+  const token = process.env.GITLAB_DIST_TOKEN;
+  if (!token) die('GITLAB_DIST_TOKEN is not set (write-scoped token for the dist project).');
+  if (!process.env.GITLAB_DIST_READ_TOKEN) {
+    die('GITLAB_DIST_READ_TOKEN is not set (read-only token that gets baked into the app).');
+  }
+  const url = feedUrl();
+  const dirty = capture('git', ['status', '--porcelain']);
+  if (dirty) die('the working tree has uncommitted changes. Commit or stash first:\n' + dirty);
+  if (!fs.existsSync(NOTES)) die('RELEASE_NOTES.md is missing - write one, it feeds the update prompt.');
+  const notes = fs.readFileSync(NOTES, 'utf8');
+  if (!new RegExp(`^##\\s*${version.replace(/\./g, '\\.')}\\b`, 'm').test(notes)) {
+    die(`RELEASE_NOTES.md has no "## ${version}" section. Describe what changed before shipping it.`);
+  }
+  console.log('  ok: clean tree, tokens present, release notes present');
+
+  step(2, 'Version');
+  run('node', ['build/sync-version.js', version]);
+
+  step(3, 'winCodeSign cache');
+  run('node', ['build/fix-wincodesign.js']);
+
+  step(4, 'Staging + obfuscation');
+  run('node', ['build/stage.js', '--obfuscate']);
+
+  step(5, 'Build installer');
+  fs.rmSync(OUT, { recursive: true, force: true });
+  run('npx', ['electron-builder', '--win', 'nsis', '--publish', 'never']);
+
+  step(6, 'Verify the feed manifest against the artifact on disk');
+  const ymlPath = path.join(OUT, 'latest.yml');
+  if (!fs.existsSync(ymlPath)) die('latest.yml was not produced - the publish config is probably missing.');
+  const yml = fs.readFileSync(ymlPath, 'utf8');
+  const mVer = /^version:\s*(.+)$/m.exec(yml);
+  const mFile = /^\s*-\s*url:\s*(.+)$/m.exec(yml) || /^path:\s*(.+)$/m.exec(yml);
+  const mSha = /sha512:\s*(.+)$/m.exec(yml);
+  if (!mVer || !mFile || !mSha) die('latest.yml is not in the expected shape:\n' + yml);
+  if (mVer[1].trim() !== version) die(`latest.yml says version ${mVer[1].trim()}, expected ${version}.`);
+  const exeName = decodeURIComponent(mFile[1].trim());
+  const exePath = path.join(OUT, exeName);
+  if (!fs.existsSync(exePath)) die(`latest.yml points at ${exeName}, which is not in ${OUT}.`);
+  // electron-updater compares base64 sha512, not hex - compute it the same way.
+  const actual = crypto.createHash('sha512').update(fs.readFileSync(exePath)).digest('base64');
+  if (actual !== mSha[1].trim()) die('sha512 in latest.yml does NOT match the built installer.');
+  console.log(`  ok: ${exeName}, sha512 verified`);
+
+  step(7, 'SMOKE TEST (required)');
+  console.log('  Install/run the build and click through the main flows:');
+  console.log('  ' + exePath);
+  const answer = await ask('\n  Did the app start and work correctly? [y/N] ');
+  if (answer !== 'y' && answer !== 'yes') die('smoke test not confirmed. Nothing was uploaded.');
+
+  step(8, 'Upload (latest.yml last - it is the commit point)');
+  const blockmap = exePath + '.blockmap';
+  // Fatal, not optional: without a blockmap, clients cannot diff against this release
+  // and every future update from it downloads the whole installer - with no error
+  // anywhere to tell you why.
+  if (!fs.existsSync(blockmap)) die('the .blockmap was not produced - differential updates would be dead.');
+  const files = [exePath, blockmap, ymlPath];
+  await uploadAll({ baseUrl: url, token, files });
+
+  step(9, 'Prove differential updates still work');
+  const base = url.endsWith('/') ? url : url + '/';
+  // The client derives the previous blockmap URL by substituting the old version into
+  // this file's name. If that artifact is gone (retention policy, manual pruning),
+  // everyone on the previous version silently downloads the full installer.
+  const prev = previousVersion();
+  if (prev) {
+    const prevBlockmap = base + encodeURIComponent(exeName.replace(version, prev)) + '.blockmap';
+    const found = await exists(prevBlockmap, token).catch(() => false);
+    console.log(found
+      ? `  ok: previous blockmap present (${prev}) - clients on ${prev} will download only the changed blocks`
+      : `  WARNING: no blockmap for ${prev} on the server. Clients on ${prev} will download the FULL installer.`);
+  } else {
+    console.log('  (first release - nothing to diff against yet)');
+  }
+  // The differential downloader does not verify this at runtime; a 200-with-full-body
+  // is written as if it were the requested range and only fails at the final checksum.
+  const rng = await rangeWorks(base + encodeURIComponent(exeName), token).catch((e) => ({ ok: false, status: e.message }));
+  console.log(rng.ok
+    ? '  ok: server honours Range requests (206)'
+    : `  WARNING: Range request returned ${rng.status} instead of 206 - updates will fall back to full downloads.`);
+
+  step(10, 'Tag');
+  run('git', ['add', '-A'], { cwd: ROOT });
+  run('git', ['commit', '-m', `release ${version}`], { cwd: ROOT });
+  run('git', ['tag', `v${version}`], { cwd: ROOT });
+  console.log(`\n  Tagged v${version}. Push it when ready:  git push && git push --tags`);
+
+  console.log(`\n  DONE. Clients will offer ${version} within 4 hours, or immediately via tray > Check for updates.\n`);
+}
+
+main().catch((err) => die(err && err.message ? err.message : String(err)));
