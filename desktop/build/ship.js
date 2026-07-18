@@ -28,7 +28,11 @@ const NOTES = path.join(ROOT, 'RELEASE_NOTES.md');
 // shell (EINVAL, a fix for CVE-2024-27980) while spawning it WITH a shell is deprecated
 // for argument lists (DEP0190). Calling the tool's own JS entry point sidesteps both.
 function run(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { cwd: DESKTOP, stdio: 'inherit', ...opts });
+  // stdin is deliberately NOT inherited. A child that reads or closes our stdin (the
+  // builder does) leaves it at EOF, and the smoke-test prompt then reads an empty line
+  // and aborts the release the instant it is printed. Children still write straight to
+  // our stdout/stderr, so their progress output is unchanged.
+  return execFileSync(cmd, args, { cwd: DESKTOP, stdio: ['ignore', 'inherit', 'inherit'], ...opts });
 }
 function capture(cmd, args, cwd = ROOT) {
   return execFileSync(cmd, args, { cwd, encoding: 'utf8' }).trim();
@@ -47,9 +51,20 @@ function step(n, msg) {
   console.log(`\r\n[${n}] ${msg}`);
 }
 
+/** Resolves to the trimmed answer, or null if stdin is closed and cannot be read. */
 function ask(question) {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((res) => rl.question(question, (a) => { rl.close(); res(a.trim().toLowerCase()); }));
+  return new Promise((res) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    let answered = false;
+    rl.question(question, (a) => {
+      answered = true;
+      rl.close();
+      res(a.trim().toLowerCase());
+    });
+    // Distinguish "the user pressed Enter" from "there is no console to ask" - the
+    // second used to look identical to declining, and silently threw away a good build.
+    rl.on('close', () => { if (!answered) res(null); });
+  });
 }
 
 /**
@@ -191,9 +206,15 @@ async function main() {
   // throw away a completed build.
   let answer = '';
   for (;;) {
-    answer = await ask('\n  Did the app install, start and work? [y/N] ');
-    if (['y', 'yes', 'n', 'no', ''].includes(answer)) break;
-    console.log('  Please answer y or n.');
+    answer = await ask('\n  Take your time. When you have checked it, answer y or n: ');
+    if (answer === null) {
+      die('cannot read your answer - this console has no input.\n' +
+        '  Run ship.bat from a normal terminal window (not from an editor task runner).');
+    }
+    if (['y', 'yes', 'n', 'no'].includes(answer)) break;
+    // Bare Enter is NOT taken as "no": that is how a stray keypress used to discard a
+    // finished build. Declining has to be typed.
+    console.log('  Please type y (it works, publish it) or n (abort, upload nothing).');
   }
   if (answer[0] !== 'y') {
     die('smoke test not confirmed. Nothing was uploaded.\n' +
