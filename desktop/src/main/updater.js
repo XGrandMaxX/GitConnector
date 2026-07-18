@@ -100,7 +100,11 @@ function init(opts = {}) {
     : { 'PRIVATE-TOKEN': token };
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false; // flipped on once an update is downloaded
-  autoUpdater.allowDowngrade = true;
+  // Deliberately OFF. With it on, any client running a version NEWER than the feed is
+  // offered a "downgrade" - so one build handed out before it was published would tell
+  // everyone to move backwards. Rolling back is done by publishing a HIGHER version
+  // containing the old code (e.g. 0.3.1 that reverts 0.3.0), which is unambiguous.
+  autoUpdater.allowDowngrade = false;
 
   // Updates are delivered as block-level diffs: only the changed parts of the
   // installer are fetched. Whether that actually happened is reported ONLY through
