@@ -16,7 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 const { execFileSync, spawn } = require('child_process');
-const { uploadAll, exists, rangeWorks } = require('./upload-gitlab');
+const { uploadAll, exists, rangeWorks, authHeader, putText } = require('./upload-gitlab');
 
 const DESKTOP = path.join(__dirname, '..');
 const ROOT = path.join(DESKTOP, '..');
@@ -121,6 +121,26 @@ async function main() {
     die(`RELEASE_NOTES.md has no "## ${version}" section. Describe what changed before shipping it.`);
   }
   console.log('  ok: clean tree, tokens present, release notes present');
+
+  // Prove the tokens actually work BEFORE spending three minutes on a build. A 401
+  // discovered at the upload step wastes the whole build and the smoke test.
+  const probeUrl = (url.endsWith('/') ? url : url + '/') + 'ship-preflight.txt';
+  const wKind = Object.keys(authHeader(token))[0];
+  const rKind = Object.keys(authHeader(process.env.GITLAB_DIST_READ_TOKEN))[0];
+  console.log(`  write token sent as ${wKind}, app token sent as ${rKind}`);
+  const probe = await putText(probeUrl, `preflight ${version}`, token).catch((e) => ({ status: 0, body: e.message }));
+  if (probe.status !== 200 && probe.status !== 201) {
+    die(
+      `the write token was rejected (HTTP ${probe.status}) before anything was built.\n` +
+        `  It was sent as ${wKind}. ${probe.status === 401
+          ? 'Check it belongs to the DIST project; a project access token needs the "api" scope\n' +
+            '  and Maintainer role. A read-only deploy token cannot upload.'
+          : probe.status === 404
+          ? 'Check the project id in desktop/package.json > build.publish.url.'
+          : String(probe.body).slice(0, 200)}`
+    );
+  }
+  console.log('  ok: the write token can publish to the dist project');
 
   step(2, 'Version');
   run('node', ['build/sync-version.js', version]);

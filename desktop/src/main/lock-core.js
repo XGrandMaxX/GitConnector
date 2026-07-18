@@ -104,10 +104,21 @@ const core = {
     for (const l of locks.allLocks(store)) {
       if (l.status !== 'active') continue;
       const mine = l.owner === cfg.owner;
-      const state = mine ? 'self' : locks.isExpired(l, cfg.ttlHours) ? 'stale' : 'busy';
+      // A teammate's LINE ranges are information, not a wall: you can still edit other
+      // parts of the file. Only a deliberate whole-file lock actually blocks you, and
+      // the UI has to say which one it is looking at.
+      const advisoryOnly = !mine && l.mode === 'lite';
+      const state = mine
+        ? 'self'
+        : locks.isExpired(l, cfg.ttlHours)
+        ? 'stale'
+        : advisoryOnly
+        ? 'lines'
+        : 'busy';
       const cur = map[l.path];
-      // Someone else's lock/region takes precedence over our own for the badge.
-      if (!cur || (cur.state === 'self' && state !== 'self')) {
+      // A real block outranks an advisory line range, which outranks our own record.
+      const rank = { self: 0, lines: 1, stale: 1, busy: 2 };
+      if (!cur || rank[state] > rank[cur.state]) {
         map[l.path] = {
           state,
           owner: l.owner,
@@ -212,11 +223,31 @@ const core = {
     // otherwise it re-sends the same list forever and every pass costs a network round
     // trip for zero claims.
     const skipped = [];
+    // Kept apart from `changes`: whole-file claims are re-checked against teammates
+    // after the fetch below, while a region record just states which lines YOUR working
+    // tree touches - it never needs to win a race with anyone.
+    const regionChanges = [];
+    const regioned = [];
     for (const rel of changedPaths) {
       if (matchesIgnore(rel, ignore) || exceptions.has(rel)) { skipped.push(rel); continue; }
-      // Mergeable code ("lite") is NOT whole-file-locked for humans - git merges
-      // non-overlapping line edits. (Line-level coordination is a Claude-side feature.)
-      if (locks.lockModeFor(rel, cfg) === 'lite') { skipped.push(rel); continue; }
+      // Mergeable code ("lite") is never whole-file locked - git merges non-overlapping
+      // line edits. It used to be skipped entirely, which meant a file edited by hand in
+      // Rider registered nothing at all and only Claude's edits were visible to the team.
+      // Now the app publishes the same line ranges the Claude hook does.
+      if (locks.lockModeFor(rel, cfg) === 'lite') {
+        const hunks = locks.fileHunks(repo, cfg, rel);
+        if (!hunks.length) continue; // identical to base: nothing to claim
+        const mine = locks.ownRegionRecord(store, rel, cfg.owner);
+        // No-op guard: re-publishing identical ranges would commit on every poll.
+        if (mine && mine.status === 'active' && JSON.stringify(mine.regions) === JSON.stringify(hunks)) continue;
+        const rec = locks.makeRegionRecord(repo, cfg, rel, hunks, {
+          origin: 'auto-desktop',
+          createdAt: mine ? mine.createdAt : undefined,
+        });
+        regionChanges.push({ path: locks.regionStorePath(rel, cfg.owner), content: JSON.stringify(rec, null, 2) + '\n' });
+        regioned.push(rel);
+        continue;
+      }
       const cl = locks.classify(store, cfg, rel);
       if (cl.state === 'self' || cl.state === 'busy') continue; // already ours / someone else's
       const rec = locks.makeClaimRecord(repo, cfg, rel, { note: 'local change', origin: 'auto-desktop' });
@@ -225,24 +256,24 @@ const core = {
     }
     // Network only when there is actually something to publish. This used to fetch
     // unconditionally, up front, so a pass that claimed nothing still paid two fetches.
-    if (changes.length) {
-      store.fetch(cfg.hookNetTimeoutMs);
-      store.reconcile();
-      // Re-check after the fetch: a teammate may have claimed one of these in between.
-      const final = [];
-      const kept = [];
-      for (let i = 0; i < claimed.length; i++) {
-        if (locks.classify(store, cfg, claimed[i]).state === 'busy') continue;
-        final.push(changes[i]);
-        kept.push(claimed[i]);
-      }
-      if (final.length) {
-        store.write(final, `connector: auto-claim ${kept.length} local change(s) by ${cfg.owner}`);
-        store.push(cfg.hookNetTimeoutMs);
-      }
-      return { ok: true, claimed: kept, skipped };
+    if (!changes.length && !regionChanges.length) return { ok: true, claimed, skipped, regioned };
+
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    // Re-check ONLY the whole-file claims: a teammate may have taken one in between.
+    const final = [];
+    const kept = [];
+    for (let i = 0; i < claimed.length; i++) {
+      if (locks.classify(store, cfg, claimed[i]).state === 'busy') continue;
+      final.push(changes[i]);
+      kept.push(claimed[i]);
     }
-    return { ok: true, claimed, skipped };
+    const batch = [...final, ...regionChanges];
+    if (batch.length) {
+      store.write(batch, `connector: auto-claim ${kept.length} lock(s), ${regionChanges.length} region(s) by ${cfg.owner}`);
+      store.push(cfg.hookNetTimeoutMs);
+    }
+    return { ok: true, claimed: kept, skipped, regioned };
   },
 
   /** Has the holder of `rel` stopped heartbeating? (surfaced, never acted on automatically) */
@@ -382,6 +413,10 @@ const core = {
       const rec = locks.makeClaimRecord(repo, cfg, rel, {
         note: note || '',
         origin: 'manual',
+        // The Lock button is the deliberate "nobody else touches this file" action,
+        // including on mergeable code. Marking it escalated is what makes it actually
+        // block - and what stops every OTHER record from blocking by accident.
+        escalated: true,
         everDiverged: cl.state === 'self' && cl.lock ? cl.lock.everDiverged : false,
         createdAt: cl.state === 'self' && cl.lock ? cl.lock.createdAt : undefined,
       });

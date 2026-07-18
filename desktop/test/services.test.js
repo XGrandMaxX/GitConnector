@@ -311,12 +311,20 @@ async function main() {
 
   // Auto-claim must CONVERGE: mergeable "lite" files are never whole-file locked, and
   // the engine has to say so, or the caller offers them again forever.
+  // A hand-edited .cs must publish LINE RANGES (not a whole-file lock, and not nothing).
+  write(path.join(repo, 'src', 'Player.cs'), 'class Player {\n  int hp = 1;\n  void A() {}\n}\n');
   const conv = LockService.autoClaimChanges(repo, ['src/Player.cs', 'src/Scene2.asset']);
   check('auto-claim reports skipped paths', Array.isArray(conv.skipped), JSON.stringify(conv));
-  check('a mergeable .cs is reported as skipped, not silently ignored', conv.skipped.includes('src/Player.cs'), JSON.stringify(conv.skipped));
+  check('a hand-edited .cs publishes line regions', (conv.regioned || []).includes('src/Player.cs'), JSON.stringify(conv));
+  check('a mergeable .cs is NOT whole-file locked', !conv.claimed.includes('src/Player.cs'), JSON.stringify(conv.claimed));
+  const storeCs = new eng.gitstore.GitStore(repo, eng.config.loadConfig(repo));
+  const csRec = eng.locks.ownRegionRecord(storeCs, 'src/Player.cs', eng.config.loadConfig(repo).owner);
+  check('the region record carries real line ranges', csRec && csRec.mode === 'lite' && csRec.regions.length > 0, JSON.stringify(csRec && csRec.regions));
+  check('no whole-file record was written for the .cs', !eng.locks.getLock(storeCs, 'src/Player.cs'));
   check('a non-mergeable asset is still claimed', conv.claimed.includes('src/Scene2.asset'), JSON.stringify(conv.claimed));
+  // Unchanged ranges must not be re-published on every pass.
   const conv2 = LockService.autoClaimChanges(repo, ['src/Player.cs']);
-  check('re-offering a skipped path claims nothing', conv2.claimed.length === 0, JSON.stringify(conv2.claimed));
+  check('re-publishing identical ranges is a no-op', (conv2.regioned || []).length === 0, JSON.stringify(conv2));
 
   // ---- queue + hand-off (desktop surface) --------------------------------
   console.log('\n[queue + hand-off]');

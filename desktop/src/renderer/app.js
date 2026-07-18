@@ -281,8 +281,10 @@ function maybeAutoClaim() {
   invoke('lock:autoClaim', { repo: state.repo, changedPaths: need })
     .then((r) => {
       for (const p of (r && r.skipped) || []) autoClaimSkip.add(p);
-      // Only re-read the world if something actually changed in it.
-      return r && r.claimed && r.claimed.length ? refreshActive({ claim: false }) : null;
+      // Line-level files are deliberately NOT remembered as "skip": their ranges change
+      // as you keep editing, so they must be re-offered on every pass.
+      const moved = ((r && r.claimed) || []).length + ((r && r.regioned) || []).length;
+      return moved ? refreshActive({ claim: false }) : null;
     })
     .catch(() => {})
     .finally(() => {
@@ -426,6 +428,11 @@ function fileRow(f, staged) {
       const label = lock.granted ? '🟢 yours (your turn)' : '🔒 you';
       const wait = lock.waiters ? ` · ${lock.waiters} waiting` : '';
       lockHtml = `<span class="lockbadge ${lock.granted ? 'granted' : 'self'}" title="${tip}">${label}${wait}</span>`;
+    } else if (lock.state === 'lines') {
+      // Informational, not a block: git merges non-overlapping edits, so you can work
+      // in this file - just not on these lines.
+      const where = lock.regions ? fmtRegions(lock.regions) : '';
+      lockHtml = `<span class="lockbadge lines" title="${tip} - you can edit other lines of this file">✎ ${esc(lock.owner)}${where ? ' · ' + where : ''}</span>`;
     } else if (lock.state === 'busy') {
       const pos = lock.queued ? ` · #${lock.queuePos}` : '';
       lockHtml = `<span class="lockbadge busy${lock.queued ? ' queued' : ''}" title="${tip}">🔒 ${esc(lock.owner)}${pos}</span>`;
@@ -435,6 +442,7 @@ function fileRow(f, staged) {
   }
   // Working-tree rows get Discard + Lock/Unlock on hover; staged rows have no row actions.
   // A busy row used to offer nothing at all - now it offers a place in the queue.
+  // 'lines' is not busy: you may edit the rest of the file, so no queue button.
   const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
   const actions = staged
     ? ''
@@ -443,7 +451,9 @@ function fileRow(f, staged) {
       (busy && !lock.queued ? `<button data-a="wait" title="Join the line - the file is claimed for you when it frees">Wait for it</button>` : '') +
       (lock && lock.state === 'self' ? `<button data-a="handoff" title="Give this lock to a teammate">Hand off</button>` : '') +
       (lock && lock.state === 'self' ? `<button data-a="release">Unlock</button>` : '') +
-      (!lock || lock.state === 'free' ? `<button data-a="claim">Lock</button>` : '');
+      (!lock || lock.state === 'free' || lock.state === 'lines'
+        ? `<button data-a="claim" title="Lock the WHOLE file so nobody else can edit any part of it">Lock file</button>`
+        : '');
   li.innerHTML =
     `<span class="code ${codeClass(code)}">${code}</span>` +
     `<span class="fp">${esc(p)}</span>` + lockHtml +

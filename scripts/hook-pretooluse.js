@@ -67,11 +67,15 @@ function main() {
   const mode = H.locks.lockModeFor(rel, cfg);
 
   if (mode === 'lite') {
-    const range = editTargetRange(root, rel, input);
+    // Measured in the working file, then mapped onto the shared base axis - stored
+    // regions live in base coordinates and the two only coincide when your copy of the
+    // file matches the integration branch above the edit point.
+    const raw = editTargetRange(root, rel, input);
+    const range = H.locks.workingRangeToBase(root, cfg, rel, raw);
     const cr = H.locks.classifyRegionEdit(store, cfg, rel, range);
     if (!cr.conflict) H.passThrough(); // different lines / free -> git will merge
     const where = cr.kind === 'file' ? 'has a full lock on this file' : `is editing overlapping lines (${fmtRanges(cr.at)})`;
-    return decideBusy(ctx, input, rel, cr.owner, `${cr.owner} ${where}`, `lines ${range.s}-${range.e}`, {
+    return decideBusy(ctx, input, rel, cr.owner, `${cr.owner} ${where}`, `lines ${raw.s}-${raw.e}`, {
       mode: 'lite',
       regions: [range],
     });

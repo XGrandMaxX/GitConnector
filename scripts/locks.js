@@ -99,6 +99,61 @@ function fileHunks(root, cfg, relPath) {
   return ranges;
 }
 
+/**
+ * Translate a line range from YOUR working file into BASE (integration-branch) line
+ * numbers.
+ *
+ * Stored regions are in base coordinates on purpose: that is the one axis every
+ * machine shares, which is what makes "do our edits overlap" answerable at all. But a
+ * range measured in your working file is on a DIFFERENT axis as soon as you have your
+ * own unpushed edits above it - insert 200 lines near the top and your line 400 is
+ * base line 200. Comparing the two directly produced both false blocks and, worse,
+ * silently missed conflicts.
+ *
+ * The mapping comes from the same `git diff -U0` we already use: each hunk gives
+ * (base start,count) -> (working start,count), and everything between hunks shifts by
+ * a running offset.
+ */
+function workingRangeToBase(root, cfg, relPath, range) {
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  const base = refExists(root, intRef) ? intRef : 'HEAD';
+  if (blobAtRev(root, base, relPath) === null) return { ...range }; // new file: whole-file anyway
+  const r = runGit(['diff', '--unified=0', base, '--', relPath], { cwd: root });
+  if (!r.ok || !r.stdout) return { ...range }; // identical to base -> same axis
+  const hunks = [];
+  for (const line of r.stdout.split('\n')) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? /.exec(line);
+    if (!m) continue;
+    hunks.push({
+      oldStart: parseInt(m[1], 10),
+      oldCount: m[2] != null ? parseInt(m[2], 10) : 1,
+      newStart: parseInt(m[3], 10),
+      newCount: m[4] != null ? parseInt(m[4], 10) : 1,
+    });
+  }
+  if (!hunks.length) return { ...range };
+
+  const toBase = (workingLine) => {
+    let offset = 0;
+    for (const h of hunks) {
+      const newEnd = h.newStart + h.newCount - 1;
+      if (h.newCount > 0 && workingLine >= h.newStart && workingLine <= newEnd) {
+        // Inside a changed hunk: claim the whole corresponding base span, which is the
+        // conservative answer (an insertion has no base line of its own).
+        return { s: h.oldStart, e: h.oldStart + Math.max(h.oldCount, 1) - 1 };
+      }
+      if (workingLine > newEnd) offset += h.oldCount - h.newCount;
+      else break;
+    }
+    return { s: workingLine + offset, e: workingLine + offset };
+  };
+
+  if (range.e >= 1e9) return { ...range }; // whole-file range stays whole-file
+  const a = toBase(range.s);
+  const b = toBase(range.e);
+  return { s: Math.min(a.s, b.s), e: Math.max(a.e, b.e) };
+}
+
 /** All region claim records other owners hold on `relPath` (excluding `selfOwner`). */
 function otherRegionRecords(store, relPath, selfOwner) {
   const out = [];
@@ -149,17 +204,33 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
  * 'file' (someone escalated to a whole-file lock on this path).
  */
 function classifyRegionEdit(store, cfg, relPath, targetRange) {
-  // A whole-file lock on this path (manual full-lock) blocks everyone else.
   const whole = getLock(store, relPath);
-  if (whole && whole.status === 'active' && whole.mode !== 'lite' && whole.owner !== cfg.owner) {
+  // Only a DELIBERATE escalation blocks the whole file. This used to test
+  // `mode !== 'lite'`, which was true for every record ever minted by
+  // makeClaimRecord (it set no mode at all) - so a single Lock click, or any
+  // auto-claim, made an entire .cs untouchable no matter which lines you wanted.
+  // Records written before `escalated` existed are treated as advisory: they say
+  // "someone is working here", not "keep out".
+  if (
+    whole &&
+    whole.status === 'active' &&
+    whole.owner !== cfg.owner &&
+    whole.escalated === true &&
+    !isExpired(whole, cfg.ttlHours)
+  ) {
     return { conflict: true, owner: whole.owner, kind: 'file' };
   }
+  const advisory =
+    whole && whole.status === 'active' && whole.owner !== cfg.owner && whole.mode !== 'lite'
+      ? { owner: whole.owner, kind: 'legacy-file' }
+      : null;
   for (const rec of otherRegionRecords(store, relPath, cfg.owner)) {
+    if (isExpired(rec, cfg.ttlHours)) continue;
     if (anyOverlap(targetRange, rec.regions || [])) {
       return { conflict: true, owner: rec.owner, kind: 'region', at: rec.regions };
     }
   }
-  return { conflict: false };
+  return { conflict: false, advisory };
 }
 
 /**
@@ -259,6 +330,15 @@ function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
     everDiverged: !!opts.everDiverged || divergesFromShared(root, cfg, repoRelPath),
     note: opts.note || '',
     origin: opts.origin || 'manual', // manual | auto-edit | override | takeover
+    // A whole-file record on a MERGEABLE file only blocks other people when someone
+    // deliberately escalated it. Without these two fields the record was
+    // indistinguishable from "no opinion", and `mode !== 'lite'` was read as "locked
+    // for everyone" - which is how one Lock click on a .cs blocked every line of it.
+    // `mode` describes WHERE this record lives (one blob for the whole path), not what
+    // kind of file it is - gc routes tombstones by it, so it must always be 'file' here.
+    // `escalated` is the separate question of whether it should block other people.
+    mode: 'file',
+    escalated: opts.escalated === true,
     status: 'active',
     createdAt: opts.createdAt || now,
     updatedAt: now,
@@ -321,6 +401,7 @@ module.exports = {
   lockModeFor,
   regionStorePath,
   fileHunks,
+  workingRangeToBase,
   rangesOverlap,
   otherRegionRecords,
   ownRegionRecord,

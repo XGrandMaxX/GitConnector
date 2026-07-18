@@ -205,6 +205,9 @@ function cmdClaim(argv) {
       note: opts.note || (state === 'self' && lock ? lock.note : ''),
       sessionId: opts.session || null,
       origin: 'manual',
+      // `claim` is an explicit act ("I am taking this file"), so it escalates even a
+      // mergeable file to a whole-file lock. Automatic claims never do.
+      escalated: true,
       createdAt: state === 'self' && lock ? lock.createdAt : undefined,
       everDiverged: state === 'self' && lock ? lock.everDiverged : false,
     });
@@ -532,10 +535,21 @@ function runQueue(root, cfg, store) {
     // The claim is minted HERE, against OUR working tree - never copied from the
     // person who released it (their blobs/branch would make our next gc think the
     // work was already merged and drop the lock immediately).
-    const claim =
-      rec.mode === 'lite' && rec.regions && rec.regions.length
-        ? locks.makeRegionRecord(root, cfg, rec.path, rec.regions, { origin: 'queue-turn', note: rec.note })
-        : locks.makeClaimRecord(root, cfg, rec.path, { origin: 'queue-turn', note: rec.note });
+    const isLite = rec.mode === 'lite' || locks.lockModeFor(rec.path, cfg) === 'lite';
+    let claim;
+    if (isLite) {
+      // Recompute against OUR tree rather than reusing the ranges we queued with -
+      // and if we have nothing to claim there, drop the queue entry instead of
+      // falling through to a whole-file lock, which is what used to happen.
+      const regions = locks.fileHunks(root, cfg, rec.path);
+      if (!regions.length) {
+        changes.push(...queue.dequeue(cfg, store, rec.path));
+        continue;
+      }
+      claim = locks.makeRegionRecord(root, cfg, rec.path, regions, { origin: 'queue-turn', note: rec.note });
+    } else {
+      claim = locks.makeClaimRecord(root, cfg, rec.path, { origin: 'queue-turn', note: rec.note, escalated: true });
+    }
     changes.push({ path: queue.storePathFor(claim), content: JSON.stringify(claim, null, 2) + '\n' });
     changes.push(queue.markClaiming(cfg, rec));
   }

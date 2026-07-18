@@ -179,7 +179,10 @@ function main() {
   check('A concurrent push ok', pushA.ok, JSON.stringify(pushA));
 
   // B (stale on purpose - did NOT fetch A's push) writes a DIFFERENT claim and pushes.
-  const recB = locks.makeClaimRecord(B, cfgB, 'src/app.js', { note: 'B concurrent' });
+  // escalated: this stands in for a deliberate `claim`, which is what T7 then tests
+  // the policy against. An UNescalated whole-file record on mergeable code is advisory
+  // and must not block - that is asserted separately in T15.
+  const recB = locks.makeClaimRecord(B, cfgB, 'src/app.js', { note: 'B concurrent', escalated: true });
   storeB.write([{ path: locks.lockStorePath('src/app.js'), content: JSON.stringify(recB, null, 2) + '\n' }], 'B claim');
   const pushB = storeB.push(); // must reconcile (union) then succeed
   check('B concurrent push ok after union', pushB.ok, JSON.stringify(pushB));
@@ -537,6 +540,67 @@ function main() {
   check('retrying a blocked edit does not spam the registry', tipBefore === tipAfter);
   const qjD2 = JSON.parse(connector(qD, ['queue', '--json']).out).queue;
   check('retry keeps the original place in line', qjD2[0] && qjD2[0].createdAt === qjD[0].createdAt);
+
+  // ---- The reported false-block ------------------------------------------
+  console.log('\n[T15] a whole-file record on mergeable code must NOT block other lines');
+  const rem4 = path.join(tmp, 'remote4.git');
+  git(tmp, ['init', '-q', '--bare', '-b', 'main', rem4]);
+  const seed4 = path.join(tmp, 'seed4');
+  git(tmp, ['clone', '-q', rem4, seed4]);
+  git(seed4, ['config', 'user.email', 's@t']);
+  git(seed4, ['config', 'user.name', 's']);
+  const BIG = Array.from({ length: 60 }, (_, i) => `  void Method${i}() {}`).join('\n');
+  write(path.join(seed4, 'PlayerRespawn.cs'), `public class PlayerRespawn {\n${BIG}\n}\n`);
+  git(seed4, ['add', '-A']);
+  git(seed4, ['commit', '-qm', 'seed']);
+  git(seed4, ['push', '-q', 'origin', 'main']);
+  const fA = path.join(tmp, 'fA');
+  const fB = path.join(tmp, 'fB');
+  for (const [dir, email] of [[fA, 'dani@a'], [fB, 'max@b']]) {
+    git(tmp, ['clone', '-q', rem4, dir]);
+    git(dir, ['config', 'user.email', email]);
+    git(dir, ['config', 'user.name', email.split('@')[0]]);
+    connector(dir, ['init']);
+  }
+  const cfgFA = loadConfig(fA);
+  const storeFA = new GitStore(fA, cfgFA);
+  storeFA.ensureBranch();
+
+  // Exactly the situation reported: a teammate holds an AUTOMATIC whole-file record on
+  // a .cs (this is what auto-claim and older builds produced).
+  const auto = locks.makeClaimRecord(fA, cfgFA, 'PlayerRespawn.cs', { origin: 'auto-desktop' });
+  storeFA.write([{ path: locks.lockStorePath('PlayerRespawn.cs'), content: JSON.stringify(auto, null, 2) + '\n' }], 'auto claim');
+  storeFA.push();
+  connector(fB, ['sync']);
+
+  const editAt = (repo, oldS, newS) => ({
+    tool_name: 'Edit',
+    cwd: repo,
+    tool_input: { file_path: path.join(repo, 'PlayerRespawn.cs'), old_string: oldS, new_string: newS },
+  });
+  let hb = runHook(preHook, fB, editAt(fB, '  void Method40() {}', '  void Method40() { Fixed(); }'));
+  check('automatic whole-file record does NOT block a different line',
+    hb.code === 0 && (!hb.json || hb.json.hookSpecificOutput.permissionDecision !== 'deny'),
+    hb.json ? hb.json.hookSpecificOutput.permissionDecision : 'allow');
+
+  // A DELIBERATE lock (the Lock button / `claim`) still blocks the whole file.
+  connector(fA, ['claim', 'PlayerRespawn.cs']);
+  connector(fA, ['sync']);
+  connector(fB, ['sync']);
+  hb = runHook(preHook, fB, editAt(fB, '  void Method41() {}', '  void Method41() { Fixed(); }'));
+  check('a deliberate lock DOES block the whole file',
+    hb.json && hb.json.hookSpecificOutput.permissionDecision === 'deny',
+    hb.json ? hb.json.hookSpecificOutput.permissionDecision : 'no-json');
+
+  // Line ranges are compared on the shared base axis: A's own edits ABOVE the region
+  // must not shift what B is allowed to touch.
+  connector(fA, ['release', 'PlayerRespawn.cs']);
+  connector(fA, ['sync']);
+  const shifted = `public class PlayerRespawn {\n${Array.from({ length: 30 }, (_, i) => `  // padding ${i}`).join('\n')}\n${BIG}\n}\n`;
+  write(path.join(fB, 'PlayerRespawn.cs'), shifted);
+  connector(fB, ['sync']);
+  const wr = locks.workingRangeToBase(fB, loadConfig(fB), 'PlayerRespawn.cs', { s: 45, e: 45 });
+  check('working line maps back onto the base axis', wr.s < 45, JSON.stringify(wr));
 
   // ---- Summary -----------------------------------------------------------
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);

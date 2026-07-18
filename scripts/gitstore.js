@@ -77,16 +77,27 @@ class GitStore {
   fetch(timeoutMs) {
     if (!this.hasRemote()) return false;
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
+    const sync = `+${this.branch}:${this.remoteRef}`;
+    const integ = this.integrationBranch
+      ? `+${this.integrationBranch}:refs/remotes/${this.remote}/${this.integrationBranch}`
+      : null;
+    // One connection instead of two. Measured on this project's real remote, two
+    // sequential fetches cost ~5s and a single combined one ~2.5s - and this runs on
+    // every poll, so it is half the delay before you see a teammate's lock.
+    if (integ) {
+      const both = runGit(['fetch', '--quiet', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      if (both.ok) return true;
+      // A branch that does not exist on the remote yet fails the whole combined fetch,
+      // so fall back to fetching each independently (the original behaviour).
+    }
     let any = false;
     const one = (refspec) => {
       const r = runGit(['fetch', '--quiet', this.remote, refspec], { cwd: this.root, timeoutMs: t });
       if (r.ok) any = true;
       return r.ok;
     };
-    one(`+${this.branch}:${this.remoteRef}`);
-    if (this.integrationBranch) {
-      one(`+${this.integrationBranch}:refs/remotes/${this.remote}/${this.integrationBranch}`);
-    }
+    one(sync);
+    if (integ) one(integ);
     return any;
   }
 
@@ -100,6 +111,13 @@ class GitStore {
   push(timeoutMs, attempts = 5) {
     if (!this.hasRemote()) return { ok: false, reason: 'no-remote' };
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
+    // Nothing of ours to publish: skip the network entirely. Two local rev-parse calls
+    // replace a ~2s push on every idle poll. `skipped` matters to the caller - a skipped
+    // push must not be counted as "the remote is reachable", or an offline machine would
+    // look healthy forever and never back off.
+    if (this.localTip() && this.localTip() === this.remoteTip()) {
+      return { ok: true, reason: 'up-to-date', skipped: true };
+    }
     for (let i = 0; i < attempts; i++) {
       const tip = this.localTip();
       if (!tip) return { ok: true, reason: 'nothing-to-push' };

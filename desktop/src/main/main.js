@@ -188,7 +188,8 @@ function netReady(repo) {
 }
 function noteNetResult(repo, r) {
   if (!r || !r.hasRemote) return; // no remote configured: nothing to back off from
-  const reached = r.fetched || (r.pushed && r.pushed.ok);
+  // A skipped push never touched the network, so it proves nothing about reachability.
+  const reached = r.fetched || (r.pushed && r.pushed.ok && !r.pushed.skipped);
   if (reached) {
     netHealth.delete(repo);
     return;
@@ -279,17 +280,24 @@ app.whenReady().then(() => {
 
   // Self-scheduling poll loop so the interval honours the current pollSeconds setting
   // (lower = teammates' locks show up faster). Bounded, non-overlapping.
-  const scheduleNextPoll = () => {
+  // Self-measuring loop: the wait is the configured interval MINUS however long the
+  // sync took. Sleeping the full interval after a 2-5s sync made the real period
+  // nearly double the configured one, which is a large part of why a teammate's lock
+  // appeared late.
+  (async function loop() {
     const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 8));
-    pollTimer = setTimeout(async () => {
-      await pollActiveRepo();
-      scheduleNextPoll();
-    }, secs * 1000);
-  };
-  scheduleNextPoll();
+    const started = Date.now();
+    await pollActiveRepo();
+    const wait = Math.max(500, secs * 1000 - (Date.now() - started));
+    pollTimer = setTimeout(loop, wait);
+  })();
 
-  // Poll immediately when the window regains focus (fast refresh after switching back).
-  app.on('browser-window-focus', () => { pollActiveRepo(); });
+  // Poll immediately when the window regains focus, and give the network another try:
+  // coming back to the app is a strong signal that you want current information.
+  app.on('browser-window-focus', () => {
+    if (activeRepo) netHealth.delete(activeRepo);
+    pollActiveRepo();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

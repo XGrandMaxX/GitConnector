@@ -20,6 +20,22 @@ const path = require('path');
 const https = require('https');
 const { URL } = require('url');
 
+/**
+ * GitLab authenticates different token types with DIFFERENT headers, and sending the
+ * wrong one is a flat 401 with no hint about why:
+ *   glpat-… / project access token -> PRIVATE-TOKEN
+ *   gldt-…  / deploy token         -> DEPLOY-TOKEN
+ *   CI job token                   -> JOB-TOKEN
+ * Deploy tokens are the ones you can scope to read_package_registry only, so the app's
+ * embedded read token is normally a gldt-, and it must not be sent as PRIVATE-TOKEN.
+ */
+function authHeader(token) {
+  const t = String(token || '');
+  if (t.startsWith('gldt-')) return { 'DEPLOY-TOKEN': t };
+  if (t.startsWith('glcbt-') || t.startsWith('glcbt_')) return { 'JOB-TOKEN': t };
+  return { 'PRIVATE-TOKEN': t };
+}
+
 function put(urlStr, filePath, token) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
@@ -31,7 +47,7 @@ function put(urlStr, filePath, token) {
         port: url.port || 443,
         path: url.pathname + url.search,
         headers: {
-          'PRIVATE-TOKEN': token,
+          ...authHeader(token),
           'Content-Length': size,
           'Content-Type': 'application/octet-stream',
         },
@@ -62,17 +78,44 @@ async function uploadAll({ baseUrl, token, files }) {
     const res = await put(base + encodeURIComponent(name), file, token);
     if (res.status !== 200 && res.status !== 201) {
       process.stdout.write('FAILED\n');
+      const kind = Object.keys(authHeader(token))[0];
       const hint =
         res.status === 403
           ? '\n  403 usually means duplicate uploads are DISABLED for generic packages.\n' +
             '  Enable: dist project > Settings > Packages and registries > Generic packages > Allow duplicates.'
           : res.status === 401
-          ? '\n  401: the token is wrong, expired, or lacks api scope on the dist project.'
+          ? `\n  401: sent as ${kind}. Check that GITLAB_DIST_TOKEN belongs to the DIST project and,\n` +
+            '  if it is a project access token (glpat-), that it has the "api" scope and Maintainer role.\n' +
+            '  A read-only deploy token cannot upload - that one belongs in GITLAB_DIST_READ_TOKEN.'
           : '';
       throw new Error(`upload of ${name} failed: HTTP ${res.status} ${res.body.slice(0, 200)}${hint}`);
     }
     process.stdout.write(`ok (${res.status})\n`);
   }
+}
+
+/** Upload a tiny string - used to prove credentials work before a long build. */
+function putText(urlStr, text, token) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlStr);
+    const body = Buffer.from(text, 'utf8');
+    const req = https.request(
+      {
+        method: 'PUT',
+        hostname: url.hostname,
+        port: url.port || 443,
+        path: url.pathname + url.search,
+        headers: { ...authHeader(token), 'Content-Length': body.length, 'Content-Type': 'text/plain' },
+      },
+      (res) => {
+        let b = '';
+        res.on('data', (d) => (b += d));
+        res.on('end', () => resolve({ status: res.statusCode, body: b }));
+      }
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
 }
 
 /** GET with the given headers, following redirects (GitLab redirects to object storage). */
@@ -86,10 +129,12 @@ function get(urlStr, headers, depth = 0) {
         (res) => {
           if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
             res.resume();
-            // Do NOT forward the private token to the redirect target host.
+            // Do NOT forward our token to the redirect target (object storage).
             const next = new URL(res.headers.location, urlStr).toString();
             const stripped = { ...headers };
             delete stripped['PRIVATE-TOKEN'];
+            delete stripped['DEPLOY-TOKEN'];
+            delete stripped['JOB-TOKEN'];
             return resolve(get(next, stripped, depth + 1));
           }
           let len = 0;
@@ -103,7 +148,7 @@ function get(urlStr, headers, depth = 0) {
 
 /** Is this artifact still on the server? Used to prove diff updates can still work. */
 async function exists(urlStr, token) {
-  const r = await get(urlStr, { 'PRIVATE-TOKEN': token });
+  const r = await get(urlStr, authHeader(token));
   return r.status === 200;
 }
 
@@ -116,8 +161,8 @@ async function exists(urlStr, token) {
  * final checksum - after downloading everything twice over.
  */
 async function rangeWorks(urlStr, token) {
-  const r = await get(urlStr, { 'PRIVATE-TOKEN': token, Range: 'bytes=0-1023' });
+  const r = await get(urlStr, { ...authHeader(token), Range: 'bytes=0-1023' });
   return { ok: r.status === 206 && r.length <= 1024, status: r.status, length: r.length };
 }
 
-module.exports = { uploadAll, exists, rangeWorks };
+module.exports = { uploadAll, exists, rangeWorks, authHeader, putText };

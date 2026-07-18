@@ -91,9 +91,13 @@ function init(opts = {}) {
     return state;
   }
 
-  // GitLab's package registry authenticates with PRIVATE-TOKEN / JOB-TOKEN headers.
-  // addAuthHeader() can only set `authorization`, so requestHeaders is the right hook.
-  autoUpdater.requestHeaders = { 'PRIVATE-TOKEN': token };
+  // GitLab uses a DIFFERENT header per token type, and the wrong one is a bare 401.
+  // The embedded read token is normally a deploy token (gldt-), because that is the
+  // only kind that can be scoped to read_package_registry alone - so it must go out as
+  // DEPLOY-TOKEN. addAuthHeader() cannot express this; requestHeaders can.
+  autoUpdater.requestHeaders = token.startsWith('gldt-')
+    ? { 'DEPLOY-TOKEN': token }
+    : { 'PRIVATE-TOKEN': token };
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false; // flipped on once an update is downloaded
   autoUpdater.allowDowngrade = true;

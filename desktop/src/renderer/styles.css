@@ -338,6 +338,8 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .picker-name { font-size: 13px; color: var(--text); word-break: break-all; }
 .picker-sub { font-size: 11px; color: var(--text-faint); }
 .picker-sub.away { color: var(--gold); }
+/* Teammate's line ranges: informational, deliberately NOT the red "blocked" look. */
+.lockbadge.lines { color: var(--text-dim); border-color: var(--line-2); background: none; }
 /* Queue state on a file row: "#2 in line" vs "the queue just gave you this". */
 .lockbadge.queued { border-color: var(--gold); }
 .lockbadge.granted { color: var(--green); border-color: var(--green); }
