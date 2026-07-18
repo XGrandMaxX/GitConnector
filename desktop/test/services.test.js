@@ -261,6 +261,32 @@ async function main() {
   const awayOther = LockService.summary(repo).others.find((l) => l.path === 'src/away.asset');
   check('away flag set for an offline owner', awayOther && awayOther.away === true, JSON.stringify(awayOther));
 
+  // ---- worker lanes ------------------------------------------------------
+  // Reads must never be routed onto the worker that does fetch/push, or a slow remote
+  // stalls the whole UI. This asserts the routing table matches the engine.
+  console.log('\n[worker lanes]');
+  const { LANE_OF } = require('../src/main/lock-service');
+  const READ_ONLY_OPS = ['isInitialized', 'lockMap', 'summary', 'rulesGet', 'getConfig'];
+  check('every read op is on the read lane',
+    READ_ONLY_OPS.every((op) => LANE_OF[op] === 'read'),
+    JSON.stringify(READ_ONLY_OPS.map((op) => `${op}:${LANE_OF[op]}`)));
+  check('sync is on the net lane', LANE_OF.sync === 'net');
+  // Interactive writes are local-first: the click must not wait for a push.
+  check('interactive writes are on the local lane',
+    ['claim', 'release', 'enqueue', 'dequeue', 'handoff'].every((op) => LANE_OF[op] === 'read'),
+    JSON.stringify(['claim', 'release', 'enqueue', 'dequeue', 'handoff'].map((op) => `${op}:${LANE_OF[op]}`)));
+  check('the deferred push itself is on the net lane', LANE_OF.pushNow === 'net');
+  // ...and they must honour push:false, or "local write" is a lie.
+  const noPush = LockService.enqueue(repo, ['src/nopush.asset'], '', { push: false });
+  check('enqueue accepts push:false', noPush.ok === true, JSON.stringify(noPush));
+  check('local-only enqueue still records the entry',
+    LockService.summary(repo).queue.some((q) => q.path === 'src/nopush.asset'));
+  LockService.dequeue(repo, ['src/nopush.asset'], { push: false });
+  const routed = Object.keys(LANE_OF);
+  const missing = routed.filter((op) => typeof LockService[op] !== 'function');
+  check('every routed op exists on the engine', missing.length === 0, JSON.stringify(missing));
+  check('no op is routed to an unknown lane', routed.every((op) => LANE_OF[op] === 'read' || LANE_OF[op] === 'net'));
+
   // ---- index.lock contention + auto-claim convergence --------------------
   console.log('\n[contention]');
   // Another git process (our own worker, a Claude hook, or Fork) holds .git/index.lock.

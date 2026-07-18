@@ -100,7 +100,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:forceRelease', ({ repo, files }) => LockService.forceRelease(repo, files));
   handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
   handle('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
-  handle('lock:sync', ({ repo }) => LockService.sync(repo));
+  // Bounded: an unreachable remote must not wedge the coordination worker forever.
+  handle('lock:sync', ({ repo }) => LockService.sync(repo, 20000));
   handle('lock:rulesGet', ({ repo }) => LockService.rulesGet(repo));
   handle('lock:rulesSet', ({ repo, text }) => LockService.rulesSet(repo, text));
   handle('lock:getConfig', ({ repo }) => LockService.getConfig(repo));

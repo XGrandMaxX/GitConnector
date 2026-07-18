@@ -273,7 +273,18 @@ const core = {
   },
 
   /** Join the shared line for files someone else holds. */
-  enqueue(repo, files, note) {
+  /**
+   * Publish whatever is in the local registry. Split out so the interactive write ops
+   * can return the moment the LOCAL write lands and let the push happen on the network
+   * worker: clicking "Wait for it" should not wait for a round trip to the git host.
+   */
+  pushNow(repo) {
+    if (!isInitialized(repo)) return { ok: false };
+    const { cfg, store } = ctx(repo);
+    return { ok: true, pushed: store.push(cfg.hookNetTimeoutMs) };
+  },
+
+  enqueue(repo, files, note, opts) {
     if (!isInitialized(repo)) core.init(repo);
     const { cfg, store } = ctx(repo);
     const changes = [];
@@ -293,7 +304,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: queue ${queued.length} file(s) by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
       // Position has to be read back AFTER the write - before it, our own entry is
       // still only a pending change and we would report null for a brand-new waiter.
       for (const q of queued) q.position = queue.positionOf(store, cfg, q.path, cfg.owner);
@@ -302,7 +313,7 @@ const core = {
   },
 
   /** Leave the line (also declines a hand-off addressed to us). */
-  dequeue(repo, files) {
+  dequeue(repo, files, opts) {
     if (!isInitialized(repo)) return { ok: true, left: [] };
     const { cfg, store } = ctx(repo);
     const changes = [];
@@ -316,7 +327,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: unqueue by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
     }
     return { ok: true, left };
   },
@@ -329,7 +340,7 @@ const core = {
    * conflict): the lock is tagged instead and completes on its own once our work is
    * merged or reverted.
    */
-  handoff(repo, files, toOwner, note) {
+  handoff(repo, files, toOwner, note, opts) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     if (!toOwner) return { ok: false, error: 'no recipient' };
     const { cfg, store } = ctx(repo);
@@ -347,7 +358,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: handoff to ${toOwner} by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
       // Don't let our own auto-claimer immediately re-lock what we just gave away.
       const given = offered.filter((o) => o.ok && o.immediate).map((o) => o.path);
       if (given.length) writeExceptions(repo, [...readExceptions(repo), ...given]);
@@ -355,7 +366,7 @@ const core = {
     return { ok: true, offered };
   },
 
-  claim(repo, files, note) {
+  claim(repo, files, note, opts) {
     if (!isInitialized(repo)) core.init(repo);
     const { cfg, store } = ctx(repo);
     // No pre-fetch: manual Lock acts on the file the user already sees as free.
@@ -379,7 +390,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: claim by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
     }
     // Manual Lock re-enables auto-claim for these files.
     const claimedOk = result.filter((r) => r.ok).map((r) => r.path);
@@ -390,7 +401,7 @@ const core = {
     return { ok: true, result };
   },
 
-  release(repo, files) {
+  release(repo, files, opts) {
     if (!isInitialized(repo)) return { ok: true, released: [] };
     const { cfg, store } = ctx(repo);
     // No pre-fetch: releasing our own known locks. push() reconciles on conflict,
@@ -405,7 +416,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: release by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
       deferred.remove(repo, released);
     }
     // Remember the manual unlock so auto-claim doesn't immediately re-lock these files.
@@ -497,12 +508,13 @@ const core = {
   sync(repo, timeout = 0) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     const { cfg, store } = ctx(repo);
+    const hasRemote = store.hasRemote();
     const fetched = store.fetch(timeout);
     store.reconcile();
     const { freed, granted } = engine.runGc(repo, cfg, store);
     engine.refreshDeferred(repo, cfg, store);
     const pushed = store.push(timeout);
-    return { ok: true, fetched, freed, granted, pushed };
+    return { ok: true, hasRemote, fetched, freed, granted, pushed };
   },
 
   /** Local read only - never blocks on the network. */

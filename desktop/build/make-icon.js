@@ -1,9 +1,16 @@
 'use strict';
 
 /**
- * Generates build/icon.ico for the app (a git-commit-graph motif on a blue tile).
+ * Generates the app icons (a git-commit-graph motif on a blue tile).
  * No image libraries: renders a supersampled master, box-downscales to icon sizes,
- * and writes a multi-size .ico with 32-bit BMP entries. Run: node build/make-icon.js
+ * and writes multi-size .ico files with 32-bit BMP entries. Run: node build/make-icon.js
+ *
+ * Two outputs, both into assets/ - which, unlike build/, is INCLUDED in the packaged
+ * app (electron-packager is told to ignore /build, so an icon left there simply does
+ * not exist at runtime and the tray falls back to a blank stub):
+ *   assets/icon.ico - the app/window/taskbar icon, full detail, 16..256
+ *   assets/tray.ico - the system tray icon, 16 and 32 only, drawn SIMPLER because the
+ *                     four-node graph turns to mush at 16 px on a taskbar.
  */
 
 const fs = require('fs');
@@ -11,6 +18,7 @@ const path = require('path');
 
 const S = 1024; // master (supersampled) size
 const SIZES = [256, 128, 64, 48, 32, 16];
+const TRAY_SIZES = [32, 16];
 
 // ---- master render -------------------------------------------------------
 const master = new Uint8ClampedArray(S * S * 4); // straight RGBA
@@ -87,7 +95,20 @@ function stampBezier(p0, p1, p2, radius, r, g, b, a) {
   }
 }
 
-function drawGraph() {
+function drawGraph({ simple = false } = {}) {
+  if (simple) {
+    // Tray glyph: two commits and one branch, fat enough to survive 16 px. Solid white
+    // nodes - a ring with a blue centre disappears entirely at this size.
+    const x1 = 0.38 * S;
+    const x2 = 0.68 * S;
+    const yTop = 0.26 * S, yBot = 0.74 * S, yBr = 0.40 * S;
+    const lw = 0.062 * S;
+    const nr = 0.145 * S;
+    stampLine(x1, yTop, x1, yBot, lw, 255, 255, 255, 1);
+    stampBezier([x1, 0.56 * S], [x2, 0.56 * S], [x2, yBr], lw, 255, 255, 255, 1);
+    for (const [cx, cy] of [[x1, yTop], [x1, yBot], [x2, yBr]]) disc(cx, cy, nr, 255, 255, 255, 1);
+    return;
+  }
   const x1 = 0.40 * S;
   const x2 = 0.64 * S;
   const yTop = 0.28 * S, yMid = 0.52 * S, yBot = 0.76 * S, yBr = 0.36 * S;
@@ -160,8 +181,8 @@ function bmpEntry(rgba, size) {
   return Buffer.concat([header, xor, andMask]);
 }
 
-function writeIco(file) {
-  const images = SIZES.map((sz) => ({ sz, data: bmpEntry(downscale(sz), sz) }));
+function writeIco(file, sizes) {
+  const images = sizes.map((sz) => ({ sz, data: bmpEntry(downscale(sz), sz) }));
   const count = images.length;
   const dir = Buffer.alloc(6 + 16 * count);
   dir.writeUInt16LE(0, 0); // reserved
@@ -183,9 +204,17 @@ function writeIco(file) {
   fs.writeFileSync(file, Buffer.concat([dir, ...images.map((i) => i.data)]));
 }
 
-drawTile();
-drawGraph();
-const outFile = path.join(__dirname, 'icon.ico');
-writeIco(outFile);
-const stat = fs.statSync(outFile);
-console.log(`wrote ${outFile} (${(stat.size / 1024).toFixed(1)} KB, sizes ${SIZES.join(',')})`);
+const assets = path.join(__dirname, '..', 'assets');
+fs.mkdirSync(assets, { recursive: true });
+
+function emit(name, sizes, opts) {
+  master.fill(0);
+  drawTile();
+  drawGraph(opts);
+  const file = path.join(assets, name);
+  writeIco(file, sizes);
+  console.log(`wrote ${file} (${(fs.statSync(file).size / 1024).toFixed(1)} KB, sizes ${sizes.join(',')})`);
+}
+
+emit('icon.ico', SIZES, { simple: false });
+emit('tray.ico', TRAY_SIZES, { simple: true });

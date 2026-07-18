@@ -12,8 +12,9 @@ desktop/release/
 desktop/dist/
 desktop/out/
 
-# --- Generated app icon (recreate with `npm run icon`) ---
+# --- Generated app icons (recreate with `npm run icon`) ---
 desktop/build/icon.ico
+desktop/assets/
 
 # --- Machine-local coordination state (created inside coordinated repos) ---
 .claude-connector/

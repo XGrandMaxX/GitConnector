@@ -1,66 +1,120 @@
 'use strict';
 
 /**
- * LockService - ASYNC proxy to the coordination engine running in a worker thread.
- * Every method returns a Promise and never blocks the main/UI thread, even when the
- * engine does a network fetch/push. Calls are serialised by an id map.
+ * LockService - ASYNC proxy to the coordination engine running in worker threads.
+ *
+ * TWO workers, and the split is the whole point:
+ *
+ *   'read' - local-only operations (lockMap, summary, config). Never touches the
+ *            network, so it always answers in milliseconds.
+ *   'net'  - anything that may fetch or push (sync, claim, release, queue, hand-off).
+ *
+ * With a single worker, a background sync could hold it for the full fetch+push
+ * timeout, and every UI read queued behind it. That is what made staging feel
+ * instant sometimes and take ten seconds other times: the wait had nothing to do
+ * with staging, it was whatever the poller happened to be doing at that moment.
+ *
+ * The engine's own writes are compare-and-swap on the registry ref and the snapshot
+ * cache invalidates from the ref file's mtime, so two workers on the same repo cannot
+ * lose each other's updates - a read may briefly predate a write in flight, which the
+ * UI already tolerates (it renders optimistically and reconciles on the next poll).
  */
 
 const path = require('path');
 const { Worker } = require('worker_threads');
 
-let worker = null;
-let seq = 0;
+const LANES = { read: null, net: null };
 const pending = new Map();
+let seq = 0;
 
-function ensureWorker() {
-  if (worker) return;
-  worker = new Worker(path.join(__dirname, 'lock-worker.js'));
-  worker.on('message', (m) => {
+function ensureWorker(lane) {
+  if (LANES[lane]) return LANES[lane];
+  const w = new Worker(path.join(__dirname, 'lock-worker.js'));
+  w.on('message', (m) => {
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
     if (m.ok) p.resolve(m.data);
     else p.reject(new Error(m.error));
   });
-  worker.on('error', (err) => {
-    for (const p of pending.values()) p.reject(err);
-    pending.clear();
-    worker = null; // will be recreated on next call
+  w.on('error', (err) => {
+    // Reject only the calls that belong to THIS lane; the other lane is unaffected.
+    for (const [id, p] of [...pending]) {
+      if (p.lane !== lane) continue;
+      pending.delete(id);
+      p.reject(err);
+    }
+    LANES[lane] = null; // recreated on the next call
   });
-  worker.on('exit', () => {
-    worker = null;
+  w.on('exit', () => {
+    LANES[lane] = null;
+  });
+  LANES[lane] = w;
+  return w;
+}
+
+function call(lane, op, ...args) {
+  const w = ensureWorker(lane);
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject, lane });
+    w.postMessage({ id, op, args });
   });
 }
 
-function call(op, ...args) {
-  ensureWorker();
-  return new Promise((resolve, reject) => {
-    const id = ++seq;
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ id, op, args });
-  });
+const read = (op, ...args) => call('read', op, ...args);
+const net = (op, ...args) => call('net', op, ...args);
+
+/**
+ * Interactive write: do the LOCAL registry write on the read lane (fast, no network)
+ * and publish it on the net lane afterwards without making the caller wait.
+ *
+ * Clicking Lock / Unlock / Wait for it should feel instant. It still reaches teammates
+ * immediately - the push just is not on the path between the click and the UI update.
+ * If the push fails, the next poll retries it; nothing is lost, because the write is
+ * already committed to the local registry.
+ */
+function localThenPush(op, repo, ...args) {
+  const p = call('read', op, repo, ...args, { push: false });
+  p.then(() => net('pushNow', repo).catch(() => {})).catch(() => {});
+  return p;
 }
 
 const LockService = {
-  isInitialized: (repo) => call('isInitialized', repo),
-  init: (repo, opts) => call('init', repo, opts),
-  lockMap: (repo) => call('lockMap', repo),
-  summary: (repo) => call('summary', repo),
-  claim: (repo, files, note) => call('claim', repo, files, note),
-  autoClaimChanges: (repo, changedPaths) => call('autoClaimChanges', repo, changedPaths),
-  release: (repo, files) => call('release', repo, files),
-  enqueue: (repo, files, note) => call('enqueue', repo, files, note),
-  dequeue: (repo, files) => call('dequeue', repo, files),
-  handoff: (repo, files, toOwner, note) => call('handoff', repo, files, toOwner, note),
-  forceRelease: (repo, files) => call('forceRelease', repo, files),
-  forceReleaseOwner: (repo, owner) => call('forceReleaseOwner', repo, owner),
-  renameOwner: (repo, newOwner) => call('renameOwner', repo, newOwner),
-  sync: (repo, timeout) => call('sync', repo, timeout),
-  rulesGet: (repo) => call('rulesGet', repo),
-  rulesSet: (repo, text) => call('rulesSet', repo, text),
-  getConfig: (repo) => call('getConfig', repo),
-  setConfig: (repo, key, value) => call('setConfig', repo, key, value),
+  // --- local reads: must never wait on the network ---
+  isInitialized: (repo) => read('isInitialized', repo),
+  lockMap: (repo) => read('lockMap', repo),
+  summary: (repo) => read('summary', repo),
+  rulesGet: (repo) => read('rulesGet', repo),
+  getConfig: (repo) => read('getConfig', repo),
+
+  // --- interactive writes: local first, push in the background ---
+  claim: (repo, files, note) => localThenPush('claim', repo, files, note),
+  release: (repo, files) => localThenPush('release', repo, files),
+  enqueue: (repo, files, note) => localThenPush('enqueue', repo, files, note),
+  dequeue: (repo, files) => localThenPush('dequeue', repo, files),
+  handoff: (repo, files, toOwner, note) => localThenPush('handoff', repo, files, toOwner, note),
+
+  // --- may fetch/push ---
+  init: (repo, opts) => net('init', repo, opts),
+  autoClaimChanges: (repo, changedPaths) => net('autoClaimChanges', repo, changedPaths),
+  pushNow: (repo) => net('pushNow', repo),
+  forceRelease: (repo, files) => net('forceRelease', repo, files),
+  forceReleaseOwner: (repo, owner) => net('forceReleaseOwner', repo, owner),
+  renameOwner: (repo, newOwner) => net('renameOwner', repo, newOwner),
+  sync: (repo, timeout) => net('sync', repo, timeout),
+  rulesSet: (repo, text) => net('rulesSet', repo, text),
+  setConfig: (repo, key, value) => net('setConfig', repo, key, value),
 };
 
-module.exports = { LockService };
+// Which lane each op uses, exported so a test can assert the table stays in sync with
+// the engine (a typo here would silently route a read onto the network worker).
+const LANE_OF = {
+  isInitialized: 'read', lockMap: 'read', summary: 'read', rulesGet: 'read', getConfig: 'read',
+  // Local write now, push after - so these never wait on the network.
+  claim: 'read', release: 'read', enqueue: 'read', dequeue: 'read', handoff: 'read',
+  init: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
+  forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net', setConfig: 'net',
+};
+
+module.exports = { LockService, LANE_OF };

@@ -12,7 +12,7 @@
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "icon": "node build/make-icon.js",
-    "portable": "node build/make-icon.js && electron-packager . \"GitConnector Desktop\" --platform=win32 --arch=x64 --out=release --overwrite --icon=build/icon.ico --extra-resource=../scripts --ignore=\"node_modules|/release|/build|(^/test)\"",
+    "portable": "node build/make-icon.js && electron-packager . \"GitConnector Desktop\" --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --extra-resource=../scripts --ignore=\"node_modules|/release|/build|(^/test)\"",
     "protect": "node build/protect.js",
     "release": "npm run portable && npm run protect"
   },
@@ -34,6 +34,7 @@
     },
     "files": [
       "src/**/*",
+      "assets/**/*",
       "package.json"
     ],
     "extraResources": [
@@ -45,7 +46,7 @@
     ],
     "win": {
       "target": ["nsis"],
-      "icon": "build/icon.ico"
+      "icon": "assets/icon.ico"
     },
     "nsis": {
       "oneClick": false,

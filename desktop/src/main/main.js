@@ -28,17 +28,41 @@ let activeRepo = null;
 let pollTimer = null;
 const knownOthers = new Map(); // repo -> Set of "owner:path" of others' locks (for notifications)
 
-// App icon: prefer the generated build/icon.ico; fall back to a tiny embedded PNG.
-const ICON = (() => {
+// Icons live in assets/ because build/ is excluded from the packaged app - an icon
+// left there resolves to nothing at runtime and the tray silently shows a blank stub.
+// Several candidates so it works in dev, packaged, and if assets ever move.
+function loadIcon(name) {
+  const candidates = [
+    path.join(__dirname, '..', '..', 'assets', name),
+    path.join(app.getAppPath(), 'assets', name),
+    process.resourcesPath ? path.join(process.resourcesPath, 'assets', name) : null,
+    path.join(__dirname, '..', '..', 'build', name), // legacy location
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      const img = nativeImage.createFromPath(p);
+      if (img && !img.isEmpty()) return img;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+const FALLBACK = nativeImage.createFromDataURL(
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAY0lEQVR4nGP8//8/AzUBEwOVwagBo' +
+    'wYMPQMY0QUYGRn/E6MJlyZ87mJioBIYNWDUgBFgAKMkAxTgi0F8mnBpwqcJHzBqwKgBowaMGjBqwKgBQ88ARmoXpQBhUwPZ' +
+    'W0m0/QAAAABJRU5ErkJggg=='
+);
+const ICON = loadIcon('icon.ico') || FALLBACK;
+// The tray needs its own small, simplified art. Resizing to 16 explicitly stops
+// Windows from picking the 256 px entry and scaling it down to a smudge.
+const TRAY_ICON = (() => {
+  const img = loadIcon('tray.ico') || loadIcon('icon.ico');
+  if (!img) return FALLBACK;
   try {
-    const img = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'build', 'icon.ico'));
-    if (img && !img.isEmpty()) return img;
-  } catch { /* fall through */ }
-  return nativeImage.createFromDataURL(
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAY0lEQVR4nGP8//8/AzUBEwOVwagBo' +
-      'wYMPQMY0QUYGRn/E6MJlyZ87mJioBIYNWDUgBFgAKMkAxTgi0F8mnBpwqcJHzBqwKgBowaMGjBqwKgBQ88ARmoXpQBhUwPZ' +
-      'W0m0/QAAAABJRU5ErkJggg=='
-  );
+    return img.resize({ width: 16, height: 16, quality: 'best' });
+  } catch {
+    return img;
+  }
 })();
 
 function createWindow() {
@@ -66,13 +90,13 @@ function createWindow() {
 
 function createTray() {
   try {
-    tray = new Tray(ICON);
+    tray = new Tray(TRAY_ICON);
   } catch {
     return; // some environments have no tray
   }
   const menu = Menu.buildFromTemplate([
     { label: 'Open GitConnector', click: () => showWindow() },
-    { label: 'Sync active repo', click: () => activeRepo && LockService.sync(activeRepo) },
+    { label: 'Sync active repo', click: () => activeRepo && LockService.sync(activeRepo, 20000) },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]);
@@ -124,6 +148,32 @@ function notifyQueue(repo, granted, summary) {
  * overview to the renderer and raise a notification when a NEW file gets locked by
  * someone else. Never blocks the UI; all work is in the main process.
  */
+/**
+ * Back off from an unreachable remote.
+ *
+ * Without this, a repo whose remote is down (or behind a VPN that just dropped) pays
+ * the full network timeout on EVERY poll, forever. Local coordination keeps working
+ * throughout - only the trip to the server is postponed - and one success resets it.
+ */
+const netHealth = new Map(); // repo -> { fails, nextAt }
+function netReady(repo) {
+  const h = netHealth.get(repo);
+  return !h || Date.now() >= h.nextAt;
+}
+function noteNetResult(repo, r) {
+  if (!r || !r.hasRemote) return; // no remote configured: nothing to back off from
+  const reached = r.fetched || (r.pushed && r.pushed.ok);
+  if (reached) {
+    netHealth.delete(repo);
+    return;
+  }
+  const h = netHealth.get(repo) || { fails: 0, nextAt: 0 };
+  h.fails++;
+  // 8s, 16s, 32s ... capped at 2 minutes.
+  h.nextAt = Date.now() + Math.min(120000, 8000 * 2 ** (h.fails - 1));
+  netHealth.set(repo, h);
+}
+
 let polling = false;
 async function pollActiveRepo() {
   if (!activeRepo || polling) return;
@@ -131,11 +181,13 @@ async function pollActiveRepo() {
   polling = true;
   try {
     let granted = [];
-    if (await LockService.isInitialized(repo)) {
-      // fetch+gc+push in worker, network bounded to 8s. gc is also where the queue
-      // promotes us, so `granted` is "files that just became yours".
-      const r = await LockService.sync(repo, 8000);
+    if (await LockService.isInitialized(repo) && netReady(repo)) {
+      // fetch+gc+push on the NET worker (reads use a separate one, so this can never
+      // delay the UI). gc is also where the queue promotes us, so `granted` is
+      // "files that just became yours".
+      const r = await LockService.sync(repo, 4000);
       granted = (r && r.granted) || [];
+      noteNetResult(repo, r);
     }
     const summary = await LockService.summary(repo);
     notifyQueue(repo, granted, summary);
