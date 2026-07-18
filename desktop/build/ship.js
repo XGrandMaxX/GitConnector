@@ -23,18 +23,26 @@ const ROOT = path.join(DESKTOP, '..');
 const OUT = path.join(DESKTOP, 'release');
 const NOTES = path.join(ROOT, 'RELEASE_NOTES.md');
 
+// npm/npx are .cmd shims on Windows; resolving them directly avoids `shell: true`,
+// which Node deprecates for argument lists (DEP0190) because args are concatenated
+// rather than escaped.
+function bin(cmd) {
+  return process.platform === 'win32' && /^(npm|npx)$/.test(cmd) ? `${cmd}.cmd` : cmd;
+}
 function run(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { cwd: DESKTOP, stdio: 'inherit', shell: process.platform === 'win32', ...opts });
+  return execFileSync(bin(cmd), args, { cwd: DESKTOP, stdio: 'inherit', ...opts });
 }
 function capture(cmd, args, cwd = ROOT) {
-  return execFileSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' }).trim();
+  return execFileSync(bin(cmd), args, { cwd, encoding: 'utf8' }).trim();
 }
 function die(msg) {
   console.error('\n  RELEASE ABORTED: ' + msg + '\n');
   process.exit(1);
 }
 function step(n, msg) {
-  console.log(`\n[${n}] ${msg}`);
+  // Leading blank line + carriage return: electron-builder leaves its progress line
+  // un-terminated, which otherwise overwrites the start of the next heading.
+  console.log(`\r\n[${n}] ${msg}`);
 }
 
 function ask(question) {
@@ -45,7 +53,11 @@ function ask(question) {
 /** The last shipped version, from git tags - what clients will be diffing against. */
 function previousVersion() {
   try {
-    const tag = capture('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*']);
+    const tag = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'], // silent before the first release
+    }).trim();
     return tag.replace(/^v/, '') || null;
   } catch {
     return null; // no tags yet: first release
@@ -76,7 +88,18 @@ async function main() {
   }
   const url = feedUrl();
   const dirty = capture('git', ['status', '--porcelain']);
-  if (dirty) die('the working tree has uncommitted changes. Commit or stash first:\n' + dirty);
+  if (dirty) {
+    // An aborted run leaves the version bump behind - changes WE made. Blocking the
+    // retry on those would make one cancelled smoke test require a manual cleanup
+    // before you could try again.
+    const OURS = ['desktop/package.json', 'package.json', '.claude-plugin/plugin.json', 'desktop/package-lock.json'];
+    const changed = dirty.split('\n').map((l) => l.slice(3).trim().replace(/^"|"$/g, ''));
+    const foreign = changed.filter((f) => !OURS.includes(f));
+    if (foreign.length) {
+      die('the working tree has uncommitted changes. Commit or stash first:\n  ' + foreign.join('\n  '));
+    }
+    console.log('  note: resuming after an aborted run (version files already bumped)');
+  }
   if (!fs.existsSync(NOTES)) die('RELEASE_NOTES.md is missing - write one, it feeds the update prompt.');
   const notes = fs.readFileSync(NOTES, 'utf8');
   if (!new RegExp(`^##\\s*${version.replace(/\./g, '\\.')}\\b`, 'm').test(notes)) {
@@ -115,10 +138,28 @@ async function main() {
   console.log(`  ok: ${exeName}, sha512 verified`);
 
   step(7, 'SMOKE TEST (required)');
-  console.log('  Install/run the build and click through the main flows:');
+  console.log('  Launching the installer for you - nothing needs to be pasted here.');
   console.log('  ' + exePath);
-  const answer = await ask('\n  Did the app start and work correctly? [y/N] ');
-  if (answer !== 'y' && answer !== 'yes') die('smoke test not confirmed. Nothing was uploaded.');
+  try {
+    // Detached, so closing it does not take this script down with it.
+    execFileSync('cmd', ['/c', 'start', '', exePath], { stdio: 'ignore' });
+  } catch {
+    console.log('  (could not launch it automatically - open the path above by hand)');
+  }
+  console.log('\n  Install it, start the app, and check: repo opens, Local Changes lists');
+  console.log('  files, Stage/Unstage works, Coordination opens.');
+  // Re-ask rather than aborting on stray input: a mistyped or pasted line used to
+  // throw away a completed build.
+  let answer = '';
+  for (;;) {
+    answer = await ask('\n  Did the app install, start and work? [y/N] ');
+    if (['y', 'yes', 'n', 'no', ''].includes(answer)) break;
+    console.log('  Please answer y or n.');
+  }
+  if (answer[0] !== 'y') {
+    die('smoke test not confirmed. Nothing was uploaded.\n' +
+      '  Nothing is broken - just run the same command again when ready.');
+  }
 
   step(8, 'Upload (latest.yml last - it is the commit point)');
   const blockmap = exePath + '.blockmap';

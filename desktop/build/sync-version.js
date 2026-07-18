@@ -53,6 +53,29 @@ function currentVersion() {
   return desktop ? desktop.json.version : null;
 }
 
+/**
+ * The last version actually PUBLISHED, from git tags.
+ *
+ * Deliberately not the manifest: an aborted release leaves the manifest already bumped,
+ * and comparing against it would make retrying the same version impossible. What must
+ * never happen is re-using a version that clients have already seen - and that is
+ * exactly what the tags record.
+ */
+function lastPublished() {
+  try {
+    const tag = require('child_process')
+      .execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'], // "no names found" is expected before the first release
+      })
+      .trim();
+    return parse(tag.replace(/^v/, ''));
+  } catch {
+    return null; // nothing published yet
+  }
+}
+
 function main() {
   const arg = process.argv[2];
   if (!arg || arg === '--print') {
@@ -71,13 +94,17 @@ function main() {
     console.error(`sync-version: "${arg}" is not a valid version (expected MAJOR.MINOR.PATCH).`);
     process.exit(1);
   }
-  const cur = parse(currentVersion());
-  if (cur && cmp(next, cur) <= 0) {
+  const published = lastPublished();
+  if (published && cmp(next, published) <= 0) {
     console.error(
-      `sync-version: ${arg} is not greater than the current ${currentVersion()}.\n` +
+      `sync-version: v${published.join('.')} has already been released, and ${arg} is not newer.\n` +
         'Clients only update to a HIGHER version, so shipping this would be invisible to everyone.'
     );
     process.exit(1);
+  }
+  if (currentVersion() === arg) {
+    console.log(`  already at ${arg} (resuming an earlier run)`);
+    return;
   }
 
   for (const m of readManifests()) {
