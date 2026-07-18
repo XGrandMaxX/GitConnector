@@ -160,6 +160,32 @@ async function main() {
   }
   console.log('  ok: the write token can publish to the dist project');
 
+  // And the OTHER token - the one that ships inside the app and does the downloading.
+  // Checking only the write token is how a release once went out with a read token that
+  // nobody could use: publishing succeeded, and every client silently failed to update.
+  const feedFile = (url.endsWith('/') ? url : url + '/') + 'latest.yml';
+  const readProbe = await new Promise((res) => {
+    const u = new (require('url').URL)(feedFile);
+    require('https')
+      .get({ hostname: u.hostname, path: u.pathname, headers: authHeader(readToken) }, (r) => {
+        r.resume();
+        res(r.statusCode);
+      })
+      .on('error', () => res(0));
+  });
+  if (readProbe === 404) {
+    console.log('  ok: read token accepted (no feed published yet - first release)');
+  } else if (readProbe !== 200) {
+    die(
+      `the app's read token cannot fetch the update feed (HTTP ${readProbe}).\n` +
+        `  It was sent as ${rKind}. Every client would silently fail to update.\n` +
+        '  Check the deploy token in the dist project: Settings > Repository > Deploy tokens.\n' +
+        '  It needs the read_package_registry scope and must not be expired.'
+    );
+  } else {
+    console.log('  ok: the app\'s read token can fetch the update feed');
+  }
+
   step(2, 'Version');
   run('node', ['build/sync-version.js', version]);
 
