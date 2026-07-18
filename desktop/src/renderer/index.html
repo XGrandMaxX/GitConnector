@@ -44,7 +44,7 @@
       <div id="body">
         <!-- Sidebar: per-repo tree -->
         <aside id="sidebar" class="hidden">
-          <div class="repo-title"><span id="repo-title"></span><span class="gear" title="Repository">⚙</span></div>
+          <div class="repo-title"><span id="repo-title"></span></div>
           <ul class="nav">
             <li class="nav-item active" data-view="changes">
               <span class="ic">◔</span> Local Changes <span id="n-changes" class="pill"></span>
@@ -90,20 +90,21 @@
           <section id="view-changes" class="view hidden">
             <div class="split">
               <div class="pane pane-left">
-                <div class="filelist-wrap">
-                  <div class="group" id="grp-staged">
-                    <div class="group-head"><span id="h-staged">Staged</span><button class="link" data-act="unstage-all">Unstage all</button></div>
-                    <ul class="filelist" id="list-staged"></ul>
-                    <div id="empty-staged" class="list-empty hidden">Nothing staged — tick a file below to stage it.</div>
-                  </div>
-                  <div class="group">
-                    <div class="group-head"><span id="h-unstaged">Changes</span><button class="link" data-act="stage-all">Stage all</button></div>
-                    <ul class="filelist" id="list-unstaged"></ul>
+                <div class="stage-panes">
+                  <div class="group" id="grp-unstaged">
+                    <div class="group-head"><span id="h-unstaged">Unstaged</span><button id="btn-stage" class="hbtn">Stage</button></div>
                     <div id="empty-unstaged" class="list-empty hidden">No local changes.</div>
+                    <ul class="filelist" id="list-unstaged"></ul>
+                  </div>
+                  <div class="group" id="grp-staged">
+                    <div class="group-head"><span id="h-staged">Staged</span><button id="btn-unstage" class="hbtn">Unstage</button></div>
+                    <div id="empty-staged" class="list-empty hidden">Nothing staged.</div>
+                    <ul class="filelist" id="list-staged"></ul>
                   </div>
                 </div>
                 <div class="commit-box">
-                  <textarea id="commit-msg" placeholder="Commit message"></textarea>
+                  <input id="commit-subject" type="text" placeholder="Commit subject" />
+                  <textarea id="commit-msg" placeholder="Description"></textarea>
                   <div class="commit-actions">
                     <label class="amend"><input type="checkbox" id="amend" /> Amend</label>
                     <button id="btn-commit" class="accent">Commit</button>
@@ -166,7 +167,7 @@
               <div class="locks-cols">
                 <div class="lock-col"><h3>Your claims</h3><ul id="locks-mine" class="lock-items"></ul></div>
                 <div class="lock-col"><h3>Locked by others</h3><ul id="locks-others" class="lock-items"></ul></div>
-                <div class="lock-col"><h3>Deferred queue</h3><ul id="locks-deferred" class="lock-items"></ul></div>
+                <div class="lock-col"><h3>Queue</h3><ul id="locks-deferred" class="lock-items"></ul></div>
               </div>
               <div class="roster-block">
                 <div class="rules-head"><h3>Team roster (admin)</h3></div>
@@ -227,14 +228,48 @@
         <div class="modal">
           <div class="modal-head"><span>Push</span><span class="x" id="push-close">✕</span></div>
           <div class="modal-body">
-            <div class="set-row"><label>Branch</label><input id="push-branch" type="text" readonly /></div>
-            <div class="set-row"><label>To (remote)</label><select id="push-remote"></select></div>
-            <label class="set-check"><input type="checkbox" id="push-tags" /> Push all tags</label>
-            <label class="set-check"><input type="checkbox" id="push-force" /> Force push (with lease - safer)</label>
+            <div class="set-row"><label>Branch</label><select id="push-branch"></select></div>
+            <div class="set-row"><label>To</label><select id="push-to"></select></div>
+            <div class="set-row hidden" id="push-custom-row">
+              <label>Custom target</label>
+              <div class="row-inline">
+                <select id="push-remote"></select>
+                <input id="push-remote-branch" type="text" placeholder="new-branch-name" />
+              </div>
+            </div>
+            <div id="push-hint" class="set-hint"></div>
+            <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
+              <input type="checkbox" id="push-tags" /> Push all tags
+              <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
+            </label>
+            <label class="set-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
+              <input type="checkbox" id="push-force" /> Force push (with lease - safer)
+              <span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
+            </label>
           </div>
           <div class="modal-foot">
             <button id="push-cancel">Cancel</button>
             <button id="push-go" class="accent">Push</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hand-off: give a lock you hold to a named teammate (the polite Force Unlock) -->
+      <div id="handoff-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Hand off</span><span class="x" id="ho-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-row"><label>File</label><input id="ho-file" type="text" readonly /></div>
+            <div class="set-row">
+              <label>Give it to</label>
+              <ul id="ho-owner" class="picker"></ul>
+            </div>
+            <div class="set-row"><label>Note (optional)</label><input id="ho-note" type="text" placeholder="what still needs doing" /></div>
+            <div id="ho-hint" class="set-hint"></div>
+          </div>
+          <div class="modal-foot">
+            <button id="ho-cancel">Cancel</button>
+            <button id="ho-go" class="accent">Hand off</button>
           </div>
         </div>
       </div>

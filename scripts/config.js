@@ -76,6 +76,19 @@ function defaults(root) {
     // that still holds real unpushed work is NEVER auto-given-away (that would cause merge
     // conflicts) - it's only flagged, so a human decides to wait / force-unlock / hand off.
     awayMinutes: 12,
+    // ---- waiting queue + hand-off ----
+    // When a file is busy you join a shared queue instead of just being blocked, and
+    // the file is claimed FOR you (by your own machine) once you reach the front.
+    autoPromote: true,
+    // An abandoned queue entry expires on its own after this many hours.
+    queueTtlHours: 24,
+    // The queue opens as a staircase: whoever is first has this many minutes of
+    // exclusive right to a freed file, then the second in line becomes eligible too,
+    // and so on. This is what stops one offline person from stalling the whole line.
+    queueGraceMinutes: 10,
+    // A hand-off reserves the file for the named teammate for this long; after that
+    // it lapses back to plain FIFO so an absent recipient cannot park a file.
+    handoffGraceMinutes: 60,
     // Throttle for network fetch inside the fast PreToolUse hook (seconds).
     fetchThrottleSec: 20,
     // Hard timeout for any network git call triggered from a hook (ms).

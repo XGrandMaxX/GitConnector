@@ -93,6 +93,32 @@ function notify(title, body) {
   if (Notification.isSupported()) new Notification({ title, body, icon: ICON }).show();
 }
 
+// Queue notifications, deduped per repo. The rule: notify when something becomes
+// ACTIONABLE BY YOU (a file is now yours), not every time the world moves.
+const notifiedGrants = new Map(); // repo -> Set<path>
+const knownWaiters = new Map(); // repo -> Map<path, count>
+function notifyQueue(repo, granted, summary) {
+  if (!summary || !summary.initialized || appSettings.get().notifications === false) return;
+  const seen = notifiedGrants.get(repo) || new Set();
+  const fresh = granted.filter((p) => !seen.has(p));
+  for (const p of fresh) seen.add(p);
+  notifiedGrants.set(repo, seen);
+  if (fresh.length === 1) notify('Your turn', `${fresh[0]} is yours now - claimed from the queue`);
+  else if (fresh.length > 1) notify('Your turn', `${fresh.length} files are yours now - claimed from the queue`);
+
+  // Someone joined the line behind one of your locks: worth knowing, once.
+  const prev = knownWaiters.get(repo);
+  const now = new Map(Object.entries(summary.waitersByPath || {}).map(([p, w]) => [p, w.length]));
+  if (prev) {
+    for (const [p, count] of now) {
+      if (count > (prev.get(p) || 0)) {
+        notify('Someone is waiting', `${p} - ${count} person(s) queued behind your lock`);
+      }
+    }
+  }
+  knownWaiters.set(repo, now);
+}
+
 /**
  * Background poll of the active repo: fetch + reconcile + gc, then push a fresh
  * overview to the renderer and raise a notification when a NEW file gets locked by
@@ -104,10 +130,15 @@ async function pollActiveRepo() {
   const repo = activeRepo;
   polling = true;
   try {
+    let granted = [];
     if (await LockService.isInitialized(repo)) {
-      await LockService.sync(repo, 8000); // fetch+gc+push in worker, network bounded to 8s
+      // fetch+gc+push in worker, network bounded to 8s. gc is also where the queue
+      // promotes us, so `granted` is "files that just became yours".
+      const r = await LockService.sync(repo, 8000);
+      granted = (r && r.granted) || [];
     }
     const summary = await LockService.summary(repo);
+    notifyQueue(repo, granted, summary);
     // Notify about newly-appeared locks by others - BATCHED per owner, and never on the
     // first poll (otherwise every pre-existing lock would fire a separate notification).
     if (summary.initialized) {
@@ -185,5 +216,5 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
-  if (pollTimer) clearInterval(pollTimer);
+  if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
 });

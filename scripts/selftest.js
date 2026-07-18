@@ -388,6 +388,156 @@ function main() {
   hl = runHook(preHook, mB, editPay(mB, '  int hp = 100;', '  int hp = 50;'));
   check('lite: same line allowed after the other reverted', hl.code === 0 && (!hl.json || hl.json.hookSpecificOutput.permissionDecision !== 'deny'), hl.json ? hl.json.hookSpecificOutput.permissionDecision : 'allow');
 
+  // ---- Shared waiting queue + hand-off -----------------------------------
+  console.log('\n[T13] shared queue: order, auto-promotion, hand-off');
+  const rem3 = path.join(tmp, 'remote3.git');
+  git(tmp, ['init', '-q', '--bare', '-b', 'main', rem3]);
+  const seed3 = path.join(tmp, 'seed3');
+  git(tmp, ['clone', '-q', rem3, seed3]);
+  git(seed3, ['config', 'user.email', 's@t']);
+  git(seed3, ['config', 'user.name', 's']);
+  write(path.join(seed3, 'Scene.unity'), 'scene: 1\n');
+  git(seed3, ['add', '-A']);
+  git(seed3, ['commit', '-qm', 'seed']);
+  git(seed3, ['push', '-q', 'origin', 'main']);
+  const qA = path.join(tmp, 'qA');
+  const qB = path.join(tmp, 'qB');
+  const qC = path.join(tmp, 'qC');
+  for (const [dir, email] of [[qA, 'alice@a'], [qB, 'bob@b'], [qC, 'carol@c']]) {
+    git(tmp, ['clone', '-q', rem3, dir]);
+    git(dir, ['config', 'user.email', email]);
+    git(dir, ['config', 'user.name', email.split('@')[0]]);
+    connector(dir, ['init']);
+    // Grace 0: the staircase is time-based, and a test must not wait 10 real minutes.
+    connector(dir, ['config', 'set', 'queueGraceMinutes', '0']);
+  }
+  const ownerQA = connector(qA, ['whoami']).out.trim();
+  const ownerQB = connector(qB, ['whoami']).out.trim();
+  const ownerQC = connector(qC, ['whoami']).out.trim();
+
+  // A takes the scene and actually changes it (a lock with real work is never auto-freed).
+  connector(qA, ['claim', 'Scene.unity']);
+  write(path.join(qA, 'Scene.unity'), 'scene: 2\n');
+  connector(qA, ['sync']);
+  connector(qB, ['sync']);
+  connector(qC, ['sync']);
+
+  // B queues first, then C -> FIFO must put B ahead of C on BOTH machines.
+  connector(qB, ['queue', 'Scene.unity']);
+  connector(qB, ['sync']);
+  connector(qC, ['sync']);
+  connector(qC, ['queue', 'Scene.unity']);
+  connector(qC, ['sync']);
+  connector(qB, ['sync']);
+
+  const qjB = JSON.parse(connector(qB, ['queue', '--json']).out).queue;
+  const qjC = JSON.parse(connector(qC, ['queue', '--json']).out).queue;
+  check('B is queued for the busy file', qjB.length === 1 && qjB[0].path === 'Scene.unity', JSON.stringify(qjB));
+  check('B is #1 in line', qjB[0] && qjB[0].position === 1, qjB[0] && String(qjB[0].position));
+  check('C is #2 in line', qjC[0] && qjC[0].position === 2, qjC[0] && String(qjC[0].position));
+  check('both machines agree the holder is A', qjB[0] && qjC[0] && qjB[0].holder === ownerQA && qjC[0].holder === ownerQA);
+
+  // A's own status must show who is stuck behind its lock.
+  connector(qA, ['sync']);
+  const stA = JSON.parse(connector(qA, ['status', '--json']).out);
+  check('holder sees the waiters behind its lock',
+    stA.behindMe.length === 1 && stA.behindMe[0].waiters.length === 2, JSON.stringify(stA.behindMe));
+
+  // Nobody may be promoted while A genuinely holds unshared work.
+  connector(qB, ['sync']);
+  const heldByA = checkJson(qB, ['Scene.unity']).files[0];
+  check('no promotion while the holder still has real work', heldByA.state === 'busy', heldByA.state);
+
+  // A reverts -> lock auto-frees -> B (head of the line) claims it on its own machine.
+  write(path.join(qA, 'Scene.unity'), 'scene: 1\n');
+  connector(qA, ['sync']);
+  connector(qB, ['sync']); // pass 1: mint claim + mark 'claiming'
+  connector(qB, ['sync']); // pass 2: confirm -> queue entry retired
+  const afterB = checkJson(qB, ['Scene.unity']).files[0];
+  check('head of the queue is auto-promoted to the lock', afterB.state === 'self', afterB.state);
+  const qjB2 = JSON.parse(connector(qB, ['queue', '--json']).out).queue;
+  check("promoted waiter's queue entry is retired", qjB2.length === 0, JSON.stringify(qjB2));
+  const gotB = JSON.parse(connector(qB, ['status', '--json']).out).mine.find((l) => l.path === 'Scene.unity');
+  check('promoted lock was minted locally (origin=queue-turn)', gotB && gotB.origin === 'queue-turn', gotB && gotB.origin);
+  check('promoted lock carries the PROMOTER branch, not the releaser', gotB && gotB.owner === ownerQB, gotB && gotB.owner);
+
+  // C is still waiting, now behind B.
+  connector(qC, ['sync']);
+  const qjC2 = JSON.parse(connector(qC, ['queue', '--json']).out).queue;
+  check('second waiter is still queued behind the new holder', qjC2.length === 1 && qjC2[0].holder === ownerQB, JSON.stringify(qjC2));
+
+  // Hand-off: B gives the file directly to C (who is already in line).
+  const ho = connector(qB, ['handoff', 'Scene.unity', '--to', ownerQC]);
+  check('hand-off of a clean lock reports handed', /handed/.test(ho.out), ho.out.trim());
+  connector(qB, ['sync']);
+  connector(qC, ['sync']); // pass 1
+  connector(qC, ['sync']); // pass 2
+  const afterC = checkJson(qC, ['Scene.unity']).files[0];
+  check('hand-off recipient ends up holding the lock', afterC.state === 'self', afterC.state);
+
+  // Hand-off while the file is still dirty must NOT release it early.
+  write(path.join(qC, 'Scene.unity'), 'scene: 3\n');
+  connector(qC, ['sync']);
+  const ho2 = connector(qC, ['handoff', 'Scene.unity', '--to', ownerQA]);
+  check('hand-off of a dirty lock is deferred, not released', /pending/.test(ho2.out), ho2.out.trim());
+  connector(qC, ['sync']);
+  connector(qA, ['sync']);
+  const stillC = checkJson(qA, ['Scene.unity']).files[0];
+  check('dirty hand-off keeps the file locked until the work lands', stillC.state === 'busy', stillC.state);
+  // ...and completes on its own once the work is reverted.
+  write(path.join(qC, 'Scene.unity'), 'scene: 1\n');
+  connector(qC, ['sync']);
+  connector(qA, ['queue', 'Scene.unity']);
+  connector(qA, ['sync']);
+  connector(qA, ['sync']);
+  const finalA = checkJson(qA, ['Scene.unity']).files[0];
+  check('deferred hand-off completes after the work is reverted', finalA.state === 'self', finalA.state);
+
+  // Leaving the line must be honoured across machines.
+  connector(qB, ['queue', 'Scene.unity']);
+  connector(qB, ['unqueue', 'Scene.unity']);
+  connector(qB, ['sync']);
+  const qjB3 = JSON.parse(connector(qB, ['queue', '--json']).out).queue;
+  check('unqueue removes you from the line', qjB3.length === 0, JSON.stringify(qjB3));
+  connector(qA, ['sync']);
+  const stA2 = JSON.parse(connector(qA, ['status', '--json']).out);
+  check('a left queue entry is not resurrected by the union merge',
+    !stA2.behindMe.some((b) => b.waiters.some((w) => w.owner === ownerQB)), JSON.stringify(stA2.behindMe));
+
+  // The blocked-edit hook must queue the agent AND tell it not to retry.
+  console.log('\n[T14] blocked edit auto-queues the agent and says what to do');
+  const qD = path.join(tmp, 'qD');
+  git(tmp, ['clone', '-q', rem3, qD]);
+  git(qD, ['config', 'user.email', 'dave@d']);
+  git(qD, ['config', 'user.name', 'dave']);
+  connector(qD, ['init']);
+  connector(qD, ['sync']);
+  write(path.join(qA, 'Scene.unity'), 'scene: 9\n'); // A holds it with real work again
+  connector(qA, ['sync']);
+  connector(qD, ['sync']);
+  const denied = runHook(preHook, qD, {
+    tool_name: 'Write',
+    cwd: qD,
+    tool_input: { file_path: path.join(qD, 'Scene.unity'), content: 'scene: 42\n' },
+  });
+  const reason = denied.json ? denied.json.hookSpecificOutput.permissionDecisionReason : '';
+  check('blocked edit is denied', denied.json && denied.json.hookSpecificOutput.permissionDecision === 'deny');
+  check('deny text states the queue position', /you are #\d+ of \d+/.test(reason), reason.slice(0, 120));
+  check('deny text forbids retry loops', /DO NOT: retry this edit/.test(reason));
+  const qjD = JSON.parse(connector(qD, ['queue', '--json']).out).queue;
+  check('the blocked agent was queued automatically', qjD.length === 1 && qjD[0].path === 'Scene.unity', JSON.stringify(qjD));
+  // A second identical block must not create another registry commit.
+  const tipBefore = git(qD, ['rev-parse', 'refs/claude-connector/registry']);
+  runHook(preHook, qD, {
+    tool_name: 'Write',
+    cwd: qD,
+    tool_input: { file_path: path.join(qD, 'Scene.unity'), content: 'scene: 43\n' },
+  });
+  const tipAfter = git(qD, ['rev-parse', 'refs/claude-connector/registry']);
+  check('retrying a blocked edit does not spam the registry', tipBefore === tipAfter);
+  const qjD2 = JSON.parse(connector(qD, ['queue', '--json']).out).queue;
+  check('retry keeps the original place in line', qjD2[0] && qjD2[0].createdAt === qjD[0].createdAt);
+
   // ---- Summary -----------------------------------------------------------
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) {

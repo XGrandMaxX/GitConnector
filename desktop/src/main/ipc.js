@@ -20,6 +20,25 @@ function registerIpc(ipcMain, { repoManager }) {
     });
   };
 
+  /**
+   * Index-mutating handlers run one at a time. Two of them in flight together (a fast
+   * double-click on Stage, or Commit landing while a hunk is being applied) means two
+   * git processes racing for .git/index.lock, and the loser dies with a fatal.
+   *
+   * Deliberately NOT applied to fetch/pull/push: those have no timeout here, and a
+   * hung network call must never be able to block staging. Cross-process contention
+   * (the lock worker, Claude Code hooks) is handled by the retry in git-service, since
+   * no in-process mutex can reach another process.
+   */
+  let gate = Promise.resolve();
+  const handleMut = (channel, fn) => {
+    handle(channel, (payload) => {
+      const run = () => fn(payload);
+      gate = gate.then(run, run); // a rejection must not wedge the queue
+      return gate;
+    });
+  };
+
   // ---- repositories ------------------------------------------------------
   handle('repos:list', () => repoManager.list());
   handle('repos:readFork', () => repoManager.readForkRepos());
@@ -51,19 +70,22 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:commitFileDiff', ({ repo, sha, file }) => gitSvc.commitFileDiff(repo, sha, file));
 
   // ---- git mutations -----------------------------------------------------
-  handle('git:stage', ({ repo, files }) => gitSvc.stage(repo, files));
-  handle('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
-  handle('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
-  handle('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
+  handleMut('git:stage', ({ repo, files }) => gitSvc.stage(repo, files));
+  handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
+  handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
+  handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   handle('git:fetch', ({ repo }) => gitSvc.fetch(repo));
   handle('git:pull', ({ repo }) => gitSvc.pull(repo));
-  handle('git:push', ({ repo, remote, branch, force, tags, setUpstream }) => gitSvc.push(repo, { remote, branch, force, tags, setUpstream }));
+  handle('git:push', ({ repo, remote, branch, remoteBranch, force, tags, setUpstream }) =>
+    gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream }));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
-  handle('git:checkout', ({ repo, branch }) => gitSvc.checkout(repo, branch));
-  handle('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
-  handle('git:createBranch', ({ repo, name }) => gitSvc.createBranch(repo, name));
-  handle('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));
-  handle('git:apply', ({ repo, patch, reverse }) => gitSvc.applyPatch(repo, patch, { reverse }));
+  handle('git:remoteInfo', ({ repo }) => gitSvc.remoteInfo(repo));
+  handle('git:remoteBranches', ({ repo, remote }) => gitSvc.remoteBranches(repo, remote));
+  handleMut('git:checkout', ({ repo, branch }) => gitSvc.checkout(repo, branch));
+  handleMut('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
+  handleMut('git:createBranch', ({ repo, name }) => gitSvc.createBranch(repo, name));
+  handleMut('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));
+  handleMut('git:apply', ({ repo, patch, reverse }) => gitSvc.applyPatch(repo, patch, { reverse }));
 
   // ---- coordination ------------------------------------------------------
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
@@ -72,6 +94,9 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:claim', ({ repo, files, note }) => LockService.claim(repo, files, note));
   handle('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
   handle('lock:release', ({ repo, files }) => LockService.release(repo, files));
+  handle('lock:enqueue', ({ repo, files, note }) => LockService.enqueue(repo, files, note));
+  handle('lock:dequeue', ({ repo, files }) => LockService.dequeue(repo, files));
+  handle('lock:handoff', ({ repo, files, toOwner, note }) => LockService.handoff(repo, files, toOwner, note));
   handle('lock:forceRelease', ({ repo, files }) => LockService.forceRelease(repo, files));
   handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
   handle('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));

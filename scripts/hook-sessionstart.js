@@ -37,10 +37,11 @@ function main() {
   if (!ctx) H.emitContext('');
   const { root, cfg, store } = ctx;
 
+  let granted = [];
   try {
     store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
-    connector.runGc(root, cfg, store);
+    granted = connector.runGc(root, cfg, store).granted || [];
     connector.refreshDeferred(root, cfg, store);
     store.push(cfg.hookNetTimeoutMs);
   } catch {
@@ -57,8 +58,9 @@ function main() {
       'Only act explicitly when it helps: for a big multi-file task, claim the files up front ' +
       'so teammates defer; and when the user asks in plain language ("что занято?", ' +
       '"заблокируй X", "добавь правило …", "что отложено?"), use the matching command. ' +
-      'If an edit is blocked (policy=defer), tell the user which file is busy and by whom, and ' +
-      'continue with other work - it is queued and will resurface once free.'
+      'If an edit is blocked (policy=defer), you are put in a SHARED QUEUE for that file automatically ' +
+      'and it will be claimed for you the moment it frees - never poll, retry or work around it. ' +
+      'Tell the user which file is busy and by whom, and continue with other work.'
   );
 
   try {
@@ -68,6 +70,44 @@ function main() {
       for (const l of others.slice(0, 50)) {
         const stale = H.locks.isExpired(l, cfg.ttlHours) ? ' [stale]' : '';
         lines.push(`- \`${l.path}\` - ${l.owner} on ${l.branch}${l.note ? ' - ' + l.note : ''}${stale}`);
+      }
+    }
+
+    // Files the queue just claimed FOR us: the lock is already in our name, so this
+    // means "start here", not "go try to grab it".
+    if (granted.length) {
+      lines.push('\n### Now YOURS (the queue claimed these for you - start here):');
+      for (const p of granted) lines.push(`- \`${p}\``);
+    }
+
+    const handed = H.locks
+      .allLocks(store)
+      .filter((l) => l.status === 'active' && l.owner === cfg.owner && l.origin === 'queue-turn');
+    if (handed.length && !granted.length) {
+      lines.push('\n### Claimed for you from the queue (yours to edit now):');
+      for (const l of handed.slice(0, 20)) lines.push(`- \`${l.path}\``);
+    }
+
+    // What we are still waiting for. Stated so the model does not try to "check" it.
+    const waiting = H.queue.myEntries(store, cfg);
+    if (waiting.length) {
+      lines.push('\n### You are WAITING for these (do not edit, do not poll - your place is held):');
+      for (const w of waiting.slice(0, 20)) {
+        const pos = H.queue.positionOf(store, cfg, w.path, cfg.owner);
+        const { holder } = H.queue.nextFor(store, cfg, w.path);
+        lines.push(`- \`${w.path}\` - #${pos}${holder ? ` behind ${holder}` : ' (free; being claimed for you)'}`);
+      }
+    }
+
+    // People stuck behind our own locks - worth telling the user about.
+    const mineActive = H.locks.allLocks(store).filter((l) => l.status === 'active' && l.owner === cfg.owner);
+    const blocking = mineActive
+      .map((l) => ({ path: l.path, who: H.queue.waitersFor(store, cfg, l.path).filter((w) => w.owner !== cfg.owner) }))
+      .filter((x) => x.who.length);
+    if (blocking.length) {
+      lines.push('\n### Teammates are WAITING on locks you hold (mention this to the user):');
+      for (const b of blocking.slice(0, 20)) {
+        lines.push(`- \`${b.path}\` - ${b.who.map((w) => w.owner).join(', ')}. Finishing or reverting it releases them; the user can also hand it off.`);
       }
     }
 

@@ -14,6 +14,7 @@ const engine = eng.connector;
 const { loadConfig, isInitialized, saveConfig, dataDir } = eng.config;
 const { GitStore } = eng.gitstore;
 const locks = eng.locks;
+const queue = eng.queue;
 const deferred = eng.deferred;
 
 // Machine-local set of paths the user manually UNLOCKED. Auto-claim skips these so a
@@ -38,11 +39,27 @@ function writeExceptions(repo, paths) {
   }
 }
 
+/**
+ * One GitStore per repo, reused for the life of the process.
+ *
+ * ensureBranch() migrates the legacy branch and collapses history to an orphan commit
+ * - once-per-repo concerns that were being paid on EVERY coordination call. Worse, it
+ * starts by dropping the registry snapshot, so building a fresh store per op meant the
+ * snapshot cache could never survive even a single overview (which reads the registry
+ * twice). The store is rebuilt if the identity or the branch/remote it points at changes.
+ */
+const storeCache = new Map();
 function ctx(repo) {
   const cfg = loadConfig(repo);
-  const store = new GitStore(repo, cfg);
-  store.ensureBranch();
-  return { cfg, store };
+  const key = `${cfg.remote}|${cfg.syncBranch}|${cfg.integrationBranch}`;
+  let entry = storeCache.get(repo);
+  if (!entry || entry.key !== key) {
+    const store = new GitStore(repo, cfg);
+    store.ensureBranch();
+    entry = { key, store };
+    storeCache.set(repo, entry);
+  }
+  return { cfg, store: entry.store };
 }
 
 /** Convert a simple glob (with * and **) to a RegExp. */
@@ -91,7 +108,29 @@ const core = {
       const cur = map[l.path];
       // Someone else's lock/region takes precedence over our own for the badge.
       if (!cur || (cur.state === 'self' && state !== 'self')) {
-        map[l.path] = { state, owner: l.owner, branch: l.branch, note: l.note || '', mode: l.mode || 'file', regions: l.regions || null };
+        map[l.path] = {
+          state,
+          owner: l.owner,
+          branch: l.branch,
+          note: l.note || '',
+          mode: l.mode || 'file',
+          regions: l.regions || null,
+          // A lock we got handed by the queue reads differently in the UI ("yours now")
+          // than one we took ourselves.
+          granted: mine && l.origin === 'queue-turn',
+          handoffTo: l.handoffTo || null,
+        };
+      }
+    }
+    // Overlay the queue so a row can show "#2 in line" and "N waiting behind you".
+    for (const rec of queue.allRecords(store)) {
+      if (!queue.isLive(rec, cfg)) continue;
+      const entry = map[rec.path] || (map[rec.path] = { state: 'free', owner: null, branch: '', note: '', mode: rec.mode || 'file', regions: null });
+      if (rec.owner === cfg.owner) {
+        entry.queued = true;
+        entry.queuePos = queue.positionOf(store, cfg, rec.path, cfg.owner);
+      } else {
+        entry.waiters = (entry.waiters || 0) + 1;
       }
     }
     return map;
@@ -102,12 +141,38 @@ const core = {
     if (!isInitialized(repo)) return { initialized: false };
     const { cfg, store } = ctx(repo);
     const all = locks.allLocks(store).filter((l) => l.status === 'active');
+    const mineLocks = all.filter((l) => l.owner === cfg.owner);
+    // Who is stuck behind each lock we hold - this is what makes "you are blocking
+    // someone" discoverable instead of something the other person has to come and ask about.
+    const waitersByPath = {};
+    for (const l of mineLocks) {
+      const w = queue.waitersFor(store, cfg, l.path).filter((r) => r.owner !== cfg.owner);
+      if (w.length) waitersByPath[l.path] = w.map((r) => ({ owner: r.owner, since: r.createdAt, note: r.note || '' }));
+    }
     return {
       initialized: true,
       owner: cfg.owner,
       policy: cfg.policy,
       integrationBranch: cfg.integrationBranch,
-      mine: all.filter((l) => l.owner === cfg.owner),
+      // What we are waiting for, with our place in each line.
+      queue: queue.myEntries(store, cfg).map((r) => {
+        const { holder, eligible } = queue.nextFor(store, cfg, r.path);
+        return {
+          path: r.path,
+          position: queue.positionOf(store, cfg, r.path, cfg.owner),
+          total: queue.waitersFor(store, cfg, r.path).length,
+          holder,
+          holderAway: holder ? core._isAway(store, cfg, r.path) : false,
+          ready: !holder && eligible.some((e) => e.owner === cfg.owner),
+          since: r.createdAt,
+          mode: r.mode,
+          note: r.note || '',
+        };
+      }),
+      waitersByPath,
+      // Locks the queue claimed for us since we last looked, plus hand-offs aimed at us.
+      grantedToMe: mineLocks.filter((l) => l.origin === 'queue-turn').map((l) => l.path),
+      mine: mineLocks,
       others: all
         .filter((l) => l.owner !== cfg.owner)
         .map((l) => ({
@@ -121,6 +186,7 @@ const core = {
           away: Date.now() - Date.parse(l.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000,
         })),
       deferred: deferred.pending(repo),
+      members: core._members(store, cfg),
       autoClaimLocalChanges: cfg.autoClaimLocalChanges !== false,
       notifications: cfg.notifications !== false,
       lockIgnore: cfg.lockIgnore || [],
@@ -133,33 +199,160 @@ const core = {
    * One batched write + push. Returns the list actually claimed.
    */
   autoClaimChanges(repo, changedPaths) {
-    if (!Array.isArray(changedPaths) || !changedPaths.length) return { ok: true, claimed: [] };
+    if (!Array.isArray(changedPaths) || !changedPaths.length) return { ok: true, claimed: [], skipped: [] };
     if (!isInitialized(repo)) core.init(repo);
     const cfg = loadConfig(repo);
-    if (cfg.autoClaimLocalChanges === false) return { ok: true, claimed: [] };
+    if (cfg.autoClaimLocalChanges === false) return { ok: true, claimed: [], skipped: changedPaths };
     const { store } = ctx(repo);
-    store.fetch(cfg.hookNetTimeoutMs);
-    store.reconcile();
     const ignore = cfg.lockIgnore || [];
     const exceptions = new Set(readExceptions(repo));
     const changes = [];
     const claimed = [];
+    // Paths we will never claim. Reported back so the caller can stop offering them:
+    // otherwise it re-sends the same list forever and every pass costs a network round
+    // trip for zero claims.
+    const skipped = [];
     for (const rel of changedPaths) {
-      if (matchesIgnore(rel, ignore) || exceptions.has(rel)) continue;
+      if (matchesIgnore(rel, ignore) || exceptions.has(rel)) { skipped.push(rel); continue; }
       // Mergeable code ("lite") is NOT whole-file-locked for humans - git merges
       // non-overlapping line edits. (Line-level coordination is a Claude-side feature.)
-      if (locks.lockModeFor(rel, cfg) === 'lite') continue;
+      if (locks.lockModeFor(rel, cfg) === 'lite') { skipped.push(rel); continue; }
       const cl = locks.classify(store, cfg, rel);
       if (cl.state === 'self' || cl.state === 'busy') continue; // already ours / someone else's
       const rec = locks.makeClaimRecord(repo, cfg, rel, { note: 'local change', origin: 'auto-desktop' });
       changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });
       claimed.push(rel);
     }
+    // Network only when there is actually something to publish. This used to fetch
+    // unconditionally, up front, so a pass that claimed nothing still paid two fetches.
     if (changes.length) {
-      store.write(changes, `connector: auto-claim ${claimed.length} local change(s) by ${cfg.owner}`);
+      store.fetch(cfg.hookNetTimeoutMs);
+      store.reconcile();
+      // Re-check after the fetch: a teammate may have claimed one of these in between.
+      const final = [];
+      const kept = [];
+      for (let i = 0; i < claimed.length; i++) {
+        if (locks.classify(store, cfg, claimed[i]).state === 'busy') continue;
+        final.push(changes[i]);
+        kept.push(claimed[i]);
+      }
+      if (final.length) {
+        store.write(final, `connector: auto-claim ${kept.length} local change(s) by ${cfg.owner}`);
+        store.push(cfg.hookNetTimeoutMs);
+      }
+      return { ok: true, claimed: kept, skipped };
+    }
+    return { ok: true, claimed, skipped };
+  },
+
+  /** Has the holder of `rel` stopped heartbeating? (surfaced, never acted on automatically) */
+  _isAway(store, cfg, rel) {
+    const rec = queue.lockRecordFor(store, rel, null);
+    if (!rec || rec.status !== 'active') return false;
+    return Date.now() - Date.parse(rec.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000;
+  },
+
+  /**
+   * The team roster, derived from the registry itself (every owner that ever held a
+   * lock or queued for one) - there is no server to ask, and this is what populates
+   * the "hand off to..." picker.
+   */
+  _members(store, cfg) {
+    const seen = new Map();
+    const note = (owner, ts) => {
+      if (!owner) return;
+      const t = Date.parse(ts || 0) || 0;
+      if (!seen.has(owner) || seen.get(owner) < t) seen.set(owner, t);
+    };
+    for (const l of locks.allLocks(store)) note(l.owner, l.updatedAt);
+    for (const q of queue.allRecords(store)) note(q.owner, q.updatedAt);
+    const awayMs = (cfg.awayMinutes || 12) * 60000;
+    return [...seen]
+      .map(([owner, ts]) => ({ owner, lastSeen: ts || null, away: !ts || Date.now() - ts > awayMs, self: owner === cfg.owner }))
+      .sort((a, b) => (a.away === b.away ? b.lastSeen - a.lastSeen : a.away ? 1 : -1));
+  },
+
+  /** Join the shared line for files someone else holds. */
+  enqueue(repo, files, note) {
+    if (!isInitialized(repo)) core.init(repo);
+    const { cfg, store } = ctx(repo);
+    const changes = [];
+    const queued = [];
+    for (const rel of files) {
+      const holder = queue.lockRecordFor(store, rel, null);
+      const mode = locks.lockModeFor(rel, cfg);
+      const res = queue.enqueue(repo, cfg, store, rel, {
+        note: note || '',
+        origin: 'manual',
+        waitingOn: holder && holder.status === 'active' ? holder.owner : null,
+        mode,
+        regions: mode === 'lite' ? locks.fileHunks(repo, cfg, rel) : null,
+      });
+      changes.push(...res.changes);
+      queued.push({ path: rel, position: res.position });
+    }
+    if (changes.length) {
+      store.write(changes, `connector: queue ${queued.length} file(s) by ${cfg.owner}`);
+      store.push(cfg.hookNetTimeoutMs);
+      // Position has to be read back AFTER the write - before it, our own entry is
+      // still only a pending change and we would report null for a brand-new waiter.
+      for (const q of queued) q.position = queue.positionOf(store, cfg, q.path, cfg.owner);
+    }
+    return { ok: true, queued };
+  },
+
+  /** Leave the line (also declines a hand-off addressed to us). */
+  dequeue(repo, files) {
+    if (!isInitialized(repo)) return { ok: true, left: [] };
+    const { cfg, store } = ctx(repo);
+    const changes = [];
+    const left = [];
+    for (const rel of files) {
+      const ch = queue.decline(cfg, store, rel);
+      if (ch.length) {
+        changes.push(...ch);
+        left.push(rel);
+      }
+    }
+    if (changes.length) {
+      store.write(changes, `connector: unqueue by ${cfg.owner}`);
       store.push(cfg.hookNetTimeoutMs);
     }
-    return { ok: true, claimed };
+    return { ok: true, left };
+  },
+
+  /**
+   * Hand a lock we hold to a named teammate - the polite alternative to Force Unlock,
+   * and the only one that can't yank work out from under someone.
+   *
+   * If the file still diverges we do NOT release it (that would hand over a merge
+   * conflict): the lock is tagged instead and completes on its own once our work is
+   * merged or reverted.
+   */
+  handoff(repo, files, toOwner, note) {
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
+    if (!toOwner) return { ok: false, error: 'no recipient' };
+    const { cfg, store } = ctx(repo);
+    const changes = [];
+    const offered = [];
+    for (const rel of files) {
+      const rec = queue.lockRecordFor(store, rel, cfg.owner);
+      if (!rec || rec.status !== 'active' || rec.owner !== cfg.owner) {
+        offered.push({ path: rel, ok: false, reason: "you don't hold this lock" });
+        continue;
+      }
+      const dirty = locks.divergesFromShared(repo, cfg, rel);
+      changes.push(queue.makeHandoff(rec, toOwner, note || '', { release: !dirty }));
+      offered.push({ path: rel, ok: true, immediate: !dirty, to: toOwner });
+    }
+    if (changes.length) {
+      store.write(changes, `connector: handoff to ${toOwner} by ${cfg.owner}`);
+      store.push(cfg.hookNetTimeoutMs);
+      // Don't let our own auto-claimer immediately re-lock what we just gave away.
+      const given = offered.filter((o) => o.ok && o.immediate).map((o) => o.path);
+      if (given.length) writeExceptions(repo, [...readExceptions(repo), ...given]);
+    }
+    return { ok: true, offered };
   },
 
   claim(repo, files, note) {
@@ -236,7 +429,7 @@ const core = {
     for (const rel of paths) {
       const l = locks.getLock(store, rel);
       if (!l || l.status !== 'active') continue;
-      changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
+      changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
       released.push(rel);
     }
     if (changes.length) {
@@ -256,7 +449,9 @@ const core = {
     const released = [];
     for (const l of locks.allLocks(store)) {
       if (l.status === 'active' && l.owner === owner) {
-        changes.push({ path: locks.lockStorePath(l.path), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
+        // storePathFor, not lockStorePath: a lite record lives at a per-owner path, and
+        // tombstoning it at the whole-file path would leave the real lock in place.
+        changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
         released.push(l.path);
       }
     }
@@ -304,10 +499,10 @@ const core = {
     const { cfg, store } = ctx(repo);
     const fetched = store.fetch(timeout);
     store.reconcile();
-    const freed = engine.runGc(repo, cfg, store);
+    const { freed, granted } = engine.runGc(repo, cfg, store);
     engine.refreshDeferred(repo, cfg, store);
     const pushed = store.push(timeout);
-    return { ok: true, fetched, freed, pushed };
+    return { ok: true, fetched, freed, granted, pushed };
   },
 
   /** Local read only - never blocks on the network. */

@@ -9,6 +9,7 @@ const util = require('./util');
 const { loadConfig, isInitialized } = require('./config');
 const { GitStore } = require('./gitstore');
 const locks = require('./locks');
+const queue = require('./queue');
 const deferred = require('./deferred');
 
 /** Read and parse the JSON payload Claude Code sends on stdin. */
@@ -93,5 +94,6 @@ module.exports = {
   emitContext,
   util,
   locks,
+  queue,
   deferred,
 };

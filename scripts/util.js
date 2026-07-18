@@ -53,6 +53,24 @@ function runGit(args, opts = {}) {
   return out;
 }
 
+/**
+ * Like runGit but returns raw Buffers. Needed for `cat-file --batch`, whose framing
+ * is byte-counted: decoding to a string first would misalign the offsets as soon as
+ * a record contains a non-ASCII character (e.g. a Cyrillic path).
+ */
+function runGitBuffer(args, opts = {}) {
+  const { cwd = process.cwd(), input = undefined, env = undefined, timeoutMs = 0 } = opts;
+  const res = spawnSync('git', args, {
+    cwd,
+    input,
+    env: env ? { ...process.env, ...env } : process.env,
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: timeoutMs > 0 ? timeoutMs : undefined,
+    windowsHide: true,
+  });
+  return { ok: res.status === 0, stdout: res.stdout || Buffer.alloc(0) };
+}
+
 /** Convenience: return trimmed stdout of a git command, or null on failure. */
 function gitOut(args, opts = {}) {
   const r = runGit(args, opts);
@@ -167,6 +185,7 @@ function touchStamp(stampFile) {
 
 module.exports = {
   runGit,
+  runGitBuffer,
   gitOut,
   repoRoot,
   nowIso,

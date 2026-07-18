@@ -15,12 +15,18 @@ const SEP = String.fromCharCode(31); // unit separator between log fields (US)
 const REC = String.fromCharCode(30); // record separator between commits (RS)
 // NUL must never be passed as an ARG (Node rejects null bytes), so `log` uses REC.
 
-function runGit(repo, args, { timeoutMs = 0 } = {}) {
+function runGit(repo, args, { timeoutMs = 0, readOnly = false } = {}) {
+  // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
+  // cache. That write needs .git/index.lock, and while we hold it every mutator in
+  // any other process - our own worker, a Claude Code hook, or Fork - fails hard with
+  // "Unable to create index.lock". Measured on git 2.51: it works for `status` but is
+  // ignored by `git diff`, so it is a partial fix and the retry below is the other half.
+  const env = readOnly ? { ...process.env, GIT_OPTIONAL_LOCKS: '0' } : process.env;
   return new Promise((resolve) => {
     execFile(
       'git',
       args,
-      { cwd: repo, maxBuffer: 128 * 1024 * 1024, windowsHide: true, timeout: timeoutMs || undefined },
+      { cwd: repo, env, maxBuffer: 128 * 1024 * 1024, windowsHide: true, timeout: timeoutMs || undefined },
       (err, stdout, stderr) => {
         resolve({
           ok: !err,
@@ -32,8 +38,32 @@ function runGit(repo, args, { timeoutMs = 0 } = {}) {
     );
   });
 }
+
+const INDEX_LOCK_RE = /index\.lock.*File exists|Unable to create.*index\.lock/i;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Run an index-MUTATING git command, retrying briefly if someone else holds
+ * .git/index.lock.
+ *
+ * We share this repo with processes we cannot serialise against: the coordination
+ * worker, Claude Code hooks, and whatever other git client the user has open. Their
+ * locks are held for milliseconds, so a short backoff turns a scary fatal error into
+ * an imperceptible pause. Only the "index.lock exists" failure is retried - every
+ * other git error is returned untouched.
+ */
+async function runGitMut(repo, args, opts = {}) {
+  const delays = [40, 90, 180, 350, 700];
+  let r = await runGit(repo, args, opts);
+  for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr); i++) {
+    await sleep(delays[i]);
+    r = await runGit(repo, args, opts);
+  }
+  return r;
+}
+
 async function out(repo, args, opts) {
-  const r = await runGit(repo, args, opts);
+  const r = await runGit(repo, args, { readOnly: true, ...opts });
   return r.ok ? r.stdout : null;
 }
 
@@ -139,14 +169,19 @@ async function branches(repo) {
   const remote = parse(remoteRaw)
     .map(([name, sha]) => ({ name, sha }))
     // A real remote branch is "<remote>/<branch>". Exclude the remote HEAD symref
-    // whose short name is just "<remote>" (no slash) and any "*/HEAD".
-    .filter((b) => b.name.includes('/') && !b.name.endsWith('/HEAD'));
+    // whose short name is just "<remote>" (no slash) and any "*/HEAD". Also hide the
+    // coordination registry branch: it is our own bookkeeping, nobody should check it
+    // out or push to it, and `log` already excludes it from the graph.
+    .filter((b) => b.name.includes('/') && !b.name.endsWith('/HEAD') && !b.name.endsWith('/claude-connector'));
   return { local, remote };
 }
 
 async function diff(repo, file, { staged = false } = {}) {
-  const st = await status(repo);
-  if (st.untracked.includes(file)) {
+  // "Is this file tracked?" via ls-files (one cheap index read) instead of a second
+  // full `status --untracked-files=all`, which the caller already ran milliseconds ago
+  // and which is itself an index.lock writer.
+  const tracked = await out(repo, ['ls-files', '--error-unmatch', '--', file]);
+  if (tracked === null) {
     let text = '';
     try {
       text = fs.readFileSync(path.join(repo, file), 'utf8');
@@ -186,13 +221,13 @@ async function commitFiles(repo, sha) {
 }
 
 // ---- mutations -----------------------------------------------------------
-const stage = (repo, files) => runGit(repo, ['add', '--', ...files]);
-const unstage = (repo, files) => runGit(repo, ['reset', '-q', 'HEAD', '--', ...files]);
+const stage = (repo, files) => runGitMut(repo, ['add', '--', ...files]);
+const unstage = (repo, files) => runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files]);
 async function discard(repo, files) {
   const st = await status(repo);
   const untracked = files.filter((f) => st.untracked.includes(f));
   const tracked = files.filter((f) => !st.untracked.includes(f));
-  if (tracked.length) await runGit(repo, ['checkout', '--', ...tracked]);
+  if (tracked.length) await runGitMut(repo, ['checkout', '--', ...tracked]);
   for (const f of untracked) {
     try { fs.rmSync(path.join(repo, f), { force: true }); } catch { /* ignore */ }
   }
@@ -201,26 +236,49 @@ async function discard(repo, files) {
 function commit(repo, message, { amend = false } = {}) {
   const args = ['commit', '-m', message];
   if (amend) args.push('--amend');
-  return runGit(repo, args);
+  return runGitMut(repo, args);
 }
 const fetch = (repo) => runGit(repo, ['fetch', '--all', '--prune']);
-const pull = (repo) => runGit(repo, ['pull', '--ff']);
+const pull = (repo) => runGitMut(repo, ['pull', '--ff']);
 function push(repo, opts = {}) {
-  const { remote = 'origin', branch, force = false, tags = false, setUpstream = false } = opts;
+  const { remote = 'origin', branch, remoteBranch, force = false, tags = false, setUpstream = false } = opts;
   const args = ['push'];
   if (setUpstream) args.push('-u');
   if (force) args.push('--force-with-lease'); // safer than --force
   if (tags) args.push('--tags');
   if (remote) args.push(remote);
-  if (branch) args.push(branch);
+  // A refspec lets you push a local branch onto a differently-named branch on the
+  // server (same as Fork); a plain branch name when the two match.
+  if (branch) args.push(remoteBranch && remoteBranch !== branch ? `${branch}:${remoteBranch}` : branch);
   return runGit(repo, args);
 }
 async function remotes(repo) {
   const raw = await out(repo, ['remote']);
   return raw ? raw.split('\n').filter(Boolean) : [];
 }
-const checkout = (repo, branch) => runGit(repo, ['checkout', branch]);
-const createBranch = (repo, name) => runGit(repo, ['checkout', '-b', name]);
+/** Remote names with their fetch URL, for a dropdown that shows where you are pushing. */
+async function remoteInfo(repo) {
+  const raw = await out(repo, ['remote', '-v']);
+  const seen = new Map();
+  for (const line of (raw || '').split('\n').filter(Boolean)) {
+    const [name, rest] = line.split('\t');
+    if (!name || !rest) continue;
+    if (!seen.has(name)) seen.set(name, rest.replace(/\s+\(\w+\)$/, ''));
+  }
+  return [...seen].map(([name, url]) => ({ name, url }));
+}
+/** Branch names that exist on a given remote, e.g. remoteBranches(r,'origin') -> ['main','dev']. */
+async function remoteBranches(repo, remote) {
+  const raw = await out(repo, ['for-each-ref', '--format=%(refname:short)', `refs/remotes/${remote}`]);
+  const prefix = `${remote}/`;
+  return (raw || '')
+    .split('\n')
+    .filter((n) => n.startsWith(prefix) && !n.endsWith('/HEAD'))
+    .map((n) => n.slice(prefix.length))
+    .filter((n) => n && n !== 'claude-connector'); // hide the coordination registry branch
+}
+const checkout = (repo, branch) => runGitMut(repo, ['checkout', branch]);
+const createBranch = (repo, name) => runGitMut(repo, ['checkout', '-b', name]);
 
 /**
  * Check out a remote branch by creating (or switching to) a local tracking branch.
@@ -231,9 +289,9 @@ async function checkoutRemote(repo, remoteRef) {
   const local = slash >= 0 ? remoteRef.slice(slash + 1) : '';
   if (!local) return { ok: false, stderr: `"${remoteRef}" is not a remote branch (expected remote/branch).` };
   // If the local branch already exists, just switch to it.
-  const exists = await runGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${local}`]);
-  if (exists.ok) return runGit(repo, ['checkout', local]);
-  return runGit(repo, ['checkout', '-b', local, '--track', remoteRef]);
+  const exists = await runGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${local}`], { readOnly: true });
+  if (exists.ok) return runGitMut(repo, ['checkout', local]);
+  return runGitMut(repo, ['checkout', '-b', local, '--track', remoteRef]);
 }
 
 /** Delete a LOCAL branch (never a remote one). -d refuses unmerged; force uses -D. */
@@ -255,7 +313,16 @@ async function stashes(repo) {
  * Apply a patch to the index (used for hunk-level staging). `reverse` unstages.
  * The patch is fed on stdin; a single reconstructed hunk (with its file header).
  */
-function applyPatch(repo, patch, { reverse = false } = {}) {
+async function applyPatch(repo, patch, opts = {}) {
+  const delays = [40, 90, 180, 350, 700];
+  let r = await applyPatchOnce(repo, patch, opts);
+  for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr || ''); i++) {
+    await sleep(delays[i]);
+    r = await applyPatchOnce(repo, patch, opts);
+  }
+  return r;
+}
+function applyPatchOnce(repo, patch, { reverse = false } = {}) {
   return new Promise((resolve) => {
     const args = ['apply', '--cached', '--whitespace=nowarn'];
     if (reverse) args.push('--reverse');
@@ -298,6 +365,8 @@ module.exports = {
   pull,
   push,
   remotes,
+  remoteInfo,
+  remoteBranches,
   checkout,
   createBranch,
   checkoutRemote,

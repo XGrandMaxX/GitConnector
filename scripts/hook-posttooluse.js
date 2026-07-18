@@ -85,7 +85,16 @@ function write(root, cfg, store, rel, existing, origin, displaced) {
 
 function put(store, cfg, spath, rec, msg) {
   try {
-    store.write([{ path: spath, content: JSON.stringify(rec, null, 2) + '\n' }], `connector: ${msg} by ${cfg.owner}`);
+    const changes = [{ path: spath, content: JSON.stringify(rec, null, 2) + '\n' }];
+    // We are editing the file, so we are no longer waiting for it - retire our queue
+    // entry in the SAME commit as the claim (one registry write, no window where we
+    // appear both to hold and to be waiting for the same path).
+    if (rec.status === 'active') {
+      try {
+        changes.push(...H.queue.dequeue(cfg, store, rec.path));
+      } catch { /* queue is best effort */ }
+    }
+    store.write(changes, `connector: ${msg} by ${cfg.owner}`);
   } catch { /* best-effort */ }
 }
 

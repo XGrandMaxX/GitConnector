@@ -71,36 +71,106 @@ function main() {
     const cr = H.locks.classifyRegionEdit(store, cfg, rel, range);
     if (!cr.conflict) H.passThrough(); // different lines / free -> git will merge
     const where = cr.kind === 'file' ? 'has a full lock on this file' : `is editing overlapping lines (${fmtRanges(cr.at)})`;
-    return decideBusy(cfg, root, rel, cr.owner, `${cr.owner} ${where}`, `lines ${range.s}-${range.e}`);
+    return decideBusy(ctx, input, rel, cr.owner, `${cr.owner} ${where}`, `lines ${range.s}-${range.e}`, {
+      mode: 'lite',
+      regions: [range],
+    });
   }
 
   // whole-file mode
   const { state, lock } = H.locks.classify(store, cfg, rel);
   if (state !== 'busy') H.passThrough();
-  return decideBusy(cfg, root, rel, lock.owner, `locked by ${lock.owner} on ${lock.branch}`, 'whole file');
+  return decideBusy(ctx, input, rel, lock.owner, `locked by ${lock.owner} on ${lock.branch}`, 'whole file', {
+    mode: 'file',
+    regions: null,
+  });
+}
+
+/**
+ * Join the shared line for a file we were just blocked on, and describe where we
+ * stand. Local write only - no push and no network: the Stop hook and the desktop
+ * app sync it. A blocked agent that retries must not cost a commit per attempt,
+ * which queue.enqueue handles by eliding no-op writes.
+ */
+function joinQueue(ctx, input, rel, owner, opts) {
+  const { cfg, store, root } = ctx;
+  try {
+    const res = H.queue.enqueue(root, cfg, store, rel, {
+      origin: 'auto-defer',
+      waitingOn: owner,
+      sessionId: input.session_id || null,
+      note: 'blocked edit',
+      mode: opts.mode,
+      regions: opts.regions,
+    });
+    if (res.changes.length) store.write(res.changes, `connector: queue ${rel} by ${cfg.owner}`);
+    const line = H.queue.waitersFor(store, cfg, rel);
+    const pos = line.findIndex((r) => r.owner === cfg.owner);
+    const ahead = pos > 0 ? line.slice(0, pos).map((r) => r.owner) : [];
+    return { position: pos < 0 ? line.length + 1 : pos + 1, total: line.length || 1, ahead };
+  } catch {
+    return null; // queueing is best effort; it must never change the decision
+  }
+}
+
+/** "3 min ago" / "4 h ago" for a lock's last heartbeat, or null if unknown. */
+function lastSeen(ctx, rel) {
+  try {
+    const rec = H.queue.lockRecordFor(ctx.store, rel, null);
+    const t = rec && rec.updatedAt ? Date.parse(rec.updatedAt) : 0;
+    if (!t) return null;
+    const min = Math.round((Date.now() - t) / 60000);
+    const away = min >= (ctx.cfg.awayMinutes || 12);
+    return { text: min < 60 ? `${min} min ago` : `${Math.round(min / 60)} h ago`, away };
+  } catch {
+    return null;
+  }
 }
 
 function fmtRanges(ranges) {
   return (ranges || []).map((r) => (r.e >= 1e9 ? `${r.s}+` : r.s === r.e ? `${r.s}` : `${r.s}-${r.e}`)).join(', ');
 }
 
-/** Apply the busy policy (overwrite/ask/defer) with a helpful message. */
-function decideBusy(cfg, root, rel, owner, why, scope) {
+/**
+ * Apply the busy policy (overwrite/ask/defer). Under every policy we join the shared
+ * queue, so the holder can see who is waiting and the file gets claimed for us the
+ * moment it frees. The deny text is the real product here: it has to leave the model
+ * with nothing useful to do except move on, or it will burn tokens retrying.
+ */
+function decideBusy(ctx, input, rel, owner, why, scope, opts) {
+  const { cfg, root } = ctx;
+  const q = joinQueue(ctx, input, rel, owner, opts);
+  const seen = lastSeen(ctx, rel);
+  const place = q ? `you are #${q.position} of ${q.total} for this file` : 'you are queued for this file';
+  const behind = q && q.ahead.length ? ` (behind ${q.ahead.join(', ')})` : '';
+  const active = seen ? ` ${owner} was last active ${seen.text}.` : '';
+
   if (cfg.policy === 'overwrite') {
-    H.decide('allow', `git-connector: "${rel}" (${scope}) - ${why}, but policy=overwrite. Proceeding may clobber their unpushed work; tell the user you overrode it.`);
+    H.decide('allow', `git-connector: "${rel}" (${scope}) - ${why}, but policy=overwrite. Proceeding may clobber their unpushed work` +
+      (q && q.total > 1 ? ` and ${q.total - 1} other person(s) are queued for it` : '') + '; tell the user you overrode it.');
   }
   if (cfg.policy === 'ask') {
-    H.decide('ask', `git-connector: "${rel}" (${scope}) - ${why}, not yet merged. Editing risks a conflict. Confirm you want to override.`);
+    H.decide('ask', `git-connector: "${rel}" (${scope}) - ${why}, not yet merged. Editing risks a conflict, and ${place}${behind} - overriding jumps the line. Confirm with the user.`);
   }
   try {
     H.deferred.add(root, { path: rel, waitingOn: owner, note: `blocked while ${why}` });
   } catch { /* ignore */ }
+
+  const awayNote = seen && seen.away
+    ? `\n\nNOTE: ${owner} has not been active for ${seen.text} - their lock may be abandoned. Do not override on your own; mention it to the user, who can force-unlock or ask for a hand-off.`
+    : '';
+
   H.decide(
     'deny',
-    `git-connector: "${rel}" (${scope}) - ${why} (policy=defer). Do NOT edit this now. ` +
-      'If the task can proceed on OTHER files or OTHER lines, do that. If it must touch this exact spot, ' +
-      'STOP and tell the user it is blocked by ' + owner + ' - do not invent workarounds or waste tokens; ' +
-      'it will be picked up once freed/merged (`todo`/`sync`). The user can set policy=overwrite or the owner can release.'
+    `git-connector: "${rel}" (${scope}) - ${why} (policy=defer).\n\n` +
+      `QUEUED: ${place}${behind}.${active} Your place is held automatically - you do NOT need to do anything to keep it.\n\n` +
+      'DO NOT: retry this edit, poll or re-run check/status in a loop, edit around the lock, copy the file, or invent a workaround. ' +
+      'Retrying does not move you up the queue and wastes tokens.\n\n' +
+      'DO: continue the task on OTHER files or OTHER line ranges - those are unaffected. If nothing else can proceed, STOP and tell ' +
+      `the user in one line: "${rel} is held by ${owner}; you're #${q ? q.position : 1} in line and it will be claimed for you automatically." ` +
+      `The user can ask ${owner} to hand it off, or set policy=overwrite to override.\n\n` +
+      'You will be told when it is yours - at the start of your next session, or simply by the edit being allowed.' +
+      awayNote
   );
 }
 

@@ -19,7 +19,11 @@
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
-const { runGit, gitOut } = require('./util');
+const { runGit, gitOut, runGitBuffer } = require('./util');
+
+// Fallback reuse window, used only when the registry ref is packed and the cheap
+// mtime check below is unavailable. Long enough to cover one burst of reads.
+const SNAPSHOT_TTL_MS = 300;
 
 const COMMIT_IDENTITY = {
   GIT_AUTHOR_NAME: 'claude-connector',
@@ -129,11 +133,13 @@ class GitStore {
    * Returns { changed: bool }.
    */
   reconcile() {
+    this._invalidate();
     const local = this.localTip();
     const remote = this.remoteTip();
     if (!remote) return { changed: false };
     if (!local) {
       runGit(['update-ref', this.localRef, remote], { cwd: this.root });
+      this._invalidate();
       return { changed: true };
     }
     const localTree = this._treeOf(local);
@@ -143,6 +149,7 @@ class GitStore {
     if (unionTree === localTree) return { changed: false }; // remote adds nothing new
     const commit = this._commitTree(unionTree, [], 'connector: registry');
     runGit(['update-ref', this.localRef, commit, local], { cwd: this.root });
+    this._invalidate();
     return { changed: true };
   }
 
@@ -193,13 +200,24 @@ class GitStore {
     return this._buildTree(entries);
   }
 
+  /**
+   * Conflict = the same store path with different content on the two sides.
+   * Any record carrying `updatedAt` (locks, region claims, queue entries) is resolved
+   * by newest-wins on that field rather than by commit time, because the two orphan
+   * commits are minted on different machines whose clocks and commit order say nothing
+   * useful. Equal timestamps fall back to the blob sha so both machines pick the SAME
+   * side - an arbitrary but deterministic winner beats a split-brain tree.
+   */
   _resolveConflict(p, ea, eb, aNewer) {
-    if (p.startsWith('locks/') && p.endsWith('.json')) {
+    if (p.endsWith('.json')) {
       const ra = this._readBlobJson(ea.sha);
       const rb = this._readBlobJson(eb.sha);
       const ua = ra && ra.updatedAt ? Date.parse(ra.updatedAt) : 0;
       const ub = rb && rb.updatedAt ? Date.parse(rb.updatedAt) : 0;
-      return ub > ua ? eb : ea;
+      if (ua || ub) {
+        if (ub !== ua) return ub > ua ? eb : ea;
+        return ea.sha < eb.sha ? ea : eb;
+      }
     }
     return aNewer ? ea : eb;
   }
@@ -246,20 +264,112 @@ class GitStore {
 
   // ---- reads -------------------------------------------------------------
 
+  /**
+   * Read the WHOLE registry in two git processes (ls-tree + cat-file --batch) and
+   * memoise it briefly.
+   *
+   * This matters a lot: callers read the registry record by record (every lock, every
+   * region claim, every queue entry, and queue positions re-read the line per entry).
+   * One `git cat-file -p` per record means one process spawn per record - on Windows
+   * that is tens of milliseconds each, and it showed up as the UI feeling sluggish.
+   * The snapshot is keyed on the tip sha and expires quickly, so a change made by
+   * another process (a Claude Code hook) is picked up on the next poll. Writes go
+   * through compare-and-swap on the real ref, so a briefly stale READ can never cause
+   * a lost update.
+   */
+  /** Path of the loose ref file backing the registry, resolved once per store. */
+  _refFile() {
+    if (this._refPath === undefined) {
+      const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
+      this._refPath = gitDir ? path.join(gitDir, ...this.localRef.split('/')) : null;
+    }
+    return this._refPath;
+  }
+
+  /**
+   * Cheap change detector for the registry ref: the loose ref file's mtime+size, read
+   * with a stat (no process spawn). update-ref always writes a loose ref, so this
+   * catches writes from OTHER processes too - a Claude Code hook claiming a file is
+   * visible to the app immediately, not after a timeout. Returns null when the ref is
+   * packed or missing, in which case we fall back to the short TTL.
+   */
+  _refStamp() {
+    const f = this._refFile();
+    if (!f) return null;
+    try {
+      const st = fs.statSync(f);
+      return `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return null;
+    }
+  }
+
+  _snapshot() {
+    const now = Date.now();
+    const stamp = this._refStamp();
+    if (this._snap) {
+      // Exact match on the ref file: the registry provably has not changed.
+      if (stamp && this._snap.stamp === stamp) return this._snap.map;
+      // Packed/missing ref: fall back to a short time window.
+      if (!stamp && !this._snap.stamp && now - this._snap.at < SNAPSHOT_TTL_MS) return this._snap.map;
+    }
+    const tip = this.localTip();
+    if (!tip) {
+      this._snap = { tip: null, at: now, stamp, map: new Map() };
+      return this._snap.map;
+    }
+    if (this._snap && this._snap.tip === tip) {
+      this._snap.at = now; // same content, just re-stamp
+      this._snap.stamp = stamp;
+      return this._snap.map;
+    }
+    const entries = this._lsTree(tip);
+    const map = new Map();
+    const shas = [...new Set([...entries.values()].map((e) => e.sha))];
+    if (shas.length) {
+      const r = runGitBuffer(['cat-file', '--batch'], { cwd: this.root, input: shas.join('\n') + '\n' });
+      const buf = r.stdout;
+      const bySha = new Map();
+      let off = 0;
+      while (off < buf.length) {
+        const nl = buf.indexOf(0x0a, off);
+        if (nl < 0) break;
+        const header = buf.slice(off, nl).toString('utf8').split(' ');
+        // "<sha> missing" has no size; anything unparseable ends the scan.
+        if (header.length < 3) break;
+        const size = parseInt(header[2], 10);
+        if (!Number.isFinite(size)) break;
+        const start = nl + 1;
+        bySha.set(header[0], buf.slice(start, start + size).toString('utf8'));
+        off = start + size + 1; // skip the trailing LF git adds after each object
+      }
+      for (const [p, e] of entries) {
+        const content = bySha.get(e.sha);
+        if (content != null) map.set(p, content.replace(/\s+$/, '')); // match gitOut's trim
+      }
+    }
+    // Re-stamp AFTER reading: if the ref moved while we were reading, the stamp we
+    // store is the old one and the next call re-reads rather than trusting a torn view.
+    this._snap = { tip, at: now, stamp, map };
+    return map;
+  }
+
+  /** Drop the memoised snapshot (call after anything that moves the local ref). */
+  _invalidate() {
+    this._snap = null;
+  }
+
   /** Read a file from the store tip. Returns string content or null. */
   read(storePath) {
-    const tip = this.localTip();
-    if (!tip) return null;
-    return gitOut(['cat-file', '-p', `${tip}:${storePath}`], { cwd: this.root });
+    const v = this._snapshot().get(storePath);
+    return v === undefined ? null : v;
   }
 
   /** List store paths under a prefix (e.g. "locks/"). */
   listPrefix(prefix) {
-    const tip = this.localTip();
-    if (!tip) return [];
-    const out = gitOut(['ls-tree', '-r', '--name-only', '-z', tip], { cwd: this.root });
-    if (!out) return [];
-    return out.split('\0').filter((p) => p && p.startsWith(prefix));
+    const out = [];
+    for (const p of this._snapshot().keys()) if (p.startsWith(prefix)) out.push(p);
+    return out;
   }
 
   // ---- writes ------------------------------------------------------------
@@ -271,6 +381,7 @@ class GitStore {
    * Returns the new commit sha.
    */
   write(changes, message) {
+    this._invalidate();
     for (let attempt = 0; attempt < 8; attempt++) {
       const tip = this.localTip(); // may be null on first ever write
       const idx = this._tempIndexPath();
@@ -302,7 +413,10 @@ class GitStore {
         // (empty oldvalue = "must not exist yet" for the first-ever write).
         const casArgs = ['update-ref', this.localRef, commit, tip || ''];
         const cas = runGit(casArgs, { cwd: this.root });
-        if (cas.ok) return commit;
+        if (cas.ok) {
+          this._invalidate(); // the very next read must see what we just wrote
+          return commit;
+        }
         // Someone else moved the ref; retry on the new tip.
       } finally {
         try { fs.unlinkSync(idx); } catch { /* ignore */ }
@@ -315,6 +429,7 @@ class GitStore {
 
   /** Ensure the local registry ref exists (seed from remote or an empty root commit). */
   ensureBranch() {
+    this._invalidate();
     this._migrateLegacyBranch();
     if (!this.localTip()) {
       this.fetch();
@@ -340,6 +455,7 @@ class GitStore {
     if (line && line.split(' ').length > 1) {
       const orphan = this._commitTree(this._treeOf(tip), [], 'connector: registry');
       runGit(['update-ref', this.localRef, orphan, tip], { cwd: this.root });
+      this._invalidate();
     }
   }
 

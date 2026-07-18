@@ -78,6 +78,39 @@ async function main() {
   check('remote list excludes bare "origin"', !brs.remote.some((b) => b.name === 'origin'), JSON.stringify(brs.remote.map((b) => b.name)));
   check('remote entries are remote/branch', brs.remote.every((b) => b.name.includes('/')));
 
+  // The coordination registry branch must never be offered as a push target or shown
+  // in the sidebar - it is our own bookkeeping.
+  git(repo, ['update-ref', 'refs/remotes/origin/claude-connector', 'HEAD']);
+  const brHidden = await gitSvc.branches(repo);
+  check('registry branch hidden from remote branches',
+    !brHidden.remote.some((b) => b.name === 'origin/claude-connector'),
+    JSON.stringify(brHidden.remote.map((b) => b.name)));
+  check('other remote branches still listed', brHidden.remote.some((b) => b.name === 'origin/main'),
+    JSON.stringify(brHidden.remote.map((b) => b.name)));
+
+  // remote name + URL for the Push dialog dropdown
+  const rinfo = await gitSvc.remoteInfo(repo);
+  check('remoteInfo lists origin once', rinfo.filter((r) => r.name === 'origin').length === 1, JSON.stringify(rinfo));
+  check('remoteInfo carries a URL', !!(rinfo.find((r) => r.name === 'origin') || {}).url);
+
+  // branches that exist ON the remote (what the Push dialog offers as targets)
+  const rb = await gitSvc.remoteBranches(repo, 'origin');
+  check('remoteBranches lists main', rb.includes('main'), JSON.stringify(rb));
+  check('remoteBranches strips the remote prefix', rb.every((n) => !n.startsWith('origin/')));
+  check('remoteBranches hides the lock registry branch', !rb.includes('claude-connector'));
+
+  // push a local branch onto a DIFFERENTLY named remote branch (refspec)
+  await gitSvc.checkout(repo, 'feature-x');
+  write(path.join(repo, 'ref.txt'), 'x\n');
+  git(repo, ['add', 'ref.txt']);
+  git(repo, ['commit', '-qm', 'refspec test']);
+  const pr = await gitSvc.push(repo, { remote: 'origin', branch: 'feature-x', remoteBranch: 'renamed-on-server' });
+  check('push with a refspec succeeds', pr.ok === true, pr.stderr);
+  await gitSvc.fetch(repo);
+  const rb2 = await gitSvc.remoteBranches(repo, 'origin');
+  check('refspec created the renamed remote branch', rb2.includes('renamed-on-server'), JSON.stringify(rb2));
+  check('refspec did NOT create the local name on the remote', !rb2.includes('feature-x'), JSON.stringify(rb2));
+
   // delete a LOCAL branch
   await gitSvc.createBranch(repo, 'tmpdel'); // creates + switches to tmpdel
   await gitSvc.checkout(repo, 'feature-x'); // switch away
@@ -227,6 +260,93 @@ async function main() {
   storeR.write([{ path: eng.locks.lockStorePath('src/away.asset'), content: JSON.stringify(awayRec, null, 2) + '\n' }], 'inject away lock');
   const awayOther = LockService.summary(repo).others.find((l) => l.path === 'src/away.asset');
   check('away flag set for an offline owner', awayOther && awayOther.away === true, JSON.stringify(awayOther));
+
+  // ---- index.lock contention + auto-claim convergence --------------------
+  console.log('\n[contention]');
+  // Another git process (our own worker, a Claude hook, or Fork) holds .git/index.lock.
+  // Staging must ride it out instead of dying with "Unable to create index.lock".
+  const lockFile = path.join(repo, '.git', 'index.lock');
+  write(path.join(repo, 'retry.asset'), 'v1\n');
+  fs.writeFileSync(lockFile, '');
+  const releaseAt = Date.now() + 250;
+  const timer = setTimeout(() => { try { fs.rmSync(lockFile, { force: true }); } catch {} }, 250);
+  const staged = await gitSvc.stage(repo, ['retry.asset']);
+  clearTimeout(timer);
+  try { fs.rmSync(lockFile, { force: true }); } catch {}
+  check('stage retries through a held index.lock', staged.ok === true, staged.stderr);
+  check('stage actually waited for the lock', Date.now() >= releaseAt);
+  check('retried stage really staged the file', (await gitSvc.status(repo)).staged.some((f) => f.path === 'retry.asset'));
+
+  // A held index.lock must not stop reads (this is what keeps the UI alive).
+  fs.writeFileSync(lockFile, '');
+  const stUnderLock = await gitSvc.status(repo);
+  try { fs.rmSync(lockFile, { force: true }); } catch {}
+  check('status still works while index.lock is held', Array.isArray(stUnderLock.staged));
+
+  // Auto-claim must CONVERGE: mergeable "lite" files are never whole-file locked, and
+  // the engine has to say so, or the caller offers them again forever.
+  const conv = LockService.autoClaimChanges(repo, ['src/Player.cs', 'src/Scene2.asset']);
+  check('auto-claim reports skipped paths', Array.isArray(conv.skipped), JSON.stringify(conv));
+  check('a mergeable .cs is reported as skipped, not silently ignored', conv.skipped.includes('src/Player.cs'), JSON.stringify(conv.skipped));
+  check('a non-mergeable asset is still claimed', conv.claimed.includes('src/Scene2.asset'), JSON.stringify(conv.claimed));
+  const conv2 = LockService.autoClaimChanges(repo, ['src/Player.cs']);
+  check('re-offering a skipped path claims nothing', conv2.claimed.length === 0, JSON.stringify(conv2.claimed));
+
+  // ---- queue + hand-off (desktop surface) --------------------------------
+  console.log('\n[queue + hand-off]');
+  // Someone else holds a file; we join the line for it.
+  const busyRec = eng.locks.makeClaimRecord(repo, cfgR, 'src/busy.asset', {});
+  busyRec.owner = 'mate@host#m1';
+  busyRec.everDiverged = true;
+  storeR.write([{ path: eng.locks.lockStorePath('src/busy.asset'), content: JSON.stringify(busyRec, null, 2) + '\n' }], 'inject foreign lock');
+  const enq = LockService.enqueue(repo, ['src/busy.asset'], 'need it');
+  check('enqueue reports a position', enq.queued[0] && enq.queued[0].position === 1, JSON.stringify(enq.queued));
+  const sumQ = LockService.summary(repo);
+  const myQ = sumQ.queue.find((q) => q.path === 'src/busy.asset');
+  check('summary lists what you are waiting for', !!myQ, JSON.stringify(sumQ.queue));
+  check('queue entry names the holder', myQ && myQ.holder === 'mate@host#m1', myQ && myQ.holder);
+  check('queue entry is not ready while held', myQ && myQ.ready === false);
+  const mapQ = LockService.lockMap(repo);
+  check('lockMap marks the row as queued', mapQ['src/busy.asset'] && mapQ['src/busy.asset'].queued === true);
+  check('lockMap carries the queue position', mapQ['src/busy.asset'] && mapQ['src/busy.asset'].queuePos === 1);
+
+  // Waiters behind OUR lock are surfaced (this is how "you are blocking someone" shows up).
+  // NB: renameOwner above changed our identity, so re-read the config - a record minted
+  // with the pre-rename owner would not count as ours.
+  const cfgNow = eng.config.loadConfig(repo);
+  const mineQ = eng.locks.makeClaimRecord(repo, cfgNow, 'src/held.asset', {});
+  mineQ.everDiverged = true;
+  const waiterRec = eng.queue.makeRecord(repo, { ...cfgNow, owner: 'mate@host#m1' }, 'src/held.asset', {});
+  storeR.write(
+    [
+      { path: eng.locks.lockStorePath('src/held.asset'), content: JSON.stringify(mineQ, null, 2) + '\n' },
+      { path: eng.queue.queueStorePath('src/held.asset', 'mate@host#m1'), content: JSON.stringify(waiterRec, null, 2) + '\n' },
+    ],
+    'inject held lock + foreign waiter'
+  );
+  const sumW = LockService.summary(repo);
+  check('summary exposes who waits behind your lock',
+    sumW.waitersByPath['src/held.asset'] && sumW.waitersByPath['src/held.asset'][0].owner === 'mate@host#m1',
+    JSON.stringify(sumW.waitersByPath));
+  check('members roster includes teammates who only queued', sumW.members.some((m) => m.owner === 'mate@host#m1'));
+
+  // Hand-off of a lock we hold, on a file with no local changes -> immediate.
+  const ho = LockService.handoff(repo, ['src/held.asset'], 'mate@host#m1', 'all yours');
+  check('hand-off succeeds for a lock you hold', ho.offered[0] && ho.offered[0].ok === true, JSON.stringify(ho.offered));
+  check('clean hand-off releases immediately', ho.offered[0] && ho.offered[0].immediate === true);
+  const afterHo = LockService.summary(repo);
+  check('handed-off lock leaves your list', !afterHo.mine.some((l) => l.path === 'src/held.asset'));
+  const handedRec = eng.locks.getLock(new eng.gitstore.GitStore(repo, cfgNow), 'src/held.asset');
+  check('hand-off tags the tombstone with the recipient', handedRec && handedRec.handoffTo === 'mate@host#m1', JSON.stringify(handedRec && handedRec.handoffTo));
+
+  // Hand-off of a file you don't hold must be refused.
+  const hoBad = LockService.handoff(repo, ['src/busy.asset'], 'mate@host#m1', '');
+  check('cannot hand off a lock you do not hold', hoBad.offered[0] && hoBad.offered[0].ok === false, JSON.stringify(hoBad.offered));
+
+  // Leaving the line.
+  const deq = LockService.dequeue(repo, ['src/busy.asset']);
+  check('dequeue leaves the line', deq.left.includes('src/busy.asset'), JSON.stringify(deq));
+  check('left entry disappears from summary', !LockService.summary(repo).queue.some((q) => q.path === 'src/busy.asset'));
 
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }

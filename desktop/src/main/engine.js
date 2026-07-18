@@ -34,6 +34,7 @@ module.exports = {
   config: require(path.join(base, 'config')),
   gitstore: require(path.join(base, 'gitstore')),
   locks: require(path.join(base, 'locks')),
+  queue: require(path.join(base, 'queue')),
   deferred: require(path.join(base, 'deferred')),
   util: require(path.join(base, 'util')),
 };

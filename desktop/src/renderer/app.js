@@ -228,7 +228,13 @@ async function selectRepo(r) {
 }
 
 // ---- Overview / counts ---------------------------------------------------
-async function refreshActive() {
+/**
+ * Reload the overview. `claim:false` skips the auto-claim pass - used by actions that
+ * cannot change WHICH files are modified (staging only moves a file between two lists),
+ * so they no longer wait on a coordination round trip to feel done. The background
+ * poller still refreshes with claim enabled, so a new file is locked within one poll.
+ */
+async function refreshActive({ claim = true } = {}) {
   if (!state.repo) return;
   state.overview = await invoke('repo:overview', { repo: state.repo });
   const { status, coordination } = state.overview;
@@ -237,7 +243,7 @@ async function refreshActive() {
   setPill('n-coord', coordination.initialized ? coordination.others.length : 0, true);
   if (state.view === 'changes') renderChanges();
   if (state.view === 'coord') renderCoord();
-  maybeAutoClaim();
+  if (claim) maybeAutoClaim();
 }
 
 /** Auto-claim every changed file that isn't ignored or already locked, in one batch. */
@@ -262,19 +268,30 @@ function maybeAutoClaim() {
     if (l && (l.state === 'self' || l.state === 'busy')) return false;
     if (exceptions.has(p)) return false; // user manually unlocked it
     if (matchesIgnore(p, patterns)) return false;
+    // The engine refuses some paths for reasons this side cannot see (mergeable
+    // "lite" files are never whole-file locked). Without remembering that answer we
+    // would offer the same files on every refresh forever, and each round cost a
+    // network fetch - which is what made the whole app feel sluggish.
+    if (autoClaimSkip.has(p)) return false;
     return true;
   });
   if (!need.length) return;
   autoClaiming = true;
   setBusy(true);
   invoke('lock:autoClaim', { repo: state.repo, changedPaths: need })
+    .then((r) => {
+      for (const p of (r && r.skipped) || []) autoClaimSkip.add(p);
+      // Only re-read the world if something actually changed in it.
+      return r && r.claimed && r.claimed.length ? refreshActive({ claim: false }) : null;
+    })
     .catch(() => {})
     .finally(() => {
       autoClaiming = false;
       setBusy(false);
-      refreshActive(); // reflect the new locks (converges: nothing left to claim)
     });
 }
+// Paths the engine told us it will never auto-claim (per session).
+const autoClaimSkip = new Set();
 function setPill(id, n, warn) {
   const b = $(id);
   b.textContent = n;
@@ -401,26 +418,46 @@ function fileRow(f, staged) {
   const li = document.createElement('li');
   li.className = state.selected && state.selected.file === p && state.selected.staged === staged ? 'selected' : '';
   const lock = lockFor(p);
-  const lockHtml = lock
-    ? `<span class="lockbadge ${lock.state}" title="${esc(lock.owner)} · ${esc(lock.branch)}${lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegions(lock.regions) : ''}">${lock.state === 'self' ? '🔒 you' : lock.state === 'busy' ? '🔒 ' + esc(lock.owner) : '⚠ stale'}</span>`
-    : '';
-  // Working-tree rows get Discard + Lock/Unlock on hover; staged rows just the checkbox.
+  let lockHtml = '';
+  if (lock && lock.state) {
+    const tip = `${esc(lock.owner || '')} · ${esc(lock.branch || '')}${lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegions(lock.regions) : ''}`;
+    if (lock.state === 'self') {
+      // A lock the queue handed us reads differently from one we took ourselves.
+      const label = lock.granted ? '🟢 yours (your turn)' : '🔒 you';
+      const wait = lock.waiters ? ` · ${lock.waiters} waiting` : '';
+      lockHtml = `<span class="lockbadge ${lock.granted ? 'granted' : 'self'}" title="${tip}">${label}${wait}</span>`;
+    } else if (lock.state === 'busy') {
+      const pos = lock.queued ? ` · #${lock.queuePos}` : '';
+      lockHtml = `<span class="lockbadge busy${lock.queued ? ' queued' : ''}" title="${tip}">🔒 ${esc(lock.owner)}${pos}</span>`;
+    } else if (lock.state === 'stale') {
+      lockHtml = `<span class="lockbadge stale" title="${tip}">⚠ stale</span>`;
+    }
+  }
+  // Working-tree rows get Discard + Lock/Unlock on hover; staged rows have no row actions.
+  // A busy row used to offer nothing at all - now it offers a place in the queue.
+  const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
   const actions = staged
     ? ''
     : `<button data-a="discard" title="Discard changes">Discard</button>` +
+      (busy && lock.queued ? `<button data-a="leave" title="Give up your place in line">Leave queue</button>` : '') +
+      (busy && !lock.queued ? `<button data-a="wait" title="Join the line - the file is claimed for you when it frees">Wait for it</button>` : '') +
+      (lock && lock.state === 'self' ? `<button data-a="handoff" title="Give this lock to a teammate">Hand off</button>` : '') +
       (lock && lock.state === 'self' ? `<button data-a="release">Unlock</button>` : '') +
-      (!lock ? `<button data-a="claim">Lock</button>` : '');
+      (!lock || lock.state === 'free' ? `<button data-a="claim">Lock</button>` : '');
   li.innerHTML =
-    `<input type="checkbox" class="stage-cb"${staged ? ' checked' : ''} title="${staged ? 'Unstage' : 'Stage'}" />` +
     `<span class="code ${codeClass(code)}">${code}</span>` +
     `<span class="fp">${esc(p)}</span>` + lockHtml +
     `<span class="row-actions">${actions}</span>`;
-  const cb = li.querySelector('.stage-cb');
-  cb.onclick = (e) => e.stopPropagation();
-  cb.onchange = () => rowAction(staged ? 'unstage' : 'stage', p);
+  li.title = p + (staged ? '  (double-click to unstage)' : '  (double-click to stage)');
+  // Single click only SELECTS (shows the diff). Staging is explicit: the header
+  // Stage/Unstage button or a double-click - so nothing moves by accident.
   li.onclick = (e) => {
     if (e.target.dataset.a) { e.stopPropagation(); rowAction(e.target.dataset.a, p); }
     else selectFile(p, staged);
+  };
+  li.ondblclick = (e) => {
+    if (e.target.dataset.a) return;
+    rowAction(staged ? 'unstage' : 'stage', p);
   };
   return li;
 }
@@ -440,7 +477,13 @@ function renderChanges() {
   for (const f of changed) unstaged.appendChild(fileRow(f, false));
   // Both sections always visible, with live counts.
   $('h-staged').textContent = `Staged (${status.staged.length})`;
-  $('h-unstaged').textContent = `Changes (${changed.length})`;
+  $('h-unstaged').textContent = `Unstaged (${changed.length})`;
+  const sel = state.selected;
+  // Header buttons act on the selection, or on everything when nothing is selected.
+  $('btn-stage').textContent = sel && !sel.staged ? 'Stage' : 'Stage all';
+  $('btn-unstage').textContent = sel && sel.staged ? 'Unstage' : 'Unstage all';
+  $('btn-stage').disabled = changed.length === 0;
+  $('btn-unstage').disabled = status.staged.length === 0;
   $('grp-staged').classList.remove('hidden');
   const emptyS = $('empty-staged');
   const emptyU = $('empty-unstaged');
@@ -452,12 +495,19 @@ async function rowAction(action, file) {
   // Lock/Unlock: optimistic + background (feels instant), syncs via origin.
   if (action === 'claim') { toast('Locked ' + file, 'ok'); return runClaim([file]); }
   if (action === 'release') { toast('Unlocked ' + file, 'ok'); return runRelease('lock:release', [file]); }
+  if (action === 'wait') return queueAction('lock:enqueue', file);
+  if (action === 'leave') return queueAction('lock:dequeue', file);
+  if (action === 'handoff') {
+    const c = (state.overview && state.overview.coordination) || {};
+    return openHandoff(file, (c.waitersByPath || {})[file] || []);
+  }
   if (action === 'discard' && !confirm(`Discard changes to ${file}?`)) return;
   await withBusy(async () => {
     if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files: [file] });
     else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files: [file] });
     else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files: [file] });
-    await refreshActive();
+    // Staging does not change which files are modified, so skip the auto-claim pass.
+    await refreshActive({ claim: action !== 'stage' && action !== 'unstage' });
   });
 }
 async function selectFile(file, staged, keep) {
@@ -537,11 +587,15 @@ function renderDiff(container, text, hunkAction) {
 
 // ---- Commit --------------------------------------------------------------
 async function doCommit() {
-  const msg = $('commit-msg').value.trim();
-  if (!msg) return toast('Enter a commit message', 'err');
+  // Git convention: short subject, blank line, then the free-form description.
+  const subject = $('commit-subject').value.trim();
+  const body = $('commit-msg').value.trim();
+  if (!subject) return toast('Enter a commit subject', 'err');
+  const msg = body ? `${subject}\n\n${body}` : subject;
   const amend = $('amend').checked;
   await withBusy(async () => {
     if (await gitMut('git:commit', { repo: state.repo, message: msg, amend }, 'Committed')) {
+      $('commit-subject').value = '';
       $('commit-msg').value = '';
       $('amend').checked = false;
       await refreshActive();
@@ -705,15 +759,48 @@ async function renderCoord() {
     $('coord-meta').innerHTML = `Owner <b>${esc(c.owner)}</b> · integration <b>${esc(c.integrationBranch)}</b>`;
     $('policy-select').value = c.policy;
   }
-  fillLockCol('locks-mine', (c.mine || []).map((l) => ({ path: l.path, who: l.branch, release: true })));
+  const waitersBy = c.waitersByPath || {};
+  const queued = new Set((c.queue || []).map((q) => q.path));
+
+  // Your locks: how many people are stuck behind each, and the polite way out.
+  fillLockCol('locks-mine', (c.mine || []).map((l) => {
+    const w = waitersBy[l.path] || [];
+    return {
+      path: l.path,
+      who: `${l.branch}${w.length ? `  ·  ${w.length} waiting` : ''}`,
+      release: true,
+      actions: [{
+        label: w.length ? `Hand off (${w.length})` : 'Hand off',
+        title: w.length
+          ? `Waiting: ${w.map((x) => x.owner).join(', ')}. Hand this file to one of them instead of making them wait.`
+          : 'Give this lock to a teammate.',
+        onClick: () => openHandoff(l.path, w),
+      }],
+    };
+  }), 'You hold no locks.');
+
+  // Others' locks: queueing is the first-class action; Force unlock stays available
+  // but is no longer the only thing you can do about a busy file.
   fillLockCol('locks-others', (c.others || []).map((l) => ({
     path: l.path + (l.mode === 'lite' && l.regions ? `  ·L ${fmtRegions(l.regions)}` : ''),
     who: `${l.owner}${l.away ? ' ⚠ away' : ''}${l.stale ? ' (stale)' : ''}`,
     force: true,
     forcePath: l.path,
-  })));
-  fillLockCol('locks-deferred', (c.deferred || []).map((d) => ({ path: d.path, who: d.status })));
-  renderRoster(c.others || []);
+    actions: [queued.has(l.path)
+      ? { label: 'Leave queue', title: 'Give up your place in line for this file.', onClick: () => queueAction('lock:dequeue', l.path) }
+      : { label: 'Wait for it', title: 'Join the line. The file is claimed for you automatically when it frees.', onClick: () => queueAction('lock:enqueue', l.path) }],
+  })), 'Nobody else holds locks.');
+
+  // The shared queue, from your side.
+  fillLockCol('locks-deferred', (c.queue || []).map((q) => ({
+    path: q.path,
+    who: q.ready
+      ? 'ready - claiming for you'
+      : `#${q.position}${q.holder ? ' behind ' + q.holder : ''}${q.holderAway ? ' ⚠ away' : ''}`,
+    actions: [{ label: 'Leave', title: 'Leave the line for this file.', onClick: () => queueAction('lock:dequeue', q.path) }],
+  })), 'You are not waiting for anything.');
+
+  renderRoster(c.members || [], c.others || []);
   if (document.activeElement !== $('ignore-text')) $('ignore-text').value = (c.lockIgnore || []).join('\n');
   const text = await invoke('lock:rulesGet', { repo: state.repo });
   if (document.activeElement !== $('rules-text')) $('rules-text').value = text || '';
@@ -755,13 +842,22 @@ async function saveIgnore() {
   toast('Ignore list saved', 'ok');
   await refreshActive();
 }
-function fillLockCol(id, items) {
+function fillLockCol(id, items, emptyText) {
   const ul = $(id);
   ul.innerHTML = '';
-  if (!items.length) { ul.innerHTML = '<li class="who">(none)</li>'; return; }
+  if (!items.length) { ul.innerHTML = `<li class="who">${esc(emptyText || '(none)')}</li>`; return; }
   for (const it of items) {
     const li = document.createElement('li');
     li.innerHTML = `<span class="lp" title="${esc(it.path)}">${esc(it.path)}</span><span class="who">${esc(it.who || '')}</span>`;
+    // Generic extra buttons (Hand off, Wait for it, Leave queue, ...).
+    for (const a of it.actions || []) {
+      const btn = document.createElement('button');
+      btn.textContent = a.label;
+      if (a.className) btn.className = a.className;
+      if (a.title) btn.title = a.title;
+      btn.onclick = a.onClick;
+      li.appendChild(btn);
+    }
     if (it.release) {
       const btn = document.createElement('button');
       btn.textContent = 'Unlock';
@@ -814,23 +910,48 @@ function runClaim(files) {
     });
 }
 
-/** Admin roster: group others' locks by owner, with a bulk "Release all" per owner. */
-function renderRoster(others) {
+/** Join / leave the shared line for one file. Optimistic like Lock/Unlock. */
+function queueAction(channel, file) {
+  toast(channel === 'lock:enqueue' ? 'Queued for ' + file : 'Left the queue for ' + file, 'ok');
+  setBusy(true);
+  invoke(channel, { repo: state.repo, files: [file] })
+    .catch(() => toast('Sync failed - will retry on next sync', 'err'))
+    .finally(async () => {
+      setBusy(false);
+      await refreshActive();
+      if (state.view === 'coord') renderCoord();
+    });
+}
+
+/**
+ * Admin roster: everyone the registry knows about (not just current lock holders,
+ * so you can hand a file to someone who happens to hold nothing right now).
+ */
+function renderRoster(members, others) {
   const ul = $('roster');
   ul.innerHTML = '';
   const byOwner = new Map();
+  for (const m of members) {
+    if (m.self) continue;
+    byOwner.set(m.owner, { count: 0, stale: false, away: m.away, lastSeen: m.lastSeen });
+  }
   for (const l of others) {
-    if (!byOwner.has(l.owner)) byOwner.set(l.owner, { count: 0, stale: false });
+    if (!byOwner.has(l.owner)) byOwner.set(l.owner, { count: 0, stale: false, away: l.away, lastSeen: null });
     const o = byOwner.get(l.owner);
     o.count++;
     if (l.stale) o.stale = true;
   }
-  if (!byOwner.size) { ul.innerHTML = '<li class="who">(no one else holds locks)</li>'; return; }
+  if (!byOwner.size) { ul.innerHTML = '<li class="who">(no one else yet)</li>'; return; }
   for (const [owner, o] of byOwner) {
     const li = document.createElement('li');
+    // Last seen is the useful signal here: it is what tells you whether waiting for
+    // this person is reasonable or whether you should force-unlock.
+    const seen = o.lastSeen ? relTime(o.lastSeen) : 'never seen';
     li.innerHTML =
-      `<span class="lp"><span class="owner-name">${esc(owner)}</span>${o.stale ? ' <span class="who">(stale)</span>' : ''}</span>` +
-      `<span class="who">${o.count} lock${o.count > 1 ? 's' : ''}</span>`;
+      `<span class="lp"><span class="owner-name">${esc(owner)}</span>${o.stale ? ' <span class="who">(stale)</span>' : ''}` +
+      `<span class="seen ${o.away ? 'away' : 'on'}">${o.away ? '⚠ ' : ''}${esc(seen)}</span></span>` +
+      `<span class="who">${o.count ? o.count + ' lock' + (o.count > 1 ? 's' : '') : 'no locks'}</span>`;
+    if (!o.count) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
     btn.className = 'danger';
@@ -848,6 +969,88 @@ function renderRoster(others) {
     ul.appendChild(li);
   }
 }
+/**
+ * Hand-off dialog. Anyone already queued for this file is pinned to the top of the
+ * picker - handing it to someone who is actually waiting is the common case.
+ */
+function openHandoff(file, waiters) {
+  const c = (state.overview && state.overview.coordination) || {};
+  $('ho-file').value = file;
+  $('ho-note').value = '';
+  // A native <select> truncates long owner ids and can't do two lines, so this is a
+  // list: full name on top, presence underneath.
+  const sel = $('ho-owner');
+  sel.innerHTML = '';
+  state.handoffTo = null;
+  const waiting = new Map((waiters || []).map((w) => [w.owner, true]));
+  const members = (c.members || []).filter((m) => !m.self);
+  const ordered = [...members].sort((a, b) => (waiting.has(b.owner) ? 1 : 0) - (waiting.has(a.owner) ? 1 : 0));
+  for (const m of ordered) {
+    const li = document.createElement('li');
+    li.className = 'picker-row';
+    const when = m.lastSeen ? relTime(m.lastSeen) : 'never seen';
+    li.innerHTML =
+      `<span class="picker-name" title="${esc(m.owner)}">${esc(m.owner)}</span>` +
+      `<span class="picker-sub ${m.away ? 'away' : 'on'}">${m.away ? '⚠ away · ' : ''}${esc(when)}` +
+      `${waiting.has(m.owner) ? ' · already waiting for this file' : ''}</span>`;
+    li.onclick = () => {
+      state.handoffTo = m.owner;
+      for (const r of sel.children) r.classList.remove('selected');
+      li.classList.add('selected');
+    };
+    sel.appendChild(li);
+  }
+  if (!ordered.length) {
+    sel.innerHTML = '<li class="picker-row empty">No teammates known yet - Sync locks first.</li>';
+  } else {
+    sel.firstChild.click(); // preselect the most likely recipient
+  }
+  // Handing over a file you are still editing would hand over a merge conflict, so
+  // that case is deferred instead of released. Say so plainly.
+  const dirty = !!(state.overview && state.overview.status && changedPaths(state.overview.status).includes(file));
+  $('ho-hint').textContent = dirty
+    ? 'You still have uncommitted changes here, so the lock stays yours for now - it transfers automatically as soon as your change is merged or reverted.'
+    : 'They pick this up automatically within a few seconds. This releases your lock, so re-lock the file if you keep working on it.';
+  $('ho-go').textContent = dirty ? 'Hand off when done' : 'Hand off';
+  $('handoff-modal').classList.remove('hidden');
+}
+function closeHandoff() { $('handoff-modal').classList.add('hidden'); }
+async function doHandoff() {
+  const file = $('ho-file').value;
+  const toOwner = state.handoffTo;
+  if (!toOwner) return toast('Pick who gets the file', 'err');
+  const note = $('ho-note').value.trim();
+  closeHandoff();
+  setBusy(true);
+  try {
+    const r = await invoke('lock:handoff', { repo: state.repo, files: [file], toOwner, note });
+    const one = r && r.offered && r.offered[0];
+    if (one && one.ok) toast(one.immediate ? `Handed ${file} to ${toOwner}` : `${toOwner} gets ${file} when your changes land`, 'ok');
+    else toast((one && one.reason) || 'Hand-off failed', 'err');
+  } catch {
+    toast('Hand-off failed - will retry on next sync', 'err');
+  } finally {
+    setBusy(false);
+    await refreshActive();
+    if (state.view === 'coord') renderCoord();
+  }
+}
+/** All paths with local changes (staged, unstaged or untracked). */
+function changedPaths(status) {
+  return [
+    ...status.staged.map((f) => f.path),
+    ...status.unstaged.map((f) => f.path),
+    ...status.untracked,
+  ];
+}
+function relTime(ts) {
+  const min = Math.round((Date.now() - ts) / 60000);
+  if (min < 1) return 'active now';
+  if (min < 60) return `active ${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `active ${h} h ago` : `active ${Math.round(h / 24)} d ago`;
+}
+
 async function saveRules() {
   await invoke('lock:rulesSet', { repo: state.repo, text: $('rules-text').value });
   toast('Rules saved & queued for sync', 'ok');
@@ -858,36 +1061,122 @@ async function setPolicy() {
 }
 
 // ---- Toolbar -------------------------------------------------------------
+/**
+ * Push dialog, laid out like Fork: pick the LOCAL branch, then pick the target as a
+ * single list of every existing remote branch (plus "default" and "Custom…").
+ * Splitting remote and branch into two fields was technically correct but made you
+ * type a branch name you could already see in the sidebar.
+ */
 async function openPushDialog() {
   if (!state.repo) return;
   const bi = state.overview ? state.overview.branch : await invoke('git:branchInfo', { repo: state.repo });
-  $('push-branch').value = bi.branch;
-  const rems = await invoke('git:remotes', { repo: state.repo });
-  const list = rems.length ? rems : ['origin'];
-  const def = bi.upstream ? bi.upstream.split('/')[0] : list[0];
-  const sel = $('push-remote');
-  sel.innerHTML = '';
-  for (const r of list) {
+  const br = (await invoke('git:branches', { repo: state.repo })) || { local: [], remote: [] };
+  const info = (await invoke('git:remoteInfo', { repo: state.repo })) || [];
+  state.pushRemotes = info.length ? info : [{ name: 'origin', url: '' }];
+  state.pushLocal = br.local && br.local.length ? br.local : [{ name: bi.branch, upstream: bi.upstream }];
+  state.pushRemoteBranches = (br.remote || []).map((b) => b.name);
+
+  const bsel = $('push-branch');
+  bsel.innerHTML = '';
+  for (const b of state.pushLocal) {
     const o = document.createElement('option');
-    o.value = r;
-    o.textContent = r + (r === def ? '  (default)' : '');
-    if (r === def) o.selected = true;
-    sel.appendChild(o);
+    o.value = b.name;
+    o.textContent = b.name;
+    if (b.name === bi.branch) o.selected = true;
+    bsel.appendChild(o);
   }
+
+  const rsel = $('push-remote');
+  rsel.innerHTML = '';
+  for (const r of state.pushRemotes) {
+    const o = document.createElement('option');
+    o.value = r.name;
+    o.textContent = r.name + (r.url ? '  -  ' + r.url.replace(/^\w+:\/\//, '').replace(/\.git$/, '') : '');
+    rsel.appendChild(o);
+  }
+
+  fillPushTargets();
   $('push-tags').checked = false;
   $('push-force').checked = false;
   $('push-modal').classList.remove('hidden');
 }
+
+/** The upstream of the currently selected local branch, e.g. "origin/main". */
+function pushUpstream() {
+  const name = $('push-branch').value;
+  const b = (state.pushLocal || []).find((x) => x.name === name);
+  return b && b.upstream ? b.upstream : null;
+}
+
+/** Rebuild the "To" list for the selected local branch. */
+function fillPushTargets() {
+  const branch = $('push-branch').value;
+  const up = pushUpstream();
+  const defTarget = up || `${(state.pushRemotes[0] || {}).name || 'origin'}/${branch}`;
+  const sel = $('push-to');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const add = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    sel.appendChild(o);
+    return o;
+  };
+  add(defTarget, `default (${defTarget})`);
+  for (const rb of state.pushRemoteBranches) {
+    if (rb === defTarget) continue;
+    add(rb, rb);
+  }
+  add('__custom__', 'Custom…');
+  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  onPushTargetChange();
+}
+
+/** Show the custom remote+name row only for "Custom…", and explain the target. */
+function onPushTargetChange() {
+  const v = $('push-to').value;
+  const branch = $('push-branch').value;
+  const custom = v === '__custom__';
+  $('push-custom-row').classList.toggle('hidden', !custom);
+  if (custom) {
+    if (!$('push-remote-branch').value.trim()) $('push-remote-branch').value = branch;
+    $('push-hint').textContent =
+      `Creates "${$('push-remote-branch').value.trim() || branch}" on ${$('push-remote').value} if it does not exist yet.`;
+    return;
+  }
+  const { remote, remoteBranch } = splitTarget(v);
+  const known = state.pushRemoteBranches.includes(v);
+  const up = pushUpstream();
+  $('push-hint').textContent =
+    `${branch} → ${remote}/${remoteBranch}` +
+    (known ? '' : ' (will be created)') +
+    (up ? '' : ' · will be set as the upstream for this branch');
+}
+
+/** "origin/feature/x" -> { remote: "origin", remoteBranch: "feature/x" } (remotes have no "/"). */
+function splitTarget(v) {
+  const i = v.indexOf('/');
+  return i < 0
+    ? { remote: v, remoteBranch: $('push-branch').value }
+    : { remote: v.slice(0, i), remoteBranch: v.slice(i + 1) };
+}
 function closePush() { $('push-modal').classList.add('hidden'); }
 async function doPush() {
-  const remote = $('push-remote').value;
   const branch = $('push-branch').value;
+  const target = $('push-to').value;
+  const custom = target === '__custom__';
+  const remote = custom ? $('push-remote').value : splitTarget(target).remote;
+  const remoteBranch = custom
+    ? $('push-remote-branch').value.trim() || branch
+    : splitTarget(target).remoteBranch;
   const force = $('push-force').checked;
   const tags = $('push-tags').checked;
-  const setUpstream = !(state.overview && state.overview.branch && state.overview.branch.upstream);
+  // Track the branch we just pushed to, unless it already has an upstream.
+  const setUpstream = !pushUpstream();
   closePush();
   await withBusy(async () => {
-    if (await gitMut('git:push', { repo: state.repo, remote, branch, force, tags, setUpstream }, 'Pushed')) {
+    if (await gitMut('git:push', { repo: state.repo, remote, branch, remoteBranch, force, tags, setUpstream }, 'Pushed')) {
       await refreshActive();
     }
   });
@@ -926,7 +1215,6 @@ function wire() {
   $('btn-ignore-save').onclick = saveIgnore;
   $('btn-claude-toggle').onclick = toggleClaude;
   // Settings modal
-  document.querySelector('.repo-title .gear').onclick = openSettings;
   $('btn-settings').onclick = openSettings;
   $('set-close').onclick = closeSettings;
   $('set-cancel').onclick = closeSettings;
@@ -935,6 +1223,14 @@ function wire() {
   $('push-close').onclick = closePush;
   $('push-cancel').onclick = closePush;
   $('push-go').onclick = doPush;
+  $('ho-close').onclick = closeHandoff;
+  $('ho-cancel').onclick = closeHandoff;
+  $('ho-go').onclick = doHandoff;
+  $('handoff-modal').onclick = (e) => { if (e.target === $('handoff-modal')) closeHandoff(); };
+  $('push-branch').onchange = fillPushTargets;
+  $('push-to').onchange = onPushTargetChange;
+  $('push-remote').onchange = onPushTargetChange;
+  $('push-remote-branch').oninput = onPushTargetChange;
   $('push-modal').onclick = (e) => { if (e.target === $('push-modal')) closePush(); };
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.onclick = () => {
@@ -959,13 +1255,17 @@ function wire() {
     }
   };
   $('policy-select').onchange = setPolicy;
-  document.querySelector('[data-act="stage-all"]').onclick = async () => {
-    const files = [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
-    if (files.length) { await gitMut('git:stage', { repo: state.repo, files }); await refreshActive(); }
+  $('btn-stage').onclick = async () => {
+    const sel = state.selected;
+    const files = sel && !sel.staged
+      ? [sel.file]
+      : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
+    if (files.length) { await gitMut('git:stage', { repo: state.repo, files }); state.selected = null; await refreshActive({ claim: false }); }
   };
-  document.querySelector('[data-act="unstage-all"]').onclick = async () => {
-    const files = state.overview.status.staged.map((f) => f.path);
-    if (files.length) { await gitMut('git:unstage', { repo: state.repo, files }); await refreshActive(); }
+  $('btn-unstage').onclick = async () => {
+    const sel = state.selected;
+    const files = sel && sel.staged ? [sel.file] : state.overview.status.staged.map((f) => f.path);
+    if (files.length) { await gitMut('git:unstage', { repo: state.repo, files }); state.selected = null; await refreshActive({ claim: false }); }
   };
   window.api.on('repo:changed', ({ repo }) => {
     if (repo === state.repo) refreshActive();

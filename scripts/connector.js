@@ -17,6 +17,9 @@
  *   sync                         Fetch, auto-release resolved locks, push
  *   gc                           Auto-release your resolved locks (no push)
  *   todo [--recheck] [--json]    Show/refresh the deferred queue
+ *   queue [paths...] [--json]    Join the shared line for busy files (no paths = show your place)
+ *   unqueue <paths...>           Leave the line / decline a hand-off
+ *   handoff <paths...> --to <o>  Give a lock you hold to a named teammate
  *   rules show                   Print shared project rules
  *   rules append <text...>       Append a line/block to shared project rules
  *   config get [key]             Show config
@@ -34,6 +37,7 @@ const util = require('./util');
 const { loadConfig, saveConfig, isInitialized, dataDir, configPath, DATA_DIR } = require('./config');
 const { GitStore } = require('./gitstore');
 const locks = require('./locks');
+const queue = require('./queue');
 const deferred = require('./deferred');
 
 const RULES_STORE_PATH = 'rules/RULES.md';
@@ -255,6 +259,132 @@ function cmdRelease(argv) {
   if (!done.length) process.stdout.write('  nothing to release.\n');
 }
 
+/** `queue <paths...>` - join the shared line for busy files. */
+function cmdQueue(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts, positionals } = parseArgs(argv, ['note']);
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+
+  if (positionals.length === 0) {
+    // No paths: report where we stand.
+    const mine = queue.myEntries(store, cfg);
+    if (opts.json) {
+      const rows = mine.map((r) => ({
+        ...r,
+        position: queue.positionOf(store, cfg, r.path, cfg.owner),
+        holder: queue.nextFor(store, cfg, r.path).holder,
+      }));
+      process.stdout.write(JSON.stringify({ queue: rows }, null, 2) + '\n');
+      return;
+    }
+    if (!mine.length) {
+      process.stdout.write('You are not waiting for anything.\n');
+      return;
+    }
+    for (const r of mine) {
+      const { holder } = queue.nextFor(store, cfg, r.path);
+      const pos = queue.positionOf(store, cfg, r.path, cfg.owner);
+      process.stdout.write(`  #${pos}  ${r.path}${holder ? '  (held by ' + holder + ')' : '  (free - claiming next sync)'}\n`);
+    }
+    return;
+  }
+
+  const changes = [];
+  const lines = [];
+  for (const p of positionals) {
+    const rel = util.toRepoRel(root, p);
+    const { state, lock } = locks.classify(store, cfg, rel);
+    const mode = locks.lockModeFor(rel, cfg);
+    const res = queue.enqueue(root, cfg, store, rel, {
+      note: opts.note || '',
+      origin: 'manual',
+      waitingOn: lock ? lock.owner : null,
+      mode,
+      regions: mode === 'lite' ? locks.fileHunks(root, cfg, rel) : null,
+    });
+    changes.push(...res.changes);
+    lines.push({ rel, state, pos: res.position });
+  }
+  if (changes.length) {
+    store.write(changes, `connector: queue by ${cfg.owner}`);
+    store.push(cfg.hookNetTimeoutMs);
+  }
+  for (const l of lines) {
+    const pos = queue.positionOf(store, cfg, l.rel, cfg.owner);
+    process.stdout.write(`  queued    ${l.rel}  (#${pos || l.pos || 1}${l.state === 'busy' ? '' : ' - free, will be claimed on the next sync'})\n`);
+  }
+}
+
+/** `unqueue <paths...>` - leave the line (also declines a pending hand-off). */
+function cmdUnqueue(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { positionals } = parseArgs(argv, []);
+  if (positionals.length === 0) fail('unqueue: give at least one file path.');
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+  const changes = [];
+  const done = [];
+  for (const p of positionals) {
+    const rel = util.toRepoRel(root, p);
+    const ch = queue.decline(cfg, store, rel);
+    if (ch.length) {
+      changes.push(...ch);
+      done.push(rel);
+    }
+  }
+  if (changes.length) {
+    store.write(changes, `connector: unqueue by ${cfg.owner}`);
+    store.push(cfg.hookNetTimeoutMs);
+  }
+  for (const rel of done) process.stdout.write(`  left      ${rel}\n`);
+  if (!done.length) process.stdout.write('  not queued for any of those.\n');
+}
+
+/** `handoff <paths...> --to <owner> [--note ...]` - give a lock you hold to a teammate. */
+function cmdHandoff(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts, positionals } = parseArgs(argv, ['to', 'note']);
+  if (!opts.to) fail('handoff: --to <owner> is required.');
+  if (positionals.length === 0) fail('handoff: give at least one file path.');
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+
+  const changes = [];
+  const out = [];
+  for (const p of positionals) {
+    const rel = util.toRepoRel(root, p);
+    const rec = queue.lockRecordFor(store, rel, cfg.owner);
+    if (!rec || rec.status !== 'active' || rec.owner !== cfg.owner) {
+      out.push(`  skipped   ${rel}  (you don't hold this)`);
+      continue;
+    }
+    // Still diverging? Keep the lock and tag it - releasing now would hand the
+    // recipient a merge conflict. runGc completes the hand-off once it resolves.
+    const dirty = locks.divergesFromShared(root, cfg, rel);
+    changes.push(queue.makeHandoff(rec, opts.to, opts.note || '', { release: !dirty }));
+    out.push(
+      dirty
+        ? `  pending   ${rel}  -> ${opts.to} (once your changes are merged or reverted)`
+        : `  handed    ${rel}  -> ${opts.to}`
+    );
+  }
+  if (changes.length) {
+    store.write(changes, `connector: handoff by ${cfg.owner} -> ${opts.to}`);
+    store.push(cfg.hookNetTimeoutMs);
+  }
+  for (const l of out) process.stdout.write(l + '\n');
+}
+
 function cmdCheck(argv) {
   const root = getRoot();
   requireInit(root);
@@ -317,10 +447,19 @@ function cmdStatus(argv) {
   const mine = all.filter((l) => l.owner === cfg.owner);
   const others = all.filter((l) => l.owner !== cfg.owner);
   const pend = deferred.pending(root);
+  // Shared queue: what we are waiting for, and who is waiting behind our locks.
+  const waiting = queue.myEntries(store, cfg).map((r) => ({
+    ...r,
+    position: queue.positionOf(store, cfg, r.path, cfg.owner),
+    holder: queue.nextFor(store, cfg, r.path).holder,
+  }));
+  const behindMe = mine
+    .map((l) => ({ path: l.path, waiters: queue.waitersFor(store, cfg, l.path).filter((w) => w.owner !== cfg.owner) }))
+    .filter((x) => x.waiters.length);
 
   if (opts.json) {
     process.stdout.write(
-      JSON.stringify({ config: publicConfig(cfg), mine, others, deferred: pend }, null, 2) + '\n'
+      JSON.stringify({ config: publicConfig(cfg), mine, others, deferred: pend, waiting, behindMe }, null, 2) + '\n'
     );
     return;
   }
@@ -335,6 +474,18 @@ function cmdStatus(argv) {
     process.stdout.write(`  • ${l.path}  by ${l.owner} [${l.branch}]${exp}\n`);
   }
   if (!others.length) process.stdout.write('  (none)\n');
+  process.stdout.write(`\nYou are waiting for (${waiting.length}):\n`);
+  for (const w of waiting) {
+    const where = w.holder ? `held by ${w.holder}` : 'free - claiming on next sync';
+    process.stdout.write(`  • #${w.position}  ${w.path}  (${where})\n`);
+  }
+  if (!waiting.length) process.stdout.write('  (none)\n');
+  if (behindMe.length) {
+    process.stdout.write(`\nWaiting on YOUR locks (${behindMe.length}):\n`);
+    for (const b of behindMe) {
+      process.stdout.write(`  • ${b.path}  <- ${b.waiters.map((w) => w.owner).join(', ')}\n`);
+    }
+  }
   process.stdout.write(`\nDeferred queue (${pend.length}):\n`);
   for (const d of pend) {
     process.stdout.write(`  • ${d.path}  [${d.status}]${d.waitingOn ? '  waiting on ' + d.waitingOn : ''}\n`);
@@ -347,7 +498,54 @@ function publicConfig(cfg) {
   return rest;
 }
 
-/** Auto-release any of OUR locks whose files are no longer diverging. Returns freed paths. */
+/**
+ * Promote OURSELVES when we reach the front of the queue for a file that is now free.
+ *
+ * Two-phase, because two machines can decide they are first in the same poll window:
+ *   pass N   - write our own claim AND flip our queue entry to status:'claiming'
+ *   pass N+1 - re-read the lock. Ours -> tombstone the queue entry (we're in).
+ *              Someone else's -> back to 'waiting' with the ORIGINAL createdAt, so
+ *              losing the race costs us nothing but a poll.
+ * Never tombstone the queue entry optimistically: that is what would turn a lost
+ * race into a silently dropped place in line.
+ */
+function runQueue(root, cfg, store) {
+  const changes = [];
+  const granted = [];
+  if (cfg.autoPromote === false) return { granted, changes };
+  for (const rec of queue.myEntries(store, cfg)) {
+    if (rec.status === 'claiming') {
+      const held = queue.lockRecordFor(store, rec.path, cfg.owner);
+      const isMine = held && held.status === 'active' && held.owner === cfg.owner;
+      if (isMine) {
+        changes.push(...queue.dequeue(cfg, store, rec.path));
+        granted.push(rec.path);
+      } else {
+        changes.push(queue.markWaiting(cfg, rec));
+      }
+      continue;
+    }
+    const { holder, eligible } = queue.nextFor(store, cfg, rec.path);
+    if (holder) continue;
+    if (!eligible.some((r) => r.owner === cfg.owner)) continue;
+    if (!queue.isReadyFor(store, cfg, rec)) continue;
+    // The claim is minted HERE, against OUR working tree - never copied from the
+    // person who released it (their blobs/branch would make our next gc think the
+    // work was already merged and drop the lock immediately).
+    const claim =
+      rec.mode === 'lite' && rec.regions && rec.regions.length
+        ? locks.makeRegionRecord(root, cfg, rec.path, rec.regions, { origin: 'queue-turn', note: rec.note })
+        : locks.makeClaimRecord(root, cfg, rec.path, { origin: 'queue-turn', note: rec.note });
+    changes.push({ path: queue.storePathFor(claim), content: JSON.stringify(claim, null, 2) + '\n' });
+    changes.push(queue.markClaiming(cfg, rec));
+  }
+  return { granted, changes };
+}
+
+/**
+ * Auto-release any of OUR locks whose files are no longer diverging, then take our
+ * turn on anything we are queued for. Returns { freed, granted }.
+ */
 function runGc(root, cfg, store) {
   const mine = locks.allLocks(store).filter((l) => l.owner === cfg.owner && l.status === 'active');
   const changes = [];
@@ -394,8 +592,12 @@ function runGc(root, cfg, store) {
       }
     }
   }
+  // Taking our turn rides in the SAME commit as the releases above, so a file that
+  // frees and is immediately re-claimed by the next in line costs one registry write.
+  const q = runQueue(root, cfg, store);
+  changes.push(...q.changes);
   if (changes.length) store.write(changes, `connector: gc by ${cfg.owner}`);
-  return freed;
+  return { freed, granted: q.granted };
 }
 
 function cmdGc() {
@@ -405,9 +607,10 @@ function cmdGc() {
   const store = withStore(cfg, root);
   store.fetch(cfg.hookNetTimeoutMs);
   store.reconcile();
-  const freed = runGc(root, cfg, store);
+  const { freed, granted } = runGc(root, cfg, store);
   for (const f of freed) process.stdout.write(`  freed  ${f}\n`);
-  if (!freed.length) process.stdout.write('  nothing to free.\n');
+  for (const g of granted) process.stdout.write(`  yours  ${g}  (claimed for you from the queue)\n`);
+  if (!freed.length && !granted.length) process.stdout.write('  nothing to free.\n');
 }
 
 function cmdSync() {
@@ -419,7 +622,7 @@ function cmdSync() {
   // Interactive sync: allow unbounded network (the user is waiting on purpose).
   const fetched = store.fetch(0);
   store.reconcile();
-  const freed = runGc(root, cfg, store);
+  const { freed, granted } = runGc(root, cfg, store);
 
   // Recheck deferred queue: are the files we were waiting on now free?
   refreshDeferred(root, cfg, store);
@@ -430,7 +633,8 @@ function cmdSync() {
       `sync: fetch ${fetched ? 'ok' : 'skipped/offline'}, ` +
         `push ${pushed.ok ? 'ok' : 'skipped (' + pushed.reason + ')'}`,
       freed.length ? `freed: ${freed.join(', ')}` : 'freed: none',
-    ].join('\n') + '\n'
+      granted.length ? `now yours: ${granted.join(', ')}` : null,
+    ].filter(Boolean).join('\n') + '\n'
   );
 }
 
@@ -570,6 +774,9 @@ function main() {
       case 'sync': return cmdSync();
       case 'gc': return cmdGc();
       case 'todo': return cmdTodo(rest);
+      case 'queue': return cmdQueue(rest);
+      case 'unqueue': return cmdUnqueue(rest);
+      case 'handoff': return cmdHandoff(rest);
       case 'rules': return cmdRules(rest);
       case 'config': return cmdConfig(rest);
       case undefined:
@@ -592,9 +799,11 @@ module.exports = {
   initRepo,
   GitStore,
   locks,
+  queue,
   deferred,
   util,
   runGc,
+  runQueue,
   refreshDeferred,
   recommend,
   RULES_STORE_PATH,
