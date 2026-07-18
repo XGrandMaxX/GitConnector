@@ -1,0 +1,16 @@
+{
+  "name": "gitconnector",
+  "owner": {
+    "name": "GitConnector"
+  },
+  "metadata": {
+    "description": "Cross-machine soft file-locking for Claude Code so multiple developers don't clobber each other's unpushed work."
+  },
+  "plugins": [
+    {
+      "name": "git-connector",
+      "source": "./",
+      "description": "Coordinate file edits across machines via a shared git-branch lock registry; defer/overwrite/ask policies, auto-release on revert/merge, and a shared editable project-rules section."
+    }
+  ]
+}

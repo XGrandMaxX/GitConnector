@@ -1,0 +1,20 @@
+{
+  "name": "git-connector",
+  "version": "0.1.0",
+  "description": "Cross-machine soft file-locking for Claude Code: two+ developers using Claude on the same git repo avoid clobbering each other's unpushed changes. Includes a shared, editable project-rules section.",
+  "author": {
+    "name": "GitConnector"
+  },
+  "keywords": [
+    "git",
+    "locking",
+    "coordination",
+    "collaboration",
+    "hooks",
+    "github-desktop",
+    "fork"
+  ],
+  "hooks": "./hooks/hooks.json",
+  "commands": "./commands",
+  "skills": "./skills"
+}

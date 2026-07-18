@@ -1,0 +1,601 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * git-connector - cross-machine soft file-locking for Claude Code sessions.
+ *
+ * Usage (run from anywhere inside the target repo):
+ *   node connector.js <command> [args]
+ *
+ * Commands:
+ *   init                         Set up config, sync branch, .gitignore, seed rules
+ *   whoami                       Print this machine's owner id
+ *   claim <paths...> [--note s]  Claim files you are about to edit
+ *   release <paths...> [--all]   Release your claims (or --all of your own)
+ *   status [--json]              Show locks (yours/others), deferred queue, config
+ *   check <paths...> [--json]    Report free/busy + recommended action per file
+ *   sync                         Fetch, auto-release resolved locks, push
+ *   gc                           Auto-release your resolved locks (no push)
+ *   todo [--recheck] [--json]    Show/refresh the deferred queue
+ *   rules show                   Print shared project rules
+ *   rules append <text...>       Append a line/block to shared project rules
+ *   config get [key]             Show config
+ *   config set <key> <value>     Update a config value
+ *
+ * Exit code 0 unless a hard error occurs. `check`/`status`/`todo` also emit JSON
+ * with --json for programmatic use by hooks and the model.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const util = require('./util');
+const { loadConfig, saveConfig, isInitialized, dataDir, configPath, DATA_DIR } = require('./config');
+const { GitStore } = require('./gitstore');
+const locks = require('./locks');
+const deferred = require('./deferred');
+
+const RULES_STORE_PATH = 'rules/RULES.md';
+
+function fail(msg, code = 1) {
+  process.stderr.write(msg + '\n');
+  process.exit(code);
+}
+
+function getRoot() {
+  const root = util.repoRoot(process.cwd());
+  if (!root) fail('Not inside a git repository. `git-connector` needs a git repo.');
+  return root;
+}
+
+/** Parse "--flag" and "--key value" style options out of argv, return {opts, positionals}. */
+function parseArgs(argv, valueFlags = []) {
+  const opts = {};
+  const positionals = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const key = a.slice(2);
+      if (valueFlags.includes(key)) {
+        opts[key] = argv[++i];
+      } else {
+        opts[key] = true;
+      }
+    } else {
+      positionals.push(a);
+    }
+  }
+  return { opts, positionals };
+}
+
+// --------------------------------------------------------------------------
+// Commands
+// --------------------------------------------------------------------------
+
+function cmdInit(argv) {
+  const root = getRoot();
+  const { opts } = parseArgs(argv, ['policy', 'branch', 'remote', 'owner']);
+  const { cfg, store, genericIdentity } = initRepo(root, opts);
+
+  process.stdout.write(
+    [
+      'git-connector initialised.',
+      `  repo:               ${root}`,
+      `  owner:              ${cfg.owner}`,
+      `  policy:             ${cfg.policy}`,
+      `  integration branch: ${cfg.integrationBranch}`,
+      `  remote:             ${cfg.remote}`,
+      `  sync branch:        ${cfg.syncBranch}`,
+      '',
+      store.hasRemote()
+        ? `Run "sync" to publish the registry to ${cfg.remote}.`
+        : `No "${cfg.remote}" remote yet - locks stay local until you add one and run "sync".`,
+      genericIdentity
+        ? '\nNote: your git user.email/name is unset, so your owner id is generic. ' +
+          'Consider `git config user.email you@example.com` or `config set owner <name>` ' +
+          'so teammates can tell machines apart.'
+        : '',
+    ].join('\n') + '\n'
+  );
+}
+
+/**
+ * Idempotent initialisation used by both `init` and auto-init (SessionStart hook).
+ * Creates the machine-local config, .gitignore entry, the sync branch, and seeds
+ * shared rules. Safe to call repeatedly. Returns {cfg, store, genericIdentity, created}.
+ */
+function initRepo(root, opts = {}) {
+  const created = !isInitialized(root);
+  const cfg = loadConfig(root);
+  if (opts.policy) cfg.policy = opts.policy;
+  if (opts.branch) cfg.integrationBranch = opts.branch;
+  if (opts.remote) cfg.remote = opts.remote;
+
+  // Mint a stable per-install id and bake it into the owner so two clones on the
+  // same host with the same git identity can never collide.
+  if (!cfg.installId) cfg.installId = util.randomId(4);
+  if (opts.owner) cfg.owner = opts.owner;
+  else if (!/#/.test(cfg.owner)) cfg.owner = `${cfg.owner}#${cfg.installId}`;
+  const genericIdentity = /^user@/.test(cfg.owner);
+  saveConfig(root, cfg);
+
+  // .gitignore the local data dir so config/deferred/stamps never get committed.
+  ensureGitignore(root);
+
+  // Ensure the sync branch exists (local; pushed on first sync).
+  const store = new GitStore(root, cfg);
+  store.ensureBranch();
+
+  // Seed shared rules if absent.
+  if (store.read(RULES_STORE_PATH) == null) {
+    store.write([{ path: RULES_STORE_PATH, content: defaultRules() }], 'connector: seed project rules');
+  }
+  return { cfg, store, genericIdentity, created };
+}
+
+function ensureGitignore(root) {
+  const gi = path.join(root, '.gitignore');
+  const line = `${DATA_DIR}/`;
+  let content = '';
+  try {
+    content = fs.readFileSync(gi, 'utf8');
+  } catch {
+    /* no gitignore yet */
+  }
+  if (!content.split(/\r?\n/).some((l) => l.trim() === line || l.trim() === DATA_DIR)) {
+    const prefix = content && !content.endsWith('\n') ? '\n' : '';
+    fs.appendFileSync(gi, `${prefix}# Claude git-connector (machine-local state)\n${line}\n`);
+  }
+}
+
+function defaultRules() {
+  return [
+    '# Project rules (shared via git-connector)',
+    '',
+    'These rules are shared across every machine that works on this repo through',
+    'Claude Code. Edit them by hand or ask Claude to update them. Changes sync on',
+    '`sync` and are shown to Claude at the start of each session.',
+    '',
+    '## Conventions',
+    '- (add coding conventions here)',
+    '',
+    '## Coordination',
+    '- Claim files before large edits so other Claudes defer instead of colliding.',
+    '',
+  ].join('\n');
+}
+
+function withStore(cfg, root) {
+  const store = new GitStore(root, cfg);
+  store.ensureBranch();
+  return store;
+}
+
+function cmdWhoami() {
+  const root = getRoot();
+  const cfg = loadConfig(root);
+  process.stdout.write(cfg.owner + '\n');
+}
+
+function cmdClaim(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts, positionals } = parseArgs(argv, ['note', 'session']);
+  if (positionals.length === 0) fail('claim: give at least one file path.');
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+
+  const results = [];
+  const changes = [];
+  for (const p of positionals) {
+    const rel = util.toRepoRel(root, p);
+    const { state, lock } = locks.classify(store, cfg, rel);
+    if (state === 'busy') {
+      results.push({ path: rel, action: 'skipped', reason: `locked by ${lock.owner}` });
+      continue;
+    }
+    const rec = locks.makeClaimRecord(root, cfg, rel, {
+      note: opts.note || (state === 'self' && lock ? lock.note : ''),
+      sessionId: opts.session || null,
+      origin: 'manual',
+      createdAt: state === 'self' && lock ? lock.createdAt : undefined,
+      everDiverged: state === 'self' && lock ? lock.everDiverged : false,
+    });
+    changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });
+    results.push({ path: rel, action: state === 'self' ? 'refreshed' : 'claimed' });
+  }
+  if (changes.length) {
+    store.write(changes, `connector: claim by ${cfg.owner}`);
+    store.push(cfg.hookNetTimeoutMs);
+  }
+  for (const r of results) {
+    process.stdout.write(`  ${r.action.padEnd(9)} ${r.path}${r.reason ? '  (' + r.reason + ')' : ''}\n`);
+  }
+}
+
+function cmdRelease(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts, positionals } = parseArgs(argv, []);
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+
+  let targets = [];
+  if (opts.all) {
+    targets = locks.allLocks(store).filter((l) => l.owner === cfg.owner).map((l) => l.path);
+  } else {
+    if (positionals.length === 0) fail('release: give file paths or use --all.');
+    targets = positionals.map((p) => util.toRepoRel(root, p));
+  }
+
+  const changes = [];
+  const done = [];
+  for (const rel of targets) {
+    const lock = locks.getLock(store, rel);
+    if (!lock || lock.status !== 'active') continue;
+    if (lock.owner !== cfg.owner && !opts.force) {
+      process.stdout.write(`  skipped   ${rel}  (owned by ${lock.owner}; use --force)\n`);
+      continue;
+    }
+    const tomb = locks.tombstoneRecord(lock);
+    changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(tomb, null, 2) + '\n' });
+    done.push(rel);
+  }
+  if (changes.length) {
+    store.write(changes, `connector: release by ${cfg.owner}`);
+    store.push(cfg.hookNetTimeoutMs);
+    deferred.remove(root, done);
+  }
+  for (const rel of done) process.stdout.write(`  released  ${rel}\n`);
+  if (!done.length) process.stdout.write('  nothing to release.\n');
+}
+
+function cmdCheck(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts, positionals } = parseArgs(argv, []);
+  if (positionals.length === 0) fail('check: give at least one file path.');
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+
+  const report = positionals.map((p) => {
+    const rel = util.toRepoRel(root, p);
+    const { state, lock } = locks.classify(store, cfg, rel);
+    return {
+      path: rel,
+      state, // free | self | busy | stale
+      owner: lock ? lock.owner : null,
+      branch: lock ? lock.branch : null,
+      note: lock ? lock.note : null,
+      recommendation: recommend(state, cfg.policy),
+    };
+  });
+
+  if (opts.json) {
+    process.stdout.write(JSON.stringify({ policy: cfg.policy, files: report }, null, 2) + '\n');
+    return;
+  }
+  process.stdout.write(`policy: ${cfg.policy}\n`);
+  for (const r of report) {
+    const tag =
+      r.state === 'busy'
+        ? `BUSY (by ${r.owner} on ${r.branch})`
+        : r.state === 'self'
+        ? 'yours'
+        : r.state === 'stale'
+        ? `stale lock by ${r.owner} - treat as free`
+        : 'free';
+    process.stdout.write(`  ${r.state === 'busy' ? '✗' : '✓'} ${r.path.padEnd(40)} ${tag}\n`);
+    if (r.state === 'busy') process.stdout.write(`      -> ${r.recommendation}\n`);
+  }
+}
+
+function recommend(state, policy) {
+  if (state !== 'busy') return 'proceed';
+  if (policy === 'defer') return 'DEFER: queue this file and work on it after it is freed/merged';
+  if (policy === 'overwrite') return 'OVERWRITE: proceed but you may clobber unpushed work';
+  return 'ASK: confirm with the user before editing';
+}
+
+function cmdStatus(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts } = parseArgs(argv, []);
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+
+  const all = locks.allLocks(store).filter((l) => l.status === 'active');
+  const mine = all.filter((l) => l.owner === cfg.owner);
+  const others = all.filter((l) => l.owner !== cfg.owner);
+  const pend = deferred.pending(root);
+
+  if (opts.json) {
+    process.stdout.write(
+      JSON.stringify({ config: publicConfig(cfg), mine, others, deferred: pend }, null, 2) + '\n'
+    );
+    return;
+  }
+
+  process.stdout.write(`git-connector - owner ${cfg.owner}, policy ${cfg.policy}\n\n`);
+  process.stdout.write(`Your active claims (${mine.length}):\n`);
+  for (const l of mine) process.stdout.write(`  • ${l.path}  [${l.branch}]${l.note ? '  - ' + l.note : ''}\n`);
+  if (!mine.length) process.stdout.write('  (none)\n');
+  process.stdout.write(`\nLocked by others (${others.length}):\n`);
+  for (const l of others) {
+    const exp = locks.isExpired(l, cfg.ttlHours) ? ' (STALE)' : '';
+    process.stdout.write(`  • ${l.path}  by ${l.owner} [${l.branch}]${exp}\n`);
+  }
+  if (!others.length) process.stdout.write('  (none)\n');
+  process.stdout.write(`\nDeferred queue (${pend.length}):\n`);
+  for (const d of pend) {
+    process.stdout.write(`  • ${d.path}  [${d.status}]${d.waitingOn ? '  waiting on ' + d.waitingOn : ''}\n`);
+  }
+  if (!pend.length) process.stdout.write('  (none)\n');
+}
+
+function publicConfig(cfg) {
+  const { hookNetTimeoutMs, fetchThrottleSec, ...rest } = cfg;
+  return rest;
+}
+
+/** Auto-release any of OUR locks whose files are no longer diverging. Returns freed paths. */
+function runGc(root, cfg, store) {
+  const mine = locks.allLocks(store).filter((l) => l.owner === cfg.owner && l.status === 'active');
+  const changes = [];
+  const freed = [];
+  for (const rec of mine) {
+    if (rec.mode === 'lite') {
+      // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
+      const hunks = locks.fileHunks(root, cfg, rec.path);
+      const spath = locks.regionStorePath(rec.path, rec.owner);
+      if (!hunks.length) {
+        changes.push({ path: spath, content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
+        freed.push(rec.path);
+      } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions)) {
+        rec.regions = hunks;
+        rec.updatedAt = util.nowIso();
+        changes.push({ path: spath, content: JSON.stringify(rec, null, 2) + '\n' });
+      }
+      continue;
+    }
+    if (locks.isResolved(root, cfg, rec)) {
+      const tomb = locks.tombstoneRecord(rec);
+      changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n' });
+      freed.push(rec.path);
+    } else {
+      // Refresh workingHash so other machines see progress; mark everDiverged the
+      // first time the file actually differs from the shared baseline.
+      const wh = util.workingBlobHash(root, rec.path);
+      let changed = false;
+      if (wh !== rec.workingHash) {
+        rec.workingHash = wh;
+        changed = true;
+      }
+      if (!rec.everDiverged && locks.divergesFromShared(root, cfg, rec.path)) {
+        rec.everDiverged = true;
+        changed = true;
+      }
+      if (changed) {
+        rec.updatedAt = util.nowIso();
+        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
+      }
+    }
+  }
+  if (changes.length) store.write(changes, `connector: gc by ${cfg.owner}`);
+  return freed;
+}
+
+function cmdGc() {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const store = withStore(cfg, root);
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+  const freed = runGc(root, cfg, store);
+  for (const f of freed) process.stdout.write(`  freed  ${f}\n`);
+  if (!freed.length) process.stdout.write('  nothing to free.\n');
+}
+
+function cmdSync() {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const store = withStore(cfg, root);
+
+  // Interactive sync: allow unbounded network (the user is waiting on purpose).
+  const fetched = store.fetch(0);
+  store.reconcile();
+  const freed = runGc(root, cfg, store);
+
+  // Recheck deferred queue: are the files we were waiting on now free?
+  refreshDeferred(root, cfg, store);
+
+  const pushed = store.push(0);
+  process.stdout.write(
+    [
+      `sync: fetch ${fetched ? 'ok' : 'skipped/offline'}, ` +
+        `push ${pushed.ok ? 'ok' : 'skipped (' + pushed.reason + ')'}`,
+      freed.length ? `freed: ${freed.join(', ')}` : 'freed: none',
+    ].join('\n') + '\n'
+  );
+}
+
+function refreshDeferred(root, cfg, store) {
+  const pend = deferred.pending(root);
+  const nowFree = [];
+  const nowBusy = [];
+  for (const d of pend) {
+    const { state } = locks.classify(store, cfg, d.path);
+    const free = state === 'free' || state === 'stale' || state === 'self';
+    if (free && d.status !== 'ready') nowFree.push(d.path);
+    else if (!free && d.status === 'ready') nowBusy.push(d.path); // re-locked -> demote
+  }
+  if (nowFree.length) deferred.markResolved(root, nowFree);
+  if (nowBusy.length) deferred.markWaiting(root, nowBusy);
+  return nowFree;
+}
+
+function cmdTodo(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const { opts } = parseArgs(argv, []);
+  const store = withStore(cfg, root);
+  if (opts.recheck) {
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    refreshDeferred(root, cfg, store);
+  }
+  const pend = deferred.pending(root);
+  if (opts.json) {
+    process.stdout.write(JSON.stringify({ deferred: pend }, null, 2) + '\n');
+    return;
+  }
+  if (!pend.length) {
+    process.stdout.write('Deferred queue is empty.\n');
+    return;
+  }
+  const ready = pend.filter((d) => d.status === 'ready');
+  const waiting = pend.filter((d) => d.status !== 'ready');
+  process.stdout.write(`Ready to resume (${ready.length}):\n`);
+  for (const d of ready) process.stdout.write(`  ✓ ${d.path}${d.note ? '  - ' + d.note : ''}\n`);
+  process.stdout.write(`\nStill waiting (${waiting.length}):\n`);
+  for (const d of waiting) {
+    process.stdout.write(`  … ${d.path}${d.waitingOn ? '  (on ' + d.waitingOn + ')' : ''}\n`);
+  }
+}
+
+function cmdRules(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const store = withStore(cfg, root);
+  const sub = argv[0];
+  if (sub === 'append') {
+    const text = argv.slice(1).join(' ');
+    if (!text) fail('rules append: provide text to append.');
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    const current = store.read(RULES_STORE_PATH) || defaultRules();
+    const updated = current.replace(/\s*$/, '') + '\n' + text + '\n';
+    store.write([{ path: RULES_STORE_PATH, content: updated }], `connector: rules update by ${cfg.owner}`);
+    store.push(cfg.hookNetTimeoutMs);
+    process.stdout.write('Rules updated and queued for sync.\n');
+    return;
+  }
+  if (sub === 'set') {
+    // Full rewrite from a file: `rules set --file <path>`. Lets Claude edit/restructure.
+    const { opts } = parseArgs(argv.slice(1), ['file']);
+    if (!opts.file) fail('rules set: use --file <path> pointing at the new full rules.');
+    let content;
+    try {
+      content = fs.readFileSync(opts.file, 'utf8');
+    } catch (e) {
+      fail(`rules set: cannot read ${opts.file}: ${e.message}`);
+    }
+    if (!content.endsWith('\n')) content += '\n';
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    store.write([{ path: RULES_STORE_PATH, content }], `connector: rules rewrite by ${cfg.owner}`);
+    store.push(cfg.hookNetTimeoutMs);
+    process.stdout.write('Rules replaced and queued for sync.\n');
+    return;
+  }
+  // default: show
+  store.fetch(cfg.hookNetTimeoutMs);
+  store.reconcile();
+  const current = store.read(RULES_STORE_PATH);
+  process.stdout.write((current || '(no rules yet - run `rules append` or edit them)') + '\n');
+}
+
+function cmdConfig(argv) {
+  const root = getRoot();
+  requireInit(root);
+  const cfg = loadConfig(root);
+  const sub = argv[0];
+  if (sub === 'set') {
+    const key = argv[1];
+    let value = argv[2];
+    if (!key || value === undefined) fail('config set <key> <value>');
+    if (value === 'true') value = true;
+    else if (value === 'false') value = false;
+    else if (/^\d+$/.test(value)) value = parseInt(value, 10);
+    cfg[key] = value;
+    saveConfig(root, cfg);
+    process.stdout.write(`set ${key} = ${JSON.stringify(value)}\n`);
+    return;
+  }
+  const key = argv[1];
+  if (key) {
+    process.stdout.write(JSON.stringify(cfg[key]) + '\n');
+  } else {
+    process.stdout.write(JSON.stringify(publicConfig(cfg), null, 2) + '\n');
+  }
+}
+
+function requireInit(root) {
+  if (!isInitialized(root)) {
+    fail('git-connector is not initialised in this repo. Run `init` first.');
+  }
+}
+
+// --------------------------------------------------------------------------
+// Dispatch
+// --------------------------------------------------------------------------
+
+function main() {
+  const [, , command, ...rest] = process.argv;
+  try {
+    switch (command) {
+      case 'init': return cmdInit(rest);
+      case 'whoami': return cmdWhoami();
+      case 'claim': return cmdClaim(rest);
+      case 'release': return cmdRelease(rest);
+      case 'check': return cmdCheck(rest);
+      case 'status': return cmdStatus(rest);
+      case 'sync': return cmdSync();
+      case 'gc': return cmdGc();
+      case 'todo': return cmdTodo(rest);
+      case 'rules': return cmdRules(rest);
+      case 'config': return cmdConfig(rest);
+      case undefined:
+      case 'help':
+      case '--help':
+        process.stdout.write(fs.readFileSync(__filename, 'utf8').split('*/')[0].replace(/^[\s\S]*?\/\*\*/, '') + '\n');
+        return;
+      default:
+        fail(`Unknown command: ${command}. Run \`help\`.`);
+    }
+  } catch (err) {
+    fail(`git-connector error: ${err && err.message ? err.message : err}`);
+  }
+}
+
+// Export internals so hooks can reuse them without shelling out.
+module.exports = {
+  loadConfig,
+  isInitialized,
+  initRepo,
+  GitStore,
+  locks,
+  deferred,
+  util,
+  runGc,
+  refreshDeferred,
+  recommend,
+  RULES_STORE_PATH,
+  defaultRules,
+  withStore,
+};
+
+if (require.main === module) main();

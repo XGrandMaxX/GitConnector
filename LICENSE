@@ -1,0 +1,26 @@
+GitConnector - Proprietary Software License
+Copyright (c) 2026 <YOUR NAME OR COMPANY>. All rights reserved.
+
+This software, including its source code, binaries, assets, and documentation
+(the "Software"), is proprietary and confidential.
+
+You may NOT, without the prior written permission of the copyright holder:
+  - copy, reproduce, or republish the Software or its source code;
+  - modify, adapt, translate, or create derivative works;
+  - distribute, sublicense, sell, rent, lease, or lend the Software;
+  - reverse engineer, decompile, or disassemble any part of the Software,
+    except to the extent such restriction is prohibited by applicable law.
+
+No license or right is granted except as expressly stated in a separate
+written agreement (e.g. an End User License Agreement) provided by the
+copyright holder.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
+
+Third-party components (e.g. Electron, Chromium, and npm dependencies) are
+distributed under their own licenses; their notices are included with the
+packaged application and remain the property of their respective owners.

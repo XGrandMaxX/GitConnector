@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self';"
+    />
+    <title>GitConnector Desktop</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Repo tabs + toolbar -->
+      <header id="tabbar">
+        <div class="brand">Git<span>Connector</span></div>
+        <ul id="repo-tabs" class="repo-tabs"></ul>
+        <button id="btn-add" class="tab-add" title="Add repository folder">＋</button>
+        <div class="spacer"></div>
+        <div id="toolbar" class="toolbar hidden">
+          <button data-act="fetch" title="Fetch: download commits & refs from the remote (no local changes)">
+            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v7"/><path d="M5 6l3 3 3-3"/><path d="M3 12.5h10"/></svg>
+            <span class="tl">Fetch</span>
+          </button>
+          <button data-act="pull" title="Pull: fetch and merge the remote into your current branch">
+            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v9"/><path d="M4.5 7.5L8 11l3.5-3.5"/></svg>
+            <span class="tl">Pull <span id="behind" class="count"></span></span>
+          </button>
+          <button data-act="push" title="Push: upload your commits to the remote">
+            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V5"/><path d="M4.5 8.5L8 5l3.5 3.5"/></svg>
+            <span class="tl">Push <span id="ahead" class="count"></span></span>
+          </button>
+          <button data-act="sync" class="accent" title="Sync file locks: publish your claims and pick up teammates'. Advisory only - does NOT touch your code or branches.">
+            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M12.9 3v2.6h-2.6"/></svg>
+            <span class="tl">Sync locks</span>
+          </button>
+        </div>
+      </header>
+      <div id="progress" class="progress hidden"><div class="bar"></div></div>
+
+      <div id="body">
+        <!-- Sidebar: per-repo tree -->
+        <aside id="sidebar" class="hidden">
+          <div class="repo-title"><span id="repo-title"></span><span class="gear" title="Repository">⚙</span></div>
+          <ul class="nav">
+            <li class="nav-item active" data-view="changes">
+              <span class="ic">◔</span> Local Changes <span id="n-changes" class="pill"></span>
+            </li>
+            <li class="nav-item" data-view="history"><span class="ic">⎇</span> All Commits</li>
+            <li class="nav-item" data-view="coord">
+              <span class="ic">🔒</span> Coordination <span id="n-coord" class="pill warn"></span>
+            </li>
+          </ul>
+          <div class="side-section">
+            <div class="side-title"><span class="tri">▾</span> Branches <button id="btn-new-branch" class="link add" title="Create branch">＋</button></div>
+            <ul id="side-branches" class="tree"></ul>
+          </div>
+          <div class="side-section">
+            <div class="side-title"><span class="tri">▾</span> Remotes</div>
+            <ul id="side-remotes" class="tree"></ul>
+          </div>
+          <div class="side-section hidden" id="sec-tags">
+            <div class="side-title"><span class="tri">▾</span> Tags</div>
+            <ul id="side-tags" class="tree"></ul>
+          </div>
+          <div class="side-section hidden" id="sec-stashes">
+            <div class="side-title"><span class="tri">▾</span> Stashes</div>
+            <ul id="side-stashes" class="tree"></ul>
+          </div>
+        </aside>
+
+        <!-- Main -->
+        <main id="main">
+          <div id="main-loading" class="main-loading hidden">
+            <div class="spinner"></div>
+            <div class="ml-text">Loading…</div>
+          </div>
+          <section id="empty" class="empty">
+            <div class="empty-inner">
+              <h1>GitConnector Desktop</h1>
+              <p>A git client with built-in cross-machine file coordination.</p>
+              <p class="muted">Add a repository with <b>＋</b> to begin.</p>
+            </div>
+          </section>
+
+          <!-- LOCAL CHANGES -->
+          <section id="view-changes" class="view hidden">
+            <div class="split">
+              <div class="pane pane-left">
+                <div class="filelist-wrap">
+                  <div class="group" id="grp-staged">
+                    <div class="group-head"><span>Staged</span><button class="link" data-act="unstage-all">Unstage all</button></div>
+                    <ul class="filelist" id="list-staged"></ul>
+                  </div>
+                  <div class="group">
+                    <div class="group-head"><span>Changes</span><button class="link" data-act="stage-all">Stage all</button></div>
+                    <ul class="filelist" id="list-unstaged"></ul>
+                  </div>
+                </div>
+                <div class="commit-box">
+                  <textarea id="commit-msg" placeholder="Commit message"></textarea>
+                  <div class="commit-actions">
+                    <label class="amend"><input type="checkbox" id="amend" /> Amend</label>
+                    <button id="btn-commit" class="accent">Commit</button>
+                  </div>
+                </div>
+              </div>
+              <div class="pane pane-right">
+                <div id="diff-head" class="diff-head"></div>
+                <pre id="diff" class="diff"></pre>
+              </div>
+            </div>
+          </section>
+
+          <!-- ALL COMMITS -->
+          <section id="view-history" class="view hidden">
+            <div class="history-top">
+              <table class="commit-table">
+                <tbody id="commit-rows"></tbody>
+              </table>
+            </div>
+            <div class="history-detail" id="history-detail">
+              <div id="commit-meta" class="commit-meta"></div>
+              <div class="detail-split">
+                <ul id="commit-files" class="filelist"></ul>
+                <pre id="commit-diff" class="diff"></pre>
+              </div>
+            </div>
+          </section>
+
+          <!-- COORDINATION -->
+          <section id="view-coord" class="view hidden">
+            <div class="coord-wrap">
+              <div class="coord-intro">
+                <b>Coordination</b> shows which files are being edited on other machines (by
+                teammates or by Claude) but not yet pushed/merged, so you don't collide.
+                Everything in <b>Local Changes</b> is claimed automatically (except the ignore
+                patterns below); a lock frees itself once your change is reverted or merged, or
+                you can release it by hand. <b>Sync locks</b> publishes your claims and picks up
+                others' - it never touches your code or branches.
+              </div>
+              <div class="claude-row">
+                <div>
+                  <b>Claude Code integration</b> <span id="claude-status" class="muted"></span><br />
+                  <span class="muted">Required. Installs the coordination hooks into Claude Code on this machine - the app stays locked until it is enabled. Disabling re-locks the app.</span>
+                </div>
+                <button id="btn-claude-toggle">Enable</button>
+              </div>
+              <div class="coord-bar">
+                <span id="coord-meta" class="coord-meta"></span>
+                <span class="policy-row">
+                  <label>When a file is busy:</label>
+                  <select id="policy-select">
+                    <option value="defer">defer - queue it</option>
+                    <option value="overwrite">overwrite - edit anyway</option>
+                    <option value="ask">ask me</option>
+                  </select>
+                  <button data-act="sync" class="accent">⟳ Sync now</button>
+                </span>
+              </div>
+              <div class="locks-cols">
+                <div class="lock-col"><h3>Your claims</h3><ul id="locks-mine" class="lock-items"></ul></div>
+                <div class="lock-col"><h3>Locked by others</h3><ul id="locks-others" class="lock-items"></ul></div>
+                <div class="lock-col"><h3>Deferred queue</h3><ul id="locks-deferred" class="lock-items"></ul></div>
+              </div>
+              <div class="roster-block">
+                <div class="rules-head"><h3>Team roster (admin)</h3></div>
+                <ul id="roster" class="lock-items"></ul>
+                <div class="admin-note">
+                  Force-unlock only clears someone's locks so files aren't blocked (e.g. after a
+                  developer leaves). It does NOT remove their access - real access removal is done
+                  on your git host by removing them as a collaborator.
+                </div>
+              </div>
+              <div class="rules-block">
+                <div class="rules-head"><h3>Auto-lock ignore (one glob per line)</h3><button id="btn-ignore-save">Save ignore</button></div>
+                <textarea id="ignore-text" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
+              </div>
+              <div class="rules-block">
+                <div class="rules-head"><h3>Project rules (shared)</h3><button id="btn-rules-save" class="accent">Save rules</button></div>
+                <textarea id="rules-text" spellcheck="false" placeholder="Shared, synced project rules…"></textarea>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- Settings (GitConnector-only; never touches git config or Fork) -->
+      <div id="settings-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Settings</span><span class="x" id="set-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-row">
+              <label>Theme</label>
+              <div class="seg" id="theme-seg">
+                <button data-theme="dark">Dark</button>
+                <button data-theme="light">Light</button>
+              </div>
+              <div class="set-hint">Applies to GitConnector only - Fork and other apps are not affected.</div>
+            </div>
+            <div class="set-row">
+              <label>Your name (shown to teammates)</label>
+              <input id="set-username" type="text" placeholder="e.g. Toolomini" />
+              <div class="set-hint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
+            </div>
+            <div class="set-row">
+              <label class="set-check"><input type="checkbox" id="set-notif" /> Desktop notifications</label>
+              <div class="set-hint">Batched Windows notifications when teammates lock files.</div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button id="set-cancel">Cancel</button>
+            <button id="set-save" class="accent">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Startup gate: the app's whole point is coordinating Claude Code sessions,
+           so it stays locked until the Claude Code integration is enabled. -->
+      <div id="setup-gate" class="setup-gate hidden">
+        <div class="setup-card">
+          <div class="setup-logo">Git<span>Connector</span></div>
+          <h1>Enable coordination to continue</h1>
+          <p>
+            GitConnector's job is to keep multiple developers and Claude Code sessions from
+            editing the same files at the same time. While Claude works a task, it skips files
+            that are already taken - and waits for them instead of burning tokens on conflicts.
+          </p>
+          <p>To do that it must hook into Claude Code on this machine:</p>
+          <ul class="setup-list">
+            <li>Before each edit, Claude checks the shared lock registry.</li>
+            <li>Busy file -> Claude defers it and moves on (no wasted work).</li>
+            <li>Your edits are auto-claimed so teammates' Claude defers too.</li>
+            <li>Locks free themselves once your change is reverted or merged.</li>
+          </ul>
+          <button id="setup-enable" class="accent big">Enable Claude Code coordination</button>
+          <p class="setup-note">
+            Adds hooks to <code>~/.claude/settings.json</code> (reversible, backed up). Nothing is
+            sent anywhere - the only network traffic is your normal git remote.
+          </p>
+        </div>
+      </div>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

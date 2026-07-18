@@ -1,0 +1,59 @@
+{
+  "name": "gitconnector-desktop",
+  "version": "0.1.0",
+  "description": "GitConnector Desktop — a Fork-like git client with built-in cross-machine file coordination (soft locks).",
+  "author": "GitConnector",
+  "main": "src/main/main.js",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/services.test.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "icon": "node build/make-icon.js",
+    "portable": "node build/make-icon.js && electron-packager . \"GitConnector Desktop\" --platform=win32 --arch=x64 --out=release --overwrite --icon=build/icon.ico --extra-resource=../scripts --ignore=\"node_modules|/release|/build|(^/test)\"",
+    "protect": "node build/protect.js",
+    "release": "npm run portable && npm run protect"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3",
+    "@electron/packager": "^18.3.6",
+    "javascript-obfuscator": "^4.1.1"
+  },
+  "license": "UNLICENSED",
+  "build": {
+    "appId": "com.gitconnector.desktop",
+    "productName": "GitConnector Desktop",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../scripts",
+        "to": "scripts",
+        "filter": ["**/*.js"]
+      }
+    ],
+    "win": {
+      "target": ["nsis"],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "GitConnector Desktop"
+    },
+    "mac": { "target": ["dmg"] },
+    "linux": { "target": ["AppImage"] }
+  }
+}

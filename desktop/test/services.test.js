@@ -1,0 +1,213 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Headless test for the desktop app's main-process services (no Electron/GUI needed).
+ * Verifies git-service, repo-manager and lock-service against a real temp repo.
+ * Run: node test/services.test.js
+ */
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const gitSvc = require('../src/main/git-service');
+const { RepoManager } = require('../src/main/repo-manager');
+const { core: LockService } = require('../src/main/lock-core');
+const eng = require('../src/main/engine');
+
+let PASS = 0, FAIL = 0;
+const fails = [];
+function check(name, cond, detail) {
+  if (cond) { PASS++; console.log('  ✓ ' + name); }
+  else { FAIL++; fails.push(name + (detail ? ' — ' + detail : '')); console.log('  ✗ ' + name + (detail ? '  (' + detail + ')' : '')); }
+}
+function git(cwd, args) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + (r.stderr || r.stdout));
+  return (r.stdout || '').trim();
+}
+function write(p, c) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); }
+
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gcd-test-'));
+  const remote = path.join(tmp, 'remote.git');
+  git(tmp, ['init', '-q', '--bare', '-b', 'main', remote]);
+  const repo = path.join(tmp, 'work');
+  git(tmp, ['clone', '-q', remote, repo]);
+  git(repo, ['config', 'user.email', 'dev@x']);
+  git(repo, ['config', 'user.name', 'dev']);
+  write(path.join(repo, 'src', 'a.js'), 'export const a = 1;\n');
+  write(path.join(repo, 'README.md'), '# demo\n');
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'init']);
+  git(repo, ['push', '-q', 'origin', 'main']);
+
+  console.log('\n[git-service]');
+  // modify + add untracked
+  write(path.join(repo, 'src', 'a.js'), 'export const a = 2;\n');
+  write(path.join(repo, 'src', 'b.js'), 'export const b = 1;\n');
+  let st = await gitSvc.status(repo);
+  check('detects modified file', st.unstaged.some((f) => f.path === 'src/a.js'), JSON.stringify(st.unstaged));
+  check('detects untracked file', st.untracked.includes('src/b.js'), JSON.stringify(st.untracked));
+
+  await gitSvc.stage(repo, ['src/a.js']);
+  st = await gitSvc.status(repo);
+  check('stage moves file to staged', st.staged.some((f) => f.path === 'src/a.js'));
+
+  const d = await gitSvc.diff(repo, 'src/a.js', { staged: true });
+  check('diff has +/- lines', /\+export const a = 2/.test(d.text) && /-export const a = 1/.test(d.text));
+
+  const bi = await gitSvc.branchInfo(repo);
+  check('branchInfo returns branch main', bi.branch === 'main', bi.branch);
+
+  await gitSvc.commit(repo, 'update a');
+  const log = await gitSvc.log(repo, 10);
+  check('log lists the new commit', log.some((c) => c.subject === 'update a'));
+  check('log commit has author', log[0].author === 'dev', log[0].author);
+
+  const br = await gitSvc.branches(repo);
+  check('branches lists local main as current', br.local.some((b) => b.name === 'main' && b.current));
+
+  await gitSvc.createBranch(repo, 'feature-x');
+  check('createBranch switches branch', (await gitSvc.branchInfo(repo)).branch === 'feature-x');
+
+  // remote list must NOT contain the bare remote-HEAD symref ("origin")
+  const brs = await gitSvc.branches(repo);
+  check('remote list excludes bare "origin"', !brs.remote.some((b) => b.name === 'origin'), JSON.stringify(brs.remote.map((b) => b.name)));
+  check('remote entries are remote/branch', brs.remote.every((b) => b.name.includes('/')));
+
+  // delete a LOCAL branch
+  await gitSvc.createBranch(repo, 'tmpdel'); // creates + switches to tmpdel
+  await gitSvc.checkout(repo, 'feature-x'); // switch away
+  const del = await gitSvc.deleteBranch(repo, 'tmpdel', { force: true });
+  check('deleteBranch removes a local branch', del.ok === true, del.stderr);
+  check('deleted branch is gone', !(await gitSvc.branches(repo)).local.some((b) => b.name === 'tmpdel'));
+
+  // tags/stashes
+  check('no tags initially', (await gitSvc.tags(repo)).length === 0);
+  git(repo, ['tag', 'v0.1']);
+  check('tags lists a created tag', (await gitSvc.tags(repo)).includes('v0.1'));
+  check('stashes returns an array', Array.isArray(await gitSvc.stashes(repo)));
+
+  // hunk staging: a file with two separated changes -> stage only the first hunk
+  const many = Array.from({ length: 30 }, (_, i) => `line${i}`).join('\n') + '\n';
+  write(path.join(repo, 'multi.txt'), many);
+  git(repo, ['add', 'multi.txt']);
+  git(repo, ['commit', '-qm', 'add multi']);
+  const edited = many.replace('line1', 'LINE1_CHANGED').replace('line28', 'LINE28_CHANGED');
+  write(path.join(repo, 'multi.txt'), edited);
+  const fd = await gitSvc.diff(repo, 'multi.txt', { staged: false });
+  const hi = fd.text.split('\n').filter((l) => l.startsWith('@@')).length;
+  check('two separated edits produce 2 hunks', hi === 2, 'hunks=' + hi);
+  // reconstruct header + first hunk and apply to index
+  const lines = fd.text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith('@@'));
+  const header = lines.slice(0, at).join('\n');
+  const firstHunk = [];
+  for (let i = at; i < lines.length && !(i > at && lines[i].startsWith('@@')); i++) firstHunk.push(lines[i]);
+  const ap = await gitSvc.applyPatch(repo, header + '\n' + firstHunk.join('\n') + '\n', { reverse: false });
+  check('applyPatch (stage hunk) succeeds', ap.ok === true, ap.stderr);
+  const st2 = await gitSvc.status(repo);
+  check('file becomes partially staged', st2.staged.some((f) => f.path === 'multi.txt') && st2.unstaged.some((f) => f.path === 'multi.txt'), JSON.stringify({ s: st2.staged, u: st2.unstaged }));
+
+  console.log('\n[repo-manager]');
+  const userData = path.join(tmp, 'userData');
+  const rm = new RepoManager(userData);
+  check('add repo works', rm.add(repo).ok === true);
+  check('list contains repo (exists=true)', rm.list().some((r) => r.path === path.resolve(repo) && r.exists));
+  check('list includes origin host', (rm.list().find((r) => r.path === path.resolve(repo)) || {}).host === 'git');
+  rm.reorder([path.resolve(repo)]);
+  check('reorder keeps the repo', rm.list().some((r) => r.path === path.resolve(repo)));
+  check('add rejects non-repo', rm.add(tmp).ok === false);
+  const fork = rm.readForkRepos();
+  check('readForkRepos returns a result object', typeof fork === 'object' && 'ok' in fork);
+  rm.remove(path.resolve(repo));
+  check('remove drops repo', !rm.list().some((r) => r.path === path.resolve(repo)));
+
+  console.log('\n[lock-service]');
+  const li = LockService.init(repo);
+  check('init returns owner', !!li.owner, li.owner);
+  check('isInitialized true', LockService.isInitialized(repo));
+
+  // b.js is untracked (diverges) -> claim it
+  LockService.claim(repo, ['src/b.js'], 'new module');
+  let sum = LockService.summary(repo);
+  check('summary.mine includes claimed file', sum.mine.some((l) => l.path === 'src/b.js'), JSON.stringify(sum.mine.map((l) => l.path)));
+  const map = LockService.lockMap(repo);
+  check('lockMap marks file as self', map['src/b.js'] && map['src/b.js'].state === 'self', JSON.stringify(map['src/b.js']));
+
+  LockService.rulesSet(repo, '# Rules\n- test rule\n');
+  check('rules roundtrip', /test rule/.test(LockService.rulesGet(repo)));
+
+  const sync = LockService.sync(repo);
+  check('sync ok', sync.ok === true, JSON.stringify(sync));
+
+  LockService.release(repo, ['src/b.js']);
+  sum = LockService.summary(repo);
+  check('release removes the lock', !sum.mine.some((l) => l.path === 'src/b.js'));
+
+  // auto-claim of local changes with an ignore list
+  LockService.setConfig(repo, 'lockIgnore', ['*.tmp', 'TMPText*']);
+  write(path.join(repo, 'src', 'keep.asset'), 'export const k = 1;\n');
+  write(path.join(repo, 'scratch.tmp'), 'temp\n');
+  write(path.join(repo, 'TMPText_42.txt'), 'noise\n');
+  const ac = LockService.autoClaimChanges(repo, ['src/keep.asset', 'scratch.tmp', 'TMPText_42.txt']);
+  check('auto-claim locks a real changed file', ac.claimed.includes('src/keep.asset'), JSON.stringify(ac.claimed));
+  check('auto-claim skips *.tmp', !ac.claimed.includes('scratch.tmp'));
+  check('auto-claim skips TMPText*', !ac.claimed.includes('TMPText_42.txt'));
+  const sum2 = LockService.summary(repo);
+  check('auto-claimed file appears in mine', sum2.mine.some((l) => l.path === 'src/keep.asset'));
+  check('summary exposes lockIgnore', Array.isArray(sum2.lockIgnore) && sum2.lockIgnore.includes('*.tmp'));
+
+  // manual Unlock sticks: after release, auto-claim must NOT re-lock the still-changed file
+  LockService.release(repo, ['src/keep.asset']);
+  check('exception recorded on unlock', LockService.summary(repo).exceptions.includes('src/keep.asset'));
+  const ac2 = LockService.autoClaimChanges(repo, ['src/keep.asset']);
+  check('auto-claim skips a manually-unlocked file', !ac2.claimed.includes('src/keep.asset'));
+  check('unlocked file not in mine', !LockService.summary(repo).mine.some((l) => l.path === 'src/keep.asset'));
+  // manual Lock re-enables auto-claim (clears the exception)
+  LockService.claim(repo, ['src/keep.asset'], 'relock');
+  check('exception cleared on manual lock', !LockService.summary(repo).exceptions.includes('src/keep.asset'));
+  check('re-locked file back in mine', LockService.summary(repo).mine.some((l) => l.path === 'src/keep.asset'));
+
+  // ADMIN: inject a lock owned by a DIFFERENT person, then force-release it
+  const fcfg = eng.config.loadConfig(repo);
+  const fstore = new eng.gitstore.GitStore(repo, fcfg);
+  fstore.ensureBranch();
+  const foreign = eng.locks.makeClaimRecord(repo, fcfg, 'src/foreign.js', { note: 'theirs' });
+  foreign.owner = 'departed@host#dead01';
+  foreign.everDiverged = true;
+  fstore.write([{ path: eng.locks.lockStorePath('src/foreign.js'), content: JSON.stringify(foreign, null, 2) + '\n' }], 'inject foreign lock');
+  let sumF = LockService.summary(repo);
+  check('foreign lock shows under others', sumF.others.some((l) => l.path === 'src/foreign.js' && l.owner === 'departed@host#dead01'));
+  const fr = LockService.forceRelease(repo, ['src/foreign.js']);
+  check('force-release clears a foreign lock', fr.released.includes('src/foreign.js'));
+  check('foreign lock gone after force-release', !LockService.summary(repo).others.some((l) => l.path === 'src/foreign.js'));
+
+  // ADMIN: force-release ALL locks of a departed owner
+  const f2 = eng.locks.makeClaimRecord(repo, fcfg, 'src/foreign2.js', {});
+  f2.owner = 'departed@host#dead01';
+  f2.everDiverged = true;
+  const f3 = eng.locks.makeClaimRecord(repo, fcfg, 'src/foreign3.js', {});
+  f3.owner = 'departed@host#dead01';
+  f3.everDiverged = true;
+  fstore.write(
+    [
+      { path: eng.locks.lockStorePath('src/foreign2.js'), content: JSON.stringify(f2, null, 2) + '\n' },
+      { path: eng.locks.lockStorePath('src/foreign3.js'), content: JSON.stringify(f3, null, 2) + '\n' },
+    ],
+    'inject two more foreign locks'
+  );
+  const ro = LockService.forceReleaseOwner(repo, 'departed@host#dead01');
+  check('force-release owner clears all their locks', ro.released.length === 2, JSON.stringify(ro.released));
+  check('no locks left for departed owner', !LockService.summary(repo).others.some((l) => l.owner === 'departed@host#dead01'));
+
+  console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
+  if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
+  else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }
+}
+
+main();
+

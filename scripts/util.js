@@ -1,0 +1,186 @@
+'use strict';
+
+/**
+ * Low-level helpers shared by the whole plugin.
+ * No external dependencies - only Node built-ins and the `git` CLI.
+ */
+
+const { spawnSync } = require('child_process');
+const crypto = require('crypto');
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+
+/**
+ * Run git with the given args. Returns {code, stdout, stderr, ok}.
+ * Never throws (unless `mustSucceed` is set). stdout/stderr are trimmed strings.
+ */
+function runGit(args, opts = {}) {
+  const {
+    cwd = process.cwd(),
+    input = undefined,
+    env = undefined,
+    timeoutMs = 0,
+    mustSucceed = false,
+  } = opts;
+
+  const res = spawnSync('git', args, {
+    cwd,
+    input,
+    env: env ? { ...process.env, ...env } : process.env,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: timeoutMs > 0 ? timeoutMs : undefined,
+    windowsHide: true,
+  });
+
+  const out = {
+    code: res.status == null ? -1 : res.status,
+    stdout: (res.stdout || '').replace(/\s+$/, ''),
+    stderr: (res.stderr || '').replace(/\s+$/, ''),
+    ok: res.status === 0,
+    timedOut: !!res.error && res.error.code === 'ETIMEDOUT',
+    error: res.error || null,
+  };
+
+  if (mustSucceed && !out.ok) {
+    const err = new Error(
+      `git ${args.join(' ')} failed (code ${out.code}): ${out.stderr || out.stdout}`
+    );
+    err.gitResult = out;
+    throw err;
+  }
+  return out;
+}
+
+/** Convenience: return trimmed stdout of a git command, or null on failure. */
+function gitOut(args, opts = {}) {
+  const r = runGit(args, opts);
+  return r.ok ? r.stdout : null;
+}
+
+/** Resolve the top-level directory of the repo containing `cwd`, or null. */
+function repoRoot(cwd) {
+  const top = gitOut(['rev-parse', '--show-toplevel'], { cwd });
+  if (!top) return null;
+  return path.normalize(top);
+}
+
+/** ISO timestamp for "now". */
+function nowIso() {
+  return new Date().toISOString();
+}
+
+/** Short random hex id (collision-resistant identity per clone/install). */
+function randomId(bytes = 5) {
+  return crypto.randomBytes(bytes).toString('hex');
+}
+
+/**
+ * True if a repo-relative path actually points outside the repo. On Windows,
+ * path.relative across drives returns an absolute path (e.g. "D:/other") rather
+ * than a "../" path, so check for absolute/drive-prefixed forms too.
+ */
+function isOutsideRepo(rel) {
+  return !rel || rel.startsWith('..') || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+}
+
+/** Deterministic, filesystem-safe key for a repo-relative path. */
+function pathKey(relPath) {
+  const norm = String(relPath).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  return crypto.createHash('sha1').update(norm, 'utf8').digest('hex');
+}
+
+/** Normalize any path to a forward-slash repo-relative path. */
+function toRepoRel(root, p) {
+  if (!p) return null;
+  let abs = p;
+  if (!path.isAbsolute(p)) abs = path.resolve(root, p);
+  let rel = path.relative(root, abs);
+  rel = rel.split(path.sep).join('/');
+  return rel;
+}
+
+/** git hash-object for a working-tree file; null if the file is missing. */
+function workingBlobHash(root, relPath) {
+  const abs = path.resolve(root, relPath);
+  if (!fs.existsSync(abs)) return null;
+  return gitOut(['hash-object', abs], { cwd: root });
+}
+
+/** Blob sha of `relPath` at a given revision (e.g. HEAD or origin/main); null if absent. */
+function blobAtRev(root, rev, relPath) {
+  return gitOut(['rev-parse', `${rev}:${relPath}`], { cwd: root });
+}
+
+/** True if the given ref (branch/remote-tracking) exists. */
+function refExists(root, ref) {
+  return runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: root }).ok;
+}
+
+/** Current branch name (or 'DETACHED'). */
+function currentBranch(root) {
+  const b = gitOut(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root });
+  return b && b !== 'HEAD' ? b : 'DETACHED';
+}
+
+/** Short machine/user identity used as a fallback owner id. */
+function machineId() {
+  return os.hostname().split('.')[0];
+}
+
+/** Read a JSON file, returning `fallback` on any error. */
+function readJson(file, fallback = null) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+/** Write a JSON file atomically (best effort), creating parent dirs. */
+function writeJson(file, obj) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+/** True once `throttleSec` seconds have passed since the timestamp stored in `stampFile`. */
+function throttleExpired(stampFile, throttleSec) {
+  try {
+    const stat = fs.statSync(stampFile);
+    return (Date.now() - stat.mtimeMs) / 1000 >= throttleSec;
+  } catch {
+    return true; // never stamped -> expired
+  }
+}
+
+function touchStamp(stampFile) {
+  try {
+    fs.mkdirSync(path.dirname(stampFile), { recursive: true });
+    fs.writeFileSync(stampFile, nowIso(), 'utf8');
+  } catch {
+    /* ignore */
+  }
+}
+
+module.exports = {
+  runGit,
+  gitOut,
+  repoRoot,
+  nowIso,
+  randomId,
+  isOutsideRepo,
+  pathKey,
+  toRepoRel,
+  workingBlobHash,
+  blobAtRev,
+  refExists,
+  currentBranch,
+  machineId,
+  readJson,
+  writeJson,
+  throttleExpired,
+  touchStamp,
+};
