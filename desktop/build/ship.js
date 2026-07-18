@@ -253,10 +253,42 @@ async function main() {
     : `  WARNING: Range request returned ${rng.status} instead of 206 - updates will fall back to full downloads.`);
 
   step(10, 'Tag');
-  run('git', ['add', '-A'], { cwd: ROOT });
-  run('git', ['commit', '-m', `release ${version}`], { cwd: ROOT });
-  run('git', ['tag', `v${version}`], { cwd: ROOT });
-  console.log(`\n  Tagged v${version}. Push it when ready:  git push && git push --tags`);
+  // The artifacts are already published by this point, so nothing here may abort the
+  // run. A clean tree simply means the version bump was committed by hand earlier -
+  // that is normal, not a failure.
+  const pending = capture('git', ['status', '--porcelain']);
+  if (pending) {
+    run('git', ['add', '-A'], { cwd: ROOT });
+    run('git', ['commit', '-m', `release ${version}`], { cwd: ROOT });
+  } else {
+    console.log('  nothing to commit - the version bump is already in a commit');
+  }
+  try {
+    run('git', ['tag', `v${version}`], { cwd: ROOT });
+    console.log(`  tagged v${version}`);
+  } catch {
+    console.log(`  tag v${version} already exists - leaving it alone`);
+  }
+  // Put the installer somewhere obvious. "Which file do I send to a new teammate?"
+  // should never require digging through build output folders.
+  // ASCII name on purpose: a Cyrillic path here would have to survive git, npm scripts
+  // and Windows console codepages, and it does not reliably.
+  const shareDir = path.join(ROOT, 'SEND-TO-DEVS');
+  const shared = path.join(shareDir, exeName);
+  try {
+    fs.mkdirSync(shareDir, { recursive: true });
+    for (const old of fs.readdirSync(shareDir)) {
+      if (old.endsWith('.exe') && old !== exeName) fs.rmSync(path.join(shareDir, old), { force: true });
+    }
+    fs.copyFileSync(exePath, shared);
+  } catch { /* not worth failing a published release over */ }
+
+  console.log(`\n  ================ ГОТОВО: версия ${version} опубликована ================`);
+  console.log('  Кто УЖЕ пользуется приложением - получит обновление сам, ничего слать не надо.');
+  console.log('\n  Установщик для НОВОГО человека (только для первой установки):');
+  console.log('    ' + shared);
+  console.log('\n  Осталось сохранить историю:');
+  console.log('    git push && git push --tags\n');
 
   console.log(`\n  DONE. Clients will offer ${version} within 4 hours, or immediately via tray > Check for updates.\n`);
 }

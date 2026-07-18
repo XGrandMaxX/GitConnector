@@ -317,10 +317,11 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .seg button.active { background: var(--accent); color: #fff; }
 .set-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
 .set-hint { font-size: 11px; color: var(--text-faint); line-height: 1.45; }
-/* Update notice. Sits above the toast, never covers the commit button. */
-.update-bar { position: fixed; bottom: 16px; right: 16px; z-index: 45; display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--info-bg); border: 1px solid var(--info-bd); border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.28); font-size: 12px; max-width: 420px; }
-.update-bar .update-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
-.update-bar button { font-size: 11px; padding: 3px 10px; }
+/* Update dialog contents. */
+.update-version { font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.update-notes { margin-top: 10px; padding: 8px 10px; max-height: 180px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12px; color: var(--text-dim); white-space: pre-wrap; }
+.update-progress { margin-top: 12px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.update-progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
 /* Remote + branch side by side in the Push dialog's "Custom…" row. */
 .row-inline { display: flex; gap: 6px; }
 .row-inline select { flex: 0 0 40%; }

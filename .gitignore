@@ -41,3 +41,6 @@ Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+
+# --- Ready-to-send installer, recreated by every release ---
+SEND-TO-DEVS/

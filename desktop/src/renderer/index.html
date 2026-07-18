@@ -191,14 +191,22 @@
         </main>
       </div>
 
-      <!-- Update bar: never modal, never steals focus. Dismissible. -->
-      <div id="update-bar" class="update-bar hidden">
-        <span id="update-text"></span>
-        <span class="update-actions">
-          <button id="update-notes" class="link hidden">What's new</button>
-          <button id="update-go" class="accent">Download</button>
-          <button id="update-later">Later</button>
-        </span>
+      <!-- Update dialog. Centred, but "Later" always closes it - an update must never
+           stand between you and your work. -->
+      <div id="update-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span id="update-title">Update available</span><span class="x" id="update-close">✕</span></div>
+          <div class="modal-body">
+            <div class="update-version"><span id="update-version"></span></div>
+            <div id="update-text" class="set-hint"></div>
+            <div id="update-notes" class="update-notes hidden"></div>
+            <div id="update-bar-wrap" class="update-progress hidden"><div id="update-bar-fill"></div></div>
+          </div>
+          <div class="modal-foot">
+            <button id="update-later">Later</button>
+            <button id="update-go" class="accent">Download and install</button>
+          </div>
+        </div>
       </div>
 
       <div id="toast" class="toast hidden"></div>
@@ -224,6 +232,14 @@
             <div class="set-row">
               <label class="set-check"><input type="checkbox" id="set-notif" /> Desktop notifications</label>
               <div class="set-hint">Batched Windows notifications when teammates lock files.</div>
+            </div>
+            <div class="set-row">
+              <label>Version</label>
+              <div class="row-inline">
+                <input id="set-version" type="text" readonly />
+                <button id="set-check-update">Check for updates</button>
+              </div>
+              <div id="set-update-hint" class="set-hint"></div>
             </div>
           </div>
           <div class="modal-foot">

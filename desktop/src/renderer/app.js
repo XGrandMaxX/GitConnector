@@ -99,6 +99,7 @@ function openSettings() {
   $('set-username').value = appCfg.username || '';
   $('set-notif').checked = appCfg.notifications !== false;
   $('settings-modal').classList.remove('hidden');
+  refreshVersionRow();
 }
 function closeSettings() {
   applyTheme(appCfg.theme); // revert any unsaved live-preview
@@ -1076,50 +1077,96 @@ async function setPolicy() {
  * when to restart - an update that interrupts a commit is worse than a late update.
  */
 function wireUpdates() {
-  const bar = $('update-bar');
+  const modal = $('update-modal');
+  const title = $('update-title');
+  const ver = $('update-version');
   const text = $('update-text');
+  const notesEl = $('update-notes');
   const go = $('update-go');
-  const notesBtn = $('update-notes');
-  let pending = null;
-  let notes = '';
+  const wrap = $('update-bar-wrap');
+  const fill = $('update-bar-fill');
+  let stage = 'available'; // available | downloading | ready
 
-  const show = (msg) => { text.textContent = msg; bar.classList.remove('hidden'); };
+  const open = () => modal.classList.remove('hidden');
+  const close = () => modal.classList.add('hidden');
 
-  $('update-later').onclick = () => bar.classList.add('hidden');
-  notesBtn.onclick = () => alert(notes || 'No release notes for this version.');
+  $('update-later').onclick = close;
+  $('update-close').onclick = close;
+  // Clicking the backdrop closes it too - consistent with the other dialogs.
+  modal.onclick = (e) => { if (e.target === modal) close(); };
 
   window.api.on('update:available', (info) => {
-    pending = info;
-    notes = (info && info.releaseNotes) || '';
-    notesBtn.classList.toggle('hidden', !notes);
-    go.textContent = 'Download';
+    stage = 'available';
+    title.textContent = 'Update available';
+    ver.textContent = `Version ${info.version}`;
+    text.textContent = 'A newer version of GitConnector Desktop is ready to download.';
+    notesEl.textContent = (info && info.releaseNotes) || '';
+    notesEl.classList.toggle('hidden', !notesEl.textContent);
+    wrap.classList.add('hidden');
+    fill.style.width = '0%';
+    go.textContent = 'Download and install';
     go.disabled = false;
-    show(`Version ${info.version} is available.`);
+    open();
   });
+
   window.api.on('update:progress', ({ percent }) => {
-    go.disabled = true;
+    stage = 'downloading';
+    title.textContent = 'Downloading update';
+    text.textContent = 'You can keep working - this happens in the background.';
+    wrap.classList.remove('hidden');
+    fill.style.width = `${percent}%`;
     go.textContent = `${percent}%`;
-    show(`Downloading ${pending ? pending.version : 'update'}…`);
+    go.disabled = true;
   });
+
   window.api.on('update:downloaded', ({ version, transfer }) => {
-    go.disabled = false;
+    stage = 'ready';
+    title.textContent = 'Update ready';
+    ver.textContent = `Version ${version}`;
+    // "Later" is not "discard": it installs on exit, and saying so is the difference
+    // between people postponing once and postponing forever.
+    text.textContent =
+      'Restart now to apply it, or press Later - it will be installed automatically when you close the app.' +
+      (transfer ? `  (downloaded: ${transfer})` : '');
+    wrap.classList.add('hidden');
     go.textContent = 'Restart now';
-    notesBtn.classList.toggle('hidden', !notes);
-    // "Later" installs it on exit, so say that rather than implying it is lost.
-    show(`Version ${version} is ready — restart now, or it installs when you close the app.` +
-      (transfer ? `  (${transfer})` : ''));
+    go.disabled = false;
+    open();
   });
 
   go.onclick = async () => {
-    if (go.textContent === 'Restart now') {
+    if (stage === 'ready') {
       const r = await invoke('update:install');
-      // Refused because a git/lock operation is in flight - it installs on next start.
-      if (r && r.ok === false && r.reason === 'busy') bar.classList.add('hidden');
+      // Refused because a git/lock operation is running - it installs on next start.
+      if (r && r.ok === false) close();
       return;
     }
     go.disabled = true;
     await invoke('update:download');
   };
+}
+
+/** Settings: show the running version and let the user check on demand. */
+async function refreshVersionRow() {
+  const hint = $('set-update-hint');
+  let v = null;
+  let st = null;
+  try {
+    v = await invoke('app:version');
+    st = await invoke('update:state');
+  } catch {
+    hint.textContent = '';
+    return; // an older main process without these channels: show nothing rather than break
+  }
+  $('set-version').value = v || '';
+  if (!st) return;
+  if (!st.enabled) {
+    hint.textContent = 'Automatic updates are not available in this build.' + (st.lastError ? ` (${st.lastError})` : '');
+    return;
+  }
+  const last = st.lastSuccessfulCheckAt ? relTime(st.lastSuccessfulCheckAt).replace('active ', '') : 'never';
+  hint.textContent = `Checked automatically every few hours. Last successful check: ${last}.` +
+    (st.transfer ? ` Last download: ${st.transfer}.` : '');
 }
 
 // ---- Toolbar -------------------------------------------------------------
@@ -1286,6 +1333,25 @@ function wire() {
   $('push-cancel').onclick = closePush;
   $('push-go').onclick = doPush;
   wireUpdates();
+  $('set-check-update').onclick = async (e) => {
+    const btn = e.target;
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    let st = null;
+    try {
+      st = await invoke('update:check');
+    } catch {
+      /* invoke already reported it */
+    }
+    btn.disabled = false;
+    btn.textContent = 'Check for updates';
+    // If an update exists, the dialog opens on its own via the update:available event.
+    if (st && !st.available) {
+      $('set-update-hint').textContent = st.lastError
+        ? `Could not check: ${st.lastError}`
+        : 'You are on the latest version.';
+    }
+  };
   $('ho-close').onclick = closeHandoff;
   $('ho-cancel').onclick = closeHandoff;
   $('ho-go').onclick = doHandoff;
