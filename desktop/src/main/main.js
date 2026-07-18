@@ -158,7 +158,19 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
 
-  pollTimer = setInterval(pollActiveRepo, 20000);
+  // Self-scheduling poll loop so the interval honours the current pollSeconds setting
+  // (lower = teammates' locks show up faster). Bounded, non-overlapping.
+  const scheduleNextPoll = () => {
+    const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 8));
+    pollTimer = setTimeout(async () => {
+      await pollActiveRepo();
+      scheduleNextPoll();
+    }, secs * 1000);
+  };
+  scheduleNextPoll();
+
+  // Poll immediately when the window regains focus (fast refresh after switching back).
+  app.on('browser-window-focus', () => { pollActiveRepo(); });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

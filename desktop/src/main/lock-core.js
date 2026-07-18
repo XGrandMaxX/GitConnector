@@ -110,7 +110,16 @@ const core = {
       mine: all.filter((l) => l.owner === cfg.owner),
       others: all
         .filter((l) => l.owner !== cfg.owner)
-        .map((l) => ({ path: l.path, owner: l.owner, branch: l.branch, note: l.note || '', mode: l.mode || 'file', regions: l.regions || null, stale: locks.isExpired(l, cfg.ttlHours) })),
+        .map((l) => ({
+          path: l.path,
+          owner: l.owner,
+          branch: l.branch,
+          note: l.note || '',
+          mode: l.mode || 'file',
+          regions: l.regions || null,
+          stale: locks.isExpired(l, cfg.ttlHours),
+          away: Date.now() - Date.parse(l.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000,
+        })),
       deferred: deferred.pending(repo),
       autoClaimLocalChanges: cfg.autoClaimLocalChanges !== false,
       notifications: cfg.notifications !== false,
@@ -256,6 +265,37 @@ const core = {
       store.push(cfg.hookNetTimeoutMs);
     }
     return { ok: true, released, owner };
+  },
+
+  /**
+   * Rename identity: move every active lock that belongs to THIS user (current owner, or
+   * an auto-derived id starting with our git-email local part) to `newOwner`, so a display
+   * name change doesn't orphan our own locks as if they were someone else's.
+   */
+  renameOwner(repo, newOwner) {
+    if (!isInitialized(repo)) return { ok: true, migrated: 0 };
+    const { cfg, store } = ctx(repo);
+    const email = eng.util.gitOut(['config', 'user.email'], { cwd: repo }) || '';
+    const emailLocal = email.includes('@') ? email.split('@')[0] : email;
+    const isMine = (o) => o !== newOwner && (o === cfg.owner || (emailLocal && o.startsWith(emailLocal + '@')));
+    const changes = [];
+    let migrated = 0;
+    for (const rec of locks.allLocks(store)) {
+      if (rec.status !== 'active' || !isMine(rec.owner)) continue;
+      const moved = { ...rec, owner: newOwner, updatedAt: eng.util.nowIso() };
+      if (rec.mode === 'lite') {
+        changes.push({ path: locks.regionStorePath(rec.path, newOwner), content: JSON.stringify(moved, null, 2) + '\n' });
+        changes.push({ path: locks.regionStorePath(rec.path, rec.owner), content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
+      } else {
+        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(moved, null, 2) + '\n' });
+      }
+      migrated++;
+    }
+    if (changes.length) {
+      store.write(changes, `connector: rename to ${newOwner}`);
+      store.push(cfg.hookNetTimeoutMs);
+    }
+    return { ok: true, migrated };
   },
 
   /** fetch -> auto-release resolved -> refresh deferred -> push. timeout bounds network. */

@@ -18,7 +18,16 @@ function init(userDataDir) {
 }
 
 function defaults() {
-  return { theme: 'dark', username: '', notifications: true, installId: crypto.randomBytes(4).toString('hex') };
+  return {
+    theme: 'dark',
+    username: '',
+    notifications: true,
+    // How often (seconds) the app fetches the shared lock registry - i.e. the max delay
+    // before you see a teammate's lock. Git-native has no push, so this is the floor;
+    // sub-second "instant red" would need the optional SaaS backend.
+    pollSeconds: 8,
+    installId: crypto.randomBytes(4).toString('hex'),
+  };
 }
 
 function save() {

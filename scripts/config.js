@@ -69,6 +69,13 @@ function defaults(root) {
     notifications: true,
     // Locks older than this (and not refreshed) are treated as stale.
     ttlHours: 72,
+    // Heartbeat: while the app is open it re-stamps our active locks this often (minutes),
+    // so teammates can tell we're still around.
+    heartbeatMinutes: 3,
+    // After this many minutes without a heartbeat, the owner is shown as "away". A lock
+    // that still holds real unpushed work is NEVER auto-given-away (that would cause merge
+    // conflicts) - it's only flagged, so a human decides to wait / force-unlock / hand off.
+    awayMinutes: 12,
     // Throttle for network fetch inside the fast PreToolUse hook (seconds).
     fetchThrottleSec: 20,
     // Hard timeout for any network git call triggered from a hook (ms).

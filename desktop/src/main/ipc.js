@@ -57,7 +57,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   handle('git:fetch', ({ repo }) => gitSvc.fetch(repo));
   handle('git:pull', ({ repo }) => gitSvc.pull(repo));
-  handle('git:push', ({ repo }) => gitSvc.push(repo));
+  handle('git:push', ({ repo, remote, branch, force, tags, setUpstream }) => gitSvc.push(repo, { remote, branch, force, tags, setUpstream }));
+  handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
   handle('git:checkout', ({ repo, branch }) => gitSvc.checkout(repo, branch));
   handle('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
   handle('git:createBranch', ({ repo, name }) => gitSvc.createBranch(repo, name));
@@ -73,6 +74,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:release', ({ repo, files }) => LockService.release(repo, files));
   handle('lock:forceRelease', ({ repo, files }) => LockService.forceRelease(repo, files));
   handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
+  handle('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
   handle('lock:sync', ({ repo }) => LockService.sync(repo));
   handle('lock:rulesGet', ({ repo }) => LockService.rulesGet(repo));
   handle('lock:rulesSet', ({ repo, text }) => LockService.rulesSet(repo, text));

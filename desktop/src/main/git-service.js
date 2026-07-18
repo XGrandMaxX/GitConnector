@@ -205,7 +205,20 @@ function commit(repo, message, { amend = false } = {}) {
 }
 const fetch = (repo) => runGit(repo, ['fetch', '--all', '--prune']);
 const pull = (repo) => runGit(repo, ['pull', '--ff']);
-const push = (repo) => runGit(repo, ['push']);
+function push(repo, opts = {}) {
+  const { remote = 'origin', branch, force = false, tags = false, setUpstream = false } = opts;
+  const args = ['push'];
+  if (setUpstream) args.push('-u');
+  if (force) args.push('--force-with-lease'); // safer than --force
+  if (tags) args.push('--tags');
+  if (remote) args.push(remote);
+  if (branch) args.push(branch);
+  return runGit(repo, args);
+}
+async function remotes(repo) {
+  const raw = await out(repo, ['remote']);
+  return raw ? raw.split('\n').filter(Boolean) : [];
+}
 const checkout = (repo, branch) => runGit(repo, ['checkout', branch]);
 const createBranch = (repo, name) => runGit(repo, ['checkout', '-b', name]);
 
@@ -284,6 +297,7 @@ module.exports = {
   fetch,
   pull,
   push,
+  remotes,
   checkout,
   createBranch,
   checkoutRemote,

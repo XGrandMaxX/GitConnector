@@ -352,6 +352,9 @@ function runGc(root, cfg, store) {
   const mine = locks.allLocks(store).filter((l) => l.owner === cfg.owner && l.status === 'active');
   const changes = [];
   const freed = [];
+  const now = Date.now();
+  const hbMs = (cfg.heartbeatMinutes || 3) * 60000;
+  const heartbeatStale = (rec) => now - Date.parse(rec.updatedAt || 0) > hbMs;
   for (const rec of mine) {
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
@@ -360,7 +363,7 @@ function runGc(root, cfg, store) {
       if (!hunks.length) {
         changes.push({ path: spath, content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
         freed.push(rec.path);
-      } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions)) {
+      } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) || heartbeatStale(rec)) {
         rec.regions = hunks;
         rec.updatedAt = util.nowIso();
         changes.push({ path: spath, content: JSON.stringify(rec, null, 2) + '\n' });
@@ -372,8 +375,9 @@ function runGc(root, cfg, store) {
       changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n' });
       freed.push(rec.path);
     } else {
-      // Refresh workingHash so other machines see progress; mark everDiverged the
-      // first time the file actually differs from the shared baseline.
+      // Refresh workingHash + everDiverged, and re-stamp updatedAt as a heartbeat so
+      // teammates can tell we're still around (a lock that still holds real work is
+      // never auto-released - offline is only surfaced, not resolved).
       const wh = util.workingBlobHash(root, rec.path);
       let changed = false;
       if (wh !== rec.workingHash) {
@@ -384,7 +388,7 @@ function runGc(root, cfg, store) {
         rec.everDiverged = true;
         changed = true;
       }
-      if (changed) {
+      if (changed || heartbeatStale(rec)) {
         rec.updatedAt = util.nowIso();
         changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
       }

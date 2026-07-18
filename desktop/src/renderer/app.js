@@ -121,9 +121,14 @@ async function applyIdentity() {
   if (!state.repo || !appCfg.username) return false;
   const owner = `${appCfg.username}#${appCfg.installId || 'gc'}`;
   const cfg = await invoke('lock:getConfig', { repo: state.repo });
-  if (cfg && cfg.owner === owner) return false;
-  await invoke('lock:setConfig', { repo: state.repo, key: 'owner', value: owner });
-  return true;
+  let changed = false;
+  if (!cfg || cfg.owner !== owner) {
+    await invoke('lock:setConfig', { repo: state.repo, key: 'owner', value: owner });
+    changed = true;
+  }
+  // Move any of our old/auto-derived locks onto the chosen name (fixes "old name still shown").
+  const r = await invoke('lock:renameOwner', { repo: state.repo, newOwner: owner });
+  return changed || (r && r.migrated > 0);
 }
 
 // ---- Repositories (tabs) -------------------------------------------------
@@ -397,17 +402,22 @@ function fileRow(f, staged) {
   li.className = state.selected && state.selected.file === p && state.selected.staged === staged ? 'selected' : '';
   const lock = lockFor(p);
   const lockHtml = lock
-    ? `<span class="lockbadge ${lock.state}" title="${esc(lock.owner)} · ${esc(lock.branch)}">${lock.state === 'self' ? '🔒 you' : lock.state === 'busy' ? '🔒 ' + esc(lock.owner) : '⚠ stale'}</span>`
+    ? `<span class="lockbadge ${lock.state}" title="${esc(lock.owner)} · ${esc(lock.branch)}${lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegions(lock.regions) : ''}">${lock.state === 'self' ? '🔒 you' : lock.state === 'busy' ? '🔒 ' + esc(lock.owner) : '⚠ stale'}</span>`
     : '';
+  // Working-tree rows get Discard + Lock/Unlock on hover; staged rows just the checkbox.
   const actions = staged
-    ? `<button data-a="unstage">Unstage</button>`
-    : `<button data-a="stage">Stage</button><button data-a="discard">Discard</button>` +
+    ? ''
+    : `<button data-a="discard" title="Discard changes">Discard</button>` +
       (lock && lock.state === 'self' ? `<button data-a="release">Unlock</button>` : '') +
       (!lock ? `<button data-a="claim">Lock</button>` : '');
   li.innerHTML =
+    `<input type="checkbox" class="stage-cb"${staged ? ' checked' : ''} title="${staged ? 'Unstage' : 'Stage'}" />` +
     `<span class="code ${codeClass(code)}">${code}</span>` +
     `<span class="fp">${esc(p)}</span>` + lockHtml +
     `<span class="row-actions">${actions}</span>`;
+  const cb = li.querySelector('.stage-cb');
+  cb.onclick = (e) => e.stopPropagation();
+  cb.onchange = () => rowAction(staged ? 'unstage' : 'stage', p);
   li.onclick = (e) => {
     if (e.target.dataset.a) { e.stopPropagation(); rowAction(e.target.dataset.a, p); }
     else selectFile(p, staged);
@@ -417,18 +427,25 @@ function fileRow(f, staged) {
 function renderChanges() {
   if (!state.overview) return;
   const { status } = state.overview;
-  const staged = $('list-staged');
+  const stagedList = $('list-staged');
   const unstaged = $('list-unstaged');
-  staged.innerHTML = '';
+  stagedList.innerHTML = '';
   unstaged.innerHTML = '';
-  for (const f of status.staged) staged.appendChild(fileRow(f, true));
+  for (const f of status.staged) stagedList.appendChild(fileRow(f, true));
   const changed = [
     ...status.unstaged,
     ...status.conflicted.map((p) => ({ path: p, code: 'U' })),
     ...status.untracked.map((p) => ({ path: p, code: '?' })),
   ];
   for (const f of changed) unstaged.appendChild(fileRow(f, false));
-  $('grp-staged').classList.toggle('hidden', status.staged.length === 0);
+  // Both sections always visible, with live counts.
+  $('h-staged').textContent = `Staged (${status.staged.length})`;
+  $('h-unstaged').textContent = `Changes (${changed.length})`;
+  $('grp-staged').classList.remove('hidden');
+  const emptyS = $('empty-staged');
+  const emptyU = $('empty-unstaged');
+  if (emptyS) emptyS.classList.toggle('hidden', status.staged.length > 0);
+  if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
   if (state.selected) selectFile(state.selected.file, state.selected.staged, true);
 }
 async function rowAction(action, file) {
@@ -691,7 +708,7 @@ async function renderCoord() {
   fillLockCol('locks-mine', (c.mine || []).map((l) => ({ path: l.path, who: l.branch, release: true })));
   fillLockCol('locks-others', (c.others || []).map((l) => ({
     path: l.path + (l.mode === 'lite' && l.regions ? `  ·L ${fmtRegions(l.regions)}` : ''),
-    who: `${l.owner}${l.stale ? ' (stale)' : ''}`,
+    who: `${l.owner}${l.away ? ' ⚠ away' : ''}${l.stale ? ' (stale)' : ''}`,
     force: true,
     forcePath: l.path,
   })));
@@ -841,11 +858,46 @@ async function setPolicy() {
 }
 
 // ---- Toolbar -------------------------------------------------------------
+async function openPushDialog() {
+  if (!state.repo) return;
+  const bi = state.overview ? state.overview.branch : await invoke('git:branchInfo', { repo: state.repo });
+  $('push-branch').value = bi.branch;
+  const rems = await invoke('git:remotes', { repo: state.repo });
+  const list = rems.length ? rems : ['origin'];
+  const def = bi.upstream ? bi.upstream.split('/')[0] : list[0];
+  const sel = $('push-remote');
+  sel.innerHTML = '';
+  for (const r of list) {
+    const o = document.createElement('option');
+    o.value = r;
+    o.textContent = r + (r === def ? '  (default)' : '');
+    if (r === def) o.selected = true;
+    sel.appendChild(o);
+  }
+  $('push-tags').checked = false;
+  $('push-force').checked = false;
+  $('push-modal').classList.remove('hidden');
+}
+function closePush() { $('push-modal').classList.add('hidden'); }
+async function doPush() {
+  const remote = $('push-remote').value;
+  const branch = $('push-branch').value;
+  const force = $('push-force').checked;
+  const tags = $('push-tags').checked;
+  const setUpstream = !(state.overview && state.overview.branch && state.overview.branch.upstream);
+  closePush();
+  await withBusy(async () => {
+    if (await gitMut('git:push', { repo: state.repo, remote, branch, force, tags, setUpstream }, 'Pushed')) {
+      await refreshActive();
+    }
+  });
+}
+
 async function toolbar(act) {
+  if (act === 'push') return openPushDialog();
   await withBusy(async () => {
     if (act === 'fetch') await gitMut('git:fetch', { repo: state.repo }, 'Fetched');
     else if (act === 'pull') await gitMut('git:pull', { repo: state.repo }, 'Pulled');
-    else if (act === 'push') await gitMut('git:push', { repo: state.repo }, 'Pushed');
     else if (act === 'sync') {
       const r = await invoke('lock:sync', { repo: state.repo });
       toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
@@ -875,10 +927,15 @@ function wire() {
   $('btn-claude-toggle').onclick = toggleClaude;
   // Settings modal
   document.querySelector('.repo-title .gear').onclick = openSettings;
+  $('btn-settings').onclick = openSettings;
   $('set-close').onclick = closeSettings;
   $('set-cancel').onclick = closeSettings;
   $('set-save').onclick = saveSettings;
   $('settings-modal').onclick = (e) => { if (e.target === $('settings-modal')) closeSettings(); };
+  $('push-close').onclick = closePush;
+  $('push-cancel').onclick = closePush;
+  $('push-go').onclick = doPush;
+  $('push-modal').onclick = (e) => { if (e.target === $('push-modal')) closePush(); };
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.onclick = () => {
       for (const x of document.querySelectorAll('#theme-seg button')) x.classList.remove('active');

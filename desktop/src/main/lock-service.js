@@ -52,6 +52,7 @@ const LockService = {
   release: (repo, files) => call('release', repo, files),
   forceRelease: (repo, files) => call('forceRelease', repo, files),
   forceReleaseOwner: (repo, owner) => call('forceReleaseOwner', repo, owner),
+  renameOwner: (repo, newOwner) => call('renameOwner', repo, newOwner),
   sync: (repo, timeout) => call('sync', repo, timeout),
   rulesGet: (repo) => call('rulesGet', repo),
   rulesSet: (repo, text) => call('rulesSet', repo, text),

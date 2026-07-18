@@ -35,6 +35,9 @@
             <span class="tl">Sync locks</span>
           </button>
         </div>
+        <button id="btn-settings" class="tb-settings" title="Settings (theme, your name, notifications)">
+          <span class="ti">⚙</span><span class="tl">Settings</span>
+        </button>
       </header>
       <div id="progress" class="progress hidden"><div class="bar"></div></div>
 
@@ -89,12 +92,14 @@
               <div class="pane pane-left">
                 <div class="filelist-wrap">
                   <div class="group" id="grp-staged">
-                    <div class="group-head"><span>Staged</span><button class="link" data-act="unstage-all">Unstage all</button></div>
+                    <div class="group-head"><span id="h-staged">Staged</span><button class="link" data-act="unstage-all">Unstage all</button></div>
                     <ul class="filelist" id="list-staged"></ul>
+                    <div id="empty-staged" class="list-empty hidden">Nothing staged — tick a file below to stage it.</div>
                   </div>
                   <div class="group">
-                    <div class="group-head"><span>Changes</span><button class="link" data-act="stage-all">Stage all</button></div>
+                    <div class="group-head"><span id="h-unstaged">Changes</span><button class="link" data-act="stage-all">Stage all</button></div>
                     <ul class="filelist" id="list-unstaged"></ul>
+                    <div id="empty-unstaged" class="list-empty hidden">No local changes.</div>
                   </div>
                 </div>
                 <div class="commit-box">
@@ -213,6 +218,23 @@
           <div class="modal-foot">
             <button id="set-cancel">Cancel</button>
             <button id="set-save" class="accent">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Push dialog -->
+      <div id="push-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Push</span><span class="x" id="push-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-row"><label>Branch</label><input id="push-branch" type="text" readonly /></div>
+            <div class="set-row"><label>To (remote)</label><select id="push-remote"></select></div>
+            <label class="set-check"><input type="checkbox" id="push-tags" /> Push all tags</label>
+            <label class="set-check"><input type="checkbox" id="push-force" /> Force push (with lease - safer)</label>
+          </div>
+          <div class="modal-foot">
+            <button id="push-cancel">Cancel</button>
+            <button id="push-go" class="accent">Push</button>
           </div>
         </div>
       </div>

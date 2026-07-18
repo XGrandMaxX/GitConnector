@@ -204,6 +204,30 @@ async function main() {
   check('force-release owner clears all their locks', ro.released.length === 2, JSON.stringify(ro.released));
   check('no locks left for departed owner', !LockService.summary(repo).others.some((l) => l.owner === 'departed@host#dead01'));
 
+  // renameOwner: migrate our own auto-derived (email-based) locks onto a chosen name
+  const cfgR = eng.config.loadConfig(repo);
+  const storeR = new eng.gitstore.GitStore(repo, cfgR);
+  storeR.ensureBranch();
+  const mineOld = eng.locks.makeClaimRecord(repo, cfgR, 'src/mineold.asset', {});
+  mineOld.owner = 'dev@OLDHOST#aaaa1111'; // git email here is dev@x -> emailLocal "dev"
+  mineOld.everDiverged = true;
+  storeR.write([{ path: eng.locks.lockStorePath('src/mineold.asset'), content: JSON.stringify(mineOld, null, 2) + '\n' }], 'inject old-id lock');
+  LockService.setConfig(repo, 'owner', 'GrandMax#new0001'); // applyIdentity sets this first
+  const rn = LockService.renameOwner(repo, 'GrandMax#new0001');
+  check('renameOwner migrates old-id locks', rn.migrated >= 1, JSON.stringify(rn));
+  const sumRn = LockService.summary(repo);
+  check('lock now owned by new name', sumRn.mine.some((l) => l.path === 'src/mineold.asset' && l.owner === 'GrandMax#new0001'));
+  check('old email-based id no longer shown', !sumRn.others.some((l) => l.owner === 'dev@OLDHOST#aaaa1111'));
+
+  // away flag: a foreign lock with a stale updatedAt is surfaced as "away"
+  const awayRec = eng.locks.makeClaimRecord(repo, cfgR, 'src/away.asset', {});
+  awayRec.owner = 'someone@host#zzz9';
+  awayRec.everDiverged = true;
+  awayRec.updatedAt = new Date(Date.now() - 60 * 60000).toISOString(); // 60 min ago
+  storeR.write([{ path: eng.locks.lockStorePath('src/away.asset'), content: JSON.stringify(awayRec, null, 2) + '\n' }], 'inject away lock');
+  const awayOther = LockService.summary(repo).others.find((l) => l.path === 'src/away.asset');
+  check('away flag set for an offline owner', awayOther && awayOther.away === true, JSON.stringify(awayOther));
+
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
   else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }
