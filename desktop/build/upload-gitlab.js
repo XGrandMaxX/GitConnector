@@ -36,6 +36,26 @@ function authHeader(token) {
   return { 'PRIVATE-TOKEN': t };
 }
 
+/**
+ * Is this actually a token, or did the placeholder text from an instruction get pasted
+ * in? Worth checking explicitly: a non-ASCII value crashes the HTTP layer with
+ * ERR_INVALID_CHAR, and a plausible-looking wrong value produces a bare 401 - neither
+ * of which says "you stored the example instead of the secret".
+ */
+function tokenProblem(token) {
+  const t = String(token || '');
+  if (!t) return 'is not set';
+  if (!/^[\x21-\x7e]+$/.test(t)) {
+    return 'contains characters that cannot appear in a token (spaces, quotes or non-Latin text)' +
+      ' - it looks like example text was stored instead of the real value';
+  }
+  if (t.length < 20) return `is only ${t.length} characters long; GitLab tokens are longer`;
+  if (!/^(glpat-|gldt-|glcbt[-_]|glptt-)/.test(t)) {
+    return 'does not start with a GitLab token prefix (glpat- for access tokens, gldt- for deploy tokens)';
+  }
+  return null;
+}
+
 function put(urlStr, filePath, token) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
@@ -165,4 +185,4 @@ async function rangeWorks(urlStr, token) {
   return { ok: r.status === 206 && r.length <= 1024, status: r.status, length: r.length };
 }
 
-module.exports = { uploadAll, exists, rangeWorks, authHeader, putText };
+module.exports = { uploadAll, exists, rangeWorks, authHeader, putText, tokenProblem };

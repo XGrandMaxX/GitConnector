@@ -16,7 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 const { execFileSync, spawn } = require('child_process');
-const { uploadAll, exists, rangeWorks, authHeader, putText } = require('./upload-gitlab');
+const { uploadAll, exists, rangeWorks, authHeader, putText, tokenProblem } = require('./upload-gitlab');
 
 const DESKTOP = path.join(__dirname, '..');
 const ROOT = path.join(DESKTOP, '..');
@@ -97,10 +97,13 @@ async function main() {
 
   step(1, 'Preflight');
   const token = process.env.GITLAB_DIST_TOKEN;
-  if (!token) die('GITLAB_DIST_TOKEN is not set (write-scoped token for the dist project).');
-  if (!process.env.GITLAB_DIST_READ_TOKEN) {
-    die('GITLAB_DIST_READ_TOKEN is not set (read-only token that gets baked into the app).');
-  }
+  const readToken = process.env.GITLAB_DIST_READ_TOKEN;
+  // Check the SHAPE before spending a network call on it: the most common failure is
+  // storing the example text from an instruction instead of the actual secret.
+  const wp = tokenProblem(token);
+  if (wp) die(`GITLAB_DIST_TOKEN ${wp}.\n  It should be the value copied from GitLab, e.g. starting with "glpat-".`);
+  const rp = tokenProblem(readToken);
+  if (rp) die(`GITLAB_DIST_READ_TOKEN ${rp}.\n  It should be the deploy token's PASSWORD, starting with "gldt-".`);
   const url = feedUrl();
   const dirty = capture('git', ['status', '--porcelain']);
   if (dirty) {
