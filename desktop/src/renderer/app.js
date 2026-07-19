@@ -2148,11 +2148,21 @@ async function renderTeam() {
 
   if (connected && res.me && res.me.ok) {
     const me = res.me;
-    const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
-    $('team-me-text').innerHTML =
-      `You are <b>${esc(me.user.username)}</b> on ${esc(me.projectPath)} - ${role}` +
-      (me.roleNote ? ` · <span class="muted">${esc(me.roleNote)}</span>` : '');
-    $('team-request').classList.toggle('hidden', me.accessLevel != null);
+    // When the project is not even visible, "you are Someone on Something - role unknown"
+    // states the least useful half of the truth. Lead with what is actually wrong.
+    if (!me.projectVisible) {
+      $('team-me-text').innerHTML =
+        `This token is <b>${esc(me.user.username)}</b>, and ${esc(me.diagnosis || 'it cannot read this project')}.`;
+    } else {
+      const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
+      $('team-me-text').innerHTML =
+        `You are <b>${esc(me.user.username)}</b> on ${esc(me.projectPath)} - ${role}` +
+        (me.roleNote ? ` · <span class="muted">${esc(me.roleNote)}</span>` : '');
+    }
+    // Offer to ask only when GitLab actually said "not a member" about a project it let us
+    // see. An unknown is not a no, and offering to request access you already hold reads
+    // as the app telling you that you are not on your own project.
+    $('team-request').classList.toggle('hidden', !me.canRequestAccess);
   } else if (connected) {
     $('team-me-text').innerHTML = `<span class="muted">${esc((res.me && res.me.error) || 'could not read your role')}</span>`;
   }
@@ -2172,8 +2182,8 @@ async function renderTeam() {
     if (r.self) bits.push('you');
     if (r.gitlabOnly) bits.push('has repository access, has not used the app here');
     if (r.locks) bits.push(r.locks + (r.locks === 1 ? ' file held' : ' files held'));
-    if (r.away) bits.push('away');
-    else if (r.lastSeen) bits.push('active ' + esc(relTime(r.lastSeen)));
+    if (r.away && !r.self) bits.push('away');
+    else if (r.lastSeen) bits.push(esc(relTime(r.lastSeen)));
     const li = document.createElement('li');
     li.innerHTML =
       `<span class="lp"><span class="lock-name">${esc(display)}</span>` +

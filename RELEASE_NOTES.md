@@ -4,6 +4,30 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.8.4
+
+<!-- en
+- **No more "Request access" on a project you own.** The app now tells a missing project
+  apart from a missing membership - GitLab answers 404 to both.
+- **Project access tokens are named as what they are:** a bot belonging to one project.
+- Fixed "active active 3 min ago", and being shown as away while using the app.
+-->
+
+- **Больше никакой кнопки «Request access» на своём же репозитории.** GitLab отвечает
+  `404` и на «ты не участник», и на «этот токен вообще не видит такой проект» - он
+  скрывает само существование проектов, к которым нет доступа. Приложение спрашивало
+  только про участие, поэтому вторую причину показывало как первую. Теперь сначала
+  проверяется, виден ли проект, и предложение запросить доступ появляется, только если
+  GitLab **показал** проект и определённо ответил, что тебя в нём нет.
+
+- **Токен проекта теперь называется тем, чем является.** Project/group access token - не
+  человек: GitLab заводит под него бота, который состоит ровно в одном проекте. Отсюда и
+  `project_84583184_bot_…` на чужом проекте. Теперь приложение распознаёт такой токен,
+  говорит, какому проекту он принадлежит, и предлагает personal access token.
+
+- Мелочи: пропало «active active 3 min ago», и ты больше не показываешься как `away`,
+  пока сидишь в приложении.
+
 ## 0.8.3
 
 <!-- en

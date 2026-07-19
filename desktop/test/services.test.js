@@ -744,6 +744,20 @@ async function main() {
   check('dequeue leaves the line', deq.left.includes('src/busy.asset'), JSON.stringify(deq));
   check('left entry disappears from summary', !LockService.summary(repo).queue.some((q) => q.path === 'src/busy.asset'));
 
+  // ---- a project access token is not a person ----
+  // Pasting the token used to publish releases identified the owner of the project as
+  // "project_84583184_bot_..." on somebody else's project, and the app offered them a
+  // Request access button for a repository they own.
+  console.log('\n[gitlab identity]');
+  const gl = require('../src/main/gitlab');
+  check('personal token is a person', gl.describeToken('GrandMax').kind === 'personal');
+  const bot = gl.describeToken('project_84583184_bot_62dd548a910c9f6e3af9cf6b8807eb4e');
+  check('project token is recognised', bot.kind === 'project-token', JSON.stringify(bot));
+  check('project token names its project', bot.ownerId === 84583184, String(bot.ownerId));
+  check('group token is recognised', gl.describeToken('group_77_bot_ab').kind === 'group-token');
+  check('a name that merely starts with project is still a person',
+    gl.describeToken('project_manager_bob').kind === 'personal');
+
   // ---- the integration branch is a team fact, not a machine preference ----
   // This is the bug a teammate hit: the owner set "dev", their own clone had detected
   // "main", and nothing they merged ever stopped differing from main - so every lock they

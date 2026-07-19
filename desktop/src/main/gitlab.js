@@ -117,23 +117,75 @@ function explain(res) {
   return '';
 }
 
-/** Who is this token, and what is their role on the project? */
+/**
+ * A project or group access token is not a person: GitLab mints a bot account for it, and
+ * that bot is a member of the ONE project (or group) the token was created in. Pasting the
+ * token used to publish releases therefore identifies you as
+ * "project_84583184_bot_..." somewhere else entirely - which reads as "you are not a
+ * member" unless the bot is named for what it is.
+ */
+function describeToken(username) {
+  const m = /^(project|group)_(\d+)_bot_/.exec(String(username || ''));
+  if (!m) return { kind: 'personal', ownerId: null };
+  return { kind: m[1] + '-token', ownerId: Number(m[2]) };
+}
+
+/**
+ * Who is this token, and what is their role on the project?
+ *
+ * Membership and visibility both fail with 404 - GitLab hides the existence of projects
+ * you cannot see - so asking only about membership cannot tell "you are not on this
+ * project" apart from "this token cannot see this project at all". They need opposite
+ * fixes: one is a request to the owner, the other is a wrong token or a wrong path. So the
+ * project itself is probed first, and access is only ever OFFERED when the project is
+ * visible and the membership lookup came back a definite no.
+ */
 async function whoAmI(remoteUrl, token) {
   const at = parseRemote(remoteUrl);
   if (!at) return { ok: false, error: 'this remote does not look like a GitLab URL' };
   const me = await request(at.host, '/api/v4/user', token);
   if (me.status !== 200 || !me.json) return { ok: false, error: explain(me) || 'could not identify the token' };
-  const mem = await request(at.host, `/api/v4/projects/${at.projectId}/members/all/${me.json.id}`, token);
+
+  const tok = describeToken(me.json.username);
+  const proj = await request(at.host, `/api/v4/projects/${at.projectId}`, token);
+  const projectVisible = proj.status === 200 && proj.json && proj.json.id != null;
+  const projectId = projectVisible ? proj.json.id : null;
+
+  const mem = projectVisible
+    ? await request(at.host, `/api/v4/projects/${at.projectId}/members/all/${me.json.id}`, token)
+    : { status: 0, json: null, body: '' };
   const level = mem.status === 200 && mem.json ? mem.json.access_level : null;
+
+  // Only a visible project with a definite "no such member" is an invitation to ask.
+  const canRequestAccess = projectVisible && mem.status === 404 && tok.kind === 'personal';
+
+  let note = '';
+  if (!projectVisible) {
+    if (tok.kind !== 'personal' && tok.ownerId != null) {
+      note = `this is a ${tok.kind.replace('-', ' ')} belonging to project ${tok.ownerId}, which is not ${at.projectPath} - ` +
+        'it can only see the project it was created in. Use a personal access token instead.';
+    } else if (proj.status === 401) note = explain(proj);
+    else if (proj.status === 403) note = 'the token is valid but not allowed to read this project - it needs the "api" or "read_api" scope';
+    else note = `this token cannot see ${at.projectPath} - either the path is wrong, or the token has no access to it`;
+  } else if (tok.kind !== 'personal') {
+    note = `signed in as a ${tok.kind.replace('-', ' ')}, not as you - roles shown are the token's, not yours`;
+  }
+
   return {
     ok: true,
     host: at.host,
     projectPath: at.projectPath,
+    projectVisible,
+    projectId,
+    tokenKind: tok.kind,
+    tokenOwnerProjectId: tok.ownerId,
+    canRequestAccess,
+    diagnosis: note,
     user: { id: me.json.id, username: me.json.username, name: me.json.name, email: me.json.email || '' },
     // null means UNKNOWN, never "none" - see explain().
     accessLevel: level,
     roleName: level == null ? null : (ROLES[level] || String(level)),
-    roleNote: level == null ? explain(mem) : (ROLE_CAN[level] || ''),
+    roleNote: level == null ? (note || explain(mem)) : (ROLE_CAN[level] || ''),
   };
 }
 
@@ -208,6 +260,6 @@ async function approveAccess(remoteUrl, token, userId, accessLevel) {
 
 module.exports = {
   ROLES, ROLE_CAN,
-  parseRemote, authHeader, explain,
+  parseRemote, authHeader, explain, describeToken,
   whoAmI, members, protectedBranches, accessRequests, requestAccess, approveAccess,
 };
