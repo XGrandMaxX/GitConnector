@@ -227,6 +227,19 @@ async function main() {
   if (actual !== mSha[1].trim()) die('sha512 in latest.yml does NOT match the built installer.');
   console.log(`  ok: ${exeName}, sha512 verified`);
 
+  {
+    // electron-updater surfaces latest.yml's releaseNotes as info.releaseNotes, which is
+    // the only channel the update dialog has. A block scalar keeps the line breaks.
+    const { compactNotes } = require('./release-notes');
+    const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
+    const shortNotes = compactNotes(md, version);
+    if (!shortNotes) die('RELEASE_NOTES.md has no usable "## ' + version + '" section.');
+    const indented = notes.split('\n').map((l) => '  ' + l).join('\n');
+    fs.writeFileSync(ymlPath, yml.replace(/\s*$/, '') + '\nreleaseNotes: |\n' + indented + '\n');
+    console.log('  notes in the feed:');
+    for (const l of notes.split('\n')) console.log('    ' + l);
+  }
+
   step(7, 'Smoke test the built app');
   // This replaces "install it and click around", and it replaces it because that step
   // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever

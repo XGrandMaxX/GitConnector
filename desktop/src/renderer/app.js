@@ -2333,7 +2333,15 @@ async function setPolicy() {
  * Turn the release notes into a short, readable list for the update dialog: only the
  * section for the version being offered, bullets kept, markdown markers dropped.
  */
+/**
+ * The feed carries a ready-made short list (see build/release-notes.js), so the only job
+ * here is to render it. The long path below stays for a build published before that
+ * existed, where releaseNotes is the whole markdown file.
+ */
 function formatNotes(raw, version) {
+  const text0 = String(raw || '').replace(/<[^>]+>/g, '').trim();
+  if (/^Изменения:|^Changes:/.test(text0)) return esc(text0);
+
   if (!raw) return '';
   const text = String(raw).replace(/<[^>]+>/g, ''); // electron-updater may hand us HTML
   let body = '';
@@ -2365,6 +2373,7 @@ function wireUpdates() {
   let stage = 'available'; // available | downloading | ready
 
   const open = () => modal.classList.remove('hidden');
+  const showButtons = () => { go.classList.remove('hidden'); $('update-later').classList.remove('hidden'); };
   const close = () => modal.classList.add('hidden');
 
   $('update-later').onclick = close;
@@ -2373,6 +2382,7 @@ function wireUpdates() {
   modal.onclick = (e) => { if (e.target === modal) close(); };
 
   window.api.on('update:available', (info) => {
+    showButtons();
     // Opened from Settings in the common case - get Settings out of the way rather
     // than stacking two dialogs.
     closeSettings();
@@ -2401,19 +2411,24 @@ function wireUpdates() {
     go.disabled = true;
   });
 
-  window.api.on('update:downloaded', ({ version, transfer }) => {
-    stage = 'ready';
-    title.textContent = 'Update ready';
+  window.api.on('update:downloaded', ({ version }) => {
+    // No second question. Pressing "Download and install" already said install, and
+    // asking again after the download is asking the same thing twice - the only new
+    // information is that it is ready, which is not a decision.
+    stage = 'installing';
+    title.textContent = 'Installing update';
     ver.textContent = `Version ${version}`;
-    // "Later" is not "discard": it installs on exit, and saying so is the difference
-    // between people postponing once and postponing forever.
-    text.textContent =
-      'Restart now to apply it, or press Later - it will be installed automatically when you close the app.' +
-      (transfer ? `  (downloaded ${transfer})` : '');
+    text.textContent = 'Restarting to finish the update.';
     wrap.classList.add('hidden');
-    go.textContent = 'Restart now';
-    go.disabled = false;
+    notesEl.classList.add('hidden');
+    // Buttons stay out of the way but the dialog does not vanish: an app that closes
+    // itself with no explanation looks like a crash.
+    go.classList.add('hidden');
+    $('update-later').classList.add('hidden');
     open();
+    // A beat so the message is actually seen; install() then waits for any git work in
+    // flight before quitting.
+    setTimeout(() => { invoke('update:install').catch(() => {}); }, 1200);
   });
 
   // While the updater waits for a git command to finish, say so on the button rather

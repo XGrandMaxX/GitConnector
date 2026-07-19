@@ -1,5 +1,6 @@
 /* ===== Dark theme (default) ===== */
 :root {
+  --panel-2: #232830;
   --incoming-bg: #17251d;
   --unpushed-bg: #1b2333;
   --warn-bg: #3a2f22;
@@ -49,6 +50,7 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --panel-2: #f6f7f9;
   --incoming-bg: #edf7f0;
   --unpushed-bg: #eef3fb;
   --warn-bg: #fdf3dc;
@@ -527,7 +529,18 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 #update-modal .modal-head { font-size: 14px; padding: 14px 16px; }
 .update-version { font-size: 22px; font-weight: 700; }
 .update-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
-.update-notes { max-height: 40vh; }
+/* The changelog. Pre-wrapped because the feed hands over a short list with real line
+   breaks (see build/release-notes.js) - not markdown to re-parse here. */
+.update-notes {
+  white-space: pre-wrap; font-size: 12.5px; line-height: 1.65; color: var(--text);
+  background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: var(--radius); padding: 11px 14px; margin-top: 14px;
+  max-height: 210px; overflow: auto;
+}
+#update-modal .modal { width: 520px; }
+#update-modal .update-version { font-size: 17px; font-weight: 600; }
+#update-modal .update-sub { color: var(--text-dim); font-size: 12.5px; margin-top: 5px; }
+#update-modal .modal-body { padding-bottom: 4px; }
 .update-notes b { display: block; margin: 8px 0 2px; color: var(--text); }
 .modal { width: 440px; max-width: 92%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); overflow: hidden; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }

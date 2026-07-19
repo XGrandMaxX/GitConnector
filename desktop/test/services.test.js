@@ -448,6 +448,40 @@ async function main() {
   check('a repo with no remote marks nothing', soloLog.every((c) => !c.unpushed),
     JSON.stringify(soloLog.map((c) => c.unpushed)));
 
+  // ---- the short changelog the update dialog shows ------------------------
+  // RELEASE_NOTES.md is written for whoever decides whether to restart now; the dialog
+  // needs the lead of each bullet and nothing else, in plain punctuation.
+  console.log('\n[release notes for the update dialog]');
+  const notesMod = require('../build/release-notes');
+  const sample = [
+    '# Release notes', '', 'preamble that must never be shown', '',
+    '## 1.2.3', '',
+    '- **Первое изменение.** Длинное объяснение с тире - и «кавычками»,',
+    '  продолжение на второй строке.',
+    '- **Второе изменение.** Ещё объяснение...', '',
+    '  Отдельный абзац внутри пункта.', '',
+    '- Пункт без выделения. Вторая фраза не нужна.', '',
+    '## 1.2.2', '', '- Старое изменение', '',
+  ].join('\n');
+  const out = notesMod.compactNotes(sample, '1.2.3');
+  check('starts with the header', out.startsWith('Изменения:'), JSON.stringify(out));
+  check('one line per bullet', out.split('\n').length === 4, JSON.stringify(out));
+  check('takes the bold lead, not the explanation',
+    out.includes('-Первое изменение') && !out.includes('Длинное объяснение'), JSON.stringify(out));
+  check('a bullet without bold falls back to its first sentence',
+    out.includes('-Пункт без выделения') && !out.includes('Вторая фраза'), JSON.stringify(out));
+  check('never reaches into the next version', !out.includes('Старое изменение'));
+  check('never shows the file preamble', !out.includes('preamble'));
+  check('no em-dashes or curly quotes survive', !/[—–…«»“”]/.test(out), JSON.stringify(out));
+  check('stays within 300 characters', out.length <= notesMod.MAX_CHARS, out.length + ' chars');
+  check('an unknown version yields nothing', notesMod.compactNotes(sample, '9.9.9') === '');
+
+  const longSection = ['## 2.0.0', ''].concat(
+    Array.from({ length: 12 }, (_, i) => '- **' + ('Пункт номер ' + i).repeat(4) + '.** x')).join('\n');
+  const capped = notesMod.compactNotes(longSection, '2.0.0');
+  check('a long list is cut at a line boundary, never mid-sentence',
+    capped.length <= notesMod.MAX_CHARS && !capped.endsWith('-'), capped.length + ' chars');
+
   // ---- updater: the check that runs at startup ---------------------------
   // It has to fire ONCE. It is wired to the window's did-finish-load, and closing to the
   // tray and reopening builds a new window - so without a guard the offer would reappear
