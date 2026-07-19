@@ -1753,6 +1753,191 @@ const TREE_AUTO_EXPAND_CAP = 40; // above this, opening every changed folder is 
 
 async function loadTreeTab(c, files, seq) {
   const box = $('commit-tree');
+  box.innerHTML = '<div class="ftree-msg">Loading…</div>';
+  const paths = await invoke('git:treeFiles', { repo: state.repo, sha: c.sha }).catch(() => []);
+  if (seq !== commitSeq || state.selectedCommit !== c.sha) return; // a newer commit won
+  const changed = new Map(files.map((f) => [f.path, f]));
+  const { root, changedDirs } = buildTree(paths, changed);
+  state.tree = { sha: c.sha, root, changed, changedDirs, paths };
+  // Keep only folders that actually exist in THIS tree: a Set that only ever grows
+  // leaks expanded paths across commits and, worse, across repositories.
+  const live = new Set();
+  for (const p of paths) {
+    let i = p.indexOf('/');
+    while (i > -1) { live.add(p.slice(0, i)); i = p.indexOf('/', i + 1); }
+  }
+  state.treeOpen = new Set([...(state.treeOpen || [])].filter((d) => live.has(d)));
+  // Open the way to what changed, unless that means opening half the project.
+  if (changedDirs.size <= TREE_AUTO_EXPAND_CAP) {
+    for (const d of changedDirs) if (live.has(d)) state.treeOpen.add(d);
+  }
+  renderCommitTree();
+}
+
+function renderCommitTree() {
+  const box = $('commit-tree');
+  const t = state.tree;
+  box.innerHTML = '';
+  if (!t) return;
+  const filter = ($('ftree-filter').value || '').trim().toLowerCase();
+  const only = $('ftree-changed-only').checked;
+
+  if (filter || only) {
+    // Filtering is a different question ("where is X?"), so answer it with a flat list
+    // of full paths rather than a tree the user still has to walk.
+    let list = only ? [...t.changed.keys()] : t.paths;
+    if (filter) list = list.filter((p) => p.toLowerCase().includes(filter));
+    const frag = document.createDocumentFragment();
+    for (const p of list.slice(0, 500)) frag.appendChild(treeFileRow(p, p, 8));
+    if (!list.length) frag.appendChild(msgRow(only ? 'This commit changed nothing.' : 'No file matches.'));
+    else if (list.length > 500) frag.appendChild(msgRow(`… ${list.length - 500} more matches - narrow the filter.`));
+    box.appendChild(frag);
+    return;
+  }
+  box.appendChild(dirChildren(t.root, 0));
+}
+
+function msgRow(text) {
+  const d = document.createElement('div');
+  d.className = 'ftree-msg';
+  d.textContent = text;
+  return d;
+}
+
+/** Children of one folder. Sorted folders-first, then by name, like every file browser. */
+function dirChildren(node, depth) {
+  const frag = document.createDocumentFragment();
+  const kids = [...node.kids.values()].sort((a, b) =>
+    a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name));
+  for (const k of kids) {
+    if (k.dir) frag.appendChild(dirNode(k, depth));
+    else frag.appendChild(treeFileRow(k.path, k.name, 8 + depth * 14));
+  }
+  return frag;
+}
+
+function dirNode(node, depth) {
+  const t = state.tree;
+  const wrap = document.createElement('div');
+  wrap.className = 'ftnode';
+  const row = document.createElement('div');
+  const open = state.treeOpen.has(node.path);
+  row.className = 'ftrow dir' + (t.changedDirs.has(node.path) ? ' has-changed' : '');
+  row.style.paddingLeft = (8 + depth * 14) + 'px';
+  row.innerHTML = `<span class="tw">${open ? '▾' : '▸'}</span><span class="fn">${esc(node.name)}</span>`;
+  const kidsBox = document.createElement('div');
+  kidsBox.className = 'ftkids';
+  // Children are built on first expand: a Unity project is thousands of folders, and
+  // building all of them up front is the difference between instant and a stall.
+  if (open) kidsBox.appendChild(dirChildren(node, depth + 1));
+  row.onclick = () => {
+    const nowOpen = !state.treeOpen.has(node.path);
+    if (nowOpen) {
+      state.treeOpen.add(node.path);
+      if (!kidsBox.firstChild) kidsBox.appendChild(dirChildren(node, depth + 1));
+      kidsBox.classList.remove('hidden');
+    } else {
+      state.treeOpen.delete(node.path);
+      kidsBox.classList.add('hidden');
+    }
+    row.querySelector('.tw').textContent = nowOpen ? '▾' : '▸';
+  };
+  wrap.appendChild(row);
+  wrap.appendChild(kidsBox);
+  return wrap;
+}
+
+function treeFileRow(path, label, pad) {
+  const t = state.tree;
+  const ch = t && t.changed.get(path);
+  const row = document.createElement('div');
+  row.className = 'ftrow' + (ch ? ' changed' : '') + (state.treeFile === path ? ' selected' : '');
+  row.style.paddingLeft = pad + 'px';
+  row.dataset.path = path;
+  row.innerHTML = (ch ? `<span class="code ${codeClass(ch.code)}">${ch.code}</span>` : '<span class="tw sp"></span>') +
+    `<span class="fn">${esc(label)}</span>`;
+  if (ch && ch.from) row.title = `renamed from ${ch.from}`;
+  row.onclick = () => openTreeFile(path);
+  return row;
+}
+
+/**
+ * Show one file from the tree.
+ *
+ * A file this commit changed opens as a DIFF, because it carries the same M/A/D badge as
+ * the Changes tab and clicking that badge there gives a diff - same marker, same result.
+ * Everything else opens as its content at that commit, which is the point of the tab.
+ */
+async function openTreeFile(path) {
+  const t = state.tree;
+  if (!t) return;
+  state.treeFile = path;
+  for (const r of $('commit-tree').querySelectorAll('.ftrow')) {
+    r.classList.toggle('selected', r.dataset.path === path);
+  }
+  const ch = t.changed.get(path);
+  const head = $('commit-file-head');
+  const pre = $('commit-file');
+  head.textContent = path + (ch ? '  ·  diff in this commit' : '  ·  contents at this commit');
+  pre.innerHTML = '<span class="ln meta">Loading…</span>';
+  const my = ++fileSeq;
+  const sha = t.sha;
+  const stale = () => my !== fileSeq || !state.tree || state.tree.sha !== sha;
+  if (ch) {
+    const d = await invoke('git:commitFileDiff', { repo: state.repo, sha, file: path, from: ch.from })
+      .catch(() => ({ text: '' }));
+    if (stale()) return;
+    renderDiff(pre, d.text);
+    return;
+  }
+  const r = await invoke('git:fileAtCommit', { repo: state.repo, sha, file: path }).catch(() => ({ error: 'read failed' }));
+  if (stale()) return;
+  if (r.binary) { pre.innerHTML = `<span class="ln meta">Binary file · ${r.size} bytes</span>`; return; }
+  if (r.tooLarge) { pre.innerHTML = '<span class="ln meta">File too large to preview.</span>'; return; }
+  // A submodule is a gitlink, not a blob, so git's own message is plumbing noise.
+  if (r.error) {
+    const msg = /exists on disk, but not in|does not exist in/.test(r.error)
+      ? 'Not a file in this commit (it may be a submodule).' : r.error;
+    pre.innerHTML = `<span class="ln meta">${esc(msg)}</span>`;
+    return;
+  }
+  renderPlain(pre, r.text || '(empty file)');
+}
+
+// ---- Coordination --------------------------------------------------------
+/**
+ * The integration branch decides when a claim frees: a lock resolves once the file stops
+ * differing from it. Point it at a branch the team does not merge into and nothing ever
+ * resolves - which is how two people ended up holding 35 and 5 claims on files they had
+ * not touched in weeks.
+ */
+function fillIntegrationBranch(current) {
+  const sel = $('integration-select');
+  const remotes = ((state.branches && state.branches.remote) || []).map((b) => b.name);
+  // Shared branches only: "Dani/feature-3" is somebody's own work, never the one
+  // everyone merges into.
+  const shared = [...new Set(remotes
+    .map((n) => n.replace(/^[^/]+\//, ''))
+    .filter((n) => n && !n.includes('/') && n !== 'HEAD'))];
+  if (current && !shared.includes(current)) shared.unshift(current);
+  sel.innerHTML = shared.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  sel.value = current || '';
+  warnIntegrationMismatch(current, shared);
+}
+
+/**
+ * Say so when the setting cannot be right.
+ *
+ * If your branch tracks origin/dev but coordination resolves against main, every claim
+ * you make is permanent. From the outside that just looks like locking is broken, so it
+ * is worth stating plainly, with the fix one click away.
+ */
+function warnIntegrationMismatch(current, shared) {
+  const up = (state.overview && state.overview.branch && state.overview.branch.upstream) || '';
+  const tracked = up.includes('/') ? up.slice(up.indexOf('/') + 1) : '';
+  const looksWrong = current && tracked && !tracked.includes('/') && tracked !== current && shared.includes(tracked);
+  $('coord-warn').classList.toggle('hidden', !looksWrong);
+  if (!looksWrong) return;
   $('coord-warn-text').innerHTML =
     `Locks are resolved against <b>${esc(current)}</b>, but your work goes to <b>${esc(tracked)}</b>. ` +
     `Nothing ever stops differing from ${esc(current)}, so claims are never released ` +
@@ -1845,8 +2030,7 @@ async function renderCoord() {
   // Counts in the section headings: knowing there are 12 without scrolling matters.
   $('cnt-others').textContent = (c.others || []).length || '';
   $('cnt-mine').textContent = (c.mine || []).length || '';
-  // The bulk button only makes sense when there is a bulk.
-  $('btn-unlock-all').classList.toggle('hidden', ((c.mine || []).length < 2));
+  $('btn-unlock-all').classList.toggle('hidden', (c.mine || []).length < 2);
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
   renderRoster(c.members || [], c.others || []);
@@ -1953,9 +2137,8 @@ function runRelease(channel, files) {
   if (state.overview && state.overview.locks) for (const f of files) delete state.overview.locks[f];
   if (state.view === 'changes') renderChanges();
   setBusy(true);
-  // Returns the promise so a caller can wait: releasing 35 files one button at a time
-  // was 35 registry writes, 35 pushes and 35 refreshes, and nothing could tell when it
-  // had finished.
+  // Returns the promise so a caller can wait: releasing 35 files one at a time was 35
+  // registry writes, 35 pushes and 35 refreshes, with no way to tell when it was done.
   return invoke(channel, { repo: state.repo, files })
     .catch(() => toast('Sync failed - will retry on next sync', 'err'))
     .finally(async () => {
