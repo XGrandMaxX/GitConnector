@@ -1765,17 +1765,17 @@ async function renderCommitTab(c, files) {
   const parents = (det.parents || []).map((p) =>
     `<a class="plink" data-sha="${esc(p.sha)}">${esc(p.short)}</a> <span class="muted">${esc(p.subject)}</span>`).join('<br />');
   info.innerHTML =
-    // Who and when first, on ONE line - the two-line block this replaced cost as much
-    // vertical space as the subject and the first line of the description together, and
-    // pushed both below the fold at the default window size.
+    // Fork's order, which is what this panel is measured against: who and when, then the
+    // identifying rows, then the message. The message last means it can run as long as it
+    // likes without pushing anything the reader needs above it off the top.
     `<div class="ci-head">${avatarHTML(det.author || c.author)}<div class="ci-who">` +
       `<div><b>${esc(det.author || c.author)}</b> <span class="muted">${esc(det.email || '')}</span></div>` +
       `<div class="muted ci-when">${esc(when)}</div></div></div>` +
-    `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
-    (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '') +
     (det.refs && det.refs.length ? `<div class="ci-row"><span class="ci-k">Refs</span><span class="ci-v">${reflabelHTML(det.refs)}</span></div>` : '') +
     `<div class="ci-row"><span class="ci-k">SHA</span><span class="ci-v mono">${esc(det.sha || c.sha)}</span></div>` +
-    (parents ? `<div class="ci-row"><span class="ci-k">Parents</span><span class="ci-v">${parents}</span></div>` : '');
+    (parents ? `<div class="ci-row"><span class="ci-k">Parents</span><span class="ci-v">${parents}</span></div>` : '') +
+    `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
+    (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '');
   for (const a of info.querySelectorAll('.plink')) {
     a.onclick = () => {
       const p = state.commits.find((x) => x.sha === a.dataset.sha);

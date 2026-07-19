@@ -401,7 +401,7 @@ body.resizing.row { cursor: row-resize; }
 .ci-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px; }
 /* Enough for three rows even in a short panel, but never more than a third of it -
    the message must keep the larger share. */
-.ci-files { flex: none; max-height: 38%; min-height: 104px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.ci-files { flex: none; max-height: 34%; min-height: 68px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .ci-files-head { flex: none; padding: 4px 14px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint); background: var(--sidebar); }
 .ci-files .filelist { flex: 1; overflow: auto; min-height: 0; }
 
@@ -411,13 +411,13 @@ body.resizing.row { cursor: row-resize; }
 /* Avatar beside a two-line column: name and email, then the date underneath it. The
    date used to be pushed to the far right with margin-left:auto - as far from the name
    it belongs to as the panel would allow. */
-.ci-head { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 10px; font-size: 12px; }
-.ci-who { min-width: 0; line-height: 1.5; }
+.ci-head { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 7px; font-size: 12px; }
+.ci-who { min-width: 0; line-height: 1.4; }
 .ci-head .avatar { width: 20px; height: 20px; font-size: 10px; }
 .ci-when { font-size: 11.5px; }
-.ci-subject { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.ci-subject { font-size: 14px; font-weight: 600; margin: 9px 0 5px; }
 .ci-body { white-space: pre-wrap; color: var(--text-dim); font-size: 12.5px; line-height: 1.45; margin-bottom: 4px; }
-.ci-row { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; align-items: baseline; }
+.ci-row { display: flex; gap: 10px; padding: 1px 0; font-size: 12px; align-items: baseline; line-height: 1.45; }
 .ci-k { width: 62px; flex: none; color: var(--text-faint); text-transform: uppercase; font-size: 10px; letter-spacing: .04em; }
 .ci-v { min-width: 0; word-break: break-all; }
 .ci-v.mono { font-family: var(--mono); color: var(--text-dim); }
