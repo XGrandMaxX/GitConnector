@@ -4,6 +4,13 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.3.6
+
+- **Панели теперь можно тянуть.** Три разделителя: между деревом слева и списком
+  файлов, между списком файлов и диффом, и между списком и полем коммита.
+  Размеры запоминаются и восстанавливаются при следующем запуске.
+- Двойной клик по разделителю возвращает его в исходное положение.
+
 ## 0.3.5
 
 - **Починено меню по правой кнопке** — в 0.3.4 оно не открывалось вообще. Выделение

@@ -71,6 +71,7 @@
             <ul id="side-stashes" class="tree"></ul>
           </div>
         </aside>
+        <div class="splitter splitter-v hidden" id="split-sidebar" title="Drag to resize"></div>
 
         <!-- Main -->
         <main id="main">
@@ -102,6 +103,7 @@
                     <ul class="filelist" id="list-staged"></ul>
                   </div>
                 </div>
+                <div class="splitter splitter-h" id="split-commit" title="Drag to resize"></div>
                 <div class="commit-box">
                   <input id="commit-subject" type="text" placeholder="Commit subject" />
                   <textarea id="commit-msg" placeholder="Description"></textarea>
@@ -111,6 +113,7 @@
                   </div>
                 </div>
               </div>
+              <div class="splitter splitter-v" id="split-diff" title="Drag to resize"></div>
               <div class="pane pane-right">
                 <div id="diff-head" class="diff-head"></div>
                 <pre id="diff" class="diff"></pre>

@@ -195,6 +195,17 @@ textarea { resize: none; }
 .filelist .code.R { color: var(--purple); }
 .filelist .code.U { color: var(--text-dim); }
 .filelist .fp { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Drag handles between panes. Deliberately 5px of hit area with a 1px visible line:
+   a handle you have to aim at is worse than no handle. */
+.splitter { flex: none; background: var(--line); transition: background .12s; }
+.splitter-v { width: 5px; margin: 0 -2px; cursor: col-resize; z-index: 5; }
+.splitter-h { height: 5px; margin: -2px 0; cursor: row-resize; z-index: 5; }
+.splitter:hover, .splitter.dragging { background: var(--accent); }
+/* While dragging, stop the pointer from selecting text or flickering the cursor as it
+   passes over panes. */
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing.row { cursor: row-resize; }
+
 /* Right-click menu. Replaces the hover buttons that used to sit on each file row:
    they were invisible until you pointed at the row and competed with long paths. */
 .ctx-menu { position: fixed; z-index: 60; min-width: 210px; padding: 4px; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: 12px; user-select: none; }

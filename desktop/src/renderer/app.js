@@ -192,6 +192,7 @@ function resetToEmpty() {
   state.repo = null;
   window.api.setActiveRepo(null);
   $('sidebar').classList.add('hidden');
+  $('split-sidebar').classList.add('hidden');
   $('toolbar').classList.add('hidden');
   for (const v of document.querySelectorAll('.view')) v.classList.add('hidden');
   $('empty').classList.remove('hidden');
@@ -211,6 +212,7 @@ async function selectRepo(r) {
   state.selectedCommit = null;
   window.api.setActiveRepo(r.path);
   $('sidebar').classList.remove('hidden');
+  $('split-sidebar').classList.remove('hidden'); // no handle while there is no sidebar
   $('toolbar').classList.remove('hidden');
   $('empty').classList.add('hidden');
   $('repo-title').textContent = r.name;
@@ -409,6 +411,111 @@ async function newBranch() {
       await renderSidebarBranches();
     }
   });
+}
+
+// ---- Resizable panes -----------------------------------------------------
+/**
+ * Drag handles between the sidebar, the file lists, the diff and the commit box.
+ * Sizes are remembered between sessions - a layout you have to redo on every launch is
+ * barely better than a fixed one.
+ */
+function wireSplitters() {
+  const layout = { sidebar: 224, leftPane: 0, commitBox: 0, ...(appCfg.layout || {}) };
+
+  const apply = () => {
+    if (layout.sidebar) $('sidebar').style.width = layout.sidebar + 'px';
+    const left = document.querySelector('.pane-left');
+    if (left && layout.leftPane) {
+      left.style.width = layout.leftPane + 'px';
+      left.style.flex = '0 0 auto'; // width only wins once flex stops sizing it
+    }
+    const box = document.querySelector('.commit-box');
+    if (box && layout.commitBox) {
+      box.style.height = layout.commitBox + 'px';
+      box.style.flex = '0 0 auto';
+    }
+  };
+  apply();
+
+  let saveTimer = null;
+  const save = () => {
+    clearTimeout(saveTimer);
+    // Debounced: dragging fires continuously and each save is a disk write.
+    saveTimer = setTimeout(() => {
+      appCfg.layout = layout;
+      invoke('app:setSettings', { layout }).catch(() => {});
+    }, 400);
+  };
+
+  /**
+   * @param {string} id      splitter element
+   * @param {() => HTMLElement} target  element being resized
+   * @param {'x'|'y'} axis
+   * @param {(px:number)=>void} commit  store the new size
+   * @param {[number, number]} bounds   min/max in px
+   */
+  const drag = (id, target, axis, commit, bounds) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const node = target();
+      if (!node) return;
+      const startPos = axis === 'x' ? e.clientX : e.clientY;
+      const rect = node.getBoundingClientRect();
+      const startSize = axis === 'x' ? rect.width : rect.height;
+      // The commit box grows when dragged UP, so its delta is inverted.
+      const invert = id === 'split-commit';
+      el.classList.add('dragging');
+      document.body.classList.add('resizing');
+      if (axis === 'y') document.body.classList.add('row');
+
+      const onMove = (ev) => {
+        const now = axis === 'x' ? ev.clientX : ev.clientY;
+        const delta = (now - startPos) * (invert ? -1 : 1);
+        const size = Math.max(bounds[0], Math.min(bounds[1], startSize + delta));
+        commit(size);
+      };
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        el.classList.remove('dragging');
+        document.body.classList.remove('resizing', 'row');
+        save();
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+    // Double-click resets this splitter to its default.
+    el.addEventListener('dblclick', () => {
+      if (id === 'split-sidebar') layout.sidebar = 224;
+      if (id === 'split-diff') layout.leftPane = 0;
+      if (id === 'split-commit') layout.commitBox = 0;
+      const node = target();
+      if (node) { node.style.width = ''; node.style.height = ''; node.style.flex = ''; }
+      apply();
+      save();
+    });
+  };
+
+  drag('split-sidebar', () => $('sidebar'), 'x', (px) => {
+    layout.sidebar = px;
+    $('sidebar').style.width = px + 'px';
+  }, [150, 500]);
+
+  drag('split-diff', () => document.querySelector('.pane-left'), 'x', (px) => {
+    layout.leftPane = px;
+    const el = document.querySelector('.pane-left');
+    el.style.width = px + 'px';
+    el.style.flex = '0 0 auto';
+  }, [240, 1200]);
+
+  drag('split-commit', () => document.querySelector('.commit-box'), 'y', (px) => {
+    layout.commitBox = px;
+    const el = document.querySelector('.commit-box');
+    el.style.height = px + 'px';
+    el.style.flex = '0 0 auto';
+  }, [90, 600]);
 }
 
 // ---- Context menu --------------------------------------------------------
@@ -1493,7 +1600,9 @@ function wire() {
   });
 }
 
-loadAppSettings(); // apply theme ASAP
+// Splitters wait for the saved sizes to arrive, otherwise the first paint would use
+// defaults and then jump.
+loadAppSettings().then(wireSplitters); // apply theme ASAP
 wire();
 enforceGate(); // locked until Claude Code coordination is enabled
 loadRepos();

@@ -26,6 +26,9 @@ function defaults() {
     // before you see a teammate's lock. Git-native has no push, so this is the floor;
     // sub-second "instant red" would need the optional SaaS backend.
     pollSeconds: 8,
+    // Pane sizes in px; 0 means "let the stylesheet decide". Remembered so a layout the
+    // user set up survives a restart.
+    layout: { sidebar: 224, leftPane: 0, commitBox: 0 },
     installId: crypto.randomBytes(4).toString('hex'),
   };
 }
