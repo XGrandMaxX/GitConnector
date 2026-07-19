@@ -158,6 +158,24 @@ const DRIVE = `(() => {
   histBox.scrollTop = 0;
   renderCommitRows();
 
+  // The graph must fit the column it is given: the cell's own padding comes out of that
+  // same width, so sizing the column to the drawing alone clipped the leftmost lane.
+  const gcell = document.querySelector('#commit-rows .c-graph');
+  const gsvg = gcell ? gcell.querySelector('svg') : null;
+  out.graphFits = !!(gcell && gsvg) &&
+    gsvg.getBoundingClientRect().right <= gcell.getBoundingClientRect().right + 0.5;
+
+  // Only the tab you are looking at is built. Building all three meant a commit touching
+  // two thousand files rendered two thousand rows twice over.
+  state.commitTab = 'commit';
+  state.tabDrawn = { commit: false, changes: false, tree: false };
+  state.tabFiles = [{ path: 'a/b.cs', code: 'M' }, { path: 'a/c.cs', code: 'M' }];
+  document.getElementById('commit-files').innerHTML = '';
+  drawTab('commit', state.commits[0]);
+  out.changesEmptyWhileOnCommitTab = document.getElementById('commit-files').children.length === 0;
+  drawTab('changes', state.commits[0]);
+  out.changesBuiltAfterSwitch = document.getElementById('commit-files').children.length > 0;
+
   // ---- the three detail tabs ----
   out.tabs = [];
   ['commit', 'changes', 'tree'].forEach(function (t) {
@@ -254,6 +272,10 @@ app.whenReady().then(async () => {
   const graphW = Array.isArray(out.colsAtTop) && out.colsAtTop.length === 5
     ? out.colsAtTop[1] - out.colsAtTop[0] : -1;
   check('the graph column stays narrow', graphW > 0 && graphW < 80, graphW + 'px');
+
+  check('the commit graph fits inside its column', out.graphFits === true);
+  check('a detail tab is not built until it is opened', out.changesEmptyWhileOnCommitTab === true);
+  check('...and is built when it is', out.changesBuiltAfterSwitch === true);
 
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);

@@ -5,6 +5,8 @@
 const $ = (id) => document.getElementById(id);
 const state = {
   commitTab: 'commit',   // which detail tab is showing (survives commit selection)
+  tabDrawn: null,        // which detail tabs have been built for the current commit
+  tabFiles: null,        // the file list all three tabs are built from
   tree: null,            // { sha, root, changed, changedDirs, paths } for the File Tree tab
   treeOpen: new Set(),   // expanded folder paths - kept across commits, paths are stable
   treeFile: null,        // file open in the File Tree tab
@@ -1477,6 +1479,7 @@ async function doCommit() {
 // ---- History + commit graph ----------------------------------------------
 const LANE_COLORS = ['#d68a1e', '#d1495b', '#17968b', '#8a5cd1', '#3f9d52', '#2f6fed', '#a86b3c', '#d1519e'];
 const LANE_W = 14;
+const GRAPH_PAD = 6; // .c-graph padding-left, in styles.css
 const ROW_H = 30;
 const AVATAR_COLORS = ['#2f6fed', '#3f9d52', '#d68a1e', '#8a5cd1', '#d1495b', '#17968b', '#a86b3c', '#d1519e'];
 function hashHue(s) {
@@ -1688,7 +1691,9 @@ function renderCommitRows(force) {
   // Defensive: a missing element here should not take the whole history view down
   // with it - the columns would merely fall back to their CSS widths.
   const gcol = $('col-graph');
-  if (gcol) gcol.style.width = gw + 'px';
+  // + GRAPH_PAD: the cell has a left padding, which comes out of the SAME column width.
+  // Sizing the column to the drawing alone clipped the leftmost lane by exactly that.
+  if (gcol) gcol.style.width = (gw + GRAPH_PAD) + 'px';
   const tb = $('commit-rows');
   const frag = document.createDocumentFragment();
   if (start > 0) frag.appendChild(spacerRow(start));
@@ -1741,9 +1746,12 @@ async function selectCommit(c, { scroll = false } = {}) {
   const files = await invoke('git:commitFiles', { repo: state.repo, sha: c.sha, parents: c.parents });
   if (seq !== commitSeq) return; // a newer click won while we were fetching
 
-  renderCommitTab(c, files);
-  renderChangesTab(c, files);
-  if (state.commitTab === 'tree') loadTreeTab(c, files, seq);
+  // Only the visible tab. Rendering all three meant a commit touching 1900 files built
+  // 1900 rows twice over and fetched commitDetail even when you were looking at the
+  // diff. The others are drawn the first time they are opened, and remembered.
+  state.tabDrawn = { commit: false, changes: false, tree: false };
+  state.tabFiles = files;
+  drawTab(state.commitTab, c, seq);
 }
 
 /** Tab 1: what this commit is, and everything it touched. */
@@ -1827,6 +1835,16 @@ function renderChangesTab(c, files) {
  * the usual reason to click down a run of commits is one fixed question ("what did each
  * of these touch?"), and snapping back to Commit every time would cost a click per row.
  */
+/** Draw one detail tab if it has not been drawn for the current commit yet. */
+function drawTab(tab, c, seq) {
+  if (!c || (state.tabDrawn && state.tabDrawn[tab])) return;
+  const files = state.tabFiles || [];
+  if (state.tabDrawn) state.tabDrawn[tab] = true;
+  if (tab === 'commit') renderCommitTab(c, files);
+  else if (tab === 'changes') renderChangesTab(c, files);
+  else if (tab === 'tree') loadTreeTab(c, files, seq === undefined ? commitSeq : seq);
+}
+
 function setCommitTab(tab) {
   state.commitTab = tab;
   for (const b of document.querySelectorAll('#commit-tabs .ctab')) {
@@ -1835,15 +1853,8 @@ function setCommitTab(tab) {
   for (const p of document.querySelectorAll('.ctab-pane')) {
     p.classList.toggle('hidden', p.id !== 'cpane-' + tab);
   }
-  if (tab === 'tree' && !state.tree) {
-    const c = state.commits.find((x) => x.sha === state.selectedCommit);
-    // Capture the sequence NOW. Reading commitSeq inside the .then compares it with
-    // itself, which is never stale and therefore never a guard at all.
-    const my = commitSeq;
-    if (c) invoke('git:commitFiles', { repo: state.repo, sha: c.sha, parents: c.parents })
-      .then((files) => loadTreeTab(c, files, my))
-      .catch(() => {});
-  }
+  const c = state.commits.find((x) => x.sha === state.selectedCommit);
+  if (c) drawTab(tab, c);
 }
 
 // ---- File tree -----------------------------------------------------------

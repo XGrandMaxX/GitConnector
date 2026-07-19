@@ -681,3 +681,7 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .opt-row-group .set-check > input[type="radio"] { grid-row: 1; align-self: center; margin: 0; }
 #checkout-modal .modal, #remote-modal .modal { width: 500px; }
 #rm-test-result { margin-left: 10px; }
+
+/* A commit can touch two thousand files. Rows outside the scrolled view skip layout and
+   paint entirely; the intrinsic size keeps the scrollbar honest. */
+.filelist li { content-visibility: auto; contain-intrinsic-size: 0 22px; }
