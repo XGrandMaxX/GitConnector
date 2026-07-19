@@ -4,6 +4,26 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.8.5
+
+<!-- en
+- **The GitLab token can be replaced or removed.** Storing one used to hide the only input,
+  so a token that worked but belonged to the wrong account was a dead end.
+- Team now shows which host the token is stored for, and who it signs you in as.
+-->
+
+- **Токен GitLab теперь можно заменить или удалить.** Раньше сохранённый токен прятал
+  единственное поле ввода - и токен, который работает, но принадлежит не тому аккаунту,
+  оказывался тупиком. Ровно та ситуация, в которую упирался project access token.
+
+  На вкладке Team появилась строка «Token stored for gitlab.com · signed in as …» с
+  кнопками **Change token** и **Disconnect**. Отключение забывает токен на этой машине и
+  убирает роли и защищённые ветки из Team - на координацию, замки и git это не влияет
+  никак.
+
+- Там же подписано, что токен хранится **на хост**, а не на проект: один токен для всех
+  проектов на этом GitLab, и в общий реестр он не попадает.
+
 ## 0.8.4
 
 <!-- en

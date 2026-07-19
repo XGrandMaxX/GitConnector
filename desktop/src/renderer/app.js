@@ -2126,9 +2126,22 @@ async function renderTeam() {
   const res = await invoke('gitlab:team', { remoteUrl }).catch(() => null);
   const connected = !!(res && res.configured);
 
-  $('team-setup').classList.toggle('hidden', connected);
+  $('team-setup').classList.toggle('hidden', connected && !state.teamTokenEditing);
+  $('team-conn').classList.toggle('hidden', !connected || state.teamTokenEditing);
+  $('team-token-cancel').classList.toggle('hidden', !connected);
+  $('team-token-save').textContent = connected ? 'Replace' : 'Connect';
+  $('team-setup-note').textContent = connected ? '- replacing the stored token' : '- optional';
   $('protected-section').classList.toggle('hidden', !connected);
   $('team-me').classList.toggle('hidden', !connected);
+  if (connected) {
+    const who = (res.me && res.me.ok && res.me.user && res.me.user.username) || '';
+    const host = (res.me && res.me.host) || '';
+    $('team-conn-text').innerHTML =
+      `Token stored for <b>${esc(host || 'this GitLab')}</b>` + (who ? ` · signed in as <b>${esc(who)}</b>` : '');
+    $('team-conn-text').title =
+      'Tokens are kept per GitLab host on this machine, so this one is used for every project on ' +
+      (host || 'this host') + '. It is never written into the shared registry.';
+  }
 
   // Match a coordination owner to a GitLab account by the name in front of the @ or #.
   // Best effort on purpose: the two identities are chosen independently, so a miss must
@@ -2264,6 +2277,7 @@ async function saveTeamToken() {
     if (r && r.ok === false) { $('team-setup-hint').textContent = r.error; return; }
     $('team-token').value = '';
     $('team-setup-hint').textContent = '';
+    state.teamTokenEditing = false;
     await renderTeam();
   } finally {
     btn.disabled = false;
@@ -3171,6 +3185,28 @@ function wire() {
   $('btn-new-remote').onclick = openRemoteDialog;
   $('btn-hook-toggle').onclick = toggleHook;
   $('team-token-save').onclick = saveTeamToken;
+  $('team-token-edit').onclick = () => {
+    state.teamTokenEditing = true;
+    $('team-token').value = '';
+    $('team-setup-hint').textContent = '';
+    renderTeam().then(() => $('team-token').focus());
+  };
+  $('team-token-cancel').onclick = () => {
+    state.teamTokenEditing = false;
+    $('team-token').value = '';
+    $('team-setup-hint').textContent = '';
+    renderTeam();
+  };
+  $('team-token-clear').onclick = async () => {
+    const host = (await loadOriginUrl()) || '';
+    if (!confirm('Disconnect GitLab?\n\nThe token is forgotten on this machine. Roles and protected ' +
+      'branches disappear from Team; nothing else changes - coordination, locks and git keep working ' +
+      'exactly as they do now.')) return;
+    await invoke('gitlab:setToken', { remoteUrl: host, token: '' });
+    state.teamTokenEditing = false;
+    toast('GitLab disconnected', 'ok');
+    renderTeam();
+  };
   $('team-refresh').onclick = renderTeam;
   $('team-request').onclick = async () => {
     const r = await invoke('gitlab:requestAccess', { remoteUrl: await loadOriginUrl() });

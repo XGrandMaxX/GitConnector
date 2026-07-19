@@ -306,9 +306,20 @@
                   <div class="row-inline" style="margin-top:8px">
                     <input id="team-token" type="password" spellcheck="false" placeholder="glpat-…" />
                     <button id="team-token-save">Connect</button>
+                    <button id="team-token-cancel" class="hidden">Cancel</button>
                   </div>
                   <div id="team-setup-hint" class="set-hint"></div>
                 </div>
+              </div>
+
+              <!-- Shown once a token is stored. A token is per HOST, not per project, so
+                   both the scope and the way out have to be stated where it is managed. -->
+              <div id="team-conn" class="coord-bar hidden">
+                <span id="team-conn-text" class="coord-meta"></span>
+                <span class="policy-row">
+                  <button id="team-token-edit">Change token</button>
+                  <button id="team-token-clear" class="danger">Disconnect</button>
+                </span>
               </div>
 
               <div id="team-me" class="coord-bar hidden">
