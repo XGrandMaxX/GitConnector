@@ -189,19 +189,41 @@ async function whoAmI(remoteUrl, token) {
   };
 }
 
-/** Everyone on the project, including inherited group members. */
+/**
+ * Everyone on the project, including inherited group members.
+ *
+ * GitLab counts access tokens as members: each one gets a bot account, and the bot is
+ * listed here alongside people. On the web they live in their own Access tokens page, so
+ * nobody thinks of them as teammates - but through the API they arrive in the same list,
+ * which is how one project ended up showing three colleagues named "OwnerToken".
+ *
+ * They are separated rather than dropped: a token with Owner on the project is worth
+ * knowing about, it is just not a person and does not belong in a roster of people.
+ */
 async function members(remoteUrl, token) {
   const at = parseRemote(remoteUrl);
   if (!at) return { ok: false, error: 'this remote does not look like a GitLab URL' };
   const res = await request(at.host, `/api/v4/projects/${at.projectId}/members/all?per_page=100`, token);
   if (res.status !== 200 || !Array.isArray(res.json)) return { ok: false, error: explain(res) };
+  return { ok: true, ...classifyMembers(res.json) };
+}
+
+/** Split GitLab's member rows into people, tokens, and accounts that are no longer active. */
+function classifyMembers(json) {
+  const rows = (json || []).map((m) => ({
+    id: m.id, username: m.username, name: m.name,
+    accessLevel: m.access_level, roleName: ROLES[m.access_level] || String(m.access_level),
+    roleNote: ROLE_CAN[m.access_level] || '',
+    // A revoked token leaves its bot behind until GitLab cleans it up, and a deactivated
+    // account is not somebody you can hand work to. Neither is "on the team" today.
+    state: m.state || 'active',
+    kind: describeToken(m.username).kind,
+  })).sort((a, b) => b.accessLevel - a.accessLevel || String(a.name).localeCompare(String(b.name)));
+  const active = rows.filter((m) => m.state === 'active');
   return {
-    ok: true,
-    members: res.json.map((m) => ({
-      id: m.id, username: m.username, name: m.name,
-      accessLevel: m.access_level, roleName: ROLES[m.access_level] || String(m.access_level),
-      roleNote: ROLE_CAN[m.access_level] || '',
-    })).sort((a, b) => b.accessLevel - a.accessLevel || a.name.localeCompare(b.name)),
+    members: active.filter((m) => m.kind === 'personal'),
+    tokens: active.filter((m) => m.kind !== 'personal'),
+    inactive: rows.filter((m) => m.state !== 'active'),
   };
 }
 
@@ -260,6 +282,6 @@ async function approveAccess(remoteUrl, token, userId, accessLevel) {
 
 module.exports = {
   ROLES, ROLE_CAN,
-  parseRemote, authHeader, explain, describeToken,
+  parseRemote, authHeader, explain, describeToken, classifyMembers,
   whoAmI, members, protectedBranches, accessRequests, requestAccess, approveAccess,
 };

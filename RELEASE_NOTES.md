@@ -4,6 +4,36 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.8.6
+
+<!-- en
+- **Access tokens are no longer listed as teammates.** GitLab counts each one as a project
+  member, which is why three colleagues named "OwnerToken" appeared.
+- **The roster is grouped by role** - Owners, Maintainers, Developers - instead of one flat list.
+- A project token no longer reports its own role as if it were yours.
+-->
+
+- **Токены больше не сидят среди людей.** GitLab считает каждый access token участником
+  проекта: под него заводится бот, и через API он приезжает в том же списке, что и люди.
+  Отсюда трое коллег с именем «OwnerToken». В веб-интерфейсе они лежат на отдельной
+  странице, поэтому там это не бросается в глаза.
+
+  Теперь они не в списке, но и не выброшены: рядом с заголовком «Members» стоит
+  «· 3 access tokens», а в подсказке - какие именно и с какой ролью. Токен с правами
+  Owner знать полезно, просто это не человек.
+
+  Заодно из списка ушли заблокированные и удалённые аккаунты - отозванный токен оставляет
+  своего бота, пока GitLab его не уберёт.
+
+- **Список разбит по ролям:** Owners, Maintainers, Developers, и так далее сверху вниз.
+  Кто что решает - первый вопрос к команде, а плашка в конце строки заставляла собирать
+  ответ чтением. Кого не удалось сопоставить с аккаунтом GitLab, попадают в отдельную
+  группу внизу, а не притворяются безролевыми.
+
+- **Токен проекта больше не выдаёт свою роль за твою.** Вместо «You are project_…bot -
+  Owner» теперь честно: «Signed in with a project token - Owner on … · that is the
+  token's role, not yours».
+
 ## 0.8.5
 
 <!-- en

@@ -758,6 +758,22 @@ async function main() {
   check('a name that merely starts with project is still a person',
     gl.describeToken('project_manager_bob').kind === 'personal');
 
+  // GitLab returns access-token bots in the SAME list as people, which is how a roster of
+  // two teammates came back showing three colleagues all named "OwnerToken".
+  const split = gl.classifyMembers([
+    { id: 1, username: 'GrandMax', name: 'GrandMax', access_level: 50, state: 'active' },
+    { id: 2, username: 'project_84603157_bot_a', name: 'OwnerToken', access_level: 50, state: 'active' },
+    { id: 3, username: 'project_84603157_bot_b', name: 'OwnerToken', access_level: 10, state: 'active' },
+    { id: 4, username: 'NeTBoyBot', name: 'NeTBoyBot', access_level: 40, state: 'active' },
+    { id: 5, username: 'oldmate', name: 'Old Mate', access_level: 30, state: 'blocked' },
+  ]);
+  check('tokens are kept out of the people list', split.members.length === 2, JSON.stringify(split.members.map((m) => m.name)));
+  check('tokens are still counted', split.tokens.length === 2, String(split.tokens.length));
+  check('a blocked account is not on the team', split.inactive.length === 1 && split.members.every((m) => m.username !== 'oldmate'));
+  check('people are ordered by what they can do', split.members[0].username === 'GrandMax', split.members[0].username);
+  check('a bot named like a person is not mistaken for one',
+    gl.classifyMembers([{ id: 9, username: 'NeTBoyBot', name: 'NeTBoyBot', access_level: 40, state: 'active' }]).members.length === 1);
+
   // ---- the integration branch is a team fact, not a machine preference ----
   // This is the bug a teammate hit: the owner set "dev", their own clone had detected
   // "main", and nothing they merged ever stopped differing from main - so every lock they

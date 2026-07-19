@@ -703,3 +703,15 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 /* Who set the team's integration branch. Quiet on purpose - it is reassurance that the
    value is shared, not something to read every time. */
 .integ-by { font-size: 11px; color: var(--text-faint); white-space: nowrap; }
+
+/* Role headings inside the roster. Everyone sitting in one undifferentiated list is the
+   thing being fixed here: on a team the first question is who decides, and a chip at the
+   end of each row makes that something you assemble by reading, rather than see. */
+.role-group {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 12px 4px; font-size: 10px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-faint); cursor: default; user-select: none;
+}
+.role-group:first-child { padding-top: 4px; }
+.role-group .rg-line { flex: 1; height: 1px; background: var(--line); }
+.team-tokens { font-size: 11px; color: var(--text-faint); margin-left: 10px; cursor: default; }

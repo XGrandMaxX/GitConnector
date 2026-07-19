@@ -2148,6 +2148,14 @@ async function renderTeam() {
   // leave the person listed rather than hide them.
   const glBy = new Map();
   if (connected && res.members && res.members.ok) {
+    // Access tokens are members as far as the API is concerned. Counted, not listed.
+    const toks = res.members.tokens || [];
+    $('team-tokens').textContent = toks.length
+      ? `· ${toks.length} access token${toks.length > 1 ? 's' : ''}` : '';
+    $('team-tokens').title = toks.length
+      ? 'GitLab counts an access token as a project member - one bot account each. They are ' +
+        'not people, so they are kept out of the list: ' + toks.map((t) => `${t.name} (${t.roleName})`).join(', ')
+      : '';
     for (const m of res.members.members) {
       glBy.set(String(m.username).toLowerCase(), m);
       if (m.name) glBy.set(String(m.name).toLowerCase(), m);
@@ -2166,6 +2174,13 @@ async function renderTeam() {
     if (!me.projectVisible) {
       $('team-me-text').innerHTML =
         `This token is <b>${esc(me.user.username)}</b>, and ${esc(me.diagnosis || 'it cannot read this project')}.`;
+    } else if (me.tokenKind && me.tokenKind !== 'personal') {
+      // "You are project_84603157_bot_… - Owner" is not true: that is the token's role on
+      // the project, and it can outrank or outlive the person holding it.
+      const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
+      $('team-me-text').innerHTML =
+        `Signed in with a ${esc(me.tokenKind.replace('-', ' '))} - ${role} on ${esc(me.projectPath)} · ` +
+        '<span class="muted">that is the token\'s role, not yours. Use a personal access token to see your own.</span>';
     } else {
       const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
       $('team-me-text').innerHTML =
@@ -2188,7 +2203,33 @@ async function renderTeam() {
   if (!rows.length) {
     ul.innerHTML = '<li class="empty">Nobody has used GitConnector on this project yet.</li>';
   }
+
+  // Sort and group by what the server lets each person do. Without GitLab there are no
+  // roles to group by, and a single caption over one list would be noise - so the flat
+  // list stays the shape for that case.
+  const levelOf = (r) => {
+    const gl = r.gitlabOnly || (connected ? findGitlab(glBy, r.owner) : null);
+    return gl && gl.accessLevel != null ? gl.accessLevel : -1;
+  };
+  rows.sort((x, y) => levelOf(y) - levelOf(x) || String(x.owner).localeCompare(String(y.owner)));
+  const grouped = connected && rows.some((r) => levelOf(r) >= 0);
+  let lastLevel = null;
+
   for (const r of rows) {
+    if (grouped) {
+      const lv = levelOf(r);
+      if (lv !== lastLevel) {
+        lastLevel = lv;
+        const head = document.createElement('li');
+        head.className = 'role-group';
+        const n = rows.filter((o) => levelOf(o) === lv).length;
+        const label = lv < 0 ? 'Not matched to a GitLab account' : plural(GL_ROLES[lv] || 'Role ' + lv);
+        head.innerHTML = `<span>${esc(label)}</span><span class="rg-line"></span><span>${n}</span>`;
+        if (lv < 0) head.title = 'These people work here, but their coordination name does not match ' +
+          'a GitLab account, so the server role could not be read.';
+        ul.appendChild(head);
+      }
+    }
     const gl = r.gitlabOnly || (connected ? findGitlab(glBy, r.owner) : null);
     const display = r.gitlabOnly ? (gl.name || gl.username) : shortOwner(r.owner);
     const bits = [];
@@ -2237,6 +2278,14 @@ async function renderTeam() {
     rul.appendChild(li);
   }
   setPill('n-team', list.length, true);
+}
+
+/** GitLab's fixed role ladder, mirrored for grouping. */
+const GL_ROLES = { 0: 'No access', 5: 'Minimal', 10: 'Guest', 15: 'Planner', 20: 'Reporter', 30: 'Developer', 40: 'Maintainer', 50: 'Owner' };
+/** "Owner" -> "Owners". Only ever applied to the ladder above. */
+function plural(role) {
+  if (/access$/i.test(role)) return role;
+  return role + 's';
 }
 
 /** Does this coordination owner look like that GitLab account? */
