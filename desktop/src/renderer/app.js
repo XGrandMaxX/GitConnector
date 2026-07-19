@@ -1645,6 +1645,12 @@ function wireUpdates() {
   };
 }
 
+/** Last few updater log lines, for when something went wrong and words are not enough. */
+function tailOf(st) {
+  const tail = (st && st.log ? st.log.slice(-5) : []).join('\n');
+  return tail ? `\n${tail}` : '';
+}
+
 /** Settings: show the running version and let the user check on demand. */
 async function refreshVersionRow() {
   const hint = $('set-update-hint');
@@ -1924,10 +1930,26 @@ function wire() {
     btn.disabled = false;
     btn.textContent = 'Check for updates';
     // If an update exists, the dialog opens on its own via the update:available event.
-    if (st && !st.available) {
-      $('set-update-hint').textContent = st.lastError
-        ? `Could not check: ${st.lastError}`
-        : 'You are on the latest version.';
+    // Everything else has to say SOMETHING - a button that silently does nothing is the
+    // single most confusing outcome, and it was possible here whenever the updater was
+    // disabled or a check quietly declined to run.
+    const hint = $('set-update-hint');
+    hint.style.whiteSpace = 'pre-wrap';
+    if (!st) {
+      hint.textContent = 'The update check could not be started. Reopen the app and try again.';
+    } else if (!st.enabled) {
+      hint.textContent =
+        'Automatic updates are turned off in this build' +
+        (st.lastError ? ` (${st.lastError})` : '') +
+        '.\nAsk for a fresh installer - the one you have cannot update itself.';
+    } else if (st.available) {
+      hint.textContent = `Version ${st.available.version} is available.`;
+    } else if (st.lastError) {
+      hint.textContent = `Could not check: ${st.lastError}` + tailOf(st);
+    } else if (!st.lastSuccessfulCheckAt) {
+      hint.textContent = 'The check did not complete.' + tailOf(st);
+    } else {
+      hint.textContent = 'You are on the latest version.';
     }
   };
   $('ho-close').onclick = closeHandoff;

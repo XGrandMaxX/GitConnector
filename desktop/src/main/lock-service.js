@@ -117,4 +117,25 @@ const LANE_OF = {
   forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net', setConfig: 'net',
 };
 
-module.exports = { LockService, LANE_OF };
+/**
+ * Kill both worker threads.
+ *
+ * Worker threads keep the Electron process alive. Without this, quitting left the
+ * process lingering while a worker finished a git call - and the update installer,
+ * finding the app still running, stopped and asked the user to close it by hand.
+ */
+function dispose() {
+  for (const lane of Object.keys(LANES)) {
+    const w = LANES[lane];
+    LANES[lane] = null;
+    if (w) {
+      try { w.terminate(); } catch { /* already gone */ }
+    }
+  }
+  for (const [id, p] of pending) {
+    pending.delete(id);
+    p.reject(new Error('shutting down'));
+  }
+}
+
+module.exports = { LockService, LANE_OF, dispose };

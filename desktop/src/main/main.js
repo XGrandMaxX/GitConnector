@@ -10,7 +10,7 @@ const path = require('path');
 
 const { RepoManager } = require('./repo-manager');
 const { registerIpc, mutationsInFlight } = require('./ipc');
-const { LockService } = require('./lock-service');
+const { LockService, dispose: disposeLockWorkers } = require('./lock-service');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
 
@@ -327,10 +327,37 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   // Keep running in the tray on Windows/Linux; standard behaviour on macOS.
   if (process.platform === 'darwin') return;
+  // ...except when an update is waiting. "Later" promises it installs when you close
+  // the app, and hiding to the tray instead would quietly break that promise.
+  try {
+    if (updater.publicState().downloaded) {
+      app.quit();
+      return;
+    }
+  } catch { /* ignore */ }
   // If there is no tray, quit; otherwise stay resident.
   if (!tray) app.quit();
 });
 
-app.on('before-quit', () => {
+/**
+ * Shut down fast and completely.
+ *
+ * The update installer refuses to proceed while the app is still running, and this
+ * process was outliving its own quit: two coordination worker threads (each of which
+ * can be mid git call) and a tray icon all keep Electron alive. That is why an update
+ * ended with "close the application first" instead of just restarting.
+ */
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
-});
+  try { updater.stop(); } catch { /* ignore */ }
+  try { disposeLockWorkers(); } catch { /* ignore */ }
+  if (tray) {
+    try { tray.destroy(); } catch { /* ignore */ }
+    tray = null;
+  }
+}
+app.on('before-quit', shutdown);
+app.on('will-quit', shutdown);

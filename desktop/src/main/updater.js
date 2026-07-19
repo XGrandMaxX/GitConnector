@@ -89,8 +89,10 @@ function init(opts = {}) {
   }
   const token = readToken();
   if (!token) {
-    // No token means the feed is unreachable; say so once instead of retrying forever.
-    state.lastError = 'no update token in this build (updates disabled)';
+    // A build made without the update token can never update itself. Saying so plainly
+    // matters: the alternative is a Check button that does nothing at all.
+    state.lastError = 'this build was made without an update token';
+    log('updater disabled: ' + state.lastError);
     return state;
   }
 
