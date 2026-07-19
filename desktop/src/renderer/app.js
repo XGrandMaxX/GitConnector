@@ -867,9 +867,9 @@ function wireCommitTabs() {
   $('ftree-filter').oninput = () => {
     // Debounced: every keystroke otherwise rebuilds a list of thousands of paths.
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(renderTree, 120);
+    filterTimer = setTimeout(renderCommitTree, 120);
   };
-  $('ftree-changed-only').onchange = renderTree;
+  $('ftree-changed-only').onchange = renderCommitTree;
 
   // Up/Down through history. Once a row is auto-selected the list LOOKS focused, and
   // reaching for the arrow keys is the first thing anyone tries.
@@ -1702,10 +1702,10 @@ async function loadTreeTab(c, files, seq) {
   if (changedDirs.size <= TREE_AUTO_EXPAND_CAP) {
     for (const d of changedDirs) if (live.has(d)) state.treeOpen.add(d);
   }
-  renderTree();
+  renderCommitTree();
 }
 
-function renderTree() {
+function renderCommitTree() {
   const box = $('commit-tree');
   const t = state.tree;
   box.innerHTML = '';
@@ -1719,7 +1719,7 @@ function renderTree() {
     let list = only ? [...t.changed.keys()] : t.paths;
     if (filter) list = list.filter((p) => p.toLowerCase().includes(filter));
     const frag = document.createDocumentFragment();
-    for (const p of list.slice(0, 500)) frag.appendChild(fileRow(p, p, 8));
+    for (const p of list.slice(0, 500)) frag.appendChild(treeFileRow(p, p, 8));
     if (!list.length) frag.appendChild(msgRow(only ? 'This commit changed nothing.' : 'No file matches.'));
     else if (list.length > 500) frag.appendChild(msgRow(`… ${list.length - 500} more matches - narrow the filter.`));
     box.appendChild(frag);
@@ -1742,7 +1742,7 @@ function dirChildren(node, depth) {
     a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name));
   for (const k of kids) {
     if (k.dir) frag.appendChild(dirNode(k, depth));
-    else frag.appendChild(fileRow(k.path, k.name, 8 + depth * 14));
+    else frag.appendChild(treeFileRow(k.path, k.name, 8 + depth * 14));
   }
   return frag;
 }
@@ -1778,7 +1778,7 @@ function dirNode(node, depth) {
   return wrap;
 }
 
-function fileRow(path, label, pad) {
+function treeFileRow(path, label, pad) {
   const t = state.tree;
   const ch = t && t.changed.get(path);
   const row = document.createElement('div');
