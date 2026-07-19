@@ -102,6 +102,15 @@ function init(opts = {}) {
     ? { 'DEPLOY-TOKEN': token }
     : { 'PRIVATE-TOKEN': token };
   autoUpdater.autoDownload = false;
+
+  // Block-level differential download is OFF, and this is not a tuning choice.
+  // GitLab redirects a package download to a SINGLE-USE signed storage URL. The
+  // differential downloader resolves that redirect once and then replays the same
+  // signed URL for every subsequent range request - measured: the first range returns
+  // 206, every one after it returns 401. The download stalls at ~1% forever.
+  // Re-requesting the API URL per range works fine (6/6 measured), but electron-updater
+  // does not do that, so a full download is the only reliable path here.
+  autoUpdater.disableDifferentialDownload = true;
   autoUpdater.autoInstallOnAppQuit = false; // flipped on once an update is downloaded
   // Deliberately OFF. With it on, any client running a version NEWER than the feed is
   // offered a "downgrade" - so one build handed out before it was published would tell
@@ -116,8 +125,8 @@ function init(opts = {}) {
   autoUpdater.logger = {
     info: (m) => {
       const s = String(m);
-      if (s.startsWith('To download:') || s.includes('To download:')) state.transfer = s;
-      if (s.startsWith('Download block maps')) state.transfer = 'computing differences…';
+      // Progress is reported through update:progress; keep this for the size only.
+      if (/^Download(ing)? /.test(s)) state.transfer = s;
       log(s);
     },
     warn: (m) => log(String(m)),

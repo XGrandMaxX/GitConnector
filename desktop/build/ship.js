@@ -256,27 +256,17 @@ async function main() {
   const files = [exePath, blockmap, ymlPath];
   await uploadAll({ baseUrl: url, token, files });
 
-  step(9, 'Prove differential updates still work');
+  step(9, 'Prove a client can actually download this');
   const base = url.endsWith('/') ? url : url + '/';
-  // The client derives the previous blockmap URL by substituting the old version into
-  // this file's name. If that artifact is gone (retention policy, manual pruning),
-  // everyone on the previous version silently downloads the full installer.
-  const prev = previousVersion();
-  if (prev) {
-    const prevBlockmap = base + encodeURIComponent(exeName.replace(version, prev)) + '.blockmap';
-    const found = await exists(prevBlockmap, token).catch(() => false);
-    console.log(found
-      ? `  ok: previous blockmap present (${prev}) - clients on ${prev} will download only the changed blocks`
-      : `  WARNING: no blockmap for ${prev} on the server. Clients on ${prev} will download the FULL installer.`);
+  // Clients download the whole installer (see updater.js: GitLab's single-use signed
+  // URLs make block-level diffs impossible), so what matters is that the artifact is
+  // reachable with the token that ships inside the app - not that Range works.
+  const reachable = await exists(base + encodeURIComponent(exeName), readToken).catch(() => false);
+  if (!reachable) {
+    console.log('  WARNING: the app\'s read token could not fetch the installer just uploaded.');
   } else {
-    console.log('  (first release - nothing to diff against yet)');
+    console.log("  ok: the app's read token can download the installer");
   }
-  // The differential downloader does not verify this at runtime; a 200-with-full-body
-  // is written as if it were the requested range and only fails at the final checksum.
-  const rng = await rangeWorks(base + encodeURIComponent(exeName), token).catch((e) => ({ ok: false, status: e.message }));
-  console.log(rng.ok
-    ? '  ok: server honours Range requests (206)'
-    : `  WARNING: Range request returned ${rng.status} instead of 206 - updates will fall back to full downloads.`);
 
   step(10, 'Tag');
   // The artifacts are already published by this point, so nothing here may abort the
