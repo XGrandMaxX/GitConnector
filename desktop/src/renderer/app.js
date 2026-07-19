@@ -421,21 +421,33 @@ async function newBranch() {
  */
 function wireSplitters() {
   const layout = { sidebar: 224, leftPane: 0, commitBox: 0, ...(appCfg.layout || {}) };
+  const boundsOf = {}; // filled in below; used by both fit() and the drag handlers
 
   const apply = () => {
-    if (layout.sidebar) $('sidebar').style.width = layout.sidebar + 'px';
+    if (layout.sidebar) {
+      layout.sidebar = fit(layout.sidebar, 'sidebar');
+      $('sidebar').style.width = layout.sidebar + 'px';
+    }
     const left = document.querySelector('.pane-left');
     if (left && layout.leftPane) {
+      layout.leftPane = fit(layout.leftPane, 'leftPane');
       left.style.width = layout.leftPane + 'px';
       left.style.flex = '0 0 auto'; // width only wins once flex stops sizing it
     }
     const box = document.querySelector('.commit-box');
     if (box && layout.commitBox) {
+      layout.commitBox = fit(layout.commitBox, 'commitBox');
       box.style.height = layout.commitBox + 'px';
       box.style.flex = '0 0 auto';
     }
   };
-  apply();
+  // A size saved on a bigger window (or by an older build with looser limits) must not
+  // survive as an unusable layout - pull it back into range instead.
+  const fit = (px, which) => {
+    const b = boundsOf[which] && boundsOf[which]();
+    if (!b || !(b[1] > b[0])) return px; // not laid out yet: leave it alone
+    return Math.max(b[0], Math.min(b[1], px));
+  };
 
   let saveTimer = null;
   const save = () => {
@@ -452,9 +464,10 @@ function wireSplitters() {
    * @param {() => HTMLElement} target  element being resized
    * @param {'x'|'y'} axis
    * @param {(px:number)=>void} commit  store the new size
-   * @param {[number, number]} bounds   min/max in px
+   * @param {() => [number, number]} bounds  min/max in px, evaluated at drag start so
+   *                                         they follow the current window size
    */
-  const drag = (id, target, axis, commit, bounds) => {
+  const drag = (id, target, axis, commit, boundsFor) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('mousedown', (e) => {
@@ -466,6 +479,7 @@ function wireSplitters() {
       const startSize = axis === 'x' ? rect.width : rect.height;
       // The commit box grows when dragged UP, so its delta is inverted.
       const invert = id === 'split-commit';
+      const bounds = boundsFor();
       el.classList.add('dragging');
       document.body.classList.add('resizing');
       if (axis === 'y') document.body.classList.add('row');
@@ -498,24 +512,52 @@ function wireSplitters() {
     });
   };
 
+  // Limits follow two rules, and the second is the one that was missing: a pane may
+  // grow to at most 3x its normal size, AND it may never squeeze its neighbour below a
+  // usable minimum. Fixed pixel maxima looked fine on one window size and let the diff
+  // collapse to nothing on another.
+  const DEFAULTS = { sidebar: 224, leftPaneFraction: 0.4, commitBox: 130 };
+  const clamp = (min, natural, roomFor) => [
+    Math.max(min, Math.round(natural * 0.45)),
+    Math.max(min + 40, Math.min(Math.round(natural * 3), Math.round(roomFor))),
+  ];
+  boundsOf.sidebar = () => clamp(150, DEFAULTS.sidebar, window.innerWidth - 620);
+  boundsOf.leftPane = () => {
+    const split = document.querySelector('.split');
+    const w = split ? split.getBoundingClientRect().width : 0;
+    if (!w) return null;
+    return clamp(260, w * DEFAULTS.leftPaneFraction, w - 340);
+  };
+  boundsOf.commitBox = () => {
+    const pane = document.querySelector('.pane-left');
+    const h = pane ? pane.getBoundingClientRect().height : 0;
+    if (!h) return null;
+    return clamp(100, DEFAULTS.commitBox, h - 240);
+  };
+
   drag('split-sidebar', () => $('sidebar'), 'x', (px) => {
     layout.sidebar = px;
     $('sidebar').style.width = px + 'px';
-  }, [150, 500]);
+  }, () => boundsOf.sidebar());
 
   drag('split-diff', () => document.querySelector('.pane-left'), 'x', (px) => {
     layout.leftPane = px;
     const el = document.querySelector('.pane-left');
     el.style.width = px + 'px';
     el.style.flex = '0 0 auto';
-  }, [240, 1200]);
+    // Always leave the diff at least 340px - it is the reason this screen exists.
+  }, () => boundsOf.leftPane() || [260, 900]);
 
   drag('split-commit', () => document.querySelector('.commit-box'), 'y', (px) => {
     layout.commitBox = px;
     const el = document.querySelector('.commit-box');
     el.style.height = px + 'px';
     el.style.flex = '0 0 auto';
-  }, [90, 600]);
+    // ...and always leave room for both file lists above it.
+  }, () => boundsOf.commitBox() || [100, 390]);
+
+  // Shrinking the window can put a saved size out of range; pull it back.
+  window.addEventListener('resize', () => { apply(); save(); });
 }
 
 // ---- Context menu --------------------------------------------------------

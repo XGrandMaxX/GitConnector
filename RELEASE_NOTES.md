@@ -4,6 +4,14 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.3.7
+
+- Разделители больше нельзя утянуть слишком далеко. Панель растягивается максимум
+  втрое от обычного размера, и при этом соседней всегда остаётся рабочий минимум —
+  раньше дифф можно было схлопнуть в ноль.
+- Раскладка, сохранённая на большом окне, подстраивается при уменьшении окна, а не
+  остаётся сломанной.
+
 ## 0.3.6
 
 - **Панели теперь можно тянуть.** Три разделителя: между деревом слева и списком
