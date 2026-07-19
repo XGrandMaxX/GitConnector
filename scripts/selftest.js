@@ -160,6 +160,33 @@ function main() {
   const afterMerge = checkJson(B, ['src/util.js']);
   check('B sees util FREE after merge', afterMerge.files[0].state === 'free', afterMerge.files[0].state);
 
+  // ---- the integration branch is what decides "free" ---------------------
+  // Reported from the field: two people holding 35 and 5 claims on files nobody had
+  // touched in weeks. The team merges into `dev`, but the setting still said `main`, so
+  // no file ever stopped differing from it and no claim could ever resolve.
+  const locksMod = require('./locks');
+  const cfgMod = require('./config');
+  const heldRec = {
+    path: 'src/util.js', owner: 'x#1', mode: 'file', status: 'active',
+    everDiverged: true, baseBlob: null, branch: 'feature-a',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  };
+  const resolvedAgainst = (branch) =>
+    locksMod.isResolved(A, { ...cfgMod.defaults(A), owner: 'x#1', remote: 'origin', integrationBranch: branch }, heldRec);
+  check('a merged file is free when the integration branch is the one it merged into',
+    resolvedAgainst('main') === true);
+  check('...and is held forever when it points somewhere the work never reaches',
+    resolvedAgainst('no-such-branch') === false);
+
+  // The tool must never claim its own settings file: every machine's copy differs from
+  // the shared branch by design, so that claim could never resolve.
+  check('the connector never claims its own state file',
+    locksMod.isSelfOwned('.claude-connector/config.json') === true);
+  check('...including with a Windows path separator',
+    locksMod.isSelfOwned('.claude-connector\\config.json') === true);
+  check('...and leaves ordinary files alone',
+    locksMod.isSelfOwned('Assets/Scripts/Player.cs') === false);
+
   // ---- Union merge of concurrent claims ---------------------------------
   console.log('\n[T4] union merge: concurrent claims from both machines survive');
   const cfgA = loadConfig(A);

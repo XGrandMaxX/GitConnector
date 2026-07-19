@@ -1753,165 +1753,47 @@ const TREE_AUTO_EXPAND_CAP = 40; // above this, opening every changed folder is 
 
 async function loadTreeTab(c, files, seq) {
   const box = $('commit-tree');
-  box.innerHTML = '<div class="ftree-msg">Loading…</div>';
-  const paths = await invoke('git:treeFiles', { repo: state.repo, sha: c.sha }).catch(() => []);
-  if (seq !== commitSeq || state.selectedCommit !== c.sha) return; // a newer commit won
-  const changed = new Map(files.map((f) => [f.path, f]));
-  const { root, changedDirs } = buildTree(paths, changed);
-  state.tree = { sha: c.sha, root, changed, changedDirs, paths };
-  // Keep only folders that actually exist in THIS tree: a Set that only ever grows
-  // leaks expanded paths across commits and, worse, across repositories.
-  const live = new Set();
-  for (const p of paths) {
-    let i = p.indexOf('/');
-    while (i > -1) { live.add(p.slice(0, i)); i = p.indexOf('/', i + 1); }
-  }
-  state.treeOpen = new Set([...(state.treeOpen || [])].filter((d) => live.has(d)));
-  // Open the way to what changed, unless that means opening half the project.
-  if (changedDirs.size <= TREE_AUTO_EXPAND_CAP) {
-    for (const d of changedDirs) if (live.has(d)) state.treeOpen.add(d);
-  }
-  renderCommitTree();
+  $('coord-warn-text').innerHTML =
+    `Locks are resolved against <b>${esc(current)}</b>, but your work goes to <b>${esc(tracked)}</b>. ` +
+    `Nothing ever stops differing from ${esc(current)}, so claims are never released ` +
+    'automatically - even on files nobody is editing.';
+  $('btn-fix-integration').textContent = `Use ${tracked}`;
+  $('btn-fix-integration').onclick = () => setIntegrationBranch(tracked);
 }
 
-function renderCommitTree() {
-  const box = $('commit-tree');
-  const t = state.tree;
-  box.innerHTML = '';
-  if (!t) return;
-  const filter = ($('ftree-filter').value || '').trim().toLowerCase();
-  const only = $('ftree-changed-only').checked;
+async function setIntegrationBranch(name) {
+  if (!name || !state.repo) return;
+  await invoke('lock:setConfig', { repo: state.repo, key: 'integrationBranch', value: name });
+  toast('Locks now resolve against ' + name, 'ok');
+  await refreshActive();
+  if (state.view === 'coord') renderCoord();
+}
 
-  if (filter || only) {
-    // Filtering is a different question ("where is X?"), so answer it with a flat list
-    // of full paths rather than a tree the user still has to walk.
-    let list = only ? [...t.changed.keys()] : t.paths;
-    if (filter) list = list.filter((p) => p.toLowerCase().includes(filter));
-    const frag = document.createDocumentFragment();
-    for (const p of list.slice(0, 500)) frag.appendChild(treeFileRow(p, p, 8));
-    if (!list.length) frag.appendChild(msgRow(only ? 'This commit changed nothing.' : 'No file matches.'));
-    else if (list.length > 500) frag.appendChild(msgRow(`… ${list.length - 500} more matches - narrow the filter.`));
-    box.appendChild(frag);
-    return;
+/** Release every claim in one call - the engine already batches, the UI never asked. */
+async function unlockAllMine() {
+  const mine = ((state.overview && state.overview.coordination && state.overview.coordination.mine) || [])
+    .map((m) => m.path).filter(Boolean);
+  if (!mine.length) return;
+  const btn = $('btn-unlock-all');
+  btn.disabled = true;
+  btn.textContent = `Unlocking ${mine.length}…`;
+  try {
+    await runRelease('lock:release', mine);
+    toast(`Released ${mine.length} claim${mine.length > 1 ? 's' : ''}`, 'ok');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Unlock all';
   }
-  box.appendChild(dirChildren(t.root, 0));
 }
 
-function msgRow(text) {
-  const d = document.createElement('div');
-  d.className = 'ftree-msg';
-  d.textContent = text;
-  return d;
-}
-
-/** Children of one folder. Sorted folders-first, then by name, like every file browser. */
-function dirChildren(node, depth) {
-  const frag = document.createDocumentFragment();
-  const kids = [...node.kids.values()].sort((a, b) =>
-    a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name));
-  for (const k of kids) {
-    if (k.dir) frag.appendChild(dirNode(k, depth));
-    else frag.appendChild(treeFileRow(k.path, k.name, 8 + depth * 14));
-  }
-  return frag;
-}
-
-function dirNode(node, depth) {
-  const t = state.tree;
-  const wrap = document.createElement('div');
-  wrap.className = 'ftnode';
-  const row = document.createElement('div');
-  const open = state.treeOpen.has(node.path);
-  row.className = 'ftrow dir' + (t.changedDirs.has(node.path) ? ' has-changed' : '');
-  row.style.paddingLeft = (8 + depth * 14) + 'px';
-  row.innerHTML = `<span class="tw">${open ? '▾' : '▸'}</span><span class="fn">${esc(node.name)}</span>`;
-  const kidsBox = document.createElement('div');
-  kidsBox.className = 'ftkids';
-  // Children are built on first expand: a Unity project is thousands of folders, and
-  // building all of them up front is the difference between instant and a stall.
-  if (open) kidsBox.appendChild(dirChildren(node, depth + 1));
-  row.onclick = () => {
-    const nowOpen = !state.treeOpen.has(node.path);
-    if (nowOpen) {
-      state.treeOpen.add(node.path);
-      if (!kidsBox.firstChild) kidsBox.appendChild(dirChildren(node, depth + 1));
-      kidsBox.classList.remove('hidden');
-    } else {
-      state.treeOpen.delete(node.path);
-      kidsBox.classList.add('hidden');
-    }
-    row.querySelector('.tw').textContent = nowOpen ? '▾' : '▸';
-  };
-  wrap.appendChild(row);
-  wrap.appendChild(kidsBox);
-  return wrap;
-}
-
-function treeFileRow(path, label, pad) {
-  const t = state.tree;
-  const ch = t && t.changed.get(path);
-  const row = document.createElement('div');
-  row.className = 'ftrow' + (ch ? ' changed' : '') + (state.treeFile === path ? ' selected' : '');
-  row.style.paddingLeft = pad + 'px';
-  row.dataset.path = path;
-  row.innerHTML = (ch ? `<span class="code ${codeClass(ch.code)}">${ch.code}</span>` : '<span class="tw sp"></span>') +
-    `<span class="fn">${esc(label)}</span>`;
-  if (ch && ch.from) row.title = `renamed from ${ch.from}`;
-  row.onclick = () => openTreeFile(path);
-  return row;
-}
-
-/**
- * Show one file from the tree.
- *
- * A file this commit changed opens as a DIFF, because it carries the same M/A/D badge as
- * the Changes tab and clicking that badge there gives a diff - same marker, same result.
- * Everything else opens as its content at that commit, which is the point of the tab.
- */
-async function openTreeFile(path) {
-  const t = state.tree;
-  if (!t) return;
-  state.treeFile = path;
-  for (const r of $('commit-tree').querySelectorAll('.ftrow')) {
-    r.classList.toggle('selected', r.dataset.path === path);
-  }
-  const ch = t.changed.get(path);
-  const head = $('commit-file-head');
-  const pre = $('commit-file');
-  head.textContent = path + (ch ? '  ·  diff in this commit' : '  ·  contents at this commit');
-  pre.innerHTML = '<span class="ln meta">Loading…</span>';
-  const my = ++fileSeq;
-  const sha = t.sha;
-  const stale = () => my !== fileSeq || !state.tree || state.tree.sha !== sha;
-  if (ch) {
-    const d = await invoke('git:commitFileDiff', { repo: state.repo, sha, file: path, from: ch.from })
-      .catch(() => ({ text: '' }));
-    if (stale()) return;
-    renderDiff(pre, d.text);
-    return;
-  }
-  const r = await invoke('git:fileAtCommit', { repo: state.repo, sha, file: path }).catch(() => ({ error: 'read failed' }));
-  if (stale()) return;
-  if (r.binary) { pre.innerHTML = `<span class="ln meta">Binary file · ${r.size} bytes</span>`; return; }
-  if (r.tooLarge) { pre.innerHTML = '<span class="ln meta">File too large to preview.</span>'; return; }
-  // A submodule is a gitlink, not a blob, so git's own message is plumbing noise.
-  if (r.error) {
-    const msg = /exists on disk, but not in|does not exist in/.test(r.error)
-      ? 'Not a file in this commit (it may be a submodule).' : r.error;
-    pre.innerHTML = `<span class="ln meta">${esc(msg)}</span>`;
-    return;
-  }
-  renderPlain(pre, r.text || '(empty file)');
-}
-
-// ---- Coordination --------------------------------------------------------
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
-    $('coord-meta').innerHTML = `Owner <b>${esc(c.owner)}</b> · integration <b>${esc(c.integrationBranch)}</b>`;
+    $('coord-meta').innerHTML = `Owner <b>${esc(c.owner)}</b>`;
     $('policy-select').value = c.policy;
+    fillIntegrationBranch(c.integrationBranch);
   }
   const waitersBy = c.waitersByPath || {};
   const queued = new Set((c.queue || []).map((q) => q.path));
@@ -1963,6 +1845,8 @@ async function renderCoord() {
   // Counts in the section headings: knowing there are 12 without scrolling matters.
   $('cnt-others').textContent = (c.others || []).length || '';
   $('cnt-mine').textContent = (c.mine || []).length || '';
+  // The bulk button only makes sense when there is a bulk.
+  $('btn-unlock-all').classList.toggle('hidden', ((c.mine || []).length < 2));
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
   renderRoster(c.members || [], c.others || []);
@@ -2069,7 +1953,10 @@ function runRelease(channel, files) {
   if (state.overview && state.overview.locks) for (const f of files) delete state.overview.locks[f];
   if (state.view === 'changes') renderChanges();
   setBusy(true);
-  invoke(channel, { repo: state.repo, files })
+  // Returns the promise so a caller can wait: releasing 35 files one button at a time
+  // was 35 registry writes, 35 pushes and 35 refreshes, and nothing could tell when it
+  // had finished.
+  return invoke(channel, { repo: state.repo, files })
     .catch(() => toast('Sync failed - will retry on next sync', 'err'))
     .finally(async () => {
       setBusy(false);
@@ -2665,6 +2552,8 @@ function wire() {
   for (const it of document.querySelectorAll('.nav-item')) it.onclick = () => setView(it.dataset.view);
   for (const btn of document.querySelectorAll('#toolbar button')) btn.onclick = () => toolbar(btn.dataset.act);
   for (const btn of document.querySelectorAll('#view-coord [data-act="sync"]')) btn.onclick = () => toolbar('sync');
+  $('integration-select').onchange = (e) => setIntegrationBranch(e.target.value);
+  $('btn-unlock-all').onclick = unlockAllMine;
   $('btn-commit').onclick = doCommit;
   $('btn-new-branch').onclick = openBranchDialog;
   $('branch-close').onclick = closeBranchDialog;

@@ -20,6 +20,36 @@ function configPath(root) {
   return path.join(dataDir(root), CONFIG_FILE);
 }
 
+/**
+ * Best guess at the branch this team integrates into.
+ *
+ * Order matters: the branch the CURRENT branch tracks is the strongest signal (you push
+ * there, so that is where work lands), but only when it is not a personal branch. Then
+ * the remote's own default. Then the conventional names.
+ */
+function detectIntegrationBranch(root) {
+  const remote = 'origin';
+  const shortOf = (ref) => (ref || '').replace(new RegExp('^' + remote + '/'), '');
+
+  // What the remote itself calls its default branch.
+  const head = gitOut(['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`], { cwd: root });
+  const headBranch = head ? shortOf(head) : '';
+
+  // Which shared branches actually exist.
+  const listed = gitOut(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${remote}`], { cwd: root }) || '';
+  const branches = listed.split('\n').map((s) => shortOf(s.trim())).filter(Boolean);
+  const has = (b) => branches.includes(b);
+
+  // A branch with a slash is somebody's own work (Dani/feature-3), never the shared one.
+  const upstream = gitOut(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], { cwd: root });
+  const up = upstream ? shortOf(upstream) : '';
+  if (up && !up.includes('/') && up !== 'HEAD') return up;
+
+  if (headBranch && !headBranch.includes('/')) return headBranch;
+  for (const b of ['main', 'master', 'develop', 'dev']) if (has(b)) return b;
+  return 'main';
+}
+
 function defaultOwner(root) {
   const email = gitOut(['config', 'user.email'], { cwd: root });
   const base = email || gitOut(['config', 'user.name'], { cwd: root }) || 'user';
@@ -41,8 +71,14 @@ function defaults(root) {
     //   "overwrite" -> allow the edit anyway (ignore the lock), record an override
     //   "ask"       -> surface the conflict and let the user decide
     policy: 'defer',
-    // Branch everyone integrates into; used to decide when a file is "free" again.
-    integrationBranch: 'main',
+    // Branch everyone integrates into. This is what decides when a lock frees: a claim
+    // is resolved once the file stops differing from <remote>/<integrationBranch>.
+    //
+    // Getting it wrong is not subtle - if the team merges into "dev" and this says
+    // "main", then nothing ever stops differing from main and locks are held forever,
+    // including on files nobody has touched in weeks. Detected from the repository
+    // rather than assumed, and changeable in the app.
+    integrationBranch: detectIntegrationBranch(root),
     // Git remote used to share the lock registry.
     remote: 'origin',
     // Dedicated branch that stores the shared lock registry + project rules.

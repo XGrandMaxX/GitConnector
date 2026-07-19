@@ -22,7 +22,7 @@ function main() {
   if (!raw) process.exit(0);
   const rel = H.util.toRepoRel(root, raw);
   if (H.util.isOutsideRepo(rel) || rel.startsWith('.claude-connector/')) process.exit(0);
-  if (H.locks.matchesIgnore(rel, cfg.lockIgnore)) process.exit(0);
+  if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) process.exit(0);
 
   if (H.locks.lockModeFor(rel, cfg) === 'lite') return liteUpdate(root, cfg, store, rel);
   return fileUpdate(root, cfg, store, rel);

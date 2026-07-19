@@ -350,6 +350,16 @@ function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
  * Decide whether an existing lock still protects a diverging file.
  * Returns true when the file is FREE (lock should be released).
  */
+/**
+ * The connector's own directory. Claiming it is always wrong: it is per-machine state,
+ * so it differs from the shared branch on every machine forever, and a lock that can
+ * never resolve is a lock nobody can clear except by hand.
+ */
+const SELF_OWNED_PREFIX = '.claude-connector/';
+function isSelfOwned(p) {
+  return String(p || '').replace(/\\/g, '/').startsWith(SELF_OWNED_PREFIX);
+}
+
 function isResolved(root, cfg, rec) {
   // An intent-only claim (never actually diverged) is kept until explicit release
   // or TTL - it is protecting a file the owner is about to edit.
@@ -386,6 +396,7 @@ function classify(store, cfg, repoRelPath) {
 }
 
 module.exports = {
+  isSelfOwned,
   lockStorePath,
   tombstoneRecord,
   isExpired,

@@ -1,5 +1,7 @@
 /* ===== Dark theme (default) ===== */
 :root {
+  --warn-bg: #3a2f22;
+  --warn-bd: #6b5326;
   /* Tooltip: lighter than the panel so it reads as floating above, not part of it. */
   --tip-bg: #2b313b;
   --tip-fg: #e6e9ee;
@@ -45,6 +47,8 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --warn-bg: #fdf3dc;
+  --warn-bd: #e0c98a;
   --tip-bg: #2f3440;
   --tip-fg: #f2f4f7;
   --tip-bd: #454c5a;
@@ -614,3 +618,9 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .info:hover, .info:focus { border-color: var(--accent); color: var(--accent); outline: none; }
 .info:hover, .info:focus { color: var(--accent); border-color: var(--accent); outline: none; }
 .modal-foot { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Coordination: the integration-branch warning and the bulk release button. */
+.coord-warn { margin: 0 0 10px; padding: 9px 12px; border-radius: var(--radius); font-size: 12px; line-height: 1.5;
+  background: var(--warn-bg); border: 1px solid var(--warn-bd); color: var(--text); }
+.coord-warn button { margin-left: 8px; }
+.sec-action { margin-left: 10px; font-size: 11px; padding: 1px 9px; }

@@ -229,7 +229,11 @@ const core = {
     const regionChanges = [];
     const regioned = [];
     for (const rel of changedPaths) {
-      if (matchesIgnore(rel, ignore) || exceptions.has(rel)) { skipped.push(rel); continue; }
+      // .claude-connector/ is this machine's own settings. It is not user-ignorable,
+      // because claiming it is always wrong: every machine's copy legitimately differs
+      // from the shared branch, so the claim can never resolve and has to be cleared by
+      // hand. Both people in the field report were holding config.json.
+      if (locks.isSelfOwned(rel) || matchesIgnore(rel, ignore) || exceptions.has(rel)) { skipped.push(rel); continue; }
       // Mergeable code ("lite") is never whole-file locked - git merges non-overlapping
       // line edits. It used to be skipped entirely, which meant a file edited by hand in
       // Rider registered nothing at all and only Claude's edits were visible to the team.

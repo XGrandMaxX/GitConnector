@@ -192,9 +192,17 @@
                 </div>
                 <button id="btn-claude-toggle">Enable</button>
               </div>
+              <div id="coord-warn" class="coord-warn hidden">
+                <span id="coord-warn-text"></span>
+                <button id="btn-fix-integration"></button>
+              </div>
               <div class="coord-bar">
                 <span id="coord-meta" class="coord-meta"></span>
                 <span class="policy-row">
+                  <label>Integration branch:
+                    <span class="info" tabindex="0" title="The branch your team merges into. This is what decides when a lock frees: a claim is released once the file stops differing from this branch. Set it wrong - say it points at main while everyone merges into dev - and nothing ever stops differing, so locks are held forever, including on files nobody has touched in weeks.">!</span>
+                  </label>
+                  <select id="integration-select"></select>
                   <label>When a file is busy:</label>
                   <select id="policy-select">
                     <option value="defer">defer - queue it</option>
@@ -213,7 +221,10 @@
                   <ul id="locks-others" class="lock-items"></ul>
                 </section>
                 <section class="lock-col">
-                  <h3>Your claims <span id="cnt-mine" class="sec-count"></span></h3>
+                  <h3>Your claims <span id="cnt-mine" class="sec-count"></span>
+                    <button id="btn-unlock-all" class="sec-action hidden"
+                            title="Release every claim you hold, in one go.">Unlock all</button>
+                  </h3>
                   <ul id="locks-mine" class="lock-items"></ul>
                 </section>
                 <section class="lock-col">

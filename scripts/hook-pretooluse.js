@@ -62,7 +62,7 @@ function main() {
   const rel = H.util.toRepoRel(root, raw);
   if (H.util.isOutsideRepo(rel)) H.passThrough();
   if (rel.startsWith('.claude-connector/')) H.passThrough();
-  if (H.locks.matchesIgnore(rel, cfg.lockIgnore)) H.passThrough();
+  if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) H.passThrough();
 
   const mode = H.locks.lockModeFor(rel, cfg);
 
