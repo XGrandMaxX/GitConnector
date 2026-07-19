@@ -4,6 +4,17 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.6.11
+
+<!-- en
+- **The commit date now sits under the author name**, not pushed to the far right.
+-->
+
+- **Дата коммита переехала под имя автора.** Раньше её отжимало к правому краю панели -
+  то есть ровно настолько далеко от имени, к которому она относится, насколько это
+  вообще возможно. Лишняя строка компенсирована отступами: описание коммита по-прежнему
+  видно без прокрутки на обычном окне, перемерил.
+
 ## 0.6.10
 
 <!-- en

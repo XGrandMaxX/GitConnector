@@ -1735,8 +1735,9 @@ async function renderCommitTab(c, files) {
     // Who and when first, on ONE line - the two-line block this replaced cost as much
     // vertical space as the subject and the first line of the description together, and
     // pushed both below the fold at the default window size.
-    `<div class="ci-head">${avatarHTML(det.author || c.author)}<b>${esc(det.author || c.author)}</b>` +
-      `<span class="muted">${esc(det.email || '')}</span><span class="muted ci-when">${esc(when)}</span></div>` +
+    `<div class="ci-head">${avatarHTML(det.author || c.author)}<div class="ci-who">` +
+      `<div><b>${esc(det.author || c.author)}</b> <span class="muted">${esc(det.email || '')}</span></div>` +
+      `<div class="muted ci-when">${esc(when)}</div></div></div>` +
     `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
     (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '') +
     (det.refs && det.refs.length ? `<div class="ci-row"><span class="ci-k">Refs</span><span class="ci-v">${reflabelHTML(det.refs)}</span></div>` : '') +
