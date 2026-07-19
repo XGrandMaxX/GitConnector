@@ -1,8 +1,9 @@
 /* ===== Dark theme (default) ===== */
 :root {
   --panel-2: #232830;
-  --incoming-bg: #17251d;
-  --unpushed-bg: #1b2333;
+  --unsynced-bg: #1b2333;
+  --sync-chip: #1e2a40;
+  --sync-fg: #7aa9f8;
   --warn-bg: #3a2f22;
   --warn-bd: #6b5326;
   /* Tooltip: lighter than the panel so it reads as floating above, not part of it. */
@@ -51,8 +52,9 @@
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
   --panel-2: #f6f7f9;
-  --incoming-bg: #edf7f0;
-  --unpushed-bg: #eef3fb;
+  --unsynced-bg: #eef3fb;
+  --sync-chip: #d7e4fa;
+  --sync-fg: #1a55c0;
   --warn-bg: #fdf3dc;
   --warn-bd: #e0c98a;
   --tip-bg: #2f3440;
@@ -367,7 +369,7 @@ body.resizing.row { cursor: row-resize; }
 .commit-table .c-author .who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; }
 .avatar { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; text-transform: uppercase; }
 .commit-table .c-author .an { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
-.commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); width: 90px; }
+.commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); width: 100px; }
 .commit-table .c-date { color: var(--text-faint); width: 156px; }
 .reflabel { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; padding: 1px 7px; border-radius: 9px; margin-right: 5px; border: 1px solid; vertical-align: middle; }
 .reflabel.local { background: var(--rl-local-bg); border-color: var(--rl-local-bd); color: var(--rl-local-fg); }
@@ -642,16 +644,17 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .coord-warn button { margin-left: 8px; }
 .sec-action { margin-left: 10px; font-size: 11px; padding: 1px 9px; }
 
-/* Commits that are not shared yet, in both directions. Marked, not merely counted: the
-   Pull and Push buttons carry numbers, but a number does not say WHICH commits it means,
-   and in a list where every row looks alike there is no way to tell. */
-.commit-table tr.incoming { background: var(--incoming-bg); }
-.commit-table tr.unpushed { background: var(--unpushed-bg); }
+/* Commits that are not shared yet.
+   One colour, not two: incoming and outgoing are the same state - out of sync, action
+   pending - and only the direction differs, which the arrow already says. Green was
+   wrong for incoming because green means approved, and here it means you are missing
+   something. Red, green and gold are also spoken for elsewhere (deleted / added / stale),
+   so reusing any of them would collide with a meaning that is already established. */
+.commit-table tr.incoming, .commit-table tr.unpushed { background: var(--unsynced-bg); }
 .commit-table tr.incoming:hover, .commit-table tr.unpushed:hover { background: var(--hover); }
 .commit-table tr.incoming.selected, .commit-table tr.unpushed.selected { background: var(--sel); }
-.commit-table tr.incoming .c-msg, .commit-table tr.unpushed .c-msg { font-style: italic; }
-.commit-table tr.incoming .c-sha { color: var(--green); }
-.commit-table tr.unpushed .c-sha { color: var(--accent); }
-.sync-dot { display: inline-block; width: 12px; margin-right: 3px; font-size: 10px; font-weight: 700; text-align: center; }
-.sync-dot.in { color: var(--green); }
-.sync-dot.out { color: var(--accent); }
+.commit-table tr.incoming .c-sha, .commit-table tr.unpushed .c-sha { color: var(--sync-fg); }
+/* The arrow is the loud part, so the direction is scannable without a second hue. */
+.sync-dot { display: inline-block; min-width: 15px; margin-right: 6px; padding: 0 3px;
+  border-radius: 4px; font-size: 10px; font-weight: 700; text-align: center;
+  color: var(--sync-fg); background: var(--sync-chip); }
