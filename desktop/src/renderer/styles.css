@@ -2,7 +2,7 @@
 :root {
   --panel-2: #232830;
   --unsynced-bg: #252a33;
-  --unsynced-fg: #99a1ad;
+  --unsynced-fg: #8b929e;
   --sync-chip: #2f353f;
   --sync-in: #e0b070;
   --sync-out: #7aa9f8;
@@ -55,7 +55,7 @@
 :root[data-theme="light"] {
   --panel-2: #f6f7f9;
  --unsynced-bg: #eaeaee;
-  --unsynced-fg: #636369;
+  --unsynced-fg: #6b6b72;
   --sync-chip: #e8e8ec;
   --sync-in: #8a5a00;
   --sync-out: #1a55c0;

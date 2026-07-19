@@ -1066,6 +1066,30 @@ function showTipFor(el) {
   tip.style.left = left + 'px';
   tip.style.top = top + 'px';
 }
+/**
+ * Record anything that blocks the UI thread long enough to be felt.
+ *
+ * Reported: fields would not accept input for a while, then suddenly did. That is the
+ * signature of a blocked renderer, but nothing in the app recorded it, so there was
+ * nothing to diagnose afterwards. A long task is one the browser could not interrupt -
+ * exactly what stops typing from registering.
+ */
+function wireStallWatch() {
+  if (typeof PerformanceObserver === 'undefined') return;
+  try {
+    const obs = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (e.duration < 250) continue;
+        const line = `UI blocked for ${Math.round(e.duration)}ms`;
+        console.warn('[stall] ' + line);
+        // Into the git console too, where it is visible without opening devtools.
+        try { termWrite('· ' + line + ' - if typing felt stuck just now, this is why', 'err'); } catch { /* console not ready */ }
+      }
+    });
+    obs.observe({ entryTypes: ['longtask'] });
+  } catch { /* not supported here */ }
+}
+
 function wireTooltips() {
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest && e.target.closest('[title], [data-tip]');
@@ -2508,20 +2532,28 @@ function wireUpdates() {
     // No second question. Pressing "Download and install" already said install, and
     // asking again after the download is asking the same thing twice - the only new
     // information is that it is ready, which is not a decision.
+    // Show the bar completing before moving on. The download really did finish, so this
+    // is not a fake: it is the last frame of a real measurement, which the old code threw
+    // away by switching screens the instant the event arrived - the bar visibly never
+    // reached the end.
     stage = 'installing';
-    title.textContent = 'Installing update';
+    fill.style.width = '100%';
+    wrap.classList.remove('hidden');
+    title.textContent = 'Update downloaded';
     ver.textContent = `Version ${version}`;
-    text.textContent = 'Restarting to finish the update.';
-    wrap.classList.add('hidden');
-    notesEl.classList.add('hidden');
-    // Buttons stay out of the way but the dialog does not vanish: an app that closes
-    // itself with no explanation looks like a crash.
+    text.textContent = 'Finishing up…';
     go.classList.add('hidden');
     $('update-later').classList.add('hidden');
     open();
-    // A beat so the message is actually seen; install() then waits for any git work in
-    // flight before quitting.
-    setTimeout(() => { invoke('update:install').catch(() => {}); }, 1200);
+    setTimeout(() => {
+      title.textContent = 'Installing update';
+      text.textContent = 'Restarting to finish the update.';
+      wrap.classList.add('hidden');
+    }, 1400);
+    notesEl.classList.add('hidden');
+    // The install itself waits for any git work in flight before quitting, so this delay
+    // only governs what the user sees, never what is safe.
+    setTimeout(() => { invoke('update:install').catch(() => {}); }, 2600);
   });
 
   // While the updater waits for a git command to finish, say so on the button rather
@@ -2823,12 +2855,37 @@ async function doPush() {
   });
 }
 
+/**
+ * Fetch. The picker only appears with more than one remote - with a single origin the
+ * question has one possible answer, and asking it is a click for nothing.
+ */
+async function openFetchDialog() {
+  const names = [...new Set(((state.branches && state.branches.remote) || [])
+    .map((b) => String(b.name).split('/')[0]).filter(Boolean))];
+  if (names.length < 2) return runFetch({});
+  const sel = $('fetch-remote');
+  sel.innerHTML = names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  const up = (state.overview && state.overview.branch && state.overview.branch.upstream) || '';
+  if (up.includes('/')) sel.value = up.slice(0, up.indexOf('/'));
+  $('fetch-all').checked = false;
+  $('fetch-modal').classList.remove('hidden');
+}
+
+async function runFetch({ remote = '', all = false } = {}) {
+  await withBusy(async () => {
+    await gitMut('git:fetch', { repo: state.repo, remote, all }, 'Fetched');
+    $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
+    await refreshActive();
+    await renderSidebarBranches();
+  });
+}
+
 async function toolbar(act) {
   if (act === 'push') return openPushDialog();
   if (act === 'pull') return openPullDialog();
+  if (act === 'fetch') return openFetchDialog();
   await withBusy(async () => {
-    if (act === 'fetch') await gitMut('git:fetch', { repo: state.repo }, 'Fetched');
-    else if (act === 'sync') {
+    if (act === 'sync') {
       const r = await invoke('lock:sync', { repo: state.repo });
       toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
     }
@@ -2859,6 +2916,13 @@ function wire() {
   $('rm-close').onclick = $('rm-cancel').onclick = () => $('remote-modal').classList.add('hidden');
   $('rm-test').onclick = testRemoteUrl;
   $('rm-go').onclick = addRemote;
+  $('fetch-close').onclick = $('fetch-cancel').onclick = () => $('fetch-modal').classList.add('hidden');
+  $('fetch-go').onclick = () => {
+    const remote = $('fetch-remote').value;
+    const all = $('fetch-all').checked;
+    $('fetch-modal').classList.add('hidden');
+    runFetch({ remote, all });
+  };
   $('co-close').onclick = $('co-cancel').onclick = () => $('checkout-modal').classList.add('hidden');
   $('co-go').onclick = () => {
     const picked = document.querySelector('#co-choices input[name="co-mode"]:checked');
@@ -3016,6 +3080,7 @@ function wire() {
 loadAppSettings().then(() => {
   wireSplitters();
   wireTooltips();
+  wireStallWatch();
   wireCommitTabs();
   wireTitlebar();
   if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open

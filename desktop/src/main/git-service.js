@@ -384,7 +384,16 @@ function commit(repo, message, { amend = false } = {}) {
   if (amend) args.push('--amend');
   return runGitMut(repo, args);
 }
-const fetch = (repo) => runGit(repo, ['fetch', '--all', '--prune']);
+/**
+ * Fetch. Named remote when one is given, every remote otherwise - the default stays
+ * --all so a single-remote repository behaves exactly as it always has.
+ */
+function fetch(repo, { remote = '', all = false } = {}) {
+  const args = ['fetch', '--prune'];
+  if (all || !remote) args.push('--all');
+  else args.push(remote);
+  return runGit(repo, args);
+}
 /** Split out so the argument shaping is testable without a remote. */
 function buildPullArgs(opts = {}) {
   const { remote = '', branch = '', rebase = false } = opts;

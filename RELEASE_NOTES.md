@@ -4,6 +4,29 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.6.12
+
+<!-- en
+- **The download bar now visibly reaches 100%** before the install screen replaces it.
+- **Fetch asks which remote** only when there is more than one.
+- **Unpulled commit text is dimmer**, as far as it can go and stay readable.
+- **A stall watcher** records when the UI is blocked, so a frozen field can be diagnosed.
+-->
+
+- **Полоса загрузки теперь видимо доходит до 100%.** Раньше окно переключалось на
+  установку в тот момент, когда приходило событие "скачано", и полоса до конца просто не
+  дорисовывалась. Это не искусственная задержка: загрузка действительно завершена, просто
+  последний кадр реального измерения больше не выбрасывается.
+- **Fetch спрашивает, откуда тянуть, только если remote больше одного.** С единственным
+  origin вопрос имеет ровно один возможный ответ, и он не задаётся - как и раньше.
+  Появилась галочка "Fetch all remotes".
+- **Текст непринятых коммитов ещё темнее** - настолько, насколько можно, оставаясь
+  читаемым. Просили на 20-30%, но это дало бы 2.92:1, а на таком контрасте текст уже не
+  читается, а угадывается. Взял предел: 4.60:1 в тёмной теме, 4.41:1 в светлой.
+- **Добавлен сторож зависаний.** Если интерфейс заблокирован дольше четверти секунды -
+  ровно то, из-за чего не набирается текст в полях, - это пишется в консоль приложения.
+  Раньше такое не оставляло следов, и разбирать было нечего.
+
 ## 0.6.11
 
 <!-- en

@@ -94,7 +94,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
   handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
-  handle('git:fetch', ({ repo }) => gitSvc.fetch(repo));
+  handle('git:fetch', ({ repo, remote, all }) => gitSvc.fetch(repo, { remote, all }));
   handle('git:pull', ({ repo, remote, branch, rebase, stash }) =>
     gitSvc.pull(repo, { remote, branch, rebase, stash }));
   handle('git:push', ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) =>

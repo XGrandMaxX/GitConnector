@@ -323,6 +323,30 @@
         </div>
       </div>
 
+      <!-- Fetch. Only shown when there is more than one remote to choose between. -->
+      <div id="fetch-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Fetch</span><span class="x" id="fetch-close">✕</span></div>
+          <div class="modal-body">
+            <div class="modal-lede">Fetch latest changes from the remote repository.</div>
+            <div class="set-row">
+              <label>Remote</label>
+              <select id="fetch-remote"></select>
+            </div>
+            <div class="opt-row-group">
+              <label class="set-check" title="Fetch from every remote instead of just the one above (git fetch --all).">
+                <input type="checkbox" id="fetch-all" /><span class="opt-title">Fetch all remotes</span>
+                <span class="info" tabindex="0" title="Fetch from every remote instead of just the one above (git fetch --all).">!</span>
+              </label>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button id="fetch-cancel">Cancel</button>
+            <button id="fetch-go" class="accent">Fetch</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Checkout: what happens to uncommitted work when the branch changes -->
       <div id="checkout-modal" class="modal-backdrop hidden">
         <div class="modal">
