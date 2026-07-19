@@ -109,6 +109,23 @@ const light = varsOf(lightBlock);
 const onlyDark = [...dark].filter(([n, v]) => isColour(v) && !light.has(n)).map(([n]) => n);
 check('the light theme overrides every colour the dark theme defines', onlyDark.length === 0, onlyDark.join(', '));
 
+// ---- attributes that end where they were not meant to ----
+// A double quote inside a double-quoted attribute closes it, and the browser turns the
+// rest of the sentence into attribute names. There is no error anywhere: the tooltip just
+// stops mid-word ("It never blocks on error, and ") and the tail vanishes. Nothing about
+// reading the source makes that visible, so it has to be checked.
+{
+  const bad = [];
+  const re = /\s(title|placeholder|alt|aria-label)="([^"]*)"/g;
+  let m;
+  while ((m = re.exec(HTML))) {
+    const next = HTML.slice(re.lastIndex, re.lastIndex + 1);
+    // A well-formed attribute is followed by whitespace, the end of the tag, or a slash.
+    if (!/[\s/>]/.test(next)) bad.push(`${m[1]}="…${m[2].slice(-40)}" then ${JSON.stringify(HTML.slice(re.lastIndex, re.lastIndex + 30))}`);
+  }
+  check('no attribute is cut short by a quote inside it', bad.length === 0, bad.join(' | '));
+}
+
 console.log(`\n${FAIL ? 'FAILURES:\n  ' + fails.join('\n  ') + '\n' : ''}` +
   `${FAIL ? 'FAILED' : 'ALL PASS'}: ${PASS} passed, ${FAIL} failed`);
 process.exit(FAIL ? 1 : 0);

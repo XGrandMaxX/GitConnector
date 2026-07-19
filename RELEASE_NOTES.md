@@ -4,6 +4,24 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.8.7
+
+<!-- en
+- **Two tooltips were cut off mid-sentence.** A quote inside a quoted attribute ends it,
+  so the text stopped at "and " and the rest was swallowed silently.
+- A test now checks every tooltip in the app for the same mistake.
+-->
+
+- **Две подсказки обрывались на полуслове.** Двойная кавычка внутри атрибута в кавычках
+  закрывает атрибут - поэтому текст про хук заканчивался на «It never blocks on error,
+  and », а всё после `"git commit --no-verify"` браузер молча разобрал как имена
+  атрибутов. Та же поломка была в подсказке про stash при checkout.
+
+  Ошибка совершенно бесшумная: разметка валидна, ничего не падает, а по исходнику текст
+  выглядит целым. Поэтому теперь есть тест, который проверяет **все** атрибуты
+  `title`, `placeholder`, `alt` и `aria-label` в приложении - и он падает, если
+  вернуть эту ошибку обратно.
+
 ## 0.8.6
 
 <!-- en
