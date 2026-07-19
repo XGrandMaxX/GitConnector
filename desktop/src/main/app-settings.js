@@ -28,7 +28,9 @@ function defaults() {
     pollSeconds: 8,
     // Pane sizes in px; 0 means "let the stylesheet decide". Remembered so a layout the
     // user set up survives a restart.
-    layout: { sidebar: 224, leftPane: 0, commitBox: 0 },
+    layout: { sidebar: 224, leftPane: 0, commitBox: 0, term: 0 },
+    // Whether the git console panel was left open.
+    termOpen: false,
     installId: crypto.randomBytes(4).toString('hex'),
   };
 }

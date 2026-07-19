@@ -118,18 +118,22 @@ async function saveSettings() {
   if (changed) await refreshActive();
 }
 /** Push the chosen display name as the lock owner for the active repo (GitConnector only). */
+/**
+ * Make the lock owner match the chosen display name.
+ *
+ * The rename pass only runs when the name ACTUALLY changed. It used to run on every
+ * repository switch - a registry scan, a write and a push, queued behind whatever the
+ * background sync was doing - which is what made switching projects take seconds.
+ */
 async function applyIdentity() {
   if (!state.repo || !appCfg.username) return false;
   const owner = `${appCfg.username}#${appCfg.installId || 'gc'}`;
   const cfg = await invoke('lock:getConfig', { repo: state.repo });
-  let changed = false;
-  if (!cfg || cfg.owner !== owner) {
-    await invoke('lock:setConfig', { repo: state.repo, key: 'owner', value: owner });
-    changed = true;
-  }
-  // Move any of our old/auto-derived locks onto the chosen name (fixes "old name still shown").
+  if (cfg && cfg.owner === owner) return false; // already correct: nothing to do
+  await invoke('lock:setConfig', { repo: state.repo, key: 'owner', value: owner });
+  // Move old/auto-derived locks onto the chosen name ("my old name is still shown").
   const r = await invoke('lock:renameOwner', { repo: state.repo, newOwner: owner });
-  return changed || (r && r.migrated > 0);
+  return true || (r && r.migrated > 0);
 }
 
 // ---- Repositories (tabs) -------------------------------------------------
@@ -205,29 +209,37 @@ function showLoading(on, text) {
   el.classList.toggle('hidden', !on);
 }
 
+let switchSeq = 0;
 async function selectRepo(r) {
+  // Last click wins. Clicking a second tab while the first is still loading used to
+  // interleave two loads, and the slower one would overwrite the newer one's data -
+  // which looked like "the tab did not respond".
+  const seq = ++switchSeq;
   state.repo = r.path;
   state.repoName = r.name;
   state.selected = null;
   state.selectedCommit = null;
+  clearPicked();
   window.api.setActiveRepo(r.path);
   $('sidebar').classList.remove('hidden');
   $('split-sidebar').classList.remove('hidden'); // no handle while there is no sidebar
   $('toolbar').classList.remove('hidden');
   $('empty').classList.add('hidden');
   $('repo-title').textContent = r.name;
-  renderTabs();
+  renderTabs(); // paint the active tab immediately, before any git work
   showLoading(true, `Loading ${r.name}…`);
   try {
-    await applyIdentity(); // ensure lock owner reflects the chosen display name
-    await refreshActive();
-    await renderSidebarBranches();
+    // In parallel: they touch different git data and neither needs the other.
+    await Promise.all([refreshActive(), renderSidebarBranches()]);
+    if (seq !== switchSeq) return; // a newer switch started; drop this result
     setView('changes');
   } catch (e) {
-    toast('Failed to load repo: ' + (e.message || e), 'err');
+    if (seq === switchSeq) toast('Failed to load repo: ' + (e.message || e), 'err');
   } finally {
-    showLoading(false);
+    if (seq === switchSeq) showLoading(false);
   }
+  // Identity fix-up is not part of opening a repo - do it after, without blocking.
+  applyIdentity().then((changed) => { if (changed && seq === switchSeq) refreshActive(); }).catch(() => {});
 }
 
 // ---- Overview / counts ---------------------------------------------------
@@ -312,10 +324,21 @@ function setView(view) {
   if (view === 'changes') renderChanges();
   if (view === 'history') loadHistory(true);
   if (view === 'coord') renderCoord();
-  if (view === 'term') {
+}
+
+/** Show/hide the bottom console panel. */
+function toggleTerminal(show) {
+  const panel = $('term-panel');
+  const on = show === undefined ? panel.classList.contains('hidden') : show;
+  panel.classList.toggle('hidden', !on);
+  $('split-term').classList.toggle('hidden', !on);
+  $('btn-term').classList.toggle('active', on);
+  if (on) {
     $('term-cwd').textContent = state.repo || '';
     setTimeout(() => $('term-cmd').focus(), 30);
   }
+  appCfg.termOpen = on;
+  invoke('app:setSettings', { termOpen: on }).catch(() => {});
 }
 
 // ---- Sidebar branches ----------------------------------------------------
@@ -550,6 +573,15 @@ function wireTerminal() {
     }
   });
   $('term-clear').onclick = () => { $('term-out').innerHTML = ''; };
+  $('term-hide').onclick = () => toggleTerminal(false);
+  $('btn-term').onclick = () => toggleTerminal();
+  // Ctrl+` is the standard "toggle terminal" shortcut in editors.
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) {
+      e.preventDefault();
+      toggleTerminal();
+    }
+  });
 }
 
 // ---- Resizable panes -----------------------------------------------------
@@ -617,7 +649,8 @@ function wireSplitters() {
       const rect = node.getBoundingClientRect();
       const startSize = axis === 'x' ? rect.width : rect.height;
       // The commit box grows when dragged UP, so its delta is inverted.
-      const invert = id === 'split-commit';
+      // These two grow when dragged UP, so their delta is inverted.
+      const invert = id === 'split-commit' || id === 'split-term';
       const bounds = boundsFor();
       el.classList.add('dragging');
       document.body.classList.add('resizing');
@@ -694,6 +727,12 @@ function wireSplitters() {
     el.style.flex = '0 0 auto';
     // ...and always leave room for both file lists above it.
   }, () => boundsOf.commitBox() || [100, 390]);
+
+  drag('split-term', () => $('term-panel'), 'y', (px) => {
+    layout.term = px;
+    $('term-panel').style.height = px + 'px';
+  }, () => [120, Math.max(200, Math.round(window.innerHeight * 0.7))]);
+  if (layout.term) $('term-panel').style.height = layout.term + 'px';
 
   // Shrinking the window can put a saved size out of range; pull it back.
   window.addEventListener('resize', () => { apply(); save(); });
@@ -1492,6 +1531,30 @@ async function setPolicy() {
  * Update UI: a dismissible bar, never a modal. The user decides when to download and
  * when to restart - an update that interrupts a commit is worse than a late update.
  */
+/**
+ * Turn the release notes into a short, readable list for the update dialog: only the
+ * section for the version being offered, bullets kept, markdown markers dropped.
+ */
+function formatNotes(raw, version) {
+  if (!raw) return '';
+  const text = String(raw).replace(/<[^>]+>/g, ''); // electron-updater may hand us HTML
+  let body = '';
+  const start = version ? text.indexOf(`## ${version}`) : -1;
+  if (start >= 0) {
+    const rest = text.slice(start + 3 + version.length);
+    const next = rest.indexOf('\n## ');
+    body = next >= 0 ? rest.slice(0, next) : rest;
+  } else {
+    // No section for this version: show nothing rather than the file's own preamble,
+    // which is instructions for whoever writes the notes, not for the user reading them.
+    return '';
+  }
+  const lines = body.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 14);
+  return lines
+    .map((l) => esc(l.replace(/^[-*]\s*/, '• ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/`/g, '')))
+    .join('\n');
+}
+
 function wireUpdates() {
   const modal = $('update-modal');
   const title = $('update-title');
@@ -1518,9 +1581,11 @@ function wireUpdates() {
     stage = 'available';
     title.textContent = 'Update available';
     ver.textContent = `Version ${info.version}`;
-    text.textContent = 'A newer version of GitConnector Desktop is ready to download.';
-    notesEl.textContent = (info && info.releaseNotes) || '';
-    notesEl.classList.toggle('hidden', !notesEl.textContent);
+    text.textContent = 'A newer version of GitConnector Desktop is available.';
+    // Show only THIS version's section of the notes: the whole file would be a wall of
+    // history, and what matters is what changed since the version you are running.
+    notesEl.innerHTML = formatNotes(info && info.releaseNotes, info && info.version);
+    notesEl.classList.toggle('hidden', !notesEl.textContent.trim());
     wrap.classList.add('hidden');
     fill.style.width = '0%';
     go.textContent = 'Download and install';
@@ -1924,7 +1989,10 @@ function wire() {
 
 // Splitters wait for the saved sizes to arrive, otherwise the first paint would use
 // defaults and then jump.
-loadAppSettings().then(wireSplitters); // apply theme ASAP
+loadAppSettings().then(() => {
+  wireSplitters();
+  if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open
+}); // apply theme ASAP
 wire();
 enforceGate(); // locked until Claude Code coordination is enabled
 loadRepos();

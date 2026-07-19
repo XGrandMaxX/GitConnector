@@ -199,8 +199,9 @@ textarea { resize: none; }
 .side-btn { margin-left: auto; padding: 1px 8px; font-size: 11px; background: none; border: 1px solid var(--line-2); color: var(--text-dim); }
 .side-btn:hover { color: var(--text); border-color: var(--accent); background: var(--hover); }
 
-/* Git console */
-.term-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+/* Git console: a bottom panel, not a screen of its own. */
+#term-panel { height: 220px; flex: none; border-top: 1px solid var(--line); background: var(--panel); }
+.term-wrap { display: flex; flex-direction: column; min-height: 0; }
 .term-head { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar); font-size: 12px; font-weight: 600; }
 .term-cwd { font-weight: 400; font-size: 11px; color: var(--text-faint); margin-left: auto; font-family: var(--mono); }
 .term-head .link { margin-left: 10px; }
@@ -347,7 +348,16 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 /* The update dialog is usually opened FROM Settings, so it has to sit above it -
    otherwise pressing "Check for updates" looks like nothing happened until you close
    the settings window and find the answer hiding behind it. */
-#update-modal { z-index: 95; }
+/* A new version is worth the whole screen once - it is the one moment the user has to
+   make a decision. "Later" always dismisses it, so it is never a trap. */
+#update-modal { z-index: 95; background: var(--overlay); backdrop-filter: blur(2px); }
+#update-modal .modal { width: min(680px, 82vw); max-height: 80vh; }
+#update-modal .modal-body { overflow-y: auto; }
+#update-modal .modal-head { font-size: 14px; padding: 14px 16px; }
+.update-version { font-size: 22px; font-weight: 700; }
+.update-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.update-notes { max-height: 40vh; }
+.update-notes b { display: block; margin: 8px 0 2px; color: var(--text); }
 .modal { width: 440px; max-width: 92%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); overflow: hidden; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
 .modal-head .x { cursor: pointer; color: var(--text-faint); }
@@ -366,6 +376,15 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .update-notes { margin-top: 10px; padding: 8px 10px; max-height: 180px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12px; color: var(--text-dim); white-space: pre-wrap; }
 .update-progress { margin-top: 12px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .update-progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
+/* Dialog structure: required fields at the top, then a summary of what will happen,
+   then optional blocks separated by rules so checkboxes stop reading as one long list. */
+.field-pair { display: flex; flex-direction: column; gap: 10px; }
+.push-summary { margin: 10px 0 2px; padding: 8px 10px; border-radius: var(--radius); background: var(--info-bg); border: 1px solid var(--info-bd); font-size: 12px; color: var(--text); }
+.opt-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.opt-nested { margin: 4px 0 0 24px; padding-left: 12px; border-left: 2px solid var(--line-2); display: flex; flex-direction: column; gap: 10px; }
+.danger-check { color: var(--text); }
+.danger-check input:checked ~ * { color: var(--red); }
+
 /* Remote + branch side by side in the Push dialog's "Custom…" row. */
 .row-inline { display: flex; gap: 6px; }
 .row-inline select { flex: 0 0 40%; }

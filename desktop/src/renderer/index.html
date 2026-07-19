@@ -35,6 +35,9 @@
             <span class="tl">Sync locks</span>
           </button>
         </div>
+        <button id="btn-term" class="tb-settings" title="Show or hide the git console (Ctrl+`)">
+          <span class="ti">▸_</span><span class="tl">Console</span>
+        </button>
         <button id="btn-settings" class="tb-settings" title="Settings (theme, your name, notifications)">
           <span class="ti">⚙</span><span class="tl">Settings</span>
         </button>
@@ -53,7 +56,6 @@
             <li class="nav-item" data-view="coord">
               <span class="ic">🔒</span> Coordination <span id="n-coord" class="pill warn"></span>
             </li>
-            <li class="nav-item" data-view="term"><span class="ic">▸</span> Git console</li>
           </ul>
           <div class="side-section">
             <div class="side-title">
@@ -197,22 +199,25 @@
           </section>
 
           <!-- GIT CONSOLE -->
-          <section id="view-term" class="view hidden">
-            <div class="term-wrap">
-              <div class="term-head">
-                <span>Git console</span>
-                <span class="term-cwd" id="term-cwd"></span>
-                <button id="term-clear" class="link">Clear</button>
-              </div>
-              <pre id="term-out" class="term-out"></pre>
-              <div class="term-input">
-                <span class="term-prompt">git</span>
-                <input id="term-cmd" type="text" spellcheck="false" autocomplete="off"
-                       placeholder="status -sb    (Enter to run, ↑/↓ for history)" />
-              </div>
-            </div>
-          </section>
         </main>
+      </div>
+
+      <!-- Git console: a panel across the bottom, like a terminal in an IDE, rather
+           than a separate screen that hides the files you are working on. -->
+      <div class="splitter splitter-h hidden" id="split-term" title="Drag to resize"></div>
+      <div id="term-panel" class="term-wrap hidden">
+        <div class="term-head">
+          <span>Git console</span>
+          <span class="term-cwd" id="term-cwd"></span>
+          <button id="term-clear" class="link">Clear</button>
+          <button id="term-hide" class="link">Hide</button>
+        </div>
+        <pre id="term-out" class="term-out"></pre>
+        <div class="term-input">
+          <span class="term-prompt">git</span>
+          <input id="term-cmd" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="status -sb    (Enter to run, ↑/↓ for history)" />
+        </div>
       </div>
 
       <!-- Update dialog. Centred, but "Later" always closes it - an update must never
@@ -222,7 +227,7 @@
           <div class="modal-head"><span id="update-title">Update available</span><span class="x" id="update-close">✕</span></div>
           <div class="modal-body">
             <div class="update-version"><span id="update-version"></span></div>
-            <div id="update-text" class="set-hint"></div>
+            <div id="update-text" class="update-sub"></div>
             <div id="update-notes" class="update-notes hidden"></div>
             <div id="update-bar-wrap" class="update-progress hidden"><div id="update-bar-fill"></div></div>
           </div>
@@ -301,8 +306,12 @@
         <div class="modal">
           <div class="modal-head"><span>Push</span><span class="x" id="push-close">✕</span></div>
           <div class="modal-body">
-            <div class="set-row"><label>Branch</label><select id="push-branch"></select></div>
-            <div class="set-row"><label>To</label><select id="push-to"></select></div>
+            <!-- What goes where. The summary line under it is the answer to "what will
+                 this button actually do", which used to be a hint buried in the middle. -->
+            <div class="field-pair">
+              <div class="set-row"><label>From (local branch)</label><select id="push-branch"></select></div>
+              <div class="set-row"><label>To (on the server)</label><select id="push-to"></select></div>
+            </div>
             <div class="set-row hidden" id="push-custom-row">
               <label>Custom target</label>
               <div class="row-inline">
@@ -310,30 +319,34 @@
                 <input id="push-remote-branch" type="text" placeholder="new-branch-name" />
               </div>
             </div>
-            <div id="push-hint" class="set-hint"></div>
-            <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
-              <input type="checkbox" id="push-tags" /> Push all tags
-              <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
-            </label>
-            <label class="set-check" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
-              <input type="checkbox" id="push-mr" /> Create merge request
-              <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">!</span>
-            </label>
-            <div id="push-mr-opts" class="hidden">
-              <div class="set-row">
-                <label>Merge into</label>
-                <select id="push-mr-target"></select>
+            <div id="push-hint" class="push-summary"></div>
+
+            <!-- Everything optional lives below the line, one idea per block. -->
+            <div class="opt-block">
+              <label class="set-check" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
+                <input type="checkbox" id="push-mr" /> <b>Create merge request</b>
+                <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">!</span>
+              </label>
+              <div id="push-mr-opts" class="opt-nested hidden">
+                <div class="set-row"><label>Merge into</label><select id="push-mr-target"></select></div>
+                <div class="set-row">
+                  <label>Title</label>
+                  <input id="push-mr-title" type="text" placeholder="optional - defaults to the last commit subject" />
+                </div>
+                <label class="set-check"><input type="checkbox" id="push-mr-remove" /> Delete the branch after it is merged</label>
               </div>
-              <div class="set-row">
-                <label>Title (optional)</label>
-                <input id="push-mr-title" type="text" placeholder="defaults to the last commit subject" />
-              </div>
-              <label class="set-check"><input type="checkbox" id="push-mr-remove" /> Delete source branch when merged</label>
             </div>
-            <label class="set-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
-              <input type="checkbox" id="push-force" /> Force push (with lease - safer)
-              <span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
-            </label>
+
+            <div class="opt-block">
+              <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
+                <input type="checkbox" id="push-tags" /> Push all tags
+                <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
+              </label>
+              <label class="set-check danger-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
+                <input type="checkbox" id="push-force" /> Force push <span class="muted">(overwrites the server's version)</span>
+                <span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
+              </label>
+            </div>
           </div>
           <div class="modal-foot">
             <button id="push-cancel">Cancel</button>
