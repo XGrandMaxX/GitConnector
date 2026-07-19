@@ -17,30 +17,6 @@
         <ul id="repo-tabs" class="repo-tabs"></ul>
         <button id="btn-add" class="tab-add" title="Add repository folder">＋</button>
         <div class="spacer"></div>
-        <div id="toolbar" class="toolbar hidden">
-          <button data-act="fetch" title="Fetch: download commits & refs from the remote (no local changes)">
-            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v7"/><path d="M5 6l3 3 3-3"/><path d="M3 12.5h10"/></svg>
-            <span class="tl">Fetch</span>
-          </button>
-          <button data-act="pull" title="Pull: fetch and merge the remote into your current branch">
-            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v9"/><path d="M4.5 7.5L8 11l3.5-3.5"/></svg>
-            <span class="tl">Pull <span id="behind" class="count"></span></span>
-          </button>
-          <button data-act="push" title="Push: upload your commits to the remote">
-            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V5"/><path d="M4.5 8.5L8 5l3.5 3.5"/></svg>
-            <span class="tl">Push <span id="ahead" class="count"></span></span>
-          </button>
-          <button data-act="sync" class="accent" title="Sync file locks: publish your claims and pick up teammates'. Advisory only - does NOT touch your code or branches.">
-            <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M12.9 3v2.6h-2.6"/></svg>
-            <span class="tl">Sync locks</span>
-          </button>
-        </div>
-        <button id="btn-term" class="tb-settings" title="Show or hide the git console (Ctrl+`)">
-          <span class="ti">▸_</span><span class="tl">Console</span>
-        </button>
-        <button id="btn-settings" class="tb-settings" title="Settings (theme, your name, notifications)">
-          <span class="ti">⚙</span><span class="tl">Settings</span>
-        </button>
       </header>
       <div id="progress" class="progress hidden"><div class="bar"></div></div>
 
@@ -48,6 +24,28 @@
         <!-- Sidebar: per-repo tree -->
         <aside id="sidebar" class="hidden">
           <div class="repo-title"><span id="repo-title"></span></div>
+
+          <!-- Repo actions live with the repo, not in a global header: they all act on
+               the project shown below them, and the counts belong next to the branch. -->
+          <div id="toolbar" class="repo-actions hidden">
+            <button data-act="fetch" title="Fetch: download commits and refs from the remote (no local changes)">
+              <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v7"/><path d="M5 6l3 3 3-3"/><path d="M3 12.5h10"/></svg>
+              <span class="tl">Fetch</span>
+            </button>
+            <button data-act="pull" title="Pull: fetch and merge the remote into your current branch">
+              <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v9"/><path d="M4.5 7.5L8 11l3.5-3.5"/></svg>
+              <span class="tl">Pull</span><span id="behind" class="act-count"></span>
+            </button>
+            <button data-act="push" title="Push: upload your commits to the remote">
+              <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V5"/><path d="M4.5 8.5L8 5l3.5 3.5"/></svg>
+              <span class="tl">Push</span><span id="ahead" class="act-count"></span>
+            </button>
+            <button data-act="sync" class="wide" title="Sync file locks: publish your claims and pick up teammates'. Advisory only - does NOT touch your code or branches.">
+              <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M12.9 3v2.6h-2.6"/></svg>
+              <span class="tl">Sync locks</span>
+            </button>
+          </div>
+
           <ul class="nav">
             <li class="nav-item active" data-view="changes">
               <span class="ic">◔</span> Local Changes <span id="n-changes" class="pill"></span>
@@ -202,6 +200,8 @@
         </main>
       </div>
 
+      <!-- Status bar: what the app is doing, plus the two app-level controls. Keeps
+           them out of the header and always in the same corner. -->
       <!-- Git console: a panel across the bottom, like a terminal in an IDE, rather
            than a separate screen that hides the files you are working on. -->
       <div class="splitter splitter-h hidden" id="split-term" title="Drag to resize"></div>
@@ -219,6 +219,21 @@
                  placeholder="status -sb    (Enter to run, ↑/↓ for history)" />
         </div>
       </div>
+
+      <!-- Status bar: what the app is doing, plus the two app-level controls. Keeps
+           them out of the header and always in the same corner. -->
+      <footer id="statusbar" class="statusbar">
+        <span id="sb-branch" class="sb-item" title="Current branch"></span>
+        <span id="sb-sync" class="sb-item" title="Coordination status"></span>
+        <span class="spacer"></span>
+        <span id="sb-updated" class="sb-item sb-quiet"></span>
+        <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)">
+          <span class="ti">▸_</span> Console
+        </button>
+        <button id="btn-settings" class="sb-btn" title="Settings (theme, your name, notifications)">
+          <span class="ti">⚙</span> Settings
+        </button>
+      </footer>
 
       <!-- Update dialog. Centred, but "Later" always closes it - an update must never
            stand between you and your work. -->

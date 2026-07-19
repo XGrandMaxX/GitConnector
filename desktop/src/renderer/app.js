@@ -256,6 +256,7 @@ async function refreshActive({ claim = true } = {}) {
   const changeCount = status.staged.length + status.unstaged.length + status.untracked.length + status.conflicted.length;
   setPill('n-changes', changeCount, false);
   setPill('n-coord', coordination.initialized ? coordination.others.length : 0, true);
+  renderStatus(state.overview);
   if (state.view === 'changes') renderChanges();
   if (state.view === 'coord') renderCoord();
   if (claim) maybeAutoClaim();
@@ -309,6 +310,35 @@ function maybeAutoClaim() {
 }
 // Paths the engine told us it will never auto-claim (per session).
 const autoClaimSkip = new Set();
+/**
+ * Status bar + the ahead/behind badges on Pull and Push.
+ *
+ * The badges were markup with nothing ever writing to them, so "3 commits to push" was
+ * information the app had and never showed.
+ */
+function renderStatus(ov) {
+  const b = (ov && ov.branch) || {};
+  const c = (ov && ov.coordination) || {};
+  $('behind').textContent = b.behind ? String(b.behind) : '';
+  $('ahead').textContent = b.ahead ? String(b.ahead) : '';
+
+  $('sb-branch').textContent = b.branch ? `⎇ ${b.branch}` : '';
+  $('sb-branch').title = b.upstream ? `tracking ${b.upstream}` : 'no upstream set';
+
+  if (!c.initialized) {
+    $('sb-sync').textContent = '';
+  } else {
+    const others = (c.others || []).length;
+    const mine = (c.mine || []).length;
+    const waiting = (c.queue || []).length;
+    const bits = [];
+    if (mine) bits.push(`${mine} yours`);
+    if (others) bits.push(`${others} by others`);
+    if (waiting) bits.push(`${waiting} queued`);
+    $('sb-sync').textContent = bits.length ? `🔒 ${bits.join(' · ')}` : '🔒 nothing locked';
+  }
+}
+
 function setPill(id, n, warn) {
   const b = $(id);
   b.textContent = n;
@@ -1855,6 +1885,7 @@ async function toolbar(act) {
       const r = await invoke('lock:sync', { repo: state.repo });
       toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
     }
+    $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     await refreshActive();
     if (state.view === 'history') loadHistoryInner();
   });
