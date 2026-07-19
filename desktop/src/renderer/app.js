@@ -1785,17 +1785,22 @@ function onPushTargetChange() {
   $('push-custom-row').classList.toggle('hidden', !custom);
   if (custom) {
     if (!$('push-remote-branch').value.trim()) $('push-remote-branch').value = branch;
-    $('push-hint').textContent =
-      `Creates "${$('push-remote-branch').value.trim() || branch}" on ${$('push-remote').value} if it does not exist yet.`;
+    const target = $('push-remote-branch').value.trim() || branch;
+    $('push-hint').innerHTML =
+      `<b>${esc(branch)}</b> → <b>${esc($('push-remote').value)}/${esc(target)}</b>` +
+      `<br><span class="muted">created on the server if it does not exist yet</span>`;
     return;
   }
   const { remote, remoteBranch } = splitTarget(v);
   const known = state.pushRemoteBranches.includes(v);
   const up = pushUpstream();
-  $('push-hint').textContent =
-    `${branch} → ${remote}/${remoteBranch}` +
-    (known ? '' : ' (will be created)') +
-    (up ? '' : ' · will be set as the upstream for this branch');
+  // Two short lines beat one long sentence: what happens, then the caveats.
+  const extras = [];
+  if (!known) extras.push('will be created on the server');
+  if (!up) extras.push('will become this branch’s upstream');
+  $('push-hint').innerHTML =
+    `<b>${esc(branch)}</b> → <b>${esc(remote)}/${esc(remoteBranch)}</b>` +
+    (extras.length ? `<br><span class="muted">${esc(extras.join(' · '))}</span>` : '');
 }
 
 /** "origin/feature/x" -> { remote: "origin", remoteBranch: "feature/x" } (remotes have no "/"). */

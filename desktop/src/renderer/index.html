@@ -306,11 +306,18 @@
         <div class="modal">
           <div class="modal-head"><span>Push</span><span class="x" id="push-close">✕</span></div>
           <div class="modal-body">
-            <!-- What goes where. The summary line under it is the answer to "what will
-                 this button actually do", which used to be a hint buried in the middle. -->
-            <div class="field-pair">
-              <div class="set-row"><label>From (local branch)</label><select id="push-branch"></select></div>
-              <div class="set-row"><label>To (on the server)</label><select id="push-to"></select></div>
+            <!-- Source and destination side by side: the arrow between them says what
+                 this dialog does, so the layout carries the meaning instead of a label. -->
+            <div class="push-route">
+              <div class="set-row">
+                <label>From</label>
+                <select id="push-branch"></select>
+              </div>
+              <div class="route-arrow" aria-hidden="true">→</div>
+              <div class="set-row">
+                <label>To</label>
+                <select id="push-to"></select>
+              </div>
             </div>
             <div class="set-row hidden" id="push-custom-row">
               <label>Custom target</label>
@@ -321,29 +328,31 @@
             </div>
             <div id="push-hint" class="push-summary"></div>
 
-            <!-- Everything optional lives below the line, one idea per block. -->
-            <div class="opt-block">
-              <label class="set-check" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
-                <input type="checkbox" id="push-mr" /> <b>Create merge request</b>
+            <!-- Merge request: a panel of its own, full width, so nothing is squeezed. -->
+            <div class="opt-card">
+              <label class="set-check opt-card-head" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
+                <input type="checkbox" id="push-mr" />
+                <span class="opt-title">Create merge request</span>
                 <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">!</span>
               </label>
-              <div id="push-mr-opts" class="opt-nested hidden">
+              <div id="push-mr-opts" class="opt-card-body hidden">
                 <div class="set-row"><label>Merge into</label><select id="push-mr-target"></select></div>
                 <div class="set-row">
                   <label>Title</label>
-                  <input id="push-mr-title" type="text" placeholder="optional - defaults to the last commit subject" />
+                  <input id="push-mr-title" type="text" placeholder="Last commit subject" />
                 </div>
-                <label class="set-check"><input type="checkbox" id="push-mr-remove" /> Delete the branch after it is merged</label>
+                <label class="set-check"><input type="checkbox" id="push-mr-remove" /> Delete branch after merge</label>
               </div>
             </div>
 
-            <div class="opt-block">
+            <div class="opt-row-group">
               <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
                 <input type="checkbox" id="push-tags" /> Push all tags
                 <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
               </label>
               <label class="set-check danger-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
-                <input type="checkbox" id="push-force" /> Force push <span class="muted">(overwrites the server's version)</span>
+                <input type="checkbox" id="push-force" /> Force push
+                <span class="check-note">replaces the server's version of the branch</span>
                 <span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
               </label>
             </div>
