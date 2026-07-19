@@ -62,6 +62,26 @@ async function runGitMut(repo, args, opts = {}) {
   return r;
 }
 
+/**
+ * Byte-level git read.
+ *
+ * runGit stringifies and out() strips trailing whitespace - both of which quietly
+ * corrupt file content, so reading a blob needs its own runner.
+ */
+function runGitRaw(repo, args, { maxBuffer = 8 * 1024 * 1024 } = {}) {
+  return new Promise((resolve) => {
+    execFile('git', args, {
+      cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      encoding: 'buffer', maxBuffer, windowsHide: true,
+    }, (err, stdout, stderr) => resolve({
+      ok: !err,
+      tooLarge: !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'),
+      buf: stdout || Buffer.alloc(0),
+      stderr: (stderr || Buffer.alloc(0)).toString('utf8').trim(),
+    }));
+  });
+}
+
 async function out(repo, args, opts) {
   const r = await runGit(repo, args, { readOnly: true, ...opts });
   return r.ok ? r.stdout : null;
@@ -197,27 +217,109 @@ async function diff(repo, file, { staged = false } = {}) {
   return { text: r.ok ? r.stdout : '', staged };
 }
 
-async function commitFileDiff(repo, sha, file) {
-  const r = await runGit(repo, ['diff', `${sha}~1`, sha, '--', file]);
+/**
+ * One file's diff in one commit.
+ *
+ * A rename needs BOTH paths in the pathspec: limited to the destination alone, git sees
+ * a path that did not exist in the parent and reports the whole file as a new addition
+ * instead of "renamed, 2 lines changed".
+ */
+async function commitFileDiff(repo, sha, file, from) {
+  const paths = from && from !== file ? [from, file] : [file];
+  const r = await runGit(repo, ['diff', '-M', `${sha}~1`, sha, '--', ...paths]);
   if (r.ok) return { text: r.stdout };
-  const r2 = await runGit(repo, ['show', '--format=', sha, '--', file]);
+  // The very first commit has no parent to diff against.
+  const r2 = await runGit(repo, ['show', '--format=', '-M', sha, '--', ...paths]);
   return { text: r2.ok ? r2.stdout : '' };
 }
 
-async function commitFiles(repo, sha) {
-  const raw = await out(repo, ['show', '--name-status', '--format=', '-z', sha]);
+/**
+ * The files a commit changed.
+ *
+ * Uses diff-tree against the FIRST parent rather than `git show`, because `git show`
+ * prints nothing at all for a merge commit - which on a team that merges after every
+ * sync means the panel was simply empty for the most interesting commits.
+ *
+ * The status code carries a similarity score for renames and copies ("R100"), so the
+ * old `code.length <= 3` test dropped every rename on the floor along with both of its
+ * path fields.
+ */
+async function commitFiles(repo, sha, parents) {
+  if (!Array.isArray(parents)) {
+    parents = ((await out(repo, ['show', '-s', '--format=%P', sha])) || '').split(' ').filter(Boolean);
+  }
+  const args = parents.length
+    ? ['diff-tree', '-r', '--name-status', '-z', '-M', sha + '^1', sha]
+    : ['diff-tree', '-r', '--name-status', '-z', '--root', '-M', '--format=', sha];
+  const raw = await out(repo, args);
   const files = [];
-  if (raw) {
-    const parts = raw.split(NUL).filter(Boolean);
-    for (let i = 0; i < parts.length; i++) {
-      const code = parts[i];
-      if (/^[A-Z]/.test(code) && code.length <= 3) {
-        const f = parts[++i];
-        if (f) files.push({ path: f, code: code[0] });
-      }
+  if (!raw) return files;
+  const p = raw.split(NUL).filter(Boolean);
+  for (let i = 0; i < p.length; i++) {
+    const code = p[i];
+    if (!/^[A-Z]\d*$/.test(code)) continue;
+    if (code[0] === 'R' || code[0] === 'C') {
+      const from = p[++i];
+      const to = p[++i];
+      if (to) files.push({ path: to, from, code: code[0] });
+    } else {
+      const f = p[++i];
+      if (f) files.push({ path: f, code: code[0] });
     }
   }
   return files;
+}
+
+/** Full metadata, message body and parents for one commit (the Commit tab). */
+async function commitDetail(repo, sha) {
+  const F = ['%H', '%h', '%P', '%an', '%ae', '%aI', '%ct', '%cn', '%ce', '%cI', '%D', '%s', '%B'].join(SEP);
+  const raw = await out(repo, ['show', '-s', '--format=' + F, sha]);
+  if (!raw) return null;
+  const f = raw.split(SEP);
+  const parentShas = f[2] ? f[2].split(' ').filter(Boolean) : [];
+  let parents = parentShas.map((p) => ({ sha: p, short: p.slice(0, 7), subject: '' }));
+  if (parentShas.length) {
+    const praw = await out(repo, ['log', '--no-walk', '--format=%H' + SEP + '%h' + SEP + '%s', ...parentShas]);
+    const bySha = new Map((praw || '').split('\n').filter(Boolean).map((l) => {
+      const [s, sh, su] = l.split(SEP);
+      return [s, { sha: s, short: sh, subject: su }];
+    }));
+    parents = parentShas.map((p) => bySha.get(p) || { sha: p, short: p.slice(0, 7), subject: '' });
+  }
+  // %B is the WHOLE message, subject included. Everything after the first blank line is
+  // the description; a single-line message has none, and returning %B verbatim there
+  // made the Commit tab print the subject twice.
+  const full = f.slice(12).join(SEP) || '';
+  const brk = full.indexOf('\n\n');
+  const body = brk === -1 ? '' : full.slice(brk + 2).trim();
+  return {
+    sha: f[0], short: f[1], parents,
+    author: f[3], email: f[4], authorDate: f[5], ts: (parseInt(f[6], 10) || 0) * 1000,
+    committer: f[7], committerEmail: f[8], commitDate: f[9],
+    refs: f[10] ? f[10].split(',').map((s) => s.trim()).filter(Boolean) : [],
+    subject: f[11] || '', body,
+  };
+}
+
+/**
+ * Every path in the tree at <sha>, repo-root-relative.
+ *
+ * --full-tree is mandatory: without it ls-tree is relative to the process cwd and
+ * silently returns a subset. -z stops non-ASCII paths coming back octal-escaped.
+ */
+async function treeFiles(repo, sha) {
+  const raw = await out(repo, ['ls-tree', '-r', '-z', '--full-tree', '--name-only', sha]);
+  return raw ? raw.split(NUL).filter(Boolean) : [];
+}
+
+/** One file's content as of <sha>. Never returns a Buffer across IPC. */
+async function fileAtCommit(repo, sha, file) {
+  const r = await runGitRaw(repo, ['show', sha + ':' + file]);
+  if (r.tooLarge) return { tooLarge: true, text: '' };
+  if (!r.ok) return { error: r.stderr || 'not found', text: '' };
+  // A NUL byte in the first few KB is the same heuristic git itself uses.
+  if (r.buf.subarray(0, 8000).includes(0)) return { binary: true, size: r.buf.length, text: '' };
+  return { text: r.buf.toString('utf8'), size: r.buf.length };
 }
 
 // ---- mutations -----------------------------------------------------------
@@ -454,6 +556,9 @@ module.exports = {
   diff,
   commitFileDiff,
   commitFiles,
+  commitDetail,
+  treeFiles,
+  fileAtCommit,
   stage,
   unstage,
   discard,

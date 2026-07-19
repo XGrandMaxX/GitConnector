@@ -134,10 +134,42 @@
             </div>
             <div class="splitter splitter-h" id="split-history" title="Drag to resize · double-click to reset"></div>
             <div class="history-detail" id="history-detail">
-              <div id="commit-meta" class="commit-meta"></div>
-              <div class="detail-split">
-                <ul id="commit-files" class="filelist"></ul>
-                <pre id="commit-diff" class="diff"></pre>
+              <div class="ctabs" id="commit-tabs" role="tablist">
+                <button class="ctab active" data-ctab="commit" role="tab">Commit</button>
+                <button class="ctab" data-ctab="changes" role="tab">Changes</button>
+                <button class="ctab" data-ctab="tree" role="tab" title="The whole project as it looked at this commit, not just what changed. Files this commit touched are marked and their folders carry a dot. Click a changed file to see its diff, any other file to read it as it was then.">File Tree</button>
+                <span class="spacer"></span>
+                <span id="commit-meta" class="commit-meta"></span>
+              </div>
+              <div class="ctab-body">
+                <!-- 1. COMMIT - what this commit is and what it touched -->
+                <div class="ctab-pane cpane-commit" id="cpane-commit">
+                  <div class="ci-scroll"><div id="commit-info" class="commit-info"></div></div>
+                  <div class="ci-files"><div class="ci-files-head" id="commit-files-head">Changed files</div><ul id="commit-files-info" class="filelist"></ul></div>
+                </div>
+
+                <!-- 2. CHANGES - the diff, as before -->
+                <div class="ctab-pane detail-split hidden" id="cpane-changes">
+                  <ul id="commit-files" class="filelist"></ul>
+                  <div class="splitter splitter-v" id="split-detail" title="Drag to resize · double-click to reset"></div>
+                  <pre id="commit-diff" class="diff"></pre>
+                </div>
+
+                <!-- 3. FILE TREE - the whole project at this commit -->
+                <div class="ctab-pane detail-split hidden" id="cpane-tree">
+                  <div class="ftree-side">
+                    <div class="ftree-head">
+                      <input id="ftree-filter" type="text" spellcheck="false" placeholder="Filter files…" />
+                      <label class="ftree-only" title="Show only the files this commit changed."><input type="checkbox" id="ftree-changed-only" /> Changed</label>
+                    </div>
+                    <div id="commit-tree" class="ftree" role="tree"></div>
+                  </div>
+                  <div class="splitter splitter-v" id="split-tree" title="Drag to resize · double-click to reset"></div>
+                  <div class="ftree-view">
+                    <div id="commit-file-head" class="diff-head"></div>
+                    <pre id="commit-file" class="diff"></pre>
+                  </div>
+                </div>
               </div>
             </div>
           </section>

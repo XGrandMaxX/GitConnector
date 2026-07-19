@@ -99,7 +99,36 @@ textarea { resize: none; }
 #app { display: flex; flex-direction: column; height: 100vh; }
 
 /* Toolbar + tabs */
-#tabbar { display: flex; align-items: stretch; height: 38px; background: var(--tabbar); border-bottom: 1px solid var(--line); }
+/* The header IS the title bar. "drag" makes the window movable by it; every
+   interactive child needs an explicit "no-drag" or the OS eats its clicks.
+   "100vw" in the padding is load-bearing - the percentage form resolves against the
+   element's containing block, silently yields 0, and the tabs end up under the
+   window buttons. */
+#tabbar {
+  -webkit-app-region: drag;
+  padding-right: calc(100vw - env(titlebar-area-width, 100vw));
+}
+#tabbar .repo-tabs, #tabbar .repo-tabs li, #tabbar .tab-add, #tabbar .brand em { -webkit-app-region: no-drag; }
+.repo-tabs { min-width: 0; }
+.tab-add { flex: none; }
+/* Overlays cover the header, and a covered header is a window that cannot be moved -
+   on a fresh install the setup gate would trap it completely. Each overlay gets its own
+   strip along the top instead. */
+.drag-strip {
+  position: absolute; top: 0; left: 0;
+  width: env(titlebar-area-width, 100vw);
+  height: 38px; -webkit-app-region: drag;
+}
+/* The dialog has to win over the strip on BOTH counts: z-index for paint order, and an
+   explicit no-drag so the OS subtracts it from the drag rectangle. Without this a tall
+   dialog on a short window puts its close button inside the strip, where it silently
+   stops responding. */
+.modal, .setup-card { position: relative; z-index: 1; -webkit-app-region: no-drag; }
+/* ...and belt-and-braces: never let a dialog reach the top of the window in the first
+   place, so its controls cannot land in the caption row at all. */
+.modal { max-height: calc(100vh - 84px); display: flex; flex-direction: column; }
+.modal-body { overflow: auto; }
+#tabbar { display: flex; align-items: stretch; height: 39px; background: var(--tabbar); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; font-size: 13.5px; white-space: nowrap; display: flex; align-items: center; padding: 0 14px; }
 .brand span { color: var(--accent); }
 /* Version next to the name: makes "did the update actually apply?" answerable at a
@@ -327,9 +356,69 @@ body.resizing.row { cursor: row-resize; }
 .reflabel.remote { background: var(--rl-remote-bg); border-color: var(--rl-remote-bd); color: var(--rl-remote-fg); }
 .reflabel.tag { background: var(--rl-tag-bg); border-color: var(--rl-tag-bd); color: var(--rl-tag-fg); }
 
-.history-detail { flex: 1; display: flex; flex-direction: column; min-height: 140px; }
+/* 190, not 140: the tab strip and the meta line both come out of this budget now, and
+   at 140 the panes below them had nothing left. */
+.history-detail { flex: 1; display: flex; flex-direction: column; min-height: 190px; }
+.ctabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; background: var(--sidebar); border-bottom: 1px solid var(--line); flex: none; }
+.ctab { height: 29px; padding: 0 13px; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-dim); font-size: 12px; }
+.ctab:hover { color: var(--text); background: var(--hover); }
+.ctab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.ctabs .commit-meta { padding: 0; border: none; background: none; font-size: 11px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46%; }
+.ctab-body { flex: 1; min-height: 0; display: flex; }
+/* min-height/min-width 0 on both: without them a <pre> child refuses to shrink and
+   escapes the panel - the same flexbox default that pushed the commit diff off-screen. */
+.ctab-pane { flex: 1; min-height: 0; min-width: 0; }
+/* Two panes, not one scroller: the ask was description AND changed files, and a
+   20-line commit message pushed the file list clean off the bottom. */
+.cpane-commit { display: flex; flex-direction: column; }
+.ci-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px; }
+/* Enough for three rows even in a short panel, but never more than a third of it -
+   the message must keep the larger share. */
+.ci-files { flex: none; max-height: 38%; min-height: 104px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.ci-files-head { flex: none; padding: 4px 14px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint); background: var(--sidebar); }
+.ci-files .filelist { flex: 1; overflow: auto; min-height: 0; }
+
+.commit-info { max-width: 900px; }
+/* One line, not a stacked block: two lines of author metadata cost as much vertical
+   space as the commit subject and the first line of its description together. */
+.ci-head { display: flex; align-items: center; gap: 8px; margin: 12px 0 8px; font-size: 12px; flex-wrap: wrap; }
+.ci-head .avatar { width: 20px; height: 20px; font-size: 10px; }
+.ci-when { margin-left: auto; }
+.ci-subject { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.ci-body { white-space: pre-wrap; color: var(--text-dim); font-size: 12.5px; line-height: 1.45; margin-bottom: 4px; }
+.ci-row { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; align-items: baseline; }
+.ci-k { width: 62px; flex: none; color: var(--text-faint); text-transform: uppercase; font-size: 10px; letter-spacing: .04em; }
+.ci-v { min-width: 0; word-break: break-all; }
+.ci-v.mono { font-family: var(--mono); color: var(--text-dim); }
+.plink { color: var(--accent); cursor: pointer; font-family: var(--mono); }
+.plink:hover { text-decoration: underline; }
+
+.filelist li.empty { color: var(--text-faint); font-style: italic; cursor: default; }
+
+/* ---- File tree ---- */
+.ftree-side { width: 40%; min-width: 200px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.ftree-head { display: flex; align-items: center; gap: 8px; padding: 5px 7px; border-bottom: 1px solid var(--line); flex: none; }
+.ftree-head input[type="text"] { flex: 1; min-width: 0; height: 23px; font-size: 11.5px; }
+.ftree-only { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.ftree { flex: 1; overflow: auto; padding: 3px 0; user-select: none; }
+.ftree-msg { padding: 8px 12px; color: var(--text-faint); font-size: 11.5px; }
+.ftrow { display: flex; align-items: center; gap: 5px; height: 21px; padding-right: 8px; cursor: pointer; font-size: 12px; white-space: nowrap;
+  /* Rows scrolled out of view skip layout and paint - a Unity project is thousands. */
+  content-visibility: auto; contain-intrinsic-size: 0 21px; }
+.ftrow:hover { background: var(--hover); }
+.ftrow.selected { background: var(--sel); }
+.ftrow .tw { width: 12px; flex: none; color: var(--text-faint); font-size: 9px; text-align: center; }
+.ftrow .fn { overflow: hidden; text-overflow: ellipsis; }
+.ftrow.dir .fn { color: var(--text); }
+.ftrow.changed .fn { color: var(--text); font-weight: 500; }
+.ftrow .code { flex: none; }
+/* A dot on the folder, so a collapsed tree still says where to look. */
+.ftrow.dir.has-changed .fn::after { content: ''; display: inline-block; width: 5px; height: 5px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.ftkids.hidden { display: none; }
+.ftree-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ftree-view .diff { flex: 1; }
 .detail-split { flex: 1; display: flex; min-height: 0; }
-.detail-split .filelist { width: 40%; min-width: 220px; flex: none; overflow: auto; border-right: 1px solid var(--line); }
+.detail-split .filelist { width: 40%; min-width: 200px; flex: none; overflow: auto; }
 /* min-width:0 is what stops it: a <pre> with white-space:pre has a huge min-content
    width, and a flex item defaults to min-width:auto - so the pane refused to shrink and
    the diff ran off the right edge instead of scrolling inside its own box. */

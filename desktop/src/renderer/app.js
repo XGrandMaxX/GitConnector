@@ -4,6 +4,10 @@
 
 const $ = (id) => document.getElementById(id);
 const state = {
+  commitTab: 'commit',   // which detail tab is showing (survives commit selection)
+  tree: null,            // { sha, root, changed, changedDirs, paths } for the File Tree tab
+  treeOpen: new Set(),   // expanded folder paths - kept across commits, paths are stable
+  treeFile: null,        // file open in the File Tree tab
   repos: [],
   repo: null,
   repoName: null,
@@ -87,6 +91,8 @@ let autoClaiming = false;
 let appCfg = { theme: 'dark', username: '', notifications: true, installId: '' };
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
+  invoke('app:titleBarTheme', { theme }).catch(() => {});
 }
 async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
@@ -225,6 +231,13 @@ async function selectRepo(r) {
   state.repoName = r.name;
   state.selected = null;
   state.selectedCommit = null;
+  // The detail panel is not repainted until something is selected, so without this the
+  // previous repository's commit stayed on screen under the new repo's name.
+  state.tree = null;
+  state.treeFile = null;
+  state.treeOpen = new Set();
+  if ($('ftree-filter')) $('ftree-filter').value = '';
+  clearCommitDetail();
   clearPicked();
   window.api.setActiveRepo(r.path);
   $('sidebar').classList.remove('hidden');
@@ -641,7 +654,7 @@ function wireTerminal() {
  * barely better than a fixed one.
  */
 function wireSplitters() {
-  const layout = { sidebar: 224, leftPane: 0, commitBox: 0, histDetail: 0, ...(appCfg.layout || {}) };
+  const layout = { sidebar: 224, leftPane: 0, commitBox: 0, histDetail: 0, detailList: 0, ...(appCfg.layout || {}) };
   const boundsOf = {}; // filled in below; used by both fit() and the drag handlers
 
   const apply = () => {
@@ -660,6 +673,13 @@ function wireSplitters() {
       layout.histDetail = fit(layout.histDetail, 'histDetail');
       det.style.height = layout.histDetail + 'px';
       det.style.flex = '0 0 auto';
+    }
+    // Both detail panes share one width: they are the same list, asked twice.
+    if (layout.detailList) {
+      layout.detailList = fit(layout.detailList, 'detailList');
+      for (const el of [$('commit-files'), document.querySelector('.ftree-side')]) {
+        if (el) { el.style.width = layout.detailList + 'px'; el.style.flex = '0 0 auto'; }
+      }
     }
     const box = document.querySelector('.commit-box');
     if (box && layout.commitBox) {
@@ -734,6 +754,12 @@ function wireSplitters() {
       if (id === 'split-diff') layout.leftPane = 0;
       if (id === 'split-commit') layout.commitBox = 0;
       if (id === 'split-history') layout.histDetail = 0;
+      if (id === 'split-detail' || id === 'split-tree') {
+        layout.detailList = 0;
+        for (const el of [$('commit-files'), document.querySelector('.ftree-side')]) {
+          if (el) { el.style.width = ''; el.style.flex = ''; }
+        }
+      }
       const node = target();
       if (node) { node.style.width = ''; node.style.height = ''; node.style.flex = ''; }
       apply();
@@ -763,7 +789,13 @@ function wireSplitters() {
     if (!hh) return null;
     // Leave at least 8 commit rows visible above it - a commit list you cannot scan is
     // not worth the detail panel it bought.
-    return clamp(140, hh * 0.42, hh - 250);
+    return clamp(190, hh * 0.42, hh - 250);
+  };
+  boundsOf.detailList = () => {
+    const pane = document.querySelector('.ctab-body');
+    const w = pane ? pane.getBoundingClientRect().width : 0;
+    if (!w) return null;
+    return clamp(200, w * 0.4, w - 260);
   };
   boundsOf.commitBox = () => {
     const pane = document.querySelector('.pane-left');
@@ -798,7 +830,18 @@ function wireSplitters() {
     const el = $('history-detail');
     el.style.height = px + 'px';
     el.style.flex = '0 0 auto';
-  }, () => boundsOf.histDetail() || [140, 600]);
+  }, () => boundsOf.histDetail() || [190, 600]);
+
+  // Two splitters, one stored width: whichever tab you are on, dragging the boundary
+  // means the same thing.
+  const setDetailList = (px) => {
+    layout.detailList = px;
+    for (const el of [$('commit-files'), document.querySelector('.ftree-side')]) {
+      if (el) { el.style.width = px + 'px'; el.style.flex = '0 0 auto'; }
+    }
+  };
+  drag('split-detail', () => $('commit-files'), 'x', setDetailList, () => boundsOf.detailList() || [200, 700]);
+  drag('split-tree', () => document.querySelector('.ftree-side'), 'x', setDetailList, () => boundsOf.detailList() || [200, 700]);
 
   drag('split-term', () => $('term-panel'), 'y', (px) => {
     layout.term = px;
@@ -806,8 +849,68 @@ function wireSplitters() {
   }, () => [120, Math.max(200, Math.round(window.innerHeight * 0.7))]);
   if (layout.term) $('term-panel').style.height = layout.term + 'px';
 
+  // Restore the saved sizes. This was only ever bound to resize and double-click, so
+  // every stored layout sat unused until the window happened to be resized - the
+  // "sizes are remembered" promise from 0.3.6 has never actually held at launch.
+  apply();
+
   // Shrinking the window can put a saved size out of range; pull it back.
   window.addEventListener('resize', () => { apply(); save(); });
+}
+
+// ---- Commit detail tabs, tree controls, and commit-list keyboard ----------
+function wireCommitTabs() {
+  for (const b of document.querySelectorAll('#commit-tabs .ctab')) {
+    b.onclick = () => setCommitTab(b.dataset.ctab);
+  }
+  let filterTimer = null;
+  $('ftree-filter').oninput = () => {
+    // Debounced: every keystroke otherwise rebuilds a list of thousands of paths.
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(renderTree, 120);
+  };
+  $('ftree-changed-only').onchange = renderTree;
+
+  // Up/Down through history. Once a row is auto-selected the list LOOKS focused, and
+  // reaching for the arrow keys is the first thing anyone tries.
+  document.addEventListener('keydown', (e) => {
+    if (state.view !== 'history') return;
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    // A dialog is modal: the list behind it must not move, and must certainly not
+    // spawn git processes, while the user is typing into a form on top of it.
+    if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+    if (!$('setup-gate').classList.contains('hidden')) return;
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (!state.commits || !state.commits.length) return;
+    const i = state.commits.findIndex((c) => c.sha === state.selectedCommit);
+    const next = e.key === 'ArrowDown' ? Math.min(state.commits.length - 1, i + 1) : Math.max(0, i - 1);
+    if (next === i || next < 0) return;
+    e.preventDefault();
+    selectCommit(state.commits[next], { scroll: true }).catch(() => {});
+  });
+}
+
+/**
+ * Window dragging.
+ *
+ * The header is the title bar now, so it has to be a drag region - but a drag region
+ * swallows mouse input, so everything interactive inside it needs an explicit opt-out,
+ * and any full-screen overlay covering the header would otherwise leave the window with
+ * NO draggable strip at all. That was the sharp edge: on a fresh install the setup gate
+ * covers everything, and the window would simply refuse to move.
+ */
+function wireTitlebar() {
+  // Only where the header actually is the title bar. On macOS the window keeps its
+  // normal frame, so a drag strip there would swallow clicks and buy nothing.
+  if (!navigator.windowControlsOverlay) return;
+  // Give every full-viewport overlay its own drag strip along the top.
+  const overlays = [...document.querySelectorAll('.modal-backdrop'), $('setup-gate')].filter(Boolean);
+  for (const o of overlays) {
+    const strip = document.createElement('div');
+    strip.className = 'drag-strip';
+    o.insertBefore(strip, o.firstChild);
+  }
 }
 
 // ---- Tooltips ------------------------------------------------------------
@@ -1153,12 +1256,38 @@ async function applyHunk(file, staged, idx) {
 }
 
 // ---- Diff ----------------------------------------------------------------
+const DIFF_LINE_CAP = 4000;
+/** File contents, NOT a diff: no +/- colouring, and honest wording when truncated. */
+function renderPlain(container, text) {
+  container.innerHTML = '';
+  const all = String(text).split('\n');
+  const lines = all.length > DIFF_LINE_CAP ? all.slice(0, DIFF_LINE_CAP) : all;
+  const frag = document.createDocumentFragment();
+  for (const line of lines) {
+    const span = document.createElement('span');
+    span.className = 'ln';
+    span.textContent = line || ' ';
+    frag.appendChild(span);
+  }
+  if (all.length > lines.length) {
+    const more = document.createElement('span');
+    more.className = 'ln meta';
+    more.textContent = `… ${all.length - lines.length} more lines not shown (file too long to display)`;
+    frag.appendChild(more);
+  }
+  container.appendChild(frag);
+}
+
 function renderDiff(container, text, hunkAction) {
   container.innerHTML = '';
   if (!text) { container.innerHTML = '<span class="ln meta">(no changes)</span>'; return; }
   const frag = document.createDocumentFragment();
   let hunkIdx = -1;
-  for (const line of text.split('\n')) {
+  // One <span> per line with no ceiling: a regenerated Unity scene or a vendored bundle
+  // is tens of thousands of lines, and building that synchronously locks the window.
+  const all = text.split('\n');
+  const lines = all.length > DIFF_LINE_CAP ? all.slice(0, DIFF_LINE_CAP) : all;
+  for (const line of lines) {
     const span = document.createElement('span');
     let cls = 'ln';
     if (line.startsWith('@@')) {
@@ -1182,6 +1311,12 @@ function renderDiff(container, text, hunkAction) {
     span.className = cls;
     span.textContent = line || ' ';
     frag.appendChild(span);
+  }
+  if (all.length > lines.length) {
+    const more = document.createElement('span');
+    more.className = 'ln meta';
+    more.textContent = `… ${all.length - lines.length} more lines not shown (diff too large to render)`;
+    frag.appendChild(more);
   }
   container.appendChild(frag);
 }
@@ -1299,16 +1434,64 @@ function rowGraphSVG(g, width) {
   return `<svg width="${w}" height="${ROW_H}" viewBox="0 0 ${w} ${ROW_H}">${paths}${node}</svg>`;
 }
 
+const isHeadRef = (r) => r === 'HEAD' || r.startsWith('HEAD -> ');
+
+/**
+ * The newest commit on the CURRENT branch.
+ *
+ * Not simply row 0: git log runs with --all, so the top row is the newest commit across
+ * every branch and frequently belongs to somebody else's feature branch. Falls back to
+ * row 0 only when HEAD is off the end of the 300-commit window - showing a real commit
+ * that is visibly not the bold HEAD row beats showing an empty panel.
+ */
+function headCommit() {
+  return state.commits.find((c) => c.refs.some(isHeadRef)) || state.commits[0] || null;
+}
+
+function clearCommitDetail() {
+  $('commit-meta').textContent = '';
+  $('commit-files-head').textContent = 'Changed files';
+  $('commit-info').innerHTML = '';
+  $('commit-files-info').innerHTML = '';
+  $('commit-files').innerHTML = '';
+  $('commit-diff').innerHTML = '';
+  $('commit-tree').innerHTML = '';
+  $('commit-file').innerHTML = '';
+  $('commit-file-head').textContent = '';
+}
+
 async function loadHistory(showLoad) {
+  if (!state.repo) return;
   if (showLoad) showLoading(true, 'Loading history…');
   try {
     await loadHistoryInner();
+    // Keep whatever the user picked, as long as it still exists in this window; only
+    // pick for them when there is nothing selected. Doing this here rather than inside
+    // loadHistoryInner matters: selectCommit used to call the inner function back, so
+    // auto-selecting there would re-enter it.
+    const stillThere = state.selectedCommit && state.commits.some((c) => c.sha === state.selectedCommit);
+    if (!stillThere) {
+      const target = headCommit();
+      if (target) await selectCommit(target, { scroll: true });
+      else clearCommitDetail();
+    }
+  } catch (e) {
+    // invoke() already told the user; do not let this escape into an unhandled rejection
+    // (setView calls loadHistory without awaiting it).
+    console.error('history load failed', e);
   } finally {
     if (showLoad) showLoading(false);
   }
 }
+let historySeq = 0;
 async function loadHistoryInner() {
-  state.commits = await invoke('git:log', { repo: state.repo, limit: 300 });
+  const seq = ++historySeq;
+  const forRepo = state.repo;
+  const commits = await invoke('git:log', { repo: forRepo, limit: 300 });
+  // Two loads can interleave (setView does not await). Whoever started last owns the
+  // table - and a load started before a repo switch must never paint into the new one.
+  if (seq !== historySeq || state.repo !== forRepo) return;
+  state.commits = commits;
   const graph = computeGraph(state.commits);
   const gw = graph.maxLanes * LANE_W;
   const tb = $('commit-rows');
@@ -1316,39 +1499,340 @@ async function loadHistoryInner() {
   state.commits.forEach((c, i) => {
     const tr = document.createElement('tr');
     tr.className = state.selectedCommit === c.sha ? 'selected' : '';
-    const isHead = c.refs.some((r) => r.startsWith('HEAD'));
+    const isHead = c.refs.some(isHeadRef);
     tr.innerHTML =
       `<td class="c-graph" style="width:${gw}px">${rowGraphSVG(graph.rows[i], graph.maxLanes)}</td>` +
       `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}${esc(c.subject)}</td>` +
       `<td class="c-author"><span class="who">${avatarHTML(c.author)}<span class="an">${esc(c.author)}</span></span></td>` +
       `<td class="c-sha">${esc(c.short)}</td>` +
       `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
+    // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
+    // added at the top, index-based lookup would silently select the neighbour.
+    tr.dataset.sha = c.sha;
     tr.onclick = () => selectCommit(c);
     tb.appendChild(tr);
   });
 }
-async function selectCommit(c) {
+let commitSeq = 0;
+let fileSeq = 0; // bumped per file request, so a slow read cannot overwrite a newer one
+/**
+ * Show one commit in the detail panel.
+ *
+ * @param {object} c              the commit from state.commits
+ * @param {{scroll?: boolean}} o  scroll the row into view - only when WE picked the
+ *                                commit. Doing it on a user click yanks the list out
+ *                                from under the cursor mid-click.
+ */
+async function selectCommit(c, { scroll = false } = {}) {
+  const seq = ++commitSeq;
   state.selectedCommit = c.sha;
-  for (const tr of $('commit-rows').children) tr.classList.remove('selected');
-  loadHistoryInner();
+
+  // Repaint the selection directly. This used to call loadHistoryInner(), i.e. re-run
+  // git log and rebuild all 300 rows (each with a generated SVG graph cell) to move one
+  // highlight - which is why clicking down a run of commits flickered.
+  const rows = $('commit-rows').children;
+  for (const tr of rows) tr.classList.toggle('selected', tr.dataset.sha === c.sha);
+  if (scroll) {
+    const row = [...rows].find((tr) => tr.dataset.sha === c.sha);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
   $('commit-meta').innerHTML =
-    `<b>${esc(c.subject)}</b> &nbsp; <span class="c-sha">${esc(c.short)}</span> · ${esc(c.author)} · ${new Date(c.ts).toLocaleString()}`;
-  const files = await invoke('git:commitFiles', { repo: state.repo, sha: c.sha });
+    `<b>${esc(c.subject)}</b> · <span class="c-sha">${esc(c.short)}</span> · ${esc(c.author)} · ${new Date(c.ts).toLocaleString()}`;
+  $('commit-meta').title = c.subject;
+
+  // Everything below belongs to the commit being replaced.
+  state.tree = null;
+  $('commit-tree').innerHTML = '';
+  $('commit-file').innerHTML = '';
+  $('commit-file-head').textContent = '';
+  const files = await invoke('git:commitFiles', { repo: state.repo, sha: c.sha, parents: c.parents });
+  if (seq !== commitSeq) return; // a newer click won while we were fetching
+
+  renderCommitTab(c, files);
+  renderChangesTab(c, files);
+  if (state.commitTab === 'tree') loadTreeTab(c, files, seq);
+}
+
+/** Tab 1: what this commit is, and everything it touched. */
+async function renderCommitTab(c, files) {
+  const info = $('commit-info');
+  const d = await invoke('git:commitDetail', { repo: state.repo, sha: c.sha }).catch(() => null);
+  if (state.selectedCommit !== c.sha) return;
+  const det = d || { subject: c.subject, body: '', parents: [], refs: c.refs, author: c.author, email: c.email, ts: c.ts, sha: c.sha };
+  const when = new Date(det.ts || c.ts).toLocaleString();
+  const parents = (det.parents || []).map((p) =>
+    `<a class="plink" data-sha="${esc(p.sha)}">${esc(p.short)}</a> <span class="muted">${esc(p.subject)}</span>`).join('<br />');
+  info.innerHTML =
+    // Message first: it is what the panel is opened to read.
+    `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
+    (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '') +
+    // ...then who and when, on ONE line, and the reference rows.
+    `<div class="ci-head">${avatarHTML(det.author || c.author)}<b>${esc(det.author || c.author)}</b>` +
+      `<span class="muted">${esc(det.email || '')}</span><span class="muted ci-when">${esc(when)}</span></div>` +
+    (det.refs && det.refs.length ? `<div class="ci-row"><span class="ci-k">Refs</span><span class="ci-v">${reflabelHTML(det.refs)}</span></div>` : '') +
+    `<div class="ci-row"><span class="ci-k">SHA</span><span class="ci-v mono">${esc(det.sha || c.sha)}</span></div>` +
+    (parents ? `<div class="ci-row"><span class="ci-k">Parents</span><span class="ci-v">${parents}</span></div>` : '');
+  for (const a of info.querySelectorAll('.plink')) {
+    a.onclick = () => {
+      const p = state.commits.find((x) => x.sha === a.dataset.sha);
+      if (p) selectCommit(p, { scroll: true }).catch(() => {});
+      else toast('That commit is outside the loaded history', 'warn');
+    };
+  }
+  $('commit-files-head').textContent = files.length
+    ? `Changed files · ${files.length}`
+    : 'Changed files';
+  const ul = $('commit-files-info');
+  ul.innerHTML = '';
+  ul.appendChild(fileListFrag(files, (f) => {
+    // The Commit tab lists the files; clicking one is a request to SEE it, so hand over
+    // to the tab that shows diffs rather than making them find it again.
+    setCommitTab('changes');
+    const row = [...$('commit-files').children].find((li) => li.dataset.path === f.path);
+    if (row) row.click();
+  }));
+  if (!files.length) ul.innerHTML = '<li class="empty">No file changes in this commit.</li>';
+}
+
+/** Shared builder for both flat file lists, so their look and behaviour cannot drift. */
+function fileListFrag(files, onPick) {
+  const frag = document.createDocumentFragment();
+  for (const f of files) {
+    const li = document.createElement('li');
+    li.dataset.path = f.path;
+    li.innerHTML = `<span class="code ${codeClass(f.code)}">${f.code}</span><span class="fp">${esc(f.path)}</span>`;
+    // A rename shows only its destination, which on its own reads as a brand-new file.
+    if (f.from) li.title = `renamed from ${f.from}`;
+    li.onclick = () => onPick(f, li);
+    frag.appendChild(li);
+  }
+  return frag;
+}
+
+/** Tab 2: the file list and diff this panel has always had. */
+function renderChangesTab(c, files) {
   const ul = $('commit-files');
   ul.innerHTML = '';
   $('commit-diff').innerHTML = '';
-  for (const f of files) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="code ${codeClass(f.code)}">${f.code}</span><span class="fp">${esc(f.path)}</span>`;
-    li.onclick = async () => {
-      for (const x of ul.children) x.classList.remove('selected');
-      li.classList.add('selected');
-      const d = await invoke('git:commitFileDiff', { repo: state.repo, sha: c.sha, file: f.path });
-      renderDiff($('commit-diff'), d.text);
-    };
-    ul.appendChild(li);
+  ul.appendChild(fileListFrag(files, async (f, li) => {
+    for (const x of ul.children) x.classList.remove('selected');
+    li.classList.add('selected');
+    const my = ++fileSeq;
+    const d = await invoke('git:commitFileDiff', { repo: state.repo, sha: c.sha, file: f.path, from: f.from })
+      .catch(() => ({ text: '' }));
+    if (my !== fileSeq || state.selectedCommit !== c.sha) return;
+    renderDiff($('commit-diff'), d.text);
+  }));
+  if (ul.firstChild && ul.firstChild.dataset) ul.firstChild.click();
+}
+
+// ---- Commit detail tabs --------------------------------------------------
+/**
+ * Which tab is showing. Deliberately NOT reset when a different commit is selected:
+ * the usual reason to click down a run of commits is one fixed question ("what did each
+ * of these touch?"), and snapping back to Commit every time would cost a click per row.
+ */
+function setCommitTab(tab) {
+  state.commitTab = tab;
+  for (const b of document.querySelectorAll('#commit-tabs .ctab')) {
+    b.classList.toggle('active', b.dataset.ctab === tab);
   }
-  if (ul.firstChild) ul.firstChild.click();
+  for (const p of document.querySelectorAll('.ctab-pane')) {
+    p.classList.toggle('hidden', p.id !== 'cpane-' + tab);
+  }
+  if (tab === 'tree' && !state.tree) {
+    const c = state.commits.find((x) => x.sha === state.selectedCommit);
+    // Capture the sequence NOW. Reading commitSeq inside the .then compares it with
+    // itself, which is never stale and therefore never a guard at all.
+    const my = commitSeq;
+    if (c) invoke('git:commitFiles', { repo: state.repo, sha: c.sha, parents: c.parents })
+      .then((files) => loadTreeTab(c, files, my))
+      .catch(() => {});
+  }
+}
+
+// ---- File tree -----------------------------------------------------------
+/** Fold a flat path list into nested nodes. 24k paths cost ~16ms, so this is eager. */
+function buildTree(paths, changed) {
+  const root = { name: '', path: '', dir: true, kids: new Map() };
+  for (const p of paths) {
+    const parts = p.split('/');
+    let node = root;
+    for (let i = 0; i < parts.length; i++) {
+      const last = i === parts.length - 1;
+      const name = parts[i];
+      let kid = node.kids.get(name);
+      if (!kid) {
+        kid = { name, path: parts.slice(0, i + 1).join('/'), dir: !last, kids: last ? null : new Map() };
+        node.kids.set(name, kid);
+      }
+      node = kid;
+    }
+  }
+  // Mark folders that contain something this commit touched, so a collapsed tree still
+  // shows where to look.
+  const changedDirs = new Set();
+  for (const p of changed.keys()) {
+    let i = p.indexOf('/');
+    while (i > -1) { changedDirs.add(p.slice(0, i)); i = p.indexOf('/', i + 1); }
+  }
+  return { root, changedDirs };
+}
+
+const TREE_AUTO_EXPAND_CAP = 40; // above this, opening every changed folder is a wall of rows
+
+async function loadTreeTab(c, files, seq) {
+  const box = $('commit-tree');
+  box.innerHTML = '<div class="ftree-msg">Loading…</div>';
+  const paths = await invoke('git:treeFiles', { repo: state.repo, sha: c.sha }).catch(() => []);
+  if (seq !== commitSeq || state.selectedCommit !== c.sha) return; // a newer commit won
+  const changed = new Map(files.map((f) => [f.path, f]));
+  const { root, changedDirs } = buildTree(paths, changed);
+  state.tree = { sha: c.sha, root, changed, changedDirs, paths };
+  // Keep only folders that actually exist in THIS tree: a Set that only ever grows
+  // leaks expanded paths across commits and, worse, across repositories.
+  const live = new Set();
+  for (const p of paths) {
+    let i = p.indexOf('/');
+    while (i > -1) { live.add(p.slice(0, i)); i = p.indexOf('/', i + 1); }
+  }
+  state.treeOpen = new Set([...(state.treeOpen || [])].filter((d) => live.has(d)));
+  // Open the way to what changed, unless that means opening half the project.
+  if (changedDirs.size <= TREE_AUTO_EXPAND_CAP) {
+    for (const d of changedDirs) if (live.has(d)) state.treeOpen.add(d);
+  }
+  renderTree();
+}
+
+function renderTree() {
+  const box = $('commit-tree');
+  const t = state.tree;
+  box.innerHTML = '';
+  if (!t) return;
+  const filter = ($('ftree-filter').value || '').trim().toLowerCase();
+  const only = $('ftree-changed-only').checked;
+
+  if (filter || only) {
+    // Filtering is a different question ("where is X?"), so answer it with a flat list
+    // of full paths rather than a tree the user still has to walk.
+    let list = only ? [...t.changed.keys()] : t.paths;
+    if (filter) list = list.filter((p) => p.toLowerCase().includes(filter));
+    const frag = document.createDocumentFragment();
+    for (const p of list.slice(0, 500)) frag.appendChild(fileRow(p, p, 8));
+    if (!list.length) frag.appendChild(msgRow(only ? 'This commit changed nothing.' : 'No file matches.'));
+    else if (list.length > 500) frag.appendChild(msgRow(`… ${list.length - 500} more matches - narrow the filter.`));
+    box.appendChild(frag);
+    return;
+  }
+  box.appendChild(dirChildren(t.root, 0));
+}
+
+function msgRow(text) {
+  const d = document.createElement('div');
+  d.className = 'ftree-msg';
+  d.textContent = text;
+  return d;
+}
+
+/** Children of one folder. Sorted folders-first, then by name, like every file browser. */
+function dirChildren(node, depth) {
+  const frag = document.createDocumentFragment();
+  const kids = [...node.kids.values()].sort((a, b) =>
+    a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name));
+  for (const k of kids) {
+    if (k.dir) frag.appendChild(dirNode(k, depth));
+    else frag.appendChild(fileRow(k.path, k.name, 8 + depth * 14));
+  }
+  return frag;
+}
+
+function dirNode(node, depth) {
+  const t = state.tree;
+  const wrap = document.createElement('div');
+  wrap.className = 'ftnode';
+  const row = document.createElement('div');
+  const open = state.treeOpen.has(node.path);
+  row.className = 'ftrow dir' + (t.changedDirs.has(node.path) ? ' has-changed' : '');
+  row.style.paddingLeft = (8 + depth * 14) + 'px';
+  row.innerHTML = `<span class="tw">${open ? '▾' : '▸'}</span><span class="fn">${esc(node.name)}</span>`;
+  const kidsBox = document.createElement('div');
+  kidsBox.className = 'ftkids';
+  // Children are built on first expand: a Unity project is thousands of folders, and
+  // building all of them up front is the difference between instant and a stall.
+  if (open) kidsBox.appendChild(dirChildren(node, depth + 1));
+  row.onclick = () => {
+    const nowOpen = !state.treeOpen.has(node.path);
+    if (nowOpen) {
+      state.treeOpen.add(node.path);
+      if (!kidsBox.firstChild) kidsBox.appendChild(dirChildren(node, depth + 1));
+      kidsBox.classList.remove('hidden');
+    } else {
+      state.treeOpen.delete(node.path);
+      kidsBox.classList.add('hidden');
+    }
+    row.querySelector('.tw').textContent = nowOpen ? '▾' : '▸';
+  };
+  wrap.appendChild(row);
+  wrap.appendChild(kidsBox);
+  return wrap;
+}
+
+function fileRow(path, label, pad) {
+  const t = state.tree;
+  const ch = t && t.changed.get(path);
+  const row = document.createElement('div');
+  row.className = 'ftrow' + (ch ? ' changed' : '') + (state.treeFile === path ? ' selected' : '');
+  row.style.paddingLeft = pad + 'px';
+  row.dataset.path = path;
+  row.innerHTML = (ch ? `<span class="code ${codeClass(ch.code)}">${ch.code}</span>` : '<span class="tw sp"></span>') +
+    `<span class="fn">${esc(label)}</span>`;
+  if (ch && ch.from) row.title = `renamed from ${ch.from}`;
+  row.onclick = () => openTreeFile(path);
+  return row;
+}
+
+/**
+ * Show one file from the tree.
+ *
+ * A file this commit changed opens as a DIFF, because it carries the same M/A/D badge as
+ * the Changes tab and clicking that badge there gives a diff - same marker, same result.
+ * Everything else opens as its content at that commit, which is the point of the tab.
+ */
+async function openTreeFile(path) {
+  const t = state.tree;
+  if (!t) return;
+  state.treeFile = path;
+  for (const r of $('commit-tree').querySelectorAll('.ftrow')) {
+    r.classList.toggle('selected', r.dataset.path === path);
+  }
+  const ch = t.changed.get(path);
+  const head = $('commit-file-head');
+  const pre = $('commit-file');
+  head.textContent = path + (ch ? '  ·  diff in this commit' : '  ·  contents at this commit');
+  pre.innerHTML = '<span class="ln meta">Loading…</span>';
+  const my = ++fileSeq;
+  const sha = t.sha;
+  const stale = () => my !== fileSeq || !state.tree || state.tree.sha !== sha;
+  if (ch) {
+    const d = await invoke('git:commitFileDiff', { repo: state.repo, sha, file: path, from: ch.from })
+      .catch(() => ({ text: '' }));
+    if (stale()) return;
+    renderDiff(pre, d.text);
+    return;
+  }
+  const r = await invoke('git:fileAtCommit', { repo: state.repo, sha, file: path }).catch(() => ({ error: 'read failed' }));
+  if (stale()) return;
+  if (r.binary) { pre.innerHTML = `<span class="ln meta">Binary file · ${r.size} bytes</span>`; return; }
+  if (r.tooLarge) { pre.innerHTML = '<span class="ln meta">File too large to preview.</span>'; return; }
+  // A submodule is a gitlink, not a blob, so git's own message is plumbing noise.
+  if (r.error) {
+    const msg = /exists on disk, but not in|does not exist in/.test(r.error)
+      ? 'Not a file in this commit (it may be a submodule).' : r.error;
+    pre.innerHTML = `<span class="ln meta">${esc(msg)}</span>`;
+    return;
+  }
+  renderPlain(pre, r.text || '(empty file)');
 }
 
 // ---- Coordination --------------------------------------------------------
@@ -2095,7 +2579,7 @@ async function toolbar(act) {
     }
     $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     await refreshActive();
-    if (state.view === 'history') loadHistoryInner();
+    if (state.view === 'history') loadHistory(false);
   });
 }
 
@@ -2150,7 +2634,11 @@ function wire() {
   // version of this code then failed its own "was the click outside?" test against a
   // detached element and closed the menu the instant it opened.
   document.addEventListener('contextmenu', (e) => {
-    const li = e.target.closest ? e.target.closest('.filelist li') : null;
+    // Scoped to the WORKING-TREE lists by id, not to .filelist: the commit-history
+    // panel reuses that class, and its rows now carry a real dataset.path - so a
+    // right-click on a file inside a months-old commit was offering "Discard changes"
+    // against the live working copy of that path.
+    const li = e.target.closest ? e.target.closest('#list-unstaged li, #list-staged li') : null;
     if (!li) {
       closeContextMenu();
       return;
@@ -2260,6 +2748,8 @@ function wire() {
 loadAppSettings().then(() => {
   wireSplitters();
   wireTooltips();
+  wireCommitTabs();
+  wireTitlebar();
   if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open
 }); // apply theme ASAP
 wire();

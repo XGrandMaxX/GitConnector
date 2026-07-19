@@ -307,6 +307,78 @@ async function main() {
   const pBare = gitSvc.buildPullArgs({});
   check('pull with no remote takes no refspec', pBare.length === 3 && pBare[0] === 'pull', pBare.join(' '));
 
+  // ---- commit detail: the shapes the History panel depends on ------------
+  // Each of these was a real defect: `git show --name-status` prints NOTHING for a
+  // merge, the old parser threw away renames because "R100" is 4 characters, and a
+  // one-line commit message has no blank line so the body swallowed the subject.
+  console.log('\n[commit detail]');
+  const cd = path.join(tmp, 'detail');
+  git(tmp, ['init', '-q', '-b', 'main', cd]);
+  git(cd, ['config', 'user.email', 'dev@x']);
+  git(cd, ['config', 'user.name', 'dev']);
+  write(path.join(cd, 'root.txt'), 'root\n');
+  git(cd, ['add', '-A']);
+  git(cd, ['commit', '-qm', 'root commit']);
+  const rootSha = git(cd, ['rev-parse', 'HEAD']).trim();
+
+  git(cd, ['checkout', '-qb', 'side']);
+  write(path.join(cd, 'side.txt'), 'side\n');
+  git(cd, ['add', '-A']);
+  git(cd, ['commit', '-qm', 'on side']);
+  git(cd, ['checkout', '-q', 'main']);
+  write(path.join(cd, 'main.txt'), 'main\n');
+  git(cd, ['add', '-A']);
+  git(cd, ['commit', '-qm', 'on main']);
+  git(cd, ['merge', '-q', '--no-ff', 'side', '-m', 'Merge side']);
+  const mergeSha = git(cd, ['rev-parse', 'HEAD']).trim();
+
+  git(cd, ['mv', 'root.txt', 'renamed.txt']);
+  git(cd, ['commit', '-qm', 'rename it']);
+  const renameSha = git(cd, ['rev-parse', 'HEAD']).trim();
+
+  const mf = await gitSvc.commitFiles(cd, mergeSha);
+  check('a merge commit lists its files', mf.length > 0, JSON.stringify(mf));
+  check('the merge diffs against the FIRST parent only',
+    mf.length === 1 && mf[0].path === 'side.txt', JSON.stringify(mf));
+
+  const rf = await gitSvc.commitFiles(cd, renameSha);
+  check('a rename survives the status parser', rf.length === 1 && rf[0].code === 'R', JSON.stringify(rf));
+  check('a rename carries where it came from', rf[0] && rf[0].from === 'root.txt', JSON.stringify(rf));
+
+  const rootFiles = await gitSvc.commitFiles(cd, rootSha);
+  check('the very first commit lists its files', rootFiles.some((f) => f.path === 'root.txt'), JSON.stringify(rootFiles));
+
+  const oneLine = await gitSvc.commitDetail(cd, renameSha);
+  check('a one-line message leaves an empty body, not a duplicate subject',
+    oneLine.subject === 'rename it' && oneLine.body === '', JSON.stringify({ s: oneLine.subject, b: oneLine.body }));
+
+  write(path.join(cd, 'body.txt'), 'x\n');
+  git(cd, ['add', '-A']);
+  git(cd, ['commit', '-qm', 'subject line\n\nfirst para\n\nsecond para']);
+  const multi = await gitSvc.commitDetail(cd, git(cd, ['rev-parse', 'HEAD']).trim());
+  check('a multi-paragraph body keeps every paragraph',
+    multi.subject === 'subject line' && /first para/.test(multi.body) && /second para/.test(multi.body),
+    JSON.stringify({ s: multi.subject, b: multi.body }));
+
+  const mergeDetail = await gitSvc.commitDetail(cd, mergeSha);
+  check('a merge reports both parents', mergeDetail.parents.length === 2, JSON.stringify(mergeDetail.parents));
+  check('parents carry their subjects', mergeDetail.parents.every((p) => p.subject), JSON.stringify(mergeDetail.parents));
+
+  const tree = await gitSvc.treeFiles(cd, renameSha);
+  check('the tree lists every file at that commit',
+    tree.includes('renamed.txt') && tree.includes('side.txt') && !tree.includes('root.txt'), JSON.stringify(tree));
+
+  const content = await gitSvc.fileAtCommit(cd, rootSha, 'root.txt');
+  check('a file reads back byte-for-byte at its commit', content.text === 'root\n', JSON.stringify(content));
+  const gone = await gitSvc.fileAtCommit(cd, renameSha, 'root.txt');
+  check('a file missing at that commit reports an error, not empty text', !!gone.error, JSON.stringify(gone));
+  const bin = path.join(cd, 'blob.bin');
+  fs.writeFileSync(bin, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]));
+  git(cd, ['add', '-A']);
+  git(cd, ['commit', '-qm', 'add binary']);
+  const binRead = await gitSvc.fileAtCommit(cd, git(cd, ['rev-parse', 'HEAD']).trim(), 'blob.bin');
+  check('a binary file is flagged rather than rendered as text', binRead.binary === true, JSON.stringify(binRead));
+
   // ---- worker lanes ------------------------------------------------------
   // Reads must never be routed onto the worker that does fetch/push, or a slow remote
   // stalls the whole UI. This asserts the routing table matches the engine.

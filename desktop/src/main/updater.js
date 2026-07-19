@@ -56,6 +56,7 @@ function log(line) {
 }
 
 let win = null;
+let downloadedPayload = null; // the last update:downloaded payload, for replay()
 let isBusy = () => false; // set by the host: "a git/lock operation is in flight"
 let timer = null;
 
@@ -79,6 +80,21 @@ function send(channel, payload) {
  * @param {BrowserWindow} opts.window
  * @param {() => boolean} opts.isBusy  true while it would be unsafe to quit
  */
+/** Point the updater at the current window - closing to the tray destroys the old one. */
+function setWindow(w) { win = w || null; }
+
+/**
+ * Re-announce what we already know to a freshly created window.
+ *
+ * Update events are fire-and-forget: anything that happened while the window was closed
+ * to the tray went nowhere, and the renderer never asks on boot.
+ */
+function replay() {
+  if (!win || win.isDestroyed()) return;
+  if (state.downloaded && downloadedPayload) send('update:downloaded', downloadedPayload);
+  else if (state.available) send('update:available', state.available);
+}
+
 function init(opts = {}) {
   win = opts.window || null;
   if (typeof opts.isBusy === 'function') isBusy = opts.isBusy;
@@ -170,7 +186,10 @@ function init(opts = {}) {
     // the cached installer and the running version disagree, and the following update
     // then cannot diff against anything and falls back to a full download.
     autoUpdater.autoInstallOnAppQuit = true;
-    send('update:downloaded', { version: info.version, transfer: state.transfer });
+    // Kept so a window created LATER can be told about it - the boolean flag above is
+    // read as a condition elsewhere and cannot carry the payload.
+    downloadedPayload = { version: info.version, transfer: state.transfer };
+    send('update:downloaded', downloadedPayload);
   });
   autoUpdater.on('error', (err) => {
     state.checking = false;
@@ -296,4 +315,6 @@ function openReleasesPage(url) {
   if (url) shell.openExternal(url);
 }
 
-module.exports = { init, check, download, install, stop, publicState, openReleasesPage };
+module.exports = {
+  setWindow,
+  replay, init, check, download, install, stop, publicState, openReleasesPage };

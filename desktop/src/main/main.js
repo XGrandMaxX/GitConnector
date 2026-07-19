@@ -75,15 +75,49 @@ const TRAY_ICON = (() => {
   }
 })();
 
+// The header is 39px: this 38px overlay plus the 1px separator underneath it. The
+// overlay paints over anything below it, so the separator has to sit outside its box or
+// it would stop short of the right edge wherever the buttons are.
+const TITLEBAR_H = 38;
+
+/** Window-control colours per theme. These go to the OS, so they cannot be CSS vars. */
+const OVERLAY_THEME = {
+  dark: { color: '#14171c', symbolColor: '#d6dae1' },
+  light: { color: '#e4e4e7', symbolColor: '#2b2b2d' },
+};
+
+/** Only Windows and Linux draw a controls overlay. On macOS this would drop the traffic
+ *  lights on top of the brand text, so the app keeps its normal frame there. */
+const USE_OVERLAY = process.platform === 'win32' || process.platform === 'linux';
+
+function applyOverlayTheme(theme) {
+  if (!USE_OVERLAY || !win || win.isDestroyed()) return;
+  const t = OVERLAY_THEME[theme === 'light' ? 'light' : 'dark'];
+  // Throws unless the window was built with an overlay - defensive, in case a future
+  // platform check changes that without this call being updated with it.
+  try { win.setTitleBarOverlay({ ...t, height: TITLEBAR_H }); } catch { /* no overlay here */ }
+}
+
 function createWindow() {
+  // The window buttons and the pre-paint background are decided BEFORE the renderer
+  // gets a chance to say which theme it is on; reading the saved setting here stops a
+  // light-theme user opening a dark caption bar on every launch.
+  const saved = (() => { try { return appSettings.get().theme; } catch { return 'dark'; } })();
+  const isLight = saved === 'light';
   win = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#1e2127',
+    // The BODY colour, not the header colour: this paints the pre-load flash and the
+    // gutter while a window edge is dragged, both of which are body area.
+    backgroundColor: isLight ? '#e9e9ec' : '#171a1f',
     title: 'GitConnector Desktop',
     icon: ICON,
+    ...(USE_OVERLAY ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { ...(isLight ? OVERLAY_THEME.light : OVERLAY_THEME.dark), height: TITLEBAR_H },
+    } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
@@ -96,6 +130,14 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
   });
+  // Point the updater at the CURRENT window. Closing to the tray destroys the old one,
+  // and the captured reference then sent update events to a dead webContents - so an
+  // update found after a close/reopen showed no dialog at all.
+  updater.setWindow(win);
+  // A silent check can find (and download) an update while the window is closed to the
+  // tray, where every event is dropped for want of a webContents. Replay the state into
+  // the new window, or the dialog stays invisible until the next check hours later.
+  win.webContents.once('did-finish-load', () => { try { updater.replay(); } catch { /* ignore */ } });
 }
 
 function createTray() {
@@ -262,6 +304,11 @@ app.whenReady().then(() => {
   registerIpc(ipcMain, { repoManager });
 
   // App-only settings (theme, display name, notifications) - never touches git/Fork.
+  // The renderer owns the theme; the OS-drawn window buttons have to be told about it.
+  ipcMain.handle('app:titleBarTheme', (_e, payload) => {
+    applyOverlayTheme(payload && payload.theme);
+    return { ok: true };
+  });
   ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.get() }));
   ipcMain.handle('app:setSettings', (_e, patch) => ({ ok: true, data: appSettings.set(patch) }));
 

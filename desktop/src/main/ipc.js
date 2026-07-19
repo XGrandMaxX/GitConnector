@@ -82,8 +82,11 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:tags', ({ repo }) => gitSvc.tags(repo));
   handle('git:stashes', ({ repo }) => gitSvc.stashes(repo));
   handle('git:diff', ({ repo, file, staged }) => gitSvc.diff(repo, file, { staged }));
-  handle('git:commitFiles', ({ repo, sha }) => gitSvc.commitFiles(repo, sha));
-  handle('git:commitFileDiff', ({ repo, sha, file }) => gitSvc.commitFileDiff(repo, sha, file));
+  handle('git:commitFiles', ({ repo, sha, parents }) => gitSvc.commitFiles(repo, sha, parents));
+  handle('git:commitDetail', ({ repo, sha }) => gitSvc.commitDetail(repo, sha));
+  handle('git:treeFiles', ({ repo, sha }) => gitSvc.treeFiles(repo, sha));
+  handle('git:fileAtCommit', ({ repo, sha, file }) => gitSvc.fileAtCommit(repo, sha, file));
+  handle('git:commitFileDiff', ({ repo, sha, file, from }) => gitSvc.commitFileDiff(repo, sha, file, from));
 
   // ---- git mutations -----------------------------------------------------
   handleMut('git:stage', ({ repo, files }) => gitSvc.stage(repo, files));
