@@ -65,4 +65,16 @@ function set(patch) {
   return cache;
 }
 
-module.exports = { init, get, set };
+/**
+ * Settings for the renderer, with secrets removed.
+ *
+ * The GitLab token is a credential for the person's whole account. The UI only ever
+ * needs to know WHETHER one is set for a host, never its value, so it is replaced by a
+ * list of hosts before it crosses the process boundary.
+ */
+function getPublic() {
+  const { gitlabTokens, ...rest } = get();
+  return { ...rest, gitlabHosts: Object.keys(gitlabTokens || {}) };
+}
+
+module.exports = { init, get, set, getPublic };

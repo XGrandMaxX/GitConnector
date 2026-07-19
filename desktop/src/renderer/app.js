@@ -417,6 +417,7 @@ function setView(view) {
   $('view-' + view).classList.remove('hidden');
   if (view === 'changes') renderChanges();
   if (view === 'history') loadHistory(true);
+  if (view === 'team') renderTeam();
   if (view === 'coord') renderCoord();
 }
 
@@ -2040,6 +2041,127 @@ async function openTreeFile(path) {
   renderPlain(pre, r.text || '(empty file)');
 }
 
+// ---- Team ----------------------------------------------------------------
+/**
+ * The origin URL - what identifies this project to GitLab.
+ *
+ * Cached per repo rather than re-read on every call: it changes only when someone edits
+ * the remotes, and renderTeam refreshes it each time it runs.
+ */
+let originUrlCache = { repo: null, url: '' };
+async function loadOriginUrl() {
+  if (originUrlCache.repo === state.repo) return originUrlCache.url;
+  const list = await invoke('git:remoteInfo', { repo: state.repo }).catch(() => []);
+  const r = (list || []).find((x) => x.name === 'origin') || (list || [])[0];
+  originUrlCache = { repo: state.repo, url: r ? r.url || '' : '' };
+  return originUrlCache.url;
+}
+function originUrl() { return originUrlCache.url; }
+
+async function renderTeam() {
+  const remoteUrl = await loadOriginUrl();
+  const res = await invoke('gitlab:team', { remoteUrl }).catch(() => null);
+  const setup = $('team-setup');
+  if (!res || !res.configured) {
+    setup.classList.remove('hidden');
+    $('team-me').classList.add('hidden');
+    $('team-members').innerHTML = '';
+    $('team-protected').innerHTML = '';
+    $('team-setup-note').textContent = remoteUrl
+      ? 'Paste a personal access token for ' + esc(remoteUrl.replace(/^https?:\/\//, '').split('/')[0]) +
+        ' to see the team. It stays on this machine and is never written into the shared registry.'
+      : 'This project has no origin remote, so there is no GitLab to ask.';
+    return;
+  }
+  setup.classList.add('hidden');
+  $('team-me').classList.remove('hidden');
+
+  // Me, and what my role means. An unknown role is said as unknown - a token that cannot
+  // read the members is not the same thing as an account with no rights.
+  const me = res.me || {};
+  if (me.ok) {
+    const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
+    $('team-me-text').innerHTML =
+      `You are <b>${esc(me.user.username)}</b> on ${esc(me.projectPath)} - ${role}` +
+      (me.roleNote ? ` · <span class="muted">${esc(me.roleNote)}</span>` : '');
+    // Someone with no membership can ask for one; everyone else has nothing to request.
+    $('team-request').classList.toggle('hidden', me.accessLevel != null);
+  } else {
+    $('team-me-text').innerHTML = `<span class="muted">${esc(me.error || 'could not read your role')}</span>`;
+  }
+
+  fillTeamList('team-members', 'cnt-members', (res.members || {}), 'members', (m) =>
+    `<span class="lp"><span class="lock-name">${esc(m.name || m.username)}</span>` +
+    `<span class="lock-dir">@${esc(m.username)} · ${esc(m.roleNote)}</span></span>` +
+    `<span class="who"><span class="owner-chip">${esc(m.roleName)}</span></span>`);
+
+  fillTeamList('team-protected', 'cnt-protected', (res.protected || {}), 'branches', (b) =>
+    `<span class="lp"><span class="lock-name">${esc(b.name)}</span>` +
+    `<span class="lock-dir">push: ${esc(b.push)} · merge: ${esc(b.merge)}` +
+    (b.allowForcePush ? ' · force push allowed' : '') + '</span></span>');
+
+  const reqs = res.requests || {};
+  const list = reqs.ok ? reqs.requests : [];
+  $('team-requests').classList.toggle('hidden', !reqs.ok || !list.length);
+  $('cnt-requests').textContent = list.length || '';
+  const ul = $('team-request-list');
+  ul.innerHTML = '';
+  for (const r of list) {
+    const li = document.createElement('li');
+    li.innerHTML =
+      `<span class="lp"><span class="lock-name">${esc(r.name || r.username)}</span>` +
+      `<span class="lock-dir">@${esc(r.username)} · asked ${esc(new Date(r.requestedAt).toLocaleString())}</span></span>`;
+    const btn = document.createElement('button');
+    btn.className = 'accent';
+    btn.textContent = 'Approve as Developer';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      const out = await invoke('gitlab:approveAccess', { remoteUrl, userId: r.id, accessLevel: 30 });
+      if (out && out.ok) { toast('Approved ' + r.username, 'ok'); renderTeam(); }
+      else { toast((out && out.error) || 'GitLab refused', 'err'); btn.disabled = false; }
+    };
+    li.appendChild(btn);
+    ul.appendChild(li);
+  }
+  $('n-team').textContent = list.length ? String(list.length) : '';
+  $('n-team').classList.toggle('show', !!list.length);
+}
+
+/** One list, or the reason it could not be read - never an empty list standing in for both. */
+function fillTeamList(listId, countId, result, key, rowHtml) {
+  const ul = $(listId);
+  ul.innerHTML = '';
+  if (!result.ok) {
+    ul.innerHTML = `<li class="empty">${esc(result.error || 'could not read this')}</li>`;
+    $(countId).textContent = '';
+    return;
+  }
+  const items = result[key] || [];
+  $(countId).textContent = items.length || '';
+  if (!items.length) { ul.innerHTML = '<li class="empty">Nothing here.</li>'; return; }
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.innerHTML = rowHtml(it);
+    ul.appendChild(li);
+  }
+}
+
+async function saveTeamToken() {
+  const token = $('team-token').value.trim();
+  if (!token) { $('team-setup-hint').textContent = 'Paste the token first.'; return; }
+  const btn = $('team-token-save');
+  btn.disabled = true;
+  try {
+    const r = await invoke('gitlab:setToken', { remoteUrl: await loadOriginUrl(), token });
+    if (r && r.ok === false) { $('team-setup-hint').textContent = r.error; return; }
+    $('team-token').value = '';
+    $('team-setup-hint').textContent = '';
+    await renderTeam();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---- Coordination --------------------------------------------------------
 /**
  * The integration branch decides when a claim frees: a lock resolves once the file stops
@@ -2924,6 +3046,13 @@ function wire() {
   $('btn-commit').onclick = doCommit;
   $('btn-new-branch').onclick = openBranchDialog;
   $('btn-new-remote').onclick = openRemoteDialog;
+  $('team-token-save').onclick = saveTeamToken;
+  $('team-refresh').onclick = renderTeam;
+  $('team-request').onclick = async () => {
+    const r = await invoke('gitlab:requestAccess', { remoteUrl: await loadOriginUrl() });
+    if (r && r.ok) { toast('Access requested', 'ok'); renderTeam(); }
+    else { toast((r && r.error) || 'GitLab refused the request', 'err'); }
+  };
   $('rm-close').onclick = $('rm-cancel').onclick = () => $('remote-modal').classList.add('hidden');
   $('rm-test').onclick = testRemoteUrl;
   $('rm-go').onclick = addRemote;

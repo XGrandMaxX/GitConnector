@@ -313,8 +313,56 @@ app.whenReady().then(() => {
     applyOverlayTheme(payload && payload.theme);
     return { ok: true };
   });
-  ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.get() }));
-  ipcMain.handle('app:setSettings', (_e, patch) => ({ ok: true, data: appSettings.set(patch) }));
+  // ---- GitLab: the roles and push rules that are actually enforced -------
+  // Handlers live here rather than in ipc.js so the token never travels further than it
+  // must: the renderer asks for facts, never for the secret.
+  const gitlab = require('./gitlab');
+  const tokenFor = (remoteUrl) => {
+    const at = gitlab.parseRemote(remoteUrl);
+    if (!at) return '';
+    const all = appSettings.get().gitlabTokens || {};
+    return all[at.host] || '';
+  };
+  ipcMain.handle('gitlab:status', async (_e, { remoteUrl } = {}) => {
+    const at = gitlab.parseRemote(remoteUrl);
+    if (!at) return { ok: true, data: { configured: false, reason: 'this remote is not a GitLab URL' } };
+    const token = tokenFor(remoteUrl);
+    if (!token) return { ok: true, data: { configured: false, host: at.host, projectPath: at.projectPath } };
+    const who = await gitlab.whoAmI(remoteUrl, token);
+    return { ok: true, data: { configured: true, host: at.host, projectPath: at.projectPath, who } };
+  });
+  ipcMain.handle('gitlab:setToken', (_e, { remoteUrl, token } = {}) => {
+    const at = gitlab.parseRemote(remoteUrl);
+    if (!at) return { ok: false, error: 'this remote is not a GitLab URL' };
+    const all = { ...(appSettings.get().gitlabTokens || {}) };
+    if (token) all[at.host] = String(token).trim();
+    else delete all[at.host];
+    appSettings.set({ gitlabTokens: all });
+    return { ok: true, data: { host: at.host } };
+  });
+  ipcMain.handle('gitlab:team', async (_e, { remoteUrl } = {}) => {
+    const token = tokenFor(remoteUrl);
+    if (!token) return { ok: true, data: { configured: false } };
+    const [me, mem, prot, reqs] = await Promise.all([
+      gitlab.whoAmI(remoteUrl, token),
+      gitlab.members(remoteUrl, token),
+      gitlab.protectedBranches(remoteUrl, token),
+      gitlab.accessRequests(remoteUrl, token),
+    ]);
+    return { ok: true, data: { configured: true, me, members: mem, protected: prot, requests: reqs } };
+  });
+  ipcMain.handle('gitlab:requestAccess', async (_e, { remoteUrl } = {}) =>
+    ({ ok: true, data: await gitlab.requestAccess(remoteUrl, tokenFor(remoteUrl)) }));
+  ipcMain.handle('gitlab:approveAccess', async (_e, { remoteUrl, userId, accessLevel } = {}) =>
+    ({ ok: true, data: await gitlab.approveAccess(remoteUrl, tokenFor(remoteUrl), userId, accessLevel) }));
+
+  ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
+  ipcMain.handle('app:setSettings', (_e, patch) => {
+    // gitlabTokens is written only through gitlab:setToken, never through a bulk patch.
+    const { gitlabTokens, gitlabHosts, ...safe } = patch || {};
+    appSettings.set(safe);
+    return { ok: true, data: appSettings.getPublic() };
+  });
 
   // Renderer tells us which repo is in focus (drives the background poller).
   ipcMain.on('app:setActiveRepo', (_e, repo) => {

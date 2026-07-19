@@ -685,3 +685,9 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 /* A commit can touch two thousand files. Rows outside the scrolled view skip layout and
    paint entirely; the intrinsic size keeps the scrollbar honest. */
 .filelist li { content-visibility: auto; contain-intrinsic-size: 0 22px; }
+
+/* Team rows are not file paths: they read left to right and must not be truncated
+   from the left, which is what the rtl trick does for deep folder names. */
+#view-team .lock-dir { direction: ltr; }
+#view-team .lock-items li { align-items: center; }
+#view-team .owner-chip { flex: none; }
