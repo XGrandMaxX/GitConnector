@@ -2267,7 +2267,7 @@ async function saveTeamToken() {
  * resolves - which is how two people ended up holding 35 and 5 claims on files they had
  * not touched in weeks.
  */
-function fillIntegrationBranch(current) {
+function fillIntegrationBranch(current, shared_, setBy) {
   const sel = $('integration-select');
   const remotes = ((state.branches && state.branches.remote) || []).map((b) => b.name);
   // Shared branches only: "Dani/feature-3" is somebody's own work, never the one
@@ -2278,6 +2278,14 @@ function fillIntegrationBranch(current) {
   if (current && !shared.includes(current)) shared.unshift(current);
   sel.innerHTML = shared.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   sel.value = current || '';
+  // Say where the value came from. Without this the select looks like a personal
+  // preference, which is exactly the misreading that let two machines disagree.
+  $('integ-by').textContent = shared_
+    ? (setBy ? `team setting · by ${shortOwner(setBy)}` : 'team setting')
+    : 'not shared with the team yet';
+  $('integ-by').title = shared_
+    ? 'Everyone on this project resolves locks against this branch.'
+    : 'Only this machine uses this branch. Pick it again to publish it to the team.';
   warnIntegrationMismatch(current, shared);
 }
 
@@ -2304,8 +2312,11 @@ function warnIntegrationMismatch(current, shared) {
 
 async function setIntegrationBranch(name) {
   if (!name || !state.repo) return;
-  await invoke('lock:setConfig', { repo: state.repo, key: 'integrationBranch', value: name });
-  toast('Locks now resolve against ' + name, 'ok');
+  const res = await invoke('lock:setConfig', { repo: state.repo, key: 'integrationBranch', value: name });
+  toast(res && res.pushed
+    ? `Locks now resolve against ${name}, for everyone on this project`
+    : `Locks now resolve against ${name} - not shared yet, no connection to the remote`,
+    res && res.pushed ? 'ok' : 'warn');
   await refreshActive();
   if (state.view === 'coord') renderCoord();
 }
@@ -2334,7 +2345,7 @@ async function renderCoord() {
   } else {
     $('coord-meta').innerHTML = `Owner <b>${esc(c.owner)}</b>`;
     $('policy-select').value = c.policy;
-    fillIntegrationBranch(c.integrationBranch);
+    fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
   }
   const waitersBy = c.waitersByPath || {};
   const queued = new Set((c.queue || []).map((q) => q.path));

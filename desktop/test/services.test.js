@@ -744,6 +744,36 @@ async function main() {
   check('dequeue leaves the line', deq.left.includes('src/busy.asset'), JSON.stringify(deq));
   check('left entry disappears from summary', !LockService.summary(repo).queue.some((q) => q.path === 'src/busy.asset'));
 
+  // ---- the integration branch is a team fact, not a machine preference ----
+  // This is the bug a teammate hit: the owner set "dev", their own clone had detected
+  // "main", and nothing they merged ever stopped differing from main - so every lock they
+  // took was held forever. Whatever the team publishes has to win on every machine.
+  console.log('\n[integration branch]');
+  git(repo, ['branch', '-q', 'dev']);
+  git(repo, ['push', '-q', 'origin', 'dev']);
+  const sib = require('path').join(tmp, 'mate-int');
+  git(tmp, ['clone', '-q', remote, sib]);
+  git(sib, ['config', 'user.email', 'mate@x']);
+  git(sib, ['config', 'user.name', 'mate']);
+  LockService.init(sib);
+  LockService.setConfig(sib, 'integrationBranch', 'main');
+  check('mate starts on its own value', LockService.summary(sib).integrationBranch === 'main');
+
+  const setRes = LockService.setConfig(repo, 'integrationBranch', 'dev');
+  check('owner publishes the branch', setRes && setRes.ok, JSON.stringify(setRes));
+  check('owner sees dev', LockService.summary(repo).integrationBranch === 'dev');
+
+  LockService.sync(sib);
+  const mateSum = LockService.summary(sib);
+  check('mate follows the team, not its own config', mateSum.integrationBranch === 'dev', mateSum.integrationBranch);
+  check('mate is told it is a team setting', mateSum.integrationBranchShared === true);
+  check('mate is told who set it', mateSum.integrationBranchSetBy === LockService.summary(repo).owner,
+    mateSum.integrationBranchSetBy);
+
+  // And the local file is left alone, so the value is recoverable if the team ever unsets it.
+  const mateCfg = JSON.parse(fs.readFileSync(require('path').join(sib, '.claude-connector', 'config.json'), 'utf8'));
+  check('mate local config untouched', mateCfg.integrationBranch === 'main', mateCfg.integrationBranch);
+
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
   else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }

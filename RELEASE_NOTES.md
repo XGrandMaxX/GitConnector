@@ -4,6 +4,29 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.8.3
+
+<!-- en
+- **The integration branch is now a team setting.** Set it once and everyone follows it.
+- Teammates whose own copy pointed at the wrong branch were holding every lock forever.
+- The Coordination bar says who set it, and whether it has reached the team yet.
+-->
+
+- **Ветка интеграции стала общей настройкой команды.** Раньше она лежала в личном
+  `config.json` каждой машины - и это была ошибка. Она решает, когда замок
+  освобождается: claim снимается, как только файл перестаёт отличаться от неё. Если
+  команда мержит в `dev`, а у кого-то стоит `main`, то его файлы **никогда** не
+  перестают отличаться - и он держит все свои замки вечно, включая те, к которым
+  не притрагивался неделями.
+
+  Это не настройка вкуса: если две машины расходятся в ней, они расходятся в том,
+  закончена работа или нет. Теперь значение публикуется в реестр координации - выбрал
+  один раз, и оно действует у всех. Локальный `config.json` при этом не трогается,
+  так что старое значение никуда не пропадает.
+
+- **В панели Coordination видно, откуда взялось значение:** «team setting · by GrandMax»
+  или «not shared with the team yet», если его ещё никто не опубликовал.
+
 ## 0.8.2
 
 <!-- en

@@ -226,9 +226,10 @@
                 <span id="coord-meta" class="coord-meta"></span>
                 <span class="policy-row">
                   <label>Integration branch:
-                    <span class="info" tabindex="0" title="The branch your team merges into. This is what decides when a lock frees: a claim is released once the file stops differing from this branch. Set it wrong - say it points at main while everyone merges into dev - and nothing ever stops differing, so locks are held forever, including on files nobody has touched in weeks.">!</span>
+                    <span class="info" tabindex="0" title="The branch your team merges into, and the one setting here that belongs to the whole team rather than this machine. It decides when a lock frees: a claim is released once the file stops differing from this branch. Changing it changes it for everyone, because if two machines disagree about it they disagree about whether work is finished - and whoever has the wrong one holds every lock forever, including on files nobody has touched in weeks.">!</span>
                   </label>
                   <select id="integration-select"></select>
+                  <span id="integ-by" class="integ-by"></span>
                   <label>When a file is busy:</label>
                   <select id="policy-select">
                     <option value="defer">defer - queue it</option>

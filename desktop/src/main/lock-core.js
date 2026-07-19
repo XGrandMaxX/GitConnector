@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const eng = require('./engine');
 const engine = eng.connector;
-const { loadConfig, isInitialized, saveConfig, dataDir } = eng.config;
+const { loadConfig, isInitialized, saveConfig, dataDir, SETTINGS_STORE_PATH } = eng.config;
 const { GitStore } = eng.gitstore;
 const locks = eng.locks;
 const queue = eng.queue;
@@ -165,6 +165,8 @@ const core = {
       owner: cfg.owner,
       policy: cfg.policy,
       integrationBranch: cfg.integrationBranch,
+      integrationBranchShared: !!cfg.integrationBranchShared,
+      integrationBranchSetBy: cfg.integrationBranchSetBy || '',
       // What we are waiting for, with our place in each line.
       queue: queue.myEntries(store, cfg).map((r) => {
         const { holder, eligible } = queue.nextFor(store, cfg, r.path);
@@ -578,7 +580,32 @@ const core = {
     return isInitialized(repo) ? loadConfig(repo) : null;
   },
 
+  /**
+   * Publish the integration branch to the whole team.
+   *
+   * Setting it on one machine only was the original mistake: everyone else kept resolving
+   * claims against whatever their own clone happened to detect, so a teammate whose config
+   * said "main" while the team merged into "dev" held every lock forever.
+   */
+  setIntegrationBranch(repo, name) {
+    if (!isInitialized(repo)) core.init(repo);
+    const { cfg, store } = ctx(repo);
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    const body = JSON.stringify({ integrationBranch: name, setBy: cfg.owner, setAt: new Date().toISOString() }, null, 2);
+    store.write([{ path: SETTINGS_STORE_PATH, content: body + '\n' }], `connector: integration branch -> ${name} (by ${cfg.owner})`);
+    const pushed = store.push(cfg.hookNetTimeoutMs);
+    // Also keep the local copy in step, so a clone with no network still behaves.
+    const local = loadConfig(repo);
+    local.integrationBranch = name;
+    delete local.integrationBranchShared;
+    saveConfig(repo, local);
+    storeCache.delete(repo);
+    return { ok: true, pushed };
+  },
+
   setConfig(repo, key, value) {
+    if (key === 'integrationBranch') return core.setIntegrationBranch(repo, value);
     if (!isInitialized(repo)) core.init(repo);
     const cfg = loadConfig(repo);
     cfg[key] = value;

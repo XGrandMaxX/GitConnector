@@ -11,6 +11,8 @@ const fs = require('fs');
 const { readJson, writeJson, gitOut, machineId } = require('./util');
 
 const DATA_DIR = '.claude-connector';
+// Where the team's shared coordination settings live inside the registry branch.
+const SETTINGS_STORE_PATH = 'settings/coordination.json';
 const CONFIG_FILE = 'config.json';
 
 function dataDir(root) {
@@ -132,9 +134,48 @@ function defaults(root) {
   };
 }
 
+/**
+ * The team's shared coordination settings, read straight out of the registry branch.
+ *
+ * Read here rather than through GitStore because loadConfig is what builds a GitStore -
+ * going the other way would be circular. Cached against the registry tip so the common
+ * case is one rev-parse; the file itself is only re-read when the registry moves.
+ */
+const sharedCache = new Map();
+function sharedSettings(root) {
+  const refs = ['refs/claude-connector/registry', 'refs/remotes/origin/claude-connector'];
+  const ref = refs.find((r) => gitOut(['rev-parse', '--verify', '--quiet', r], { cwd: root }));
+  if (!ref) return null;
+  const sha = gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: root });
+  const hit = sharedCache.get(root);
+  if (hit && hit.sha === sha) return hit.value;
+  const raw = gitOut(['cat-file', '-p', `${sha}:${SETTINGS_STORE_PATH}`], { cwd: root });
+  let value = null;
+  try { value = raw ? JSON.parse(raw) : null; } catch { value = null; }
+  sharedCache.set(root, { sha, value });
+  return value;
+}
+
+/**
+ * Local config, with the team's shared settings laid over the top.
+ *
+ * The integration branch is a fact about the team, not a preference: it decides when a
+ * claim is resolved, so two machines that disagree about it disagree about whether work
+ * is finished. One of them then holds locks forever - the file it is holding never stops
+ * differing from a branch the work was never going to. So whatever the team published
+ * wins over whatever this machine detected or was set to by hand.
+ */
 function loadConfig(root) {
   const stored = readJson(configPath(root), {}) || {};
-  return { ...defaults(root), ...stored };
+  const cfg = { ...defaults(root), ...stored };
+  const shared = sharedSettings(root);
+  if (shared && shared.integrationBranch) {
+    cfg.integrationBranchLocal = cfg.integrationBranch;
+    cfg.integrationBranch = shared.integrationBranch;
+    cfg.integrationBranchSetBy = shared.setBy || '';
+    cfg.integrationBranchShared = true;
+  }
+  return cfg;
 }
 
 function saveConfig(root, cfg) {
@@ -148,6 +189,8 @@ function isInitialized(root) {
 
 module.exports = {
   DATA_DIR,
+  SETTINGS_STORE_PATH,
+  sharedSettings,
   dataDir,
   configPath,
   defaults,

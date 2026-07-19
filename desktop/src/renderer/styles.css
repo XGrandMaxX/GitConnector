@@ -699,3 +699,7 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
   text-transform: uppercase; color: var(--text-faint); cursor: default; user-select: none;
 }
 .nav-group:first-child { padding-top: 8px; }
+
+/* Who set the team's integration branch. Quiet on purpose - it is reassurance that the
+   value is shared, not something to read every time. */
+.integ-by { font-size: 11px; color: var(--text-faint); white-space: nowrap; }
