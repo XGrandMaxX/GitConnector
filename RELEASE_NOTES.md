@@ -4,6 +4,20 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.6.9
+
+<!-- en
+- **Commits waiting on the server are dimmed** - they are not in your tree yet, and muted text says so.
+- Your own unpushed commits stay at full strength: those are here.
+-->
+
+- **Текст непринятых коммитов приглушён.** Их у тебя ещё нет - это превью того, что
+  лежит на сервере, - и приглушённый текст ровно это и говорит.
+- **Свои неотправленные остались в полную силу**: они-то никуда не делись, они прямо
+  здесь. Приглушать их значило бы сказать неправду.
+- Оттенок выбран по замеру, а не на глаз: `--text-faint` дал бы 2.98:1 и был бы просто
+  нечитаем. Взят уровень темнее, 5.53:1 в тёмной теме и 4.97:1 в светлой.
+
 ## 0.6.8
 
 <!-- en

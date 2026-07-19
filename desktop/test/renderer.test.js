@@ -90,6 +90,13 @@ const used = [...new Set([...CSS.matchAll(/var\((--[a-z0-9-]+)/gi)].map((m) => m
 const undef = used.filter((v) => !defined.has(v));
 check('every var(--x) used in CSS is defined', undef.length === 0, undef.join(', '));
 
+// Defined is not the same as valid: a typo like "#63636 9" still counts as a
+// definition and still renders as nothing.
+const malformed = [...CSS.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[^;]*)/gi)]
+  .filter((m) => !/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(m[2].trim()))
+  .map((m) => m[1] + ': ' + m[2].trim());
+check('every hex colour is well formed', malformed.length === 0, malformed.join(', '));
+
 // Every COLOUR must be overridden by the light theme, or that one keeps its dark value
 // and turns invisible against a light background. Metrics and font stacks are shared on
 // purpose, so only colour-valued variables are compared.
