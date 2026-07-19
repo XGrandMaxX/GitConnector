@@ -234,10 +234,21 @@ async function main() {
     const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
     const shortNotes = compactNotes(md, version);
     if (!shortNotes) die('RELEASE_NOTES.md has no usable "## ' + version + '" section.');
-    const indented = notes.split('\n').map((l) => '  ' + l).join('\n');
+    const indented = shortNotes.split('\n').map((l) => '  ' + l).join('\n');
     fs.writeFileSync(ymlPath, yml.replace(/\s*$/, '') + '\nreleaseNotes: |\n' + indented + '\n');
-    console.log('  notes in the feed:');
-    for (const l of notes.split('\n')) console.log('    ' + l);
+
+    // Read back what was written. The first version of this shipped the WHOLE
+    // RELEASE_NOTES.md, because two of the three references still named the outer
+    // variable - and nothing checked, so it went out.
+    const back = fs.readFileSync(ymlPath, 'utf8');
+    const at = back.indexOf('releaseNotes: |');
+    const written = back.slice(at + 'releaseNotes: |'.length).replace(/^\n/, '')
+      .split('\n').map((l) => l.replace(/^ {2}/, '')).join('\n').trim();
+    if (back.split('releaseNotes:').length - 1 !== 1) die('latest.yml ended up with more than one releaseNotes key.');
+    if (written !== shortNotes) die('the notes written into latest.yml are not the ones that were built.');
+    if (written.length > 300) die(`the notes in the feed are ${written.length} characters; the dialog shows 300.`);
+    console.log(`  notes in the feed (${written.length} chars):`);
+    for (const l of shortNotes.split('\n')) console.log('    ' + l);
   }
 
   step(7, 'Smoke test the built app');
