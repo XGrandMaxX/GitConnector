@@ -185,7 +185,19 @@ const core = {
       waitersByPath,
       // Locks the queue claimed for us since we last looked, plus hand-offs aimed at us.
       grantedToMe: mineLocks.filter((l) => l.origin === 'queue-turn').map((l) => l.path),
-      mine: mineLocks,
+      // Why each of your own claims is still held. A lock that will not release is the
+      // one thing about this system a person cannot debug from the outside: the file looks
+      // identical to the shared branch, so "still locked" reads as broken rather than as
+      // "your work is on a branch nobody has merged". Naming the branch turns a bug report
+      // into a decision.
+      mine: mineLocks.map((l) => {
+        if (l.mode === 'lite' || !l.everDiverged) return l;
+        if (locks.divergesFromShared(repo, cfg, l.path)) return l;
+        if (locks.workIsShared(repo, cfg, l)) return l;
+        // Name the ref actually holding the work, not the branch we happened to be on when
+        // the claim was made - after a rename or a switch those are different answers.
+        return { ...l, unmergedOn: locks.unmergedRefFor(repo, cfg, l) || l.workBranch || l.branch || '' };
+      }),
       others: all
         .filter((l) => l.owner !== cfg.owner)
         .map((l) => ({
@@ -424,6 +436,8 @@ const core = {
         // block - and what stops every OTHER record from blocking by accident.
         escalated: true,
         everDiverged: cl.state === 'self' && cl.lock ? cl.lock.everDiverged : false,
+        workBranch: cl.state === 'self' && cl.lock ? cl.lock.workBranch : null,
+        divergedBlob: cl.state === 'self' && cl.lock ? cl.lock.divergedBlob : null,
         createdAt: cl.state === 'self' && cl.lock ? cl.lock.createdAt : undefined,
       });
       changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });

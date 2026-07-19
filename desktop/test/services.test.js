@@ -549,6 +549,113 @@ async function main() {
   await gitHooks.uninstall(hookRepo);
   check("uninstall leaves a foreign hook in place", fs.existsSync(path.join(hookRepo, ".git", "hooks", "pre-commit")));
 
+  // ---- where git ACTUALLY looks for hooks ---------------------------------
+  // Both of these used to be written to a path git never reads, and then reported as
+  // "installed" - a false assurance, which is worse than not shipping the feature: it
+  // replaces the caution the hook exists to create.
+  const wtMain = path.join(tmp, 'wtmain');
+  git(tmp, ['init', '-q', '-b', 'main', wtMain]);
+  git(wtMain, ['config', 'user.email', 'wt@x']);
+  git(wtMain, ['config', 'user.name', 'wt']);
+  git(wtMain, ['commit', '-q', '--allow-empty', '-m', 'init']);
+  const wtLinked = path.join(tmp, 'wtlinked');
+  git(wtMain, ['worktree', 'add', '-q', wtLinked]);
+  const wtIns = await gitHooks.install(wtLinked);
+  check('installs from a linked worktree', wtIns.ok === true, JSON.stringify(wtIns));
+  check('the hook lands in the shared hooks dir, not the worktree private one',
+    fs.existsSync(path.join(wtMain, '.git', 'hooks', 'pre-commit')), wtIns.path);
+  check('a worktree sees it as installed', (await gitHooks.status(wtLinked)).state === 'installed');
+  await gitHooks.uninstall(wtLinked);
+  check('uninstall from a worktree actually removes it',
+    !fs.existsSync(path.join(wtMain, '.git', 'hooks', 'pre-commit')));
+
+  // core.hooksPath (husky, lefthook, most monorepos) makes .git/hooks dead weight.
+  const hpRepo = path.join(tmp, 'hookspath');
+  git(tmp, ['init', '-q', '-b', 'main', hpRepo]);
+  git(hpRepo, ['config', 'core.hooksPath', '.githooks']);
+  const hpSt = await gitHooks.status(hpRepo);
+  check('a repository with core.hooksPath is not called absent', hpSt.state === 'elsewhere', hpSt.state);
+  check('it names the directory git actually uses', /\.githooks/.test(hpSt.hooksPath || ''), hpSt.hooksPath);
+  const hpIns = await gitHooks.install(hpRepo);
+  check('install refuses rather than writing a file git ignores', hpIns.ok === false, JSON.stringify(hpIns));
+  check('nothing was written to .git/hooks', !fs.existsSync(path.join(hpRepo, '.git', 'hooks', 'pre-commit')));
+
+  // ---- the hook, actually run ---------------------------------------------
+  // Everything above is about installing it. This runs it, because the interesting
+  // failures are in the shell: word-splitting on Unity paths with spaces, and merges.
+  const hr = path.join(tmp, 'hookrun');
+  git(tmp, ['init', '-q', '-b', 'main', hr]);
+  git(hr, ['config', 'user.email', 'hr@x']);
+  git(hr, ['config', 'user.name', 'hr']);
+  await gitHooks.install(hr);
+
+  // A registry ref carrying one claim by somebody else, on a path with a space in it.
+  const mkRegistry = (rows) => {
+    const tsv = ['# path\towner\tmode\tbranch\tupdatedAt\texpiresAt', ...rows].join('\n') + '\n';
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: hr, input: tsv, encoding: 'utf8' }).stdout.trim();
+    const idxTree = spawnSync('git', ['mktree'], { cwd: hr, input: `100644 blob ${blob}\tlocks.tsv\n`, encoding: 'utf8' }).stdout.trim();
+    const root = spawnSync('git', ['mktree'], { cwd: hr, input: `040000 tree ${idxTree}\tindex\n`, encoding: 'utf8' }).stdout.trim();
+    const commit = spawnSync('git', ['commit-tree', root, '-m', 'registry'], { cwd: hr, encoding: 'utf8' }).stdout.trim();
+    git(hr, ['update-ref', 'refs/remotes/origin/claude-connector', commit]);
+  };
+  const future = Math.floor(Date.now() / 1000) + 86400;
+  const past = Math.floor(Date.now() / 1000) - 86400;
+  const claimed = 'Assets/Scenes/Main Menu.unity';
+  mkRegistry([`${claimed}\tdani#1\tfile\tdev\t2026-07-20T00:00:00Z\t${future}`]);
+
+  const commitAll = (msg) => {
+    git(hr, ['add', '-A']);
+    return spawnSync('git', ['commit', '-m', msg], { cwd: hr, encoding: 'utf8' });
+  };
+
+  write(path.join(hr, claimed), 'scene\n');
+  let r = commitAll('touch a claimed scene');
+  check('a claimed path WITH A SPACE is blocked', r.status !== 0, (r.stdout || '') + (r.stderr || ''));
+  check('the block names the holder', /dani/.test((r.stdout || '') + (r.stderr || '')));
+
+  // The same file, claimed but expired: an abandoned lock must not block anyone forever.
+  mkRegistry([`${claimed}\tdani#1\tfile\tdev\t2026-01-01T00:00:00Z\t${past}`]);
+  r = commitAll('touch an expired claim');
+  check('an expired claim does not block', r.status === 0, (r.stdout || '') + (r.stderr || ''));
+
+  // A file whose NAME merely contains a claimed fragment must not be blocked.
+  mkRegistry([`${claimed}\tdani#1\tfile\tdev\t2026-07-20T00:00:00Z\t${future}`]);
+  write(path.join(hr, 'Assets', 'Scenes', 'Menu.unity'), 'other\n');
+  r = commitAll('a different scene');
+  check('a similarly named file is not blocked', r.status === 0, (r.stdout || '') + (r.stderr || ''));
+
+  // Deleting or moving a claimed file destroys more work than editing it, and Unity folder
+  // reorgs are routine. --diff-filter=ACMR omitted deletions entirely and reported only
+  // the destination of a rename, so both went through in silence.
+  r = commitAll('keep the tree clean');
+  mkRegistry([`${claimed}\tdani#1\tfile\tdev\t2026-07-20T00:00:00Z\t${future}`]);
+  write(path.join(hr, claimed), 'scene\n');
+  spawnSync('git', ['add', '-A'], { cwd: hr, encoding: 'utf8' });
+  spawnSync('git', ['commit', '-m', 'seed the claimed scene', '--no-verify'], { cwd: hr, encoding: 'utf8' });
+
+  spawnSync('git', ['rm', '-q', claimed], { cwd: hr, encoding: 'utf8' });
+  r = spawnSync('git', ['commit', '-m', 'delete a claimed scene'], { cwd: hr, encoding: 'utf8' });
+  check('DELETING a claimed file is blocked', r.status !== 0, (r.stdout || '') + (r.stderr || ''));
+  spawnSync('git', ['reset', '-q', '--hard'], { cwd: hr, encoding: 'utf8' });
+
+  spawnSync('git', ['mv', claimed, 'Assets/Scenes/Moved Menu.unity'], { cwd: hr, encoding: 'utf8' });
+  r = spawnSync('git', ['commit', '-m', 'move a claimed scene'], { cwd: hr, encoding: 'utf8' });
+  check('RENAMING a claimed file is blocked', r.status !== 0, (r.stdout || '') + (r.stderr || ''));
+  spawnSync('git', ['reset', '-q', '--hard'], { cwd: hr, encoding: 'utf8' });
+
+  // Merging someone else's work lists every file they touched - including their claims.
+  // Blocking there means nobody can ever merge a teammate's asset work.
+  git(hr, ['checkout', '-qb', 'theirs']);
+  write(path.join(hr, claimed), 'scene from them\n');
+  spawnSync('git', ['commit', '-am', 'their edit', '--no-verify'], { cwd: hr, encoding: 'utf8' });
+  git(hr, ['checkout', '-q', 'main']);
+  write(path.join(hr, 'unrelated.txt'), 'x\n');
+  spawnSync('git', ['commit', '-am', 'mine', '--no-verify'], { cwd: hr, encoding: 'utf8' });
+  git(hr, ['add', '-A']);
+  spawnSync('git', ['commit', '-m', 'mine2', '--no-verify'], { cwd: hr, encoding: 'utf8' });
+  const mg = spawnSync('git', ['merge', '--no-ff', '-m', 'merge theirs', 'theirs'], { cwd: hr, encoding: 'utf8' });
+  check('merging a teammate\'s claimed work is not blocked', mg.status === 0, (mg.stdout || '') + (mg.stderr || ''));
+
   // ---- the flat index the hook reads -------------------------------------
   const locksMod2 = require("../../scripts/locks");
   const fakeStore = { listPrefix: () => [], read: () => null };
@@ -743,6 +850,143 @@ async function main() {
   const deq = LockService.dequeue(repo, ['src/busy.asset']);
   check('dequeue leaves the line', deq.left.includes('src/busy.asset'), JSON.stringify(deq));
   check('left entry disappears from summary', !LockService.summary(repo).queue.some((q) => q.path === 'src/busy.asset'));
+
+  // ---- leaving a branch is not finishing the work ----
+  // The claim used to be measured by comparing the working tree to the integration
+  // branch. Committing on a feature branch and then switching away makes the file on disk
+  // identical to the shared branch, so the lock was released and the scene advertised as
+  // free while the change sat unmerged on a branch nobody had fetched.
+  console.log('\n[release semantics]');
+  const P = require('path');
+  const sem = P.join(tmp, 'semantics');
+  git(tmp, ['clone', '-q', remote, sem]);
+  git(sem, ['config', 'user.email', 'solo@x']);
+  git(sem, ['config', 'user.name', 'solo']);
+  LockService.init(sem);
+  LockService.setConfig(sem, 'integrationBranch', 'main');
+
+  const scene = P.join(sem, 'Assets', 'Main.unity');
+  write(scene, 'scene: v1\n');
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'add scene']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+
+  LockService.claim(sem, ['Assets/Main.unity'], 'editing the scene');
+  git(sem, ['checkout', '-qb', 'feature/scene']);
+  write(scene, 'scene: v2 - my work\n');
+  LockService.sync(sem);
+  check('a claim on edited work is held', LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'));
+
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'edit scene']);
+  git(sem, ['push', '-q', 'origin', 'feature/scene']);
+  git(sem, ['checkout', '-q', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.sync(sem);
+  check('switching away does NOT release an unmerged claim',
+    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
+  // ...and it says why, because the file on disk now matches main and the lock otherwise
+  // looks broken rather than correct.
+  const heldRow = LockService.summary(sem).mine.find((m) => m.path === 'Assets/Main.unity') || {};
+  check('a held claim names the branch it is waiting on', heldRow.unmergedOn === 'feature/scene', heldRow.unmergedOn);
+
+  // Merging it is what finishes the work - and then the lock must actually go.
+  git(sem, ['merge', '-q', '--no-ff', '-m', 'merge scene', 'feature/scene']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.sync(sem);
+  check('merging into the integration branch releases it',
+    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
+
+  // Squash merge - GitLab's default on many projects. The feature branch never becomes an
+  // ancestor of the integration branch, so an ancestry test alone would hold the claim
+  // forever. What settles it is the file: the squashed commit carries the same content.
+  const sq = P.join(sem, 'Assets', 'Squashed.unity');
+  write(sq, 'sq: v1\\n');
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'add squashed scene']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.claim(sem, ['Assets/Squashed.unity'], 'editing');
+  git(sem, ['checkout', '-qb', 'feature/squash']);
+  write(sq, 'sq: v2\\n');
+  LockService.sync(sem);
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'squash me']);
+  git(sem, ['checkout', '-q', 'main']);
+  git(sem, ['merge', '-q', '--squash', 'feature/squash']);
+  git(sem, ['commit', '-qm', 'squashed feature/squash']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.sync(sem);
+  check('a squash merge releases the claim',
+    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Squashed.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
+
+  // Deleting the branch after the merge request lands is routine hygiene, and it used to
+  // release the claim: the check was "does this branch contain the work", asked by name,
+  // and the name was gone.
+  const dl = P.join(sem, 'Assets', 'Deleted.unity');
+  write(dl, 'dl: v1\n');
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'add dl']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.claim(sem, ['Assets/Deleted.unity'], 'editing');
+  git(sem, ['checkout', '-qb', 'feature/gone']);
+  write(dl, 'dl: v2\n');
+  LockService.sync(sem);
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'edit dl']);
+  git(sem, ['push', '-q', 'origin', 'feature/gone']);
+  git(sem, ['checkout', '-q', 'main']);
+  git(sem, ['branch', '-qD', 'feature/gone']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.sync(sem);
+  check('deleting the local branch does not release unmerged work',
+    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Deleted.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
+
+  // Re-claiming a file you already hold must not throw away what is known about the work.
+  // Minting a fresh record kept everDiverged, so no later pass could ever repair it.
+  const rc = P.join(sem, 'Assets', 'Reclaim.unity');
+  write(rc, 'rc: v1\n');
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'add rc']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.claim(sem, ['Assets/Reclaim.unity'], 'editing');
+  git(sem, ['checkout', '-qb', 'feature/reclaim']);
+  write(rc, 'rc: v2\n');
+  LockService.sync(sem);
+  LockService.claim(sem, ['Assets/Reclaim.unity'], 'clicked Lock again');
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'edit rc']);
+  git(sem, ['checkout', '-q', 'main']);
+  LockService.sync(sem);
+  check('re-claiming a held file keeps the claim honest',
+    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Reclaim.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
+
+  // A plain revert still frees the claim - nothing unshared is left behind.
+  const other = P.join(sem, 'Assets', 'Other.unity');
+  write(other, 'other: v1\n');
+  git(sem, ['add', '-A']);
+  git(sem, ['commit', '-qm', 'add other']);
+  git(sem, ['push', '-q', 'origin', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.claim(sem, ['Assets/Other.unity'], 'about to edit');
+  write(other, 'other: v2\n');
+  LockService.sync(sem);
+  check('an edited file is claimed', LockService.summary(sem).mine.some((m) => m.path === 'Assets/Other.unity'));
+  write(other, 'other: v1\n');
+  LockService.sync(sem);
+  check('reverting the edit still releases the claim',
+    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Other.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
   // ---- a project access token is not a person ----
   // Pasting the token used to publish releases identified the owner of the project as

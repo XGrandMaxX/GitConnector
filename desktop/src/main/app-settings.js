@@ -31,6 +31,11 @@ function defaults() {
     layout: { sidebar: 224, leftPane: 0, commitBox: 0, term: 0 },
     // Whether the git console panel was left open.
     termOpen: false,
+    // Repositories where the coordination hook was removed by hand. It installs itself
+    // everywhere else, but removing it has to STAY removed - an app that reinstates a
+    // thing you deliberately deleted is not helping, and the second time it happens you
+    // stop trusting anything it says it did.
+    hookOptOut: [],
     installId: crypto.randomBytes(4).toString('hex'),
   };
 }

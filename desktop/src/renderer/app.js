@@ -256,6 +256,7 @@ async function selectRepo(r) {
   if ($('ftree-filter')) $('ftree-filter').value = '';
   clearCommitDetail();
   clearPicked();
+  autoInstallHook();
   window.api.setActiveRepo(r.path);
   $('sidebar').classList.remove('hidden');
   $('split-sidebar').classList.remove('hidden'); // no handle while there is no sidebar
@@ -2058,6 +2059,8 @@ async function refreshHookStatus() {
   const st = await invoke('hooks:status', { repo: state.repo }).catch(() => null);
   if (!st || !st.ok) { el.textContent = ''; btn.disabled = true; return; }
   btn.disabled = false;
+  btn.title = '';
+  el.title = '';
   if (st.state === 'installed') {
     el.textContent = '· installed';
     el.className = 'muted on';
@@ -2066,8 +2069,19 @@ async function refreshHookStatus() {
   } else if (st.state === 'foreign') {
     el.textContent = '· another pre-commit hook is already installed here';
     el.className = 'muted off';
+    // Install would be refused, so offering it produces a guaranteed error toast.
     btn.textContent = 'Install';
+    btn.disabled = true;
+    btn.title = 'The existing hook is left alone - it might be the thing running your tests.';
     btn.dataset.state = 'foreign';
+  } else if (st.state === 'elsewhere') {
+    el.textContent = `· hooks come from ${st.hooksPath} in this repository`;
+    el.className = 'muted off';
+    el.title = st.error || '';
+    btn.textContent = 'Install';
+    btn.disabled = true;
+    btn.title = st.error || '';
+    btn.dataset.state = 'elsewhere';
   } else {
     el.textContent = '· not installed';
     el.className = 'muted off';
@@ -2081,6 +2095,7 @@ async function toggleHook() {
   const installed = btn.dataset.state === 'installed';
   btn.disabled = true;
   try {
+    if (installed) await invoke('hooks:optOut', { repo: state.repo });
     const r = await invoke(installed ? 'hooks:uninstall' : 'hooks:install', { repo: state.repo });
     if (r && r.ok === false) toast(r.error || 'could not change the hook', 'err');
     else toast(installed ? 'Hook removed' : 'Hook installed', 'ok');
@@ -2127,21 +2142,12 @@ async function renderTeam() {
   const connected = !!(res && res.configured);
 
   $('team-setup').classList.toggle('hidden', connected && !state.teamTokenEditing);
-  $('team-conn').classList.toggle('hidden', !connected || state.teamTokenEditing);
   $('team-token-cancel').classList.toggle('hidden', !connected);
   $('team-token-save').textContent = connected ? 'Replace' : 'Connect';
   $('team-setup-note').textContent = connected ? '- replacing the stored token' : '- optional';
   $('protected-section').classList.toggle('hidden', !connected);
-  $('team-me').classList.toggle('hidden', !connected);
-  if (connected) {
-    const who = (res.me && res.me.ok && res.me.user && res.me.user.username) || '';
-    const host = (res.me && res.me.host) || '';
-    $('team-conn-text').innerHTML =
-      `Token stored for <b>${esc(host || 'this GitLab')}</b>` + (who ? ` · signed in as <b>${esc(who)}</b>` : '');
-    $('team-conn-text').title =
-      'Tokens are kept per GitLab host on this machine, so this one is used for every project on ' +
-      (host || 'this host') + '. It is never written into the shared registry.';
-  }
+  $('team-token-edit').classList.toggle('hidden', !connected || state.teamTokenEditing);
+  $('team-token-clear').classList.toggle('hidden', !connected || state.teamTokenEditing);
 
   // Match a coordination owner to a GitLab account by the name in front of the @ or #.
   // Best effort on purpose: the two identities are chosen independently, so a miss must
@@ -2167,32 +2173,52 @@ async function renderTeam() {
     }
   }
 
+  // ---- the identity card ----
+  const meOk = connected && res.me && res.me.ok;
+  const meUser = (meOk && res.me.user) || null;
+  const selfOwner = c.owner || '';
+  const cardName = (meUser && (meUser.name || meUser.username)) || shortOwner(selfOwner) || 'Team';
+  $('team-avatar').outerHTML = avatarHTML(cardName).replace('class="avatar"', 'id="team-avatar" class="avatar lg"');
+  $('team-id-name').textContent = cardName;
+
+  if (!connected) {
+    $('team-id-sub').textContent = `${rows0(seen)} on this project · GitLab not connected`;
+    $('team-id-sub').title = '';
+  }
+
   if (connected && res.me && res.me.ok) {
     const me = res.me;
-    // When the project is not even visible, "you are Someone on Something - role unknown"
-    // states the least useful half of the truth. Lead with what is actually wrong.
+    const host = me.host || 'this GitLab';
+    let note = '';
     if (!me.projectVisible) {
-      $('team-me-text').innerHTML =
-        `This token is <b>${esc(me.user.username)}</b>, and ${esc(me.diagnosis || 'it cannot read this project')}.`;
+      // "You are Someone on Something - role unknown" states the least useful half of the
+      // truth. Lead with what is actually wrong.
+      $('team-id-sub').textContent = `${rows0(seen)} on this project`;
+      note = `This token is <b>${esc(me.user.username)}</b>, and ${esc(me.diagnosis || 'it cannot read this project')}`;
     } else if (me.tokenKind && me.tokenKind !== 'personal') {
       // "You are project_84603157_bot_… - Owner" is not true: that is the token's role on
       // the project, and it can outrank or outlive the person holding it.
-      const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
-      $('team-me-text').innerHTML =
-        `Signed in with a ${esc(me.tokenKind.replace('-', ' '))} - ${role} on ${esc(me.projectPath)} · ` +
-        '<span class="muted">that is the token\'s role, not yours. Use a personal access token to see your own.</span>';
+      $('team-id-sub').textContent = `${rows0(seen)} on ${me.projectPath}`;
+      note = `Signed in with a ${esc(me.tokenKind.replace('-', ' '))} - the ${esc(me.roleName || 'role')} shown ` +
+        'is the token\'s, not yours. Connect a personal access token to see your own.';
     } else {
-      const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
-      $('team-me-text').innerHTML =
-        `You are <b>${esc(me.user.username)}</b> on ${esc(me.projectPath)} - ${role}` +
-        (me.roleNote ? ` · <span class="muted">${esc(me.roleNote)}</span>` : '');
+      $('team-id-sub').innerHTML =
+        `${esc(me.roleName || 'role unknown')} on ${esc(me.projectPath)} · ${rows0(seen)} on this project`;
+      $('team-id-sub').title = `${me.roleNote || ''}\nToken stored for ${host} - tokens are kept per host on this machine and never written into the shared registry.`;
     }
+    $('team-note').innerHTML = note;
+    $('team-note').classList.toggle('hidden', !note);
     // Offer to ask only when GitLab actually said "not a member" about a project it let us
     // see. An unknown is not a no, and offering to request access you already hold reads
     // as the app telling you that you are not on your own project.
     $('team-request').classList.toggle('hidden', !me.canRequestAccess);
   } else if (connected) {
-    $('team-me-text').innerHTML = `<span class="muted">${esc((res.me && res.me.error) || 'could not read your role')}</span>`;
+    const err = (res.me && res.me.error) || 'could not read your role';
+    $('team-id-sub').textContent = `${rows0(seen)} on this project`;
+    $('team-note').textContent = err;
+    $('team-note').classList.remove('hidden');
+  } else {
+    $('team-note').classList.add('hidden');
   }
 
   // ---- the list itself ----
@@ -2240,6 +2266,7 @@ async function renderTeam() {
     else if (r.lastSeen) bits.push(esc(relTime(r.lastSeen)));
     const li = document.createElement('li');
     li.innerHTML =
+      avatarHTML(display) +
       `<span class="lp"><span class="lock-name">${esc(display)}</span>` +
       `<span class="lock-dir">${esc(bits.join(' · ') || (r.gitlabOnly ? '' : 'no files held'))}</span></span>` +
       `<span class="who">${gl ? `<span class="owner-chip" title="${esc(gl.roleNote || '')}">${esc(gl.roleName)}</span>` : ''}</span>`;
@@ -2278,6 +2305,12 @@ async function renderTeam() {
     rul.appendChild(li);
   }
   setPill('n-team', list.length, true);
+}
+
+/** "3 people", for the identity card subtitle. */
+function rows0(seen) {
+  const n = seen.size;
+  return n === 1 ? '1 person' : `${n} people`;
 }
 
 /** GitLab's fixed role ladder, mirrored for grouping. */
@@ -2428,7 +2461,12 @@ async function renderCoord() {
     const w = waitersBy[l.path] || [];
     return {
       path: l.path,
-      note: `on ${l.branch}`,
+      // A claim whose file already matches the shared branch looks like it should have
+      // released. Saying why it did not is the difference between "the app is broken" and
+      // "my work is still sitting on a branch".
+      note: l.unmergedOn
+        ? `held until ${esc(l.unmergedOn)} reaches ${esc(c.integrationBranch || 'the shared branch')}`
+        : `on ${l.branch}`,
       who: w.length ? `${w.length} waiting` : '',
       release: true,
       actions: [{
@@ -2478,6 +2516,22 @@ async function renderCoord() {
   if (document.activeElement !== $('rules-text')) $('rules-text').value = text || '';
   refreshClaudeStatus();
   refreshHookStatus();
+}
+
+/**
+ * Put the hook in place without being asked, and say so once.
+ *
+ * It writes one file into .git/hooks, which is never pushed and never leaves this machine.
+ * Announcing it matters more than asking: a thing that appeared silently is indistinguishable
+ * from a thing that was always there, and the first time it blocks a commit the person
+ * needs to already know what it is.
+ */
+async function autoInstallHook() {
+  if (!state.repo) return;
+  const r = await invoke('hooks:autoInstall', { repo: state.repo }).catch(() => null);
+  if (r && r.installed) {
+    toast('Commit guard installed - warns before you commit a file someone else has claimed', 'ok');
+  }
 }
 
 async function refreshClaudeStatus() {

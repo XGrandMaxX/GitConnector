@@ -5,6 +5,8 @@
  * a structured { ok:false, error } instead of crashing the app.
  */
 
+const path = require('path');
+const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
@@ -106,6 +108,28 @@ function registerIpc(ipcMain, { repoManager }) {
   // The git hook that protects people who never open this app.
   handle('hooks:status', ({ repo }) => gitHooks.status(repo));
   handle('hooks:install', ({ repo }) => gitHooks.install(repo));
+  /**
+   * Install it unless this repository is one the user removed it from.
+   *
+   * Called on every repo open. The hook is the only thing that reaches a commit made in
+   * Fork or the terminal, and a protection nobody switches on protects nobody - so it
+   * defaults to on. It stays a local file that is never pushed, the app says when it did
+   * this, and Remove is remembered per repository.
+   */
+  handle('hooks:autoInstall', async ({ repo }) => {
+    const optOut = appSettings.get().hookOptOut || [];
+    if (optOut.includes(path.resolve(repo))) return { skipped: 'opted-out' };
+    const st = await gitHooks.status(repo);
+    if (!st.ok || st.state !== 'absent') return { skipped: st.state || 'unknown' };
+    const res = await gitHooks.install(repo);
+    return res.ok ? { installed: true, path: res.path } : { skipped: 'failed', error: res.error };
+  });
+  handle('hooks:optOut', ({ repo }) => {
+    const cur = appSettings.get().hookOptOut || [];
+    const p = path.resolve(repo);
+    if (!cur.includes(p)) appSettings.set({ hookOptOut: cur.concat(p) });
+    return { ok: true };
+  });
   handle('hooks:uninstall', ({ repo }) => gitHooks.uninstall(repo));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
   handle('git:addRemote', ({ repo, name, url }) => gitSvc.addRemote(repo, name, url));

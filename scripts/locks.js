@@ -19,6 +19,7 @@ const {
   blobAtRev,
   currentBranch,
   refExists,
+  isAncestor,
   runGit,
 } = require('./util');
 
@@ -313,6 +314,14 @@ const INDEX_PATH = 'index/locks.tsv';
  * @param {Array}  pendingChanges  writes about to be committed, applied on top
  * @returns {{path: string, content: string}} one more change for that commit
  */
+/** When this claim stops counting, in unix seconds. 0 when it cannot be worked out. */
+function expirySeconds(rec, store) {
+  const t = Date.parse(rec.updatedAt || '');
+  if (!Number.isFinite(t)) return 0;
+  const ttl = (store && store.ttlHours) || 72;
+  return Math.floor(t / 1000) + Math.round(ttl * 3600);
+}
+
 function locksIndexChange(store, pendingChanges) {
   const byPath = new Map();
   const take = (rec) => {
@@ -333,7 +342,8 @@ function locksIndexChange(store, pendingChanges) {
 
   const lines = [
     '# Active file claims, mirrored from the JSON records for tools that cannot read them.',
-    '# path\towner\tmode\tbranch\tupdatedAt   (mode: file = whole file, lite = line ranges)',
+    '# path\towner\tmode\tbranch\tupdatedAt\texpiresAt',
+    '# mode: file = whole file, lite = line ranges. expiresAt: unix seconds, 0 = unknown.',
   ];
   for (const rec of [...byPath.values()].sort((a, b) => String(a.path).localeCompare(String(b.path)))) {
     lines.push([
@@ -342,6 +352,9 @@ function locksIndexChange(store, pendingChanges) {
       rec.mode === 'lite' ? 'lite' : 'file',
       String(rec.branch || '').replace(/\t/g, ' '),
       String(rec.updatedAt || ''),
+      // Precomputed so a POSIX shell can tell a live claim from an abandoned one with
+      // `date +%s` and nothing else - no date parsing, no Node, no GNU-only flags.
+      expirySeconds(rec, store),
     ].join('\t'));
   }
   return { path: INDEX_PATH, content: lines.join('\n') + '\n' };
@@ -375,6 +388,7 @@ function getLock(store, repoRelPath) {
  * Captures the baseline blobs so we can later detect "reverted" vs "merged".
  */
 function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
+  const everDiverged = !!opts.everDiverged || divergesFromShared(root, cfg, repoRelPath);
   const headBlob = blobAtRev(root, 'HEAD', repoRelPath);
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   const baseBlob = refExists(root, intRef) ? blobAtRev(root, intRef, repoRelPath) : headBlob;
@@ -392,7 +406,19 @@ function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
     // auto-release once the file actually diverged and then came back to the
     // shared baseline (reverted or merged). Until it has diverged at least once,
     // the claim is held so pre-flight "claim before editing" actually protects it.
-    everDiverged: !!opts.everDiverged || divergesFromShared(root, cfg, repoRelPath),
+    everDiverged,
+    // Where the work lives. A branch name for the UI to quote back; a commit sha for the
+    // decision, because the sha survives the branch being renamed, deleted after a merge
+    // request lands, or pruned - all of which used to read as "the work is shared".
+    //
+    // Set as soon as divergence is visible rather than at claim time: people claim a file
+    // and then switch to the branch they actually mean to edit it on. On the auto-claim
+    // path the edit has ALREADY happened by the time the hook runs, so this has to be
+    // filled in here too - leaving it for the gc repair pass never fired, because that
+    // pass is gated on everDiverged going false -> true and it is already true.
+    workBranch: opts.workBranch || (everDiverged ? currentBranch(root) : null),
+    // The bytes this claim's work produced. See workIsShared for why this and not a sha.
+    divergedBlob: opts.divergedBlob || (everDiverged ? workingBlobHash(root, repoRelPath) : null),
     note: opts.note || '',
     origin: opts.origin || 'manual', // manual | auto-edit | override | takeover
     // A whole-file record on a MERGEABLE file only blocks other people when someone
@@ -425,16 +451,87 @@ function isSelfOwned(p) {
   return String(p || '').replace(/\\/g, '/').startsWith(SELF_OWNED_PREFIX);
 }
 
-function isResolved(root, cfg, rec) {
+/**
+ * Has the work behind this claim actually reached everyone?
+ *
+ * Comparing the working copy to the integration branch is not enough, because leaving a
+ * branch produces the same picture as finishing the work. Commit a scene on feature/x,
+ * push it, then `git checkout main`: the file on disk is now identical to origin/main,
+ * so the claim looked resolved and was tombstoned - telling a teammate the scene was free
+ * while the change sat unmerged on a branch they had never fetched. That is the failure
+ * this whole mechanism exists to prevent, produced by the mechanism itself.
+ *
+ * So the question asked here is about the BRANCH the work happened on, not about the
+ * working tree: either it is already contained in the integration branch, or its version
+ * of this file is the same one everybody else has. One `merge-base --is-ancestor` in the
+ * common case.
+ *
+ * Records written before this field existed fall back to the branch captured at claim
+ * time, which is the same answer whenever the work stayed where it started.
+ */
+function workIsShared(root, cfg, rec) {
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  if (!refExists(root, intRef)) return true; // the offline branch of isResolved handles this
+
+  // What the work produced, captured while the file still differed from the shared branch.
+  //
+  // Deliberately not workingHash, and deliberately not a commit sha. workingHash is
+  // refreshed every tick and becomes the shared content the moment you switch branches -
+  // it erases the only evidence of what you did. A commit sha would have to be caught in
+  // the few seconds between committing and switching away, and a poll that runs every
+  // eight seconds cannot promise to be looking.
+  const mine = rec.divergedBlob;
+  if (!mine) return true; // nothing was ever seen to diverge, so nothing is outstanding
+
+  // Merged, by any route. A merge commit, a fast-forward, a squash and a rebase all end
+  // with the same bytes at this path on the shared branch - which is the question actually
+  // being asked. Commit ancestry is only a proxy for it, and squash breaks the proxy.
+  if (blobAtRev(root, intRef, rec.path) === mine) return true;
+
+  // Not there. Either the work still sits on a branch, or it was thrown away - and those
+  // want opposite answers, so look for the content. A ref still holding it means unshared
+  // work exists; nothing holding it means it was discarded and the claim is finished.
+  //
+  // Bounded by the number of refs, and reached only when the working tree ALREADY matches
+  // the shared branch - a claim that looks finished. It never runs on the ordinary tick of
+  // a claim whose file is still being edited.
+  const refs = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads', `refs/remotes/${cfg.remote}`], { cwd: root });
+  if (!refs.ok) return false; // cannot tell - hold, and let the TTL and the UI handle it
+  for (const ref of refs.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
+    if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
+    if (blobAtRev(root, ref, rec.path) === mine) return false;
+  }
+  return true;
+}
+
+/** Which ref is still holding the work behind this claim, for the UI to name. */
+function unmergedRefFor(root, cfg, rec) {
+  const mine = rec.divergedBlob;
+  if (!mine) return '';
+  const refs = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads', `refs/remotes/${cfg.remote}`], { cwd: root });
+  if (!refs.ok) return '';
+  for (const ref of refs.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
+    if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
+    if (blobAtRev(root, ref, rec.path) === mine) return ref;
+  }
+  return '';
+}
+
+/**
+ * @param {boolean} [diverging] pass it in when the caller has already worked it out -
+ *   the answer costs a git spawn or three, and gc needs it for its own reasons anyway.
+ */
+function isResolved(root, cfg, rec, diverging) {
   // An intent-only claim (never actually diverged) is kept until explicit release
   // or TTL - it is protecting a file the owner is about to edit.
   if (!rec.everDiverged) return false;
 
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   if (refExists(root, intRef)) {
-    // Online: resolved once the working copy no longer diverges from the shared
-    // branch - the change was reverted (back to original) or merged (branch has it).
-    return !divergesFromShared(root, cfg, rec.path);
+    const diff = diverging === undefined ? divergesFromShared(root, cfg, rec.path) : diverging;
+    // Online: the working copy has to match the shared branch AND the work has to have
+    // got there. Without the second half, switching branches releases the lock.
+    return !diff && workIsShared(root, cfg, rec);
   }
 
   // Offline / no integration branch: a local COMMIT must NOT free the lock (the work
@@ -472,6 +569,8 @@ module.exports = {
   getLock,
   makeClaimRecord,
   isResolved,
+  workIsShared,
+  unmergedRefFor,
   divergesFromShared,
   unchangedVsRev,
   classify,

@@ -67,7 +67,12 @@ function refresh(root, cfg, store, rel, lock) {
   const diverged = !lock.everDiverged && H.locks.divergesFromShared(root, cfg, rel);
   if (wh === lock.workingHash && !diverged) return;
   lock.workingHash = wh;
-  if (diverged) lock.everDiverged = true;
+  if (diverged) {
+    lock.everDiverged = true;
+    const br = H.util.currentBranch(root);
+    if (br && br !== 'DETACHED') lock.workBranch = br;
+    if (wh) lock.divergedBlob = wh;
+  }
   lock.updatedAt = H.util.nowIso();
   put(store, cfg, H.locks.lockStorePath(rel), lock, `update ${rel}`);
 }

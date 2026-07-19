@@ -22,6 +22,17 @@
 REF="refs/remotes/origin/claude-connector"
 INDEX="index/locks.tsv"
 
+# A merge, cherry-pick or revert commit lists every file the incoming side touched - which
+# is precisely the set of files its author has claimed. Blocking here would mean nobody
+# could ever merge a teammate's asset work, so these commits are left alone: they are not
+# somebody deciding to edit a claimed file, they are git replaying a decision already made.
+GITDIR=$(git rev-parse --git-dir 2>/dev/null) || exit 0
+for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD REBASE_HEAD; do
+  [ -e "$GITDIR/$marker" ] && exit 0
+done
+[ -d "$GITDIR/rebase-merge" ] && exit 0
+[ -d "$GITDIR/rebase-apply" ] && exit 0
+
 # No registry fetched here? Nothing to check.
 git rev-parse --verify --quiet "$REF" >/dev/null 2>&1 || exit 0
 
@@ -35,24 +46,36 @@ if [ -f ".claude-connector/config.json" ]; then
   ME=$(sed -n 's/.*"owner"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ".claude-connector/config.json" | head -n 1)
 fi
 
-STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
-[ -n "$STAGED" ] || exit 0
+NOW=$(date +%s 2>/dev/null)
+case "$NOW" in
+  '' | *[!0-9]*) exit 0 ;;
+esac
 
-CONFLICTS=""
-for f in $STAGED; do
-  # Whole-file claims only. A "lite" claim is line-level and advisory by design: git
-  # merges non-overlapping edits on its own, so blocking a commit over one would be wrong.
-  hit=$(printf '%s\n' "$TSV" | awk -F'\t' -v p="$f" -v me="$ME" \
-    '$1 == p && $3 == "file" && $2 != me { print $2 "\t" $4 }' | head -n 1)
-  [ -n "$hit" ] && CONFLICTS="${CONFLICTS}${f}\t${hit}\n"
-done
+# -z, because Unity paths have spaces in them ("Assets/Scenes/Main Menu.unity"). Splitting
+# on whitespace left exactly those files unprotected while matching unrelated claims on the
+# fragments - the two failure modes pointing in opposite directions, both silent.
+CONFLICTS=$(git diff --cached --name-status -z | tr '\0' '\n' | awk '
+    # -z prints the status and each path as separate records, strictly alternating:
+    #   R100 / old path / new path,  D / path,  M / path
+    # Which record is a status is decided by POSITION, not by what it looks like - a path
+    # beginning "Assets/..." starts with A, and matching on the letter treated it as one.
+    # Renames yield two paths and both matter: the source is the file being taken away
+    # from whoever claimed it.
+    want == 0 { c = substr($0, 1, 1); want = (c == "R" || c == "C") ? 2 : 1; next }
+    { print; want-- }
+  ' | while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  printf '%s\n' "$TSV" | awk -F'\t' -v p="$f" -v me="$ME" -v now="$NOW" \
+    '$1 == p && $3 == "file" && $2 != me && ($6 == "" || $6 + 0 == 0 || $6 + 0 > now) \
+     { print $1 "\t" $2 "\t" $4; exit }'
+done)
 
 [ -n "$CONFLICTS" ] || exit 0
 
 echo ""
 echo "  GitConnector: these files are claimed by someone else right now"
 echo ""
-printf "$CONFLICTS" | while IFS="$(printf '\t')" read -r file owner branch; do
+printf '%s\n' "$CONFLICTS" | while IFS="$(printf '\t')" read -r file owner branch; do
   [ -n "$file" ] || continue
   who=$(printf '%s' "$owner" | sed 's/[@#].*//')
   echo "    $file"
@@ -62,7 +85,18 @@ echo ""
 echo "  Committing over an open claim is how two people end up with the same scene"
 echo "  edited twice. Talk to them, wait for it to free, or ask them to hand it over."
 echo ""
-echo "  This check reads the registry as it was last fetched, so a very recent claim"
-echo "  may be missing. To commit anyway:  git commit --no-verify"
+
+# How old the answer is, so the reader can judge it. Claims made since this was fetched are
+# invisible here, and so are releases - it can be wrong in both directions.
+AGE=$(git log -1 --format=%ct "$REF" 2>/dev/null)
+if [ -n "$AGE" ]; then
+  MINS=$(( (NOW - AGE) / 60 ))
+  if [ "$MINS" -gt 90 ]; then
+    echo "  This reads the registry as last fetched - $(( MINS / 60 )) hours ago. Run a fetch"
+    echo "  if that seems too old to trust."
+    echo ""
+  fi
+fi
+echo "  To commit anyway:  git commit --no-verify"
 echo ""
 exit 1

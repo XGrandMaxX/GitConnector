@@ -122,7 +122,7 @@
                   <input id="commit-subject" type="text" placeholder="Commit subject" />
                   <textarea id="commit-msg" placeholder="Description"></textarea>
                   <div class="commit-actions">
-                    <label class="amend"><input type="checkbox" id="amend" /> Amend</label>
+                    <label class="amend"><input type="checkbox" id="amend" /> Amend</label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled.">!</span>
                     <button id="btn-commit" class="accent">Commit</button>
                   </div>
                 </div>
@@ -284,17 +284,21 @@
           <!-- TEAM: roles and push rules, read from GitLab -->
           <section id="view-team" class="view hidden">
             <div class="coord-wrap">
-              <div class="coord-intro">
-                <b>Team</b> is everyone working on this project. Membership is not something
-                this app grants: whoever can clone the repository is on the team, and for a
-                private project that access was already granted deliberately. Listed below is
-                everyone GitConnector has seen here.
-                <br /><br />
-                Connecting GitLab is optional and adds what the <b>server</b> enforces on top:
-                each person's role, and which branches they may push to. Those rules hold no
-                matter which git client is used. Everything on <b>Coordination</b> is an
-                agreement between you instead.
+              <div class="team-head">
+                <span id="team-avatar" class="avatar lg">?</span>
+                <span class="team-id">
+                  <span id="team-id-name" class="team-id-name">Team</span>
+                  <span id="team-id-sub" class="team-id-sub">Everyone working on this project</span>
+                </span>
+                <span class="info" tabindex="0" title="Membership is not something this app grants: whoever can clone the repository is on the team, and for a private project somebody granted that access deliberately. Listed here is everyone GitConnector has seen, plus anyone GitLab knows about. Connecting GitLab is optional - it adds what the server enforces, each person's role and which branches they may push to, which holds no matter which git client is used. Everything on Coordination is an agreement between you instead.">!</span>
+                <span class="team-actions">
+                  <button id="team-request" class="accent hidden">Request access</button>
+                  <button id="team-token-edit" class="hidden">Change token</button>
+                  <button id="team-token-clear" class="hidden">Disconnect</button>
+                  <button id="team-refresh">⟳ Refresh</button>
+                </span>
               </div>
+              <div id="team-note" class="team-note hidden"></div>
 
               <div id="team-setup" class="claude-row hidden">
                 <div>
@@ -312,23 +316,6 @@
                 </div>
               </div>
 
-              <!-- Shown once a token is stored. A token is per HOST, not per project, so
-                   both the scope and the way out have to be stated where it is managed. -->
-              <div id="team-conn" class="coord-bar hidden">
-                <span id="team-conn-text" class="coord-meta"></span>
-                <span class="policy-row">
-                  <button id="team-token-edit">Change token</button>
-                  <button id="team-token-clear" class="danger">Disconnect</button>
-                </span>
-              </div>
-
-              <div id="team-me" class="coord-bar hidden">
-                <span id="team-me-text" class="coord-meta"></span>
-                <span class="policy-row">
-                  <button id="team-request" class="accent hidden">Request access</button>
-                  <button id="team-refresh">⟳ Refresh</button>
-                </span>
-              </div>
 
               <div id="team-requests" class="rules-block hidden">
                 <div class="rules-head"><h3>Pending access requests <span id="cnt-requests" class="sec-count"></span></h3></div>
@@ -337,8 +324,7 @@
 
               <div class="lock-sections">
                 <section class="lock-col">
-                  <h3>Members <span id="cnt-members" class="sec-count"></span></h3>
-                  <span id="team-tokens" class="team-tokens"></span>
+                  <h3>Members <span id="cnt-members" class="sec-count"></span><span id="team-tokens" class="team-tokens"></span></h3>
                   <ul id="team-members" class="lock-items"></ul>
                 </section>
                 <section class="lock-col" id="protected-section">

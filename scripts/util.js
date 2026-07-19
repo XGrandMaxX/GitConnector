@@ -131,6 +131,11 @@ function blobAtRev(root, rev, relPath) {
   return gitOut(['rev-parse', `${rev}:${relPath}`], { cwd: root });
 }
 
+/** True if `ref` is an ancestor of `of` - i.e. its history is already contained there. */
+function isAncestor(root, ref, of) {
+  return runGit(['merge-base', '--is-ancestor', ref, of], { cwd: root }).ok;
+}
+
 /** True if the given ref (branch/remote-tracking) exists. */
 function refExists(root, ref) {
   return runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: root }).ok;
@@ -196,6 +201,7 @@ module.exports = {
   workingBlobHash,
   blobAtRev,
   refExists,
+  isAncestor,
   currentBranch,
   machineId,
   readJson,

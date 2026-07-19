@@ -210,6 +210,11 @@ function cmdClaim(argv) {
       escalated: true,
       createdAt: state === 'self' && lock ? lock.createdAt : undefined,
       everDiverged: state === 'self' && lock ? lock.everDiverged : false,
+      // Clicking Lock on a file you already hold used to mint a fresh record: everDiverged
+      // survived, so neither repair path ever ran again, and the claim released itself with
+      // the work still on a branch.
+      workBranch: state === 'self' && lock ? lock.workBranch : null,
+      divergedBlob: state === 'self' && lock ? lock.divergedBlob : null,
     });
     changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });
     results.push({ path: rel, action: state === 'self' ? 'refreshed' : 'claimed' });
@@ -582,7 +587,9 @@ function runGc(root, cfg, store) {
       }
       continue;
     }
-    if (locks.isResolved(root, cfg, rec)) {
+    // Worked out once and handed to both users of it.
+    const diverging = locks.divergesFromShared(root, cfg, rec.path);
+    if (locks.isResolved(root, cfg, rec, diverging)) {
       const tomb = locks.tombstoneRecord(rec);
       changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n' });
       freed.push(rec.path);
@@ -596,11 +603,27 @@ function runGc(root, cfg, store) {
         rec.workingHash = wh;
         changed = true;
       }
-      if (!rec.everDiverged && locks.divergesFromShared(root, cfg, rec.path)) {
+      if (!rec.everDiverged && diverging) {
         rec.everDiverged = true;
         changed = true;
       }
-      if (changed || heartbeatStale(rec)) {
+      // While the work is still ours, keep a handle on it. A branch name for the UI; the
+      // commit for the decision. Recorded now because once the file matches the shared
+      // branch again, why it matches is exactly what the working tree can no longer say.
+      // DETACHED is never written: a rebase or a bisect passes through it, and one tick
+      // landing there would erase the only pointer to the work.
+      if (diverging) {
+        const br = util.currentBranch(root);
+        if (br && br !== 'DETACHED' && br !== rec.workBranch) { rec.workBranch = br; changed = true; }
+        // The content itself, while it still exists to be recorded. Once the working tree
+        // matches the shared branch again there is nothing left to take a copy of.
+        if (wh && wh !== rec.divergedBlob) { rec.divergedBlob = wh; changed = true; }
+      }
+      // Only re-stamp a claim that still holds real, diverging work. Heartbeating one whose
+      // file already matches the shared branch pushed updatedAt forward every 3 minutes
+      // against a 72-hour expiry, so a claim stuck for any other reason could never age
+      // out - it just blocked the file until somebody went and asked.
+      if (changed || (heartbeatStale(rec) && diverging)) {
         rec.updatedAt = util.nowIso();
         changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
       }

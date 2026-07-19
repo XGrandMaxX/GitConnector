@@ -7,9 +7,14 @@
  * or the command line sees no locks at all, so nothing stops them committing over a
  * claimed scene. A git hook is the one thing every client runs.
  *
- * It is installed per repository, into .git/hooks, which is NOT versioned - so each
- * person installs it once, and it cannot be pushed onto anyone. That is a real limit and
- * the honest way to describe the feature: it protects the machines where it is enabled.
+ * It is installed per repository, into the repository's hooks directory, which is NOT
+ * versioned - so each person installs it once, and it cannot be pushed onto anyone. That
+ * is a real limit and the honest way to describe the feature: it protects the machines
+ * where it is enabled.
+ *
+ * Finding that directory is the whole difficulty. `--git-dir` is the wrong question in two
+ * common setups, and both fail the same silent way: the file is written, the app reports
+ * "installed", and git never runs it.
  */
 
 const fs = require('fs');
@@ -33,25 +38,81 @@ function sourceHookPath() {
   return null;
 }
 
-function gitDir(repo) {
+function git(repo, args) {
   return new Promise((resolve) => {
-    execFile('git', ['rev-parse', '--git-dir'], { cwd: repo, windowsHide: true }, (err, stdout) => {
-      if (err) return resolve(null);
-      const d = String(stdout).trim();
-      resolve(path.isAbsolute(d) ? d : path.join(repo, d));
+    execFile('git', args, { cwd: repo, windowsHide: true }, (err, stdout) => {
+      resolve(err ? null : String(stdout).trim());
     });
   });
 }
 
-async function hookPath(repo) {
-  const gd = await gitDir(repo);
-  return gd ? path.join(gd, 'hooks', HOOK_NAME) : null;
+/**
+ * Where git will look for hooks in THIS repository.
+ *
+ * `git rev-parse --git-path hooks` is the only reliable answer:
+ *
+ *   - In a linked worktree, `--git-dir` returns the worktree's private directory
+ *     (.git/worktrees/<name>), but hooks are read from the COMMON directory. Writing to
+ *     the private one produces a file git will never execute.
+ *   - When core.hooksPath is set - husky, lefthook, and most monorepos set it - git reads
+ *     hooks from there and ignores .git/hooks entirely.
+ *
+ * The second case is reported rather than written to: a configured hooks directory is
+ * usually inside the repository and tracked, so installing there would commit our hook
+ * onto everyone else's machine. That is exactly the thing this feature promises not to do.
+ */
+async function hooksDir(repo) {
+  const top = await git(repo, ['rev-parse', '--show-toplevel']);
+  if (!top) return null;
+  let dir = await git(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
+  if (!dir) {
+    // git < 2.31 has no --path-format; resolve the relative answer against the cwd it was
+    // relative to, which is the directory the command ran in.
+    const raw = await git(repo, ['rev-parse', '--git-path', 'hooks']);
+    if (!raw) return null;
+    dir = path.isAbsolute(raw) ? raw : path.resolve(repo, raw);
+  }
+  // Only a value set FOR THIS REPOSITORY means "the team routes hooks elsewhere". A global
+  // core.hooksPath is one person's dotfiles, points outside any repository, and would
+  // otherwise disable this feature on that machine in every project while claiming the
+  // directory was shared with their team.
+  const local = await git(repo, ['config', '--local', '--get', 'core.hooksPath']);
+  const worktree = await git(repo, ['config', '--worktree', '--get', 'core.hooksPath']);
+  return { dir, top, configured: worktree || local || '' };
 }
 
-/** installed | foreign | absent - "foreign" means someone else's hook is already there. */
+async function hookPath(repo) {
+  const h = await hooksDir(repo);
+  return h ? path.join(h.dir, HOOK_NAME) : null;
+}
+
+/**
+ * installed | foreign | absent | elsewhere
+ *
+ * "foreign" means someone else's hook is already there. "elsewhere" means this repository
+ * routes hooks through core.hooksPath, so there is nothing useful this app can install -
+ * said plainly instead of writing a file that would never run.
+ */
 async function status(repo) {
-  const target = await hookPath(repo);
-  if (!target) return { ok: false, error: 'not a git repository' };
+  const h = await hooksDir(repo);
+  if (!h) return { ok: false, error: 'not a git repository' };
+  const target = path.join(h.dir, HOOK_NAME);
+  if (fs.existsSync(target)) {
+    let body = '';
+    try { body = fs.readFileSync(target, 'utf8'); } catch { /* unreadable */ }
+    if (body.includes(MARKER)) return { ok: true, state: 'installed', path: target };
+  }
+  if (h.configured) {
+    return {
+      ok: true,
+      state: 'elsewhere',
+      path: target,
+      hooksPath: h.configured,
+      error: `this repository reads hooks from "${h.configured}" (core.hooksPath), which is usually ` +
+        'shared with the team through git. Installing there would push the hook onto everyone, so ' +
+        'it was not touched - add it to that directory by hand if you want it.',
+    };
+  }
   if (!fs.existsSync(target)) return { ok: true, state: 'absent', path: target };
   let body = '';
   try { body = fs.readFileSync(target, 'utf8'); } catch { /* unreadable */ }
@@ -67,6 +128,7 @@ async function install(repo) {
   if (!src) return { ok: false, error: 'the hook file is missing from this build' };
   const st = await status(repo);
   if (!st.ok) return st;
+  if (st.state === 'elsewhere') return { ok: false, error: st.error };
   if (st.state === 'foreign') {
     return { ok: false, error: 'this repository already has its own pre-commit hook. ' +
       'Removing it might break something, so it was left alone: ' + st.path };
@@ -96,4 +158,4 @@ async function uninstall(repo) {
   }
 }
 
-module.exports = { status, install, uninstall, HOOK_NAME, MARKER };
+module.exports = { status, install, uninstall, hookPath, HOOK_NAME, MARKER };

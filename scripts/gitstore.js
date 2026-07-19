@@ -38,6 +38,8 @@ class GitStore {
     this.remote = cfg.remote;
     this.branch = cfg.syncBranch;
     this.integrationBranch = cfg.integrationBranch;
+    // Carried so the flat index can publish an expiry a shell script can compare against.
+    this.ttlHours = cfg.ttlHours || 72;
     // Local ref lives OUTSIDE refs/heads so it is NOT shown as a branch in git
     // clients (Fork, GitHub Desktop). The registry is a single rolling orphan
     // commit - no growing history to clutter the graph.
