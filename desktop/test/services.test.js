@@ -379,6 +379,47 @@ async function main() {
   const binRead = await gitSvc.fileAtCommit(cd, git(cd, ['rev-parse', 'HEAD']).trim(), 'blob.bin');
   check('a binary file is flagged rather than rendered as text', binRead.binary === true, JSON.stringify(binRead));
 
+  // ---- which commits exist only on this machine --------------------------
+  // The Push button says "3"; it does not say WHICH three, and in a list where every row
+  // looks alike there is no way to see what you are about to send.
+  console.log('\n[unpushed commits]');
+  const up = path.join(tmp, 'unpushed');
+  git(tmp, ['clone', '-q', remote, up]);
+  git(up, ['config', 'user.email', 'dev@x']);
+  git(up, ['config', 'user.name', 'dev']);
+  git(up, ['checkout', '-q', 'main']);
+  write(path.join(up, 'shared.txt'), 'shared\n');
+  git(up, ['add', '-A']);
+  git(up, ['commit', '-qm', 'this one is pushed']);
+  git(up, ['push', '-q', 'origin', 'main']);
+  write(path.join(up, 'mine.txt'), 'mine\n');
+  git(up, ['add', '-A']);
+  git(up, ['commit', '-qm', 'this one is not']);
+
+  const upLog = await gitSvc.log(up, 20);
+  const notPushed = upLog.filter((c) => c.unpushed).map((c) => c.subject);
+  check('a commit that has not been pushed is flagged',
+    notPushed.includes('this one is not'), JSON.stringify(notPushed));
+  check('a commit that HAS been pushed is not flagged',
+    !notPushed.includes('this one is pushed'), JSON.stringify(notPushed));
+
+  git(up, ['push', '-q', 'origin', 'main']);
+  const afterPush = (await gitSvc.log(up, 20)).filter((c) => c.unpushed).map((c) => c.subject);
+  check('the flag clears once the commit is pushed', afterPush.length === 0, JSON.stringify(afterPush));
+
+  // A repo with no remote at all: everything is technically unpushed, which would mark
+  // every row and say nothing.
+  const solo = path.join(tmp, 'solo');
+  git(tmp, ['init', '-q', '-b', 'main', solo]);
+  git(solo, ['config', 'user.email', 'dev@x']);
+  git(solo, ['config', 'user.name', 'dev']);
+  write(path.join(solo, 'only.txt'), 'x\n');
+  git(solo, ['add', '-A']);
+  git(solo, ['commit', '-qm', 'alone']);
+  const soloLog = await gitSvc.log(solo, 5);
+  check('a repo with no remote marks nothing', soloLog.every((c) => !c.unpushed),
+    JSON.stringify(soloLog.map((c) => c.unpushed)));
+
   // ---- updater: the check that runs at startup ---------------------------
   // It has to fire ONCE. It is wired to the window's did-finish-load, and closing to the
   // tray and reopening builds a new window - so without a guard the offer would reappear

@@ -126,6 +126,19 @@ async function status(repo) {
   return res;
 }
 
+/**
+ * SHAs that exist on a local branch and on no remote - i.e. not pushed anywhere.
+ *
+ * Returns an empty set when the repository has no remote refs at all: there, "unpushed"
+ * would be true of every commit and marking all of them says nothing.
+ */
+async function unpushedShas(repo) {
+  const remotes = await out(repo, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
+  if (!remotes) return new Set();
+  const raw = await out(repo, ['rev-list', '--branches', '--not', '--remotes']);
+  return new Set(raw ? raw.split('\n').map((s) => s.trim()).filter(Boolean) : []);
+}
+
 async function log(repo, limit = 200) {
   const fmt = ['%H', '%h', '%P', '%an', '%ae', '%ct', '%s', '%D'].join(SEP);
   // Hide the coordination lock-registry from the history graph (excludes must precede --all).
@@ -139,6 +152,7 @@ async function log(repo, limit = 200) {
     '--date-order',
   ]);
   if (!raw) return [];
+  const unpushed = await unpushedShas(repo);
   return raw
     .split(REC)
     .map((line) => line.replace(/^\n/, ''))
@@ -154,6 +168,9 @@ async function log(repo, limit = 200) {
         ts: parseInt(ts, 10) * 1000,
         subject,
         refs: refs ? refs.split(',').map((s) => s.trim()).filter(Boolean) : [],
+        // Only on this machine. Worth showing: until it is pushed, nobody else has it
+        // and no teammate's lock can resolve against it.
+        unpushed: unpushed.has(sha),
       };
     });
 }

@@ -1,5 +1,6 @@
 /* ===== Dark theme (default) ===== */
 :root {
+  --unpushed-bg: #1b2333;
   --warn-bg: #3a2f22;
   --warn-bd: #6b5326;
   /* Tooltip: lighter than the panel so it reads as floating above, not part of it. */
@@ -47,6 +48,7 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --unpushed-bg: #eef3fb;
   --warn-bg: #fdf3dc;
   --warn-bd: #e0c98a;
   --tip-bg: #2f3440;
@@ -361,7 +363,7 @@ body.resizing.row { cursor: row-resize; }
 .commit-table .c-author .who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; }
 .avatar { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; text-transform: uppercase; }
 .commit-table .c-author .an { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
-.commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); width: 74px; }
+.commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); width: 90px; }
 .commit-table .c-date { color: var(--text-faint); width: 156px; }
 .reflabel { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; padding: 1px 7px; border-radius: 9px; margin-right: 5px; border: 1px solid; vertical-align: middle; }
 .reflabel.local { background: var(--rl-local-bg); border-color: var(--rl-local-bd); color: var(--rl-local-fg); }
@@ -624,3 +626,14 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
   background: var(--warn-bg); border: 1px solid var(--warn-bd); color: var(--text); }
 .coord-warn button { margin-left: 8px; }
 .sec-action { margin-left: 10px; font-size: 11px; padding: 1px 9px; }
+
+/* A commit that exists only on this machine. Marked, not merely counted: the Push
+   button says "3", but not WHICH three, and in a list where every row looks alike there
+   is no way to see what you are about to send. */
+.commit-table tr.unpushed { background: var(--unpushed-bg); }
+.commit-table tr.unpushed:hover { background: var(--hover); }
+.commit-table tr.unpushed.selected { background: var(--sel); }
+.commit-table tr.unpushed .c-msg { font-style: italic; }
+.commit-table tr.unpushed .c-sha { color: var(--accent); }
+.up-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%;
+  background: var(--accent); vertical-align: middle; }
