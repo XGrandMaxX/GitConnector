@@ -35,8 +35,8 @@ if errorlevel 1 goto :fail
 call npm run ship -- %VER%
 if errorlevel 1 goto :fail
 
-echo.
-echo   Done. %VER% is published - your team gets it on their next check.
+rem ship.js prints the outcome itself - it knows whether anything was actually
+rem published, and saying so again here could contradict it.
 echo.
 pause
 exit /b 0

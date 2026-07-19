@@ -96,11 +96,13 @@ function main() {
   }
   const published = lastPublished();
   if (published && cmp(next, published) <= 0) {
-    console.error(
-      `sync-version: v${published.join('.')} has already been released, and ${arg} is not newer.\n` +
-        'Clients only update to a HIGHER version, so shipping this would be invisible to everyone.'
+    console.log(
+      `  v${published.join('.')} is already released, and ${arg} is not higher.\n` +
+        '  Clients only ever move to a HIGHER version, so publishing this again would\n' +
+        '  reach nobody. Nothing to do.'
     );
-    process.exit(1);
+    // A distinct code so the caller can tell "nothing to release" from "the build broke".
+    process.exit(3);
   }
   if (currentVersion() === arg) {
     console.log(`  already at ${arg} (resuming an earlier run)`);
