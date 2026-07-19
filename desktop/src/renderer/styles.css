@@ -316,6 +316,10 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 
 /* Settings modal */
 .modal-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }
+/* The update dialog is usually opened FROM Settings, so it has to sit above it -
+   otherwise pressing "Check for updates" looks like nothing happened until you close
+   the settings window and find the answer hiding behind it. */
+#update-modal { z-index: 95; }
 .modal { width: 440px; max-width: 92%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); overflow: hidden; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
 .modal-head .x { cursor: pointer; color: var(--text-faint); }

@@ -22,6 +22,15 @@ app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-http-cache');
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 
+// One instance only. The installer launches the app on finish, and it is easy to end up
+// with a second copy from a shortcut or a leftover tray icon - two copies poll the same
+// repositories and fight over the same git locks, which reads as the app being slow.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+}
+
 let win = null;
 let tray = null;
 let repoManager = null;
@@ -284,13 +293,22 @@ app.whenReady().then(() => {
   // sync took. Sleeping the full interval after a 2-5s sync made the real period
   // nearly double the configured one, which is a large part of why a teammate's lock
   // appeared late.
-  (async function loop() {
-    const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 8));
-    const started = Date.now();
-    await pollActiveRepo();
-    const wait = Math.max(500, secs * 1000 - (Date.now() - started));
-    pollTimer = setTimeout(loop, wait);
-  })();
+  // Start polling only AFTER the window has actually painted. Kicking off git and
+  // network work while Electron is still warming up (which is exactly what happens when
+  // the installer launches the app on finish, on a machine still busy with the install
+  // and an antivirus scanning a fresh 75 MB binary) is what makes the first few seconds
+  // feel like the app has hung.
+  const startPolling = () => {
+    (async function loop() {
+      const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 8));
+      const started = Date.now();
+      await pollActiveRepo();
+      const wait = Math.max(500, secs * 1000 - (Date.now() - started));
+      pollTimer = setTimeout(loop, wait);
+    })();
+  };
+  if (win) win.webContents.once('did-finish-load', () => setTimeout(startPolling, 1500));
+  else setTimeout(startPolling, 2500);
 
   // Poll immediately when the window regains focus, and give the network another try:
   // coming back to the app is a strong signal that you want current information.

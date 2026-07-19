@@ -518,13 +518,11 @@ function fileRow(f, staged) {
   // Single click only SELECTS (shows the diff). Staging is explicit: the header
   // Stage/Unstage button or a double-click - so nothing moves by accident.
   li.onclick = () => selectFile(p, staged);
-  // Actions moved off hover and onto right-click: hover buttons were invisible until
-  // you happened to point at the row, cramped the line, and hid behind long paths.
-  li.oncontextmenu = (e) => {
-    e.preventDefault();
-    selectFile(p, staged);
-    openContextMenu(e.clientX, e.clientY, fileMenuItems(p, staged, lock));
-  };
+  // The right-click handler lives on the document (see wire()), so it needs the row to
+  // carry its own identity: selecting a file re-renders the list, which detaches this
+  // element mid-event.
+  li.dataset.path = p;
+  li.dataset.staged = staged ? '1' : '';
   li.ondblclick = () => rowAction(staged ? 'unstage' : 'stage', p);
   return li;
 }
@@ -1152,6 +1150,9 @@ function wireUpdates() {
   modal.onclick = (e) => { if (e.target === modal) close(); };
 
   window.api.on('update:available', (info) => {
+    // Opened from Settings in the common case - get Settings out of the way rather
+    // than stacking two dialogs.
+    closeSettings();
     stage = 'available';
     title.textContent = 'Update available';
     ver.textContent = `Version ${info.version}`;
@@ -1406,9 +1407,21 @@ function wire() {
   document.addEventListener('scroll', closeContextMenu, true);
   window.addEventListener('blur', closeContextMenu);
   window.addEventListener('resize', closeContextMenu);
-  // Right-clicking anywhere else dismisses it rather than stacking menus.
+  // ONE handler for right-click, on the document. It must read the row's identity
+  // BEFORE anything re-renders: selecting a file rebuilds the list, and the previous
+  // version of this code then failed its own "was the click outside?" test against a
+  // detached element and closed the menu the instant it opened.
   document.addEventListener('contextmenu', (e) => {
-    if (!e.target.closest('.filelist li')) closeContextMenu();
+    const li = e.target.closest ? e.target.closest('.filelist li') : null;
+    if (!li) {
+      closeContextMenu();
+      return;
+    }
+    e.preventDefault();
+    const p = li.dataset.path;
+    const staged = li.dataset.staged === '1';
+    openContextMenu(e.clientX, e.clientY, fileMenuItems(p, staged, lockFor(p)));
+    selectFile(p, staged); // after the menu exists, so its re-render cannot disturb it
   });
 
   wireUpdates();

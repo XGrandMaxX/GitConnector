@@ -265,7 +265,9 @@ async function install() {
     void response;
     return { ok: false, reason: 'busy' };
   }
-  setImmediate(() => autoUpdater.quitAndInstall(false, true));
+  // isSilent = true: run the NSIS installer without showing its window at all. The
+  // visible installer during an UPDATE is pure noise - the user already said yes.
+  setImmediate(() => autoUpdater.quitAndInstall(true, true));
   return { ok: true };
 }
 

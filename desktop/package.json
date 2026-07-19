@@ -1,6 +1,6 @@
 {
   "name": "gitconnector-desktop",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "GitConnector Desktop - a Fork-like git client with built-in cross-machine file coordination (soft locks).",
   "author": "GitConnector",
   "main": "src/main/main.js",
@@ -63,9 +63,10 @@
       "icon": "assets/icon.ico"
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
       "shortcutName": "GitConnector Desktop",
       "artifactName": "GitConnector-Setup-${version}.${ext}"
     },
