@@ -15,22 +15,42 @@ const SEP = String.fromCharCode(31); // unit separator between log fields (US)
 const REC = String.fromCharCode(30); // record separator between commits (RS)
 // NUL must never be passed as an ARG (Node rejects null bytes), so `log` uses REC.
 
+/** Kill a process and everything it spawned. execFile's timeout only reaches the parent. */
+function killTree(pid) {
+  try {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } else {
+      try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  } catch { /* best effort - never let cleanup throw into the caller */ }
+}
+
 function runGit(repo, args, { timeoutMs = 0, readOnly = false, env: envOverride = null } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
   // any other process - our own worker, a Claude Code hook, or Fork - fails hard with
   // "Unable to create index.lock". Measured on git 2.51: it works for `status` but is
   // ignored by `git diff`, so it is a partial fix and the retry below is the other half.
-  const base = readOnly ? { ...process.env, GIT_OPTIONAL_LOCKS: '0' } : process.env;
+  // Never wait for a human. An expired credential used to leave one git process blocked
+  // per poll - hundreds of them within a couple of hours, with the credential helper's
+  // orphans behind each. A stored credential is still used; only ASKING is forbidden.
+  const noPrompt = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  const base = readOnly
+    ? { ...process.env, ...noPrompt, GIT_OPTIONAL_LOCKS: '0' }
+    : { ...process.env, ...noPrompt };
   // Callers may need their own variables - probing an unknown URL must set
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
   const env = envOverride ? { ...base, ...envOverride } : base;
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       'git',
       args,
       { cwd: repo, env, maxBuffer: 128 * 1024 * 1024, windowsHide: true, timeout: timeoutMs || undefined },
       (err, stdout, stderr) => {
+        // A timeout kills git.exe only. Its children - git-remote-https and the credential
+        // helper - survive detached, which is how a machine ends up with hundreds of them.
+        if (err && err.killed && child && child.pid) killTree(child.pid);
         resolve({
           ok: !err,
           code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,

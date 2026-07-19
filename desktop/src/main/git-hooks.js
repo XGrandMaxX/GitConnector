@@ -40,9 +40,20 @@ function sourceHookPath() {
 
 function git(repo, args) {
   return new Promise((resolve) => {
-    execFile('git', args, { cwd: repo, windowsHide: true }, (err, stdout) => {
-      resolve(err ? null : String(stdout).trim());
-    });
+    execFile(
+      'git',
+      args,
+      {
+        cwd: repo,
+        windowsHide: true,
+        // Never wait for a human, and never wait forever. These are pure local queries,
+        // so a second is generous; without either guard a stuck one is invisible and the
+        // poll starts four more eight seconds later.
+        timeout: 5000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+      },
+      (err, stdout) => resolve(err ? null : String(stdout).trim())
+    );
   });
 }
 

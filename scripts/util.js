@@ -15,6 +15,24 @@ const fs = require('fs');
  * Run git with the given args. Returns {code, stdout, stderr, ok}.
  * Never throws (unless `mustSucceed` is set). stdout/stderr are trimmed strings.
  */
+/**
+ * Environment every git invocation gets, whatever else the caller asks for.
+ *
+ * When the stored credential for a remote expires, a git command that touches the network
+ * blocks waiting for one. Nothing is there to answer: the app runs git headless, and the
+ * credential helper's own prompt has nobody to talk to either. The command never returns,
+ * and the poll starts another one eight seconds later.
+ *
+ * Measured on this machine after a gitlab.com credential lapsed: 535 stuck git processes
+ * and 205 orphaned credential helpers, accumulated over about two hours, enough to make
+ * the whole machine crawl. With these two variables the same command fails in a second.
+ *
+ * GIT_TERMINAL_PROMPT alone is not enough - it governs git's own prompt, while Git
+ * Credential Manager is a helper with a UI of its own. Neither stops a STORED credential
+ * from being used; they only forbid asking a human for a new one.
+ */
+const NO_PROMPT = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+
 function runGit(args, opts = {}) {
   const {
     cwd = process.cwd(),
@@ -27,7 +45,7 @@ function runGit(args, opts = {}) {
   const res = spawnSync('git', args, {
     cwd,
     input,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: { ...process.env, ...NO_PROMPT, ...(env || {}) },
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     timeout: timeoutMs > 0 ? timeoutMs : undefined,
@@ -63,7 +81,7 @@ function runGitBuffer(args, opts = {}) {
   const res = spawnSync('git', args, {
     cwd,
     input,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: { ...process.env, ...NO_PROMPT, ...(env || {}) },
     maxBuffer: 64 * 1024 * 1024,
     timeout: timeoutMs > 0 ? timeoutMs : undefined,
     windowsHide: true,
@@ -189,6 +207,7 @@ function touchStamp(stampFile) {
 }
 
 module.exports = {
+  NO_PROMPT,
   runGit,
   runGitBuffer,
   gitOut,

@@ -988,6 +988,31 @@ async function main() {
     !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Other.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
+  // ---- git must never wait for a human ----
+  // When the stored gitlab.com credential lapsed, every poll left a git process blocked on
+  // a credential prompt nobody could answer: 535 of them plus 205 orphaned credential
+  // helpers within about two hours, enough to make the machine crawl. A stored credential
+  // is still used - only asking for a new one is forbidden.
+  console.log('\n[no interactive git]');
+  const utilMod = require('../../scripts/util');
+  check('the engine forbids prompting', utilMod.NO_PROMPT.GIT_TERMINAL_PROMPT === '0');
+  check('and forbids the credential helper prompting too',
+    utilMod.NO_PROMPT.GCM_INTERACTIVE === 'never', JSON.stringify(utilMod.NO_PROMPT));
+  const svcSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
+  check('the desktop app sets both on every git call',
+    /GIT_TERMINAL_PROMPT: '0'[\s\S]{0,60}GCM_INTERACTIVE: 'never'/.test(svcSrc));
+  // An unreachable host with no credentials must FAIL, not hang.
+  const noAuth = path.join(tmp, 'noauth');
+  git(tmp, ['init', '-q', '-b', 'main', noAuth]);
+  git(noAuth, ['remote', 'add', 'origin', 'https://gitlab.com/definitely-not/a-real-project-xyz.git']);
+  const t0 = Date.now();
+  const authProbe = spawnSync('git', ['ls-remote', 'origin'], {
+    cwd: noAuth, encoding: 'utf8', timeout: 30000,
+    env: { ...process.env, ...utilMod.NO_PROMPT },
+  });
+  check('a remote needing credentials fails instead of hanging',
+    authProbe.status !== 0 && Date.now() - t0 < 25000, `${Date.now() - t0}ms status=${authProbe.status}`);
+
   // ---- a project access token is not a person ----
   // Pasting the token used to publish releases identified the owner of the project as
   // "project_84583184_bot_..." on somebody else's project, and the app offered them a

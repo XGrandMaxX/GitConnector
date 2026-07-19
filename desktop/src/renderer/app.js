@@ -286,7 +286,25 @@ async function selectRepo(r) {
  * so they no longer wait on a coordination round trip to feel done. The background
  * poller still refreshes with claim enabled, so a new file is locked within one poll.
  */
-async function refreshActive({ claim = true } = {}) {
+/**
+ * One refresh at a time.
+ *
+ * The poll fires every 8 s whatever else is happening, and on a large repository a refresh
+ * can outlast that. Two of them interleaving is how the older answer ends up painted over
+ * the newer one - and how the work doubles just when the machine is already behind.
+ */
+let refreshBusy = false;
+async function refreshActive(opts) {
+  if (refreshBusy) return undefined;
+  refreshBusy = true;
+  try {
+    return await refreshActiveInner(opts);
+  } finally {
+    refreshBusy = false;
+  }
+}
+
+async function refreshActiveInner({ claim = true } = {}) {
   if (!state.repo) return;
   state.overview = await invoke('repo:overview', { repo: state.repo });
   const { status, coordination } = state.overview;
@@ -422,7 +440,7 @@ function setView(view) {
   if (view === 'changes') renderChanges();
   if (view === 'history') loadHistory(true);
   if (view === 'team') renderTeam();
-  if (view === 'coord') renderCoord();
+  if (view === 'coord') { renderCoord(); refreshCoordSettings(); }
 }
 
 /** Show/hide the bottom console panel. */
@@ -660,12 +678,23 @@ async function createBranchFromDialog() {
  */
 const term = { history: [], pos: -1 };
 
+/**
+ * How many lines the console keeps. Beyond this the oldest are dropped.
+ *
+ * Nothing trimmed this before, and the stall watcher feeds it automatically - one line per
+ * long task. Each append then sets scrollTop = scrollHeight, forcing a reflow over
+ * everything ever printed: measured at 3.6 ms with 1000 lines and 177 ms with 50 000. A
+ * stall detector loud enough to cause the stalls it reports.
+ */
+const TERM_MAX_LINES = 2000;
+
 function termWrite(text, cls) {
   const out = $('term-out');
   const span = document.createElement('span');
   if (cls) span.className = cls;
   span.textContent = text.endsWith('\n') ? text : text + '\n';
   out.appendChild(span);
+  while (out.childElementCount > TERM_MAX_LINES) out.removeChild(out.firstChild);
   out.scrollTop = out.scrollHeight;
 }
 
@@ -2512,6 +2541,19 @@ async function renderCoord() {
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
   renderRoster(c.members || [], c.others || []);
+}
+
+/**
+ * The parts of Coordination that only change when somebody changes them.
+ *
+ * These were in renderCoord, which the 8-second poll calls whenever the tab is open. The
+ * hook status alone is four separate git invocations, so leaving this tab open cost about
+ * 1800 git processes an hour and roughly 14 000 over a working day - to re-read three
+ * things that had not moved. They are read on entering the view and after the buttons that
+ * change them, which is when they can actually differ.
+ */
+async function refreshCoordSettings() {
+  if (!state.repo) return;
   const text = await invoke('lock:rulesGet', { repo: state.repo });
   if (document.activeElement !== $('rules-text')) $('rules-text').value = text || '';
   refreshClaudeStatus();
