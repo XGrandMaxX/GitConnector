@@ -121,13 +121,28 @@ async function saveSettings() {
   const theme = themeBtn ? themeBtn.dataset.theme : 'dark';
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
-  appCfg = await invoke('app:setSettings', { theme, username, notifications });
-  if (state.repo) await saveIgnore({ quiet: true });
-  applyTheme(theme);
-  const changed = await applyIdentity();
-  closeSettings();
-  toast('Settings saved', 'ok');
-  if (changed) await refreshActive();
+  // Saving writes to disk, can rename the lock owner in the registry and push - none of
+  // that is instant. The dialog used to vanish the moment the button was pressed, so a
+  // slow save looked like a dialog that closed without doing anything.
+  const btn = $('set-save');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  $('set-cancel').disabled = true;
+  try {
+    appCfg = await invoke('app:setSettings', { theme, username, notifications });
+    if (state.repo) await saveIgnore({ quiet: true });
+    applyTheme(theme);
+    const changed = await applyIdentity();
+    closeSettings();
+    toast('Settings saved', 'ok');
+    if (changed) await refreshActive();
+  } finally {
+    // Restore even on failure, or a failed save leaves a dead button behind.
+    btn.disabled = false;
+    btn.textContent = label;
+    $('set-cancel').disabled = false;
+  }
 }
 /** Push the chosen display name as the lock owner for the active repo (GitConnector only). */
 /**
@@ -871,6 +886,15 @@ function wireCommitTabs() {
   };
   $('ftree-changed-only').onchange = renderCommitTree;
 
+  // Redraw the visible slice as the list scrolls. rAF-throttled: a scroll can fire many
+  // times per frame and there is no point rebuilding rows more than once per paint.
+  let scrollPending = false;
+  $('history-top').addEventListener('scroll', () => {
+    if (scrollPending) return;
+    scrollPending = true;
+    requestAnimationFrame(() => { scrollPending = false; renderCommitRows(); });
+  });
+
   // Up/Down through history. Once a row is auto-selected the list LOOKS focused, and
   // reaching for the arrow keys is the first thing anyone tries.
   document.addEventListener('keydown', (e) => {
@@ -1492,26 +1516,73 @@ async function loadHistoryInner() {
   // table - and a load started before a repo switch must never paint into the new one.
   if (seq !== historySeq || state.repo !== forRepo) return;
   state.commits = commits;
-  const graph = computeGraph(state.commits);
-  const gw = graph.maxLanes * LANE_W;
+  state.graph = computeGraph(state.commits);
+  renderCommitRows(true);
+}
+
+const ROW_BUFFER = 12; // drawn above and below the viewport, so scrolling is not blank
+
+/** Which slice of the history is currently on screen. */
+function rowWindow() {
+  const box = $('history-top');
+  const total = state.commits.length;
+  if (!box || !total) return { start: 0, end: 0, total };
+  const first = Math.floor(box.scrollTop / ROW_H);
+  const visible = Math.ceil((box.clientHeight || 400) / ROW_H);
+  const start = Math.max(0, first - ROW_BUFFER);
+  const end = Math.min(total, first + visible + ROW_BUFFER);
+  return { start, end, total };
+}
+
+function commitRowEl(c, i, gw) {
+  const tr = document.createElement('tr');
+  tr.className = state.selectedCommit === c.sha ? 'selected' : '';
+  const isHead = c.refs.some(isHeadRef);
+  tr.innerHTML =
+    `<td class="c-graph" style="width:${gw}px">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
+    `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${esc(c.subject)}</span></td>` +
+    `<td class="c-author"><span class="who">${avatarHTML(c.author)}<span class="an">${esc(c.author)}</span></span></td>` +
+    `<td class="c-sha">${esc(c.short)}</td>` +
+    `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
+  // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
+  // added at the top, index-based lookup would silently select the neighbour.
+  tr.dataset.sha = c.sha;
+  tr.onclick = () => selectCommit(c);
+  return tr;
+}
+
+/** A spacer standing in for rows that are not drawn, so the scrollbar stays honest. */
+function spacerRow(rows) {
+  const tr = document.createElement('tr');
+  tr.className = 'vspace';
+  tr.innerHTML = `<td colspan="5" style="height:${rows * ROW_H}px;padding:0;border:0"></td>`;
+  return tr;
+}
+
+let drawnWindow = { start: -1, end: -1 };
+function renderCommitRows(force) {
+  if (!state.commits) return;
+  const { start, end, total } = rowWindow();
+  if (!force && start === drawnWindow.start && end === drawnWindow.end) return;
+  drawnWindow = { start, end };
+  const gw = state.graph.maxLanes * LANE_W;
   const tb = $('commit-rows');
+  const frag = document.createDocumentFragment();
+  if (start > 0) frag.appendChild(spacerRow(start));
+  for (let i = start; i < end; i++) frag.appendChild(commitRowEl(state.commits[i], i, gw));
+  if (end < total) frag.appendChild(spacerRow(total - end));
   tb.innerHTML = '';
-  state.commits.forEach((c, i) => {
-    const tr = document.createElement('tr');
-    tr.className = state.selectedCommit === c.sha ? 'selected' : '';
-    const isHead = c.refs.some(isHeadRef);
-    tr.innerHTML =
-      `<td class="c-graph" style="width:${gw}px">${rowGraphSVG(graph.rows[i], graph.maxLanes)}</td>` +
-      `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}${esc(c.subject)}</td>` +
-      `<td class="c-author"><span class="who">${avatarHTML(c.author)}<span class="an">${esc(c.author)}</span></span></td>` +
-      `<td class="c-sha">${esc(c.short)}</td>` +
-      `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
-    // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
-    // added at the top, index-based lookup would silently select the neighbour.
-    tr.dataset.sha = c.sha;
-    tr.onclick = () => selectCommit(c);
-    tb.appendChild(tr);
-  });
+  tb.appendChild(frag);
+}
+
+/** Bring a commit into view by index, drawing its row if it is outside the window. */
+function revealCommit(i) {
+  const box = $('history-top');
+  if (!box || i < 0) return;
+  const top = i * ROW_H;
+  if (top < box.scrollTop) box.scrollTop = top;
+  else if (top + ROW_H > box.scrollTop + box.clientHeight) box.scrollTop = top + ROW_H - box.clientHeight;
+  renderCommitRows();
 }
 let commitSeq = 0;
 let fileSeq = 0; // bumped per file request, so a slow read cannot overwrite a newer one
@@ -1530,11 +1601,9 @@ async function selectCommit(c, { scroll = false } = {}) {
   // Repaint the selection directly. This used to call loadHistoryInner(), i.e. re-run
   // git log and rebuild all 300 rows (each with a generated SVG graph cell) to move one
   // highlight - which is why clicking down a run of commits flickered.
-  const rows = $('commit-rows').children;
-  for (const tr of rows) tr.classList.toggle('selected', tr.dataset.sha === c.sha);
-  if (scroll) {
-    const row = [...rows].find((tr) => tr.dataset.sha === c.sha);
-    if (row) row.scrollIntoView({ block: 'nearest' });
+  if (scroll) revealCommit(state.commits.findIndex((x) => x.sha === c.sha));
+  for (const tr of $('commit-rows').children) {
+    if (tr.dataset.sha) tr.classList.toggle('selected', tr.dataset.sha === c.sha);
   }
 
   $('commit-meta').innerHTML =

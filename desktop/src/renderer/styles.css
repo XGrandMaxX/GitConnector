@@ -150,7 +150,10 @@ textarea { resize: none; }
 /* ---- Repo actions (in the sidebar, under the project name) ---------------
    These act on the project shown below them, so they live with it instead of in a
    global header where they were far from everything they affect. */
-.repo-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+/* Capped. Dragged wide, the three buttons stretched to ~200px each and the Sync bar ran
+   the whole width - a shape nobody would design on purpose. The sidebar is widened to
+   read long branch names, not to inflate its buttons. */
+.repo-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); max-width: 330px; }
 .repo-actions button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; position: relative; padding: 8px 4px; font-size: 11px; background: var(--panel); border: 1px solid var(--line-2); color: var(--text-dim); }
 .repo-actions button:hover { color: var(--text); border-color: var(--accent); background: var(--hover); }
 .repo-actions button:disabled { opacity: .45; }
@@ -334,6 +337,8 @@ body.resizing.row { cursor: row-resize; }
 .history-top { flex: 1.4; overflow-y: auto; overflow-x: hidden; border-bottom: 1px solid var(--line); min-height: 90px; }
 .commit-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .commit-table tr { cursor: pointer; }
+.commit-table tr.vspace { cursor: default; }
+.commit-table tr.vspace:hover { background: none; }
 .commit-table tr:hover { background: var(--hover); }
 .commit-table tr.selected { background: var(--sel); }
 .commit-table td { padding: 0 10px; height: 30px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -342,7 +347,11 @@ body.resizing.row { cursor: row-resize; }
 /* auto, NOT 100%. With table-layout:fixed a 100% column plus the fixed pixel columns
    sums past the table width, and the overflow lands on author/sha/date - they vanished
    off the right edge on any window narrower than about 1800px. */
-.commit-table .c-msg { width: auto; }
+.commit-table .c-msg { width: auto; display: flex; align-items: center; overflow: hidden; }
+/* The labels are fixed-size and the subject is elastic, so only the subject gives way.
+   Sharing one overflow:hidden cell sliced the last branch pill in half. */
+.commit-table .c-msg .reflabel { flex: none; }
+.commit-table .c-subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .commit-table .c-msg.head { font-weight: 700; }
 .commit-table .c-author { width: 170px; }
 .commit-table .c-author .who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; }
