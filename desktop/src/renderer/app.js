@@ -98,6 +98,11 @@ function openSettings() {
   }
   $('set-username').value = appCfg.username || '';
   $('set-notif').checked = appCfg.notifications !== false;
+  // Per-project, so it is only meaningful with a repo open.
+  const ign = $('ignore-text');
+  const cur = state.overview && state.overview.coordination;
+  ign.value = cur && cur.lockIgnore ? cur.lockIgnore.join('\n') : '';
+  ign.disabled = !state.repo;
   $('settings-modal').classList.remove('hidden');
   refreshVersionRow();
 }
@@ -111,6 +116,7 @@ async function saveSettings() {
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
   appCfg = await invoke('app:setSettings', { theme, username, notifications });
+  if (state.repo) await saveIgnore({ quiet: true });
   applyTheme(theme);
   const changed = await applyIdentity();
   closeSettings();
@@ -316,13 +322,27 @@ const autoClaimSkip = new Set();
  * The badges were markup with nothing ever writing to them, so "3 commits to push" was
  * information the app had and never showed.
  */
+/**
+ * Branch glyph, matching the app icon.
+ *
+ * The old `⎇` character branched sideways and rendered in whatever the system font
+ * had, so it sat differently next to every label. This is the same shape as the icon
+ * in the tray and the title bar: vertical, mirrored on X, one weight everywhere.
+ */
+const BRANCH_SVG =
+  '<svg class="gico" viewBox="0 0 16 16" aria-hidden="true"><g transform="scale(-1,1) translate(-16,0)">' +
+  '<path fill="currentColor" d="M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 ' +
+  '2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.492 2.492 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 ' +
+  '9.5 3.25Zm-6 8.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0-9a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 ' +
+  '0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z"/></g></svg>';
+
 function renderStatus(ov) {
   const b = (ov && ov.branch) || {};
   const c = (ov && ov.coordination) || {};
   $('behind').textContent = b.behind ? String(b.behind) : '';
   $('ahead').textContent = b.ahead ? String(b.ahead) : '';
 
-  $('sb-branch').textContent = b.branch ? `⎇ ${b.branch}` : '';
+  $('sb-branch').innerHTML = b.branch ? BRANCH_SVG + '<span>' + esc(b.branch) + '</span>' : '';
   $('sb-branch').title = b.upstream ? `tracking ${b.upstream}` : 'no upstream set';
 
   if (!c.initialized) {
@@ -387,7 +407,7 @@ async function renderSidebarBranches() {
     if (x.behind) tracking.push(`${x.behind}↓`);
     if (x.ahead) tracking.push(`${x.ahead}↑`);
     li.innerHTML =
-      `<span class="bico">${x.current ? '✓' : '⎇'}</span>` +
+      `<span class="bico">${x.current ? '✓' : BRANCH_SVG}</span>` +
       `<span class="bname">${esc(x.name)}</span>` +
       (tracking.length ? `<span class="behind">${tracking.join(' ')}</span>` : '');
     li.title = x.name + (x.upstream ? ` -> ${x.upstream}` : '') + (x.current ? '' : '  (right-click to delete)');
@@ -621,7 +641,7 @@ function wireTerminal() {
  * barely better than a fixed one.
  */
 function wireSplitters() {
-  const layout = { sidebar: 224, leftPane: 0, commitBox: 0, ...(appCfg.layout || {}) };
+  const layout = { sidebar: 224, leftPane: 0, commitBox: 0, histDetail: 0, ...(appCfg.layout || {}) };
   const boundsOf = {}; // filled in below; used by both fit() and the drag handlers
 
   const apply = () => {
@@ -634,6 +654,12 @@ function wireSplitters() {
       layout.leftPane = fit(layout.leftPane, 'leftPane');
       left.style.width = layout.leftPane + 'px';
       left.style.flex = '0 0 auto'; // width only wins once flex stops sizing it
+    }
+    const det = $('history-detail');
+    if (det && layout.histDetail) {
+      layout.histDetail = fit(layout.histDetail, 'histDetail');
+      det.style.height = layout.histDetail + 'px';
+      det.style.flex = '0 0 auto';
     }
     const box = document.querySelector('.commit-box');
     if (box && layout.commitBox) {
@@ -680,7 +706,7 @@ function wireSplitters() {
       const startSize = axis === 'x' ? rect.width : rect.height;
       // The commit box grows when dragged UP, so its delta is inverted.
       // These two grow when dragged UP, so their delta is inverted.
-      const invert = id === 'split-commit' || id === 'split-term';
+      const invert = id === 'split-commit' || id === 'split-term' || id === 'split-history';
       const bounds = boundsFor();
       el.classList.add('dragging');
       document.body.classList.add('resizing');
@@ -707,6 +733,7 @@ function wireSplitters() {
       if (id === 'split-sidebar') layout.sidebar = 224;
       if (id === 'split-diff') layout.leftPane = 0;
       if (id === 'split-commit') layout.commitBox = 0;
+      if (id === 'split-history') layout.histDetail = 0;
       const node = target();
       if (node) { node.style.width = ''; node.style.height = ''; node.style.flex = ''; }
       apply();
@@ -730,11 +757,19 @@ function wireSplitters() {
     if (!w) return null;
     return clamp(260, w * DEFAULTS.leftPaneFraction, w - 340);
   };
+  boundsOf.histDetail = () => {
+    const view = $('view-history');
+    const hh = view ? view.getBoundingClientRect().height : 0;
+    if (!hh) return null;
+    // Leave at least 8 commit rows visible above it - a commit list you cannot scan is
+    // not worth the detail panel it bought.
+    return clamp(140, hh * 0.42, hh - 250);
+  };
   boundsOf.commitBox = () => {
     const pane = document.querySelector('.pane-left');
     const h = pane ? pane.getBoundingClientRect().height : 0;
     if (!h) return null;
-    return clamp(100, DEFAULTS.commitBox, h - 240);
+    return clamp(126, DEFAULTS.commitBox, h - 240);
   };
 
   drag('split-sidebar', () => $('sidebar'), 'x', (px) => {
@@ -756,7 +791,14 @@ function wireSplitters() {
     el.style.height = px + 'px';
     el.style.flex = '0 0 auto';
     // ...and always leave room for both file lists above it.
-  }, () => boundsOf.commitBox() || [100, 390]);
+  }, () => boundsOf.commitBox() || [126, 390]);
+
+  drag('split-history', () => $('history-detail'), 'y', (px) => {
+    layout.histDetail = px;
+    const el = $('history-detail');
+    el.style.height = px + 'px';
+    el.style.flex = '0 0 auto';
+  }, () => boundsOf.histDetail() || [140, 600]);
 
   drag('split-term', () => $('term-panel'), 'y', (px) => {
     layout.term = px;
@@ -766,6 +808,71 @@ function wireSplitters() {
 
   // Shrinking the window can put a saved size out of range; pull it back.
   window.addEventListener('resize', () => { apply(); save(); });
+}
+
+// ---- Tooltips ------------------------------------------------------------
+/**
+ * Custom tooltips, replacing the browser's own.
+ *
+ * The native ones appear after roughly a second, in the OS style, wherever Windows
+ * decides - which in a dark app looks like something from another program. These show
+ * in ~250ms, follow the app's theme, wrap long text, and stay inside the window.
+ *
+ * `title` is moved to `data-tip` on first hover, so markup keeps using plain title
+ * attributes and dynamically created elements work with no extra wiring.
+ */
+const TIP_DELAY_MS = 250;
+let tipEl = null;
+let tipTimer = null;
+
+function tipNode() {
+  if (!tipEl) {
+    tipEl = document.createElement('div');
+    tipEl.className = 'tip hidden';
+    document.body.appendChild(tipEl);
+  }
+  return tipEl;
+}
+function hideTip() {
+  clearTimeout(tipTimer);
+  if (tipEl) tipEl.classList.add('hidden');
+}
+function showTipFor(el) {
+  const text = el.getAttribute('data-tip');
+  if (!text) return;
+  const tip = tipNode();
+  tip.textContent = text;
+  tip.classList.remove('hidden');
+  const r = el.getBoundingClientRect();
+  const t = tip.getBoundingClientRect();
+  // Prefer below; flip above when there is no room. Always clamp horizontally.
+  let top = r.bottom + 6;
+  if (top + t.height > window.innerHeight - 4) top = Math.max(4, r.top - t.height - 6);
+  const left = Math.max(6, Math.min(r.left, window.innerWidth - t.width - 6));
+  tip.style.left = left + 'px';
+  tip.style.top = top + 'px';
+}
+function wireTooltips() {
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest('[title], [data-tip]');
+    if (!el) return;
+    // Move title -> data-tip so the OS tooltip never competes with ours.
+    const native = el.getAttribute('title');
+    if (native) {
+      el.setAttribute('data-tip', native);
+      el.removeAttribute('title');
+    }
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => showTipFor(el), TIP_DELAY_MS);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (el) hideTip();
+  });
+  // Anything that means "the pointer moved on" should dismiss it.
+  document.addEventListener('mousedown', hideTip);
+  document.addEventListener('scroll', hideTip, true);
+  window.addEventListener('blur', hideTip);
 }
 
 // ---- Context menu --------------------------------------------------------
@@ -1115,10 +1222,10 @@ function reflabelHTML(refs) {
   return refs
     .map((r) => {
       if (r.startsWith('tag:')) return `<span class="reflabel tag">🏷 ${esc(r.slice(4).trim())}</span>`;
-      if (r.startsWith('HEAD -> ')) return `<span class="reflabel head">⎇ ${esc(r.slice(8))}</span>`;
+      if (r.startsWith('HEAD -> ')) return `<span class="reflabel head">${BRANCH_SVG}${esc(r.slice(8))}</span>`;
       if (r === 'HEAD') return '';
       if (r.includes('/')) return `<span class="reflabel remote">⬡ ${esc(r)}</span>`;
-      return `<span class="reflabel local">⎇ ${esc(r)}</span>`;
+      return `<span class="reflabel local">${BRANCH_SVG}${esc(r)}</span>`;
     })
     .join('');
 }
@@ -1306,7 +1413,6 @@ async function renderCoord() {
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
   renderRoster(c.members || [], c.others || []);
-  if (document.activeElement !== $('ignore-text')) $('ignore-text').value = (c.lockIgnore || []).join('\n');
   const text = await invoke('lock:rulesGet', { repo: state.repo });
   if (document.activeElement !== $('rules-text')) $('rules-text').value = text || '';
   refreshClaudeStatus();
@@ -1341,10 +1447,10 @@ async function enforceGate() {
   $('setup-gate').classList.toggle('hidden', !!installed);
   return installed;
 }
-async function saveIgnore() {
+async function saveIgnore({ quiet = false } = {}) {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
   await invoke('lock:setConfig', { repo: state.repo, key: 'lockIgnore', value: patterns });
-  toast('Ignore list saved', 'ok');
+  if (!quiet) toast('Ignore list saved', 'ok');
   await refreshActive();
 }
 /** "a/b/c.cs" -> { dir: "a/b/", name: "c.cs" } so each part can be styled separately. */
@@ -1751,6 +1857,77 @@ async function refreshVersionRow() {
  * Splitting remote and branch into two fields was technically correct but made you
  * type a branch name you could already see in the sidebar.
  */
+/**
+ * Pull dialog.
+ *
+ * Pull used to be a single button running `git pull --ff`, which meant no say in where
+ * from, and a hard stop whenever the tree was dirty. This offers the same three
+ * questions Fork asks - remote, branch, and what it merges into - plus the two options
+ * that decide how the incoming commits land.
+ */
+async function openPullDialog() {
+  const ov = state.overview || {};
+  const cur = (ov.branch && ov.branch.branch) || '';
+  const upstream = (ov.branch && ov.branch.upstream) || '';
+  $('pull-into').textContent = cur || '(no branch)';
+  $('pull-rebase').checked = false;
+  $('pull-stash').checked = false;
+
+  const remotes = await invoke('git:remotes', { repo: state.repo }).catch(() => []);
+  const names = (remotes || []).map((r) => (typeof r === 'string' ? r : r.name)).filter(Boolean);
+  const rSel = $('pull-remote');
+  rSel.innerHTML = (names.length ? names : ['origin'])
+    .map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  // Default to the remote this branch already tracks.
+  if (upstream && upstream.includes('/')) rSel.value = upstream.slice(0, upstream.indexOf('/'));
+
+  const fillBranches = async () => {
+    const remote = rSel.value;
+    const list = await invoke('git:remoteBranches', { repo: state.repo, remote }).catch(() => []);
+    const bs = (list || []).map((b) => (typeof b === 'string' ? b : b.name)).filter(Boolean);
+    $('pull-branch').innerHTML = bs.length
+      ? bs.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')
+      : `<option value="${esc(remote + '/' + cur)}">${esc(remote + '/' + cur)}</option>`;
+    // Prefer the tracked branch, then one matching the current branch name.
+    const want = upstream || `${remote}/${cur}`;
+    if (bs.includes(want)) $('pull-branch').value = want;
+    pullHint();
+  };
+  const pullHint = () => {
+    const src = $('pull-branch').value || '';
+    const how = $('pull-rebase').checked ? 'rebased onto' : 'merged into';
+    $('pull-hint').textContent = src ? `${src} will be ${how} ${cur}` : '';
+  };
+  rSel.onchange = fillBranches;
+  $('pull-branch').onchange = pullHint;
+  $('pull-rebase').onchange = pullHint;
+  await fillBranches();
+  $('pull-modal').classList.remove('hidden');
+}
+async function runPull() {
+  const remote = $('pull-remote').value;
+  const branch = $('pull-branch').value;
+  const rebase = $('pull-rebase').checked;
+  const stash = $('pull-stash').checked;
+  $('pull-modal').classList.add('hidden');
+  await withBusy(async () => {
+    const r = await invoke('git:pull', { repo: state.repo, remote, branch, rebase, stash });
+    if (r && r.ok === false) {
+      toast(r.stderr || r.error || 'Pull failed', 'err');
+      return;
+    }
+    // A stash that would not reapply is the one outcome the user MUST notice: the pull
+    // worked, so a plain "Pulled" would hide the fact that their edits are parked.
+    if (r && r.stashConflict) {
+      toast('Pulled, but reapplying your changes conflicts - they are safe in the stash', 'warn');
+      termWrite(r.out || 'git stash pop conflicted', 'err');
+    } else {
+      toast('Pulled', 'ok');
+    }
+    await refreshActive();
+  });
+}
+
 async function openPushDialog() {
   if (!state.repo) return;
   const bi = state.overview ? state.overview.branch : await invoke('git:branchInfo', { repo: state.repo });
@@ -1909,9 +2086,9 @@ async function doPush() {
 
 async function toolbar(act) {
   if (act === 'push') return openPushDialog();
+  if (act === 'pull') return openPullDialog();
   await withBusy(async () => {
     if (act === 'fetch') await gitMut('git:fetch', { repo: state.repo }, 'Fetched');
-    else if (act === 'pull') await gitMut('git:pull', { repo: state.repo }, 'Pulled');
     else if (act === 'sync') {
       const r = await invoke('lock:sync', { repo: state.repo });
       toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
@@ -1946,13 +2123,15 @@ function wire() {
   wireTerminal();
   $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);
   $('btn-rules-save').onclick = saveRules;
-  $('btn-ignore-save').onclick = saveIgnore;
   $('btn-claude-toggle').onclick = toggleClaude;
   // Settings modal
   $('btn-settings').onclick = openSettings;
   $('set-close').onclick = closeSettings;
   $('set-cancel').onclick = closeSettings;
   $('set-save').onclick = saveSettings;
+  $('pull-close').onclick = $('pull-cancel').onclick = () => $('pull-modal').classList.add('hidden');
+  $('pull-go').onclick = runPull;
+  $('sb-sync').onclick = () => setView('coord');
   $('settings-modal').onclick = (e) => { if (e.target === $('settings-modal')) closeSettings(); };
   $('push-close').onclick = closePush;
   $('push-cancel').onclick = closePush;
@@ -2080,6 +2259,7 @@ function wire() {
 // defaults and then jump.
 loadAppSettings().then(() => {
   wireSplitters();
+  wireTooltips();
   if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open
 }); // apply theme ASAP
 wire();

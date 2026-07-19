@@ -132,6 +132,7 @@
                 <tbody id="commit-rows"></tbody>
               </table>
             </div>
+            <div class="splitter splitter-h" id="split-history" title="Drag to resize · double-click to reset"></div>
             <div class="history-detail" id="history-detail">
               <div id="commit-meta" class="commit-meta"></div>
               <div class="detail-split">
@@ -148,7 +149,7 @@
                 <b>Coordination</b> shows which files are being edited on other machines (by
                 teammates or by Claude) but not yet pushed/merged, so you don't collide.
                 Everything in <b>Local Changes</b> is claimed automatically (except the ignore
-                patterns below); a lock frees itself once your change is reverted or merged, or
+                patterns set in Settings); a lock frees itself once your change is reverted or merged, or
                 you can release it by hand. <b>Sync locks</b> publishes your claims and picks up
                 others' - it never touches your code or branches.
               </div>
@@ -198,12 +199,14 @@
                 </div>
               </div>
               <div class="rules-block">
-                <div class="rules-head"><h3>Auto-lock ignore (one glob per line)</h3><button id="btn-ignore-save">Save ignore</button></div>
-                <textarea id="ignore-text" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
-              </div>
-              <div class="rules-block">
-                <div class="rules-head"><h3>Project rules (shared)</h3><button id="btn-rules-save" class="accent">Save rules</button></div>
-                <textarea id="rules-text" spellcheck="false" placeholder="Shared, synced project rules…"></textarea>
+                <div class="rules-head">
+                  <h3>Project rules (shared)
+                    <span class="info" tabindex="0" title="A shared note that syncs to everyone on this project and is given to Claude Code as project context. Use it for conventions a teammate (or Claude) cannot infer from the code: which folders are owned by whom, what must never be edited directly, which scenes to keep locked while working. Plain text, one rule per line.">!</span>
+                  </h3>
+                  <button id="btn-rules-save" class="accent">Save rules</button>
+                </div>
+                <div class="rules-note">Synced to everyone on this project and handed to Claude Code as context.</div>
+                <textarea id="rules-text" spellcheck="false" placeholder="Conventions everyone (and Claude) should follow, one per line. For example:&#10;&#10;Scenes in Assets/Scenes/Levels are owned by level-design - ask before editing.&#10;Never edit generated files under Assets/Plugins/Generated.&#10;Lock the whole .unity file while working, merges there are unreliable."></textarea>
               </div>
             </div>
           </section>
@@ -236,7 +239,7 @@
            them out of the header and always in the same corner. -->
       <footer id="statusbar" class="statusbar">
         <span id="sb-branch" class="sb-item" title="Current branch"></span>
-        <span id="sb-sync" class="sb-item" title="Coordination status"></span>
+        <span id="sb-sync" class="sb-item" title="File coordination at a glance: how many files you have claimed and how many teammates or Claude are holding elsewhere. A claim is advisory - it warns before two people edit the same file, it does not block git. Click to open Coordination."></span>
         <span class="spacer"></span>
         <span id="sb-updated" class="sb-item sb-quiet"></span>
         <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)">
@@ -313,6 +316,11 @@
               <div class="set-hint">Batched Windows notifications when teammates lock files.</div>
             </div>
             <div class="set-row">
+              <label>Auto-lock ignore <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project.">!</span></label>
+              <textarea id="ignore-text" class="set-area" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
+              <div class="set-hint">One glob per line. Applies to the current project only; saved with Save.</div>
+            </div>
+            <div class="set-row">
               <label>Version</label>
               <div class="row-inline">
                 <input id="set-version" type="text" readonly />
@@ -324,6 +332,42 @@
           <div class="modal-foot">
             <button id="set-cancel">Cancel</button>
             <button id="set-save" class="accent">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pull dialog. Same shape as Push: pick where from, see where it lands. -->
+      <div id="pull-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Pull</span><span class="x" id="pull-close">✕</span></div>
+          <div class="modal-body">
+            <div class="modal-lede">Download remote commits and bring them into your current branch.</div>
+            <div class="set-row">
+              <label>Remote</label>
+              <select id="pull-remote"></select>
+            </div>
+            <div class="set-row">
+              <label>Branch</label>
+              <select id="pull-branch"></select>
+            </div>
+            <div class="set-row">
+              <label>Into</label>
+              <div id="pull-into" class="static-value"></div>
+            </div>
+            <div id="pull-hint" class="push-summary"></div>
+            <div class="opt-row-group">
+              <label class="set-check" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">
+                <input type="checkbox" id="pull-rebase" /><span class="opt-title">Rebase instead of merge</span><span class="info" tabindex="0" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">!</span><span class="check-note">keeps history linear, but rewrites your commits</span>
+              </label>
+              <label class="set-check" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">
+                <input type="checkbox" id="pull-stash" /><span class="opt-title">Stash and reapply local changes</span><span class="info" tabindex="0" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">!</span>
+                <span class="check-note">lets you pull without committing first</span>
+              </label>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button id="pull-cancel">Cancel</button>
+            <button id="pull-go" class="accent">Pull</button>
           </div>
         </div>
       </div>
@@ -374,13 +418,12 @@
 
             <div class="opt-row-group">
               <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
-                <input type="checkbox" id="push-tags" /> Push all tags
+                <input type="checkbox" id="push-tags" /><span class="opt-title">Push all tags</span>
                 <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
               </label>
               <label class="set-check danger-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
-                <input type="checkbox" id="push-force" /> Force push
+                <input type="checkbox" id="push-force" /><span class="opt-title">Force push</span><span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
                 <span class="check-note">replaces the server's version of the branch</span>
-                <span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
               </label>
             </div>
           </div>

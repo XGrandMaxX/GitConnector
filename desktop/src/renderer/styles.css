@@ -1,5 +1,9 @@
 /* ===== Dark theme (default) ===== */
 :root {
+  /* Tooltip: lighter than the panel so it reads as floating above, not part of it. */
+  --tip-bg: #2b313b;
+  --tip-fg: #e6e9ee;
+  --tip-bd: #434b58;
   --bg: #171a1f;
   --panel: #1e222a;
   --sidebar: #191d24;
@@ -41,6 +45,9 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --tip-bg: #2f3440;
+  --tip-fg: #f2f4f7;
+  --tip-bd: #454c5a;
   --bg: #e9e9ec;
   --panel: #ffffff;
   --sidebar: #f3f3f4;
@@ -92,14 +99,14 @@ textarea { resize: none; }
 #app { display: flex; flex-direction: column; height: 100vh; }
 
 /* Toolbar + tabs */
-#tabbar { display: flex; align-items: stretch; background: var(--tabbar); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; font-size: 13px; white-space: nowrap; display: flex; align-items: center; padding: 0 14px; }
+#tabbar { display: flex; align-items: stretch; height: 38px; background: var(--tabbar); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; font-size: 13.5px; white-space: nowrap; display: flex; align-items: center; padding: 0 14px; }
 .brand span { color: var(--accent); }
 /* Version next to the name: makes "did the update actually apply?" answerable at a
    glance, and turns every support question about versions into a screenshot. */
 .brand em { font-style: normal; font-weight: 500; font-size: 10px; color: var(--text-faint); margin-left: 6px; }
 .repo-tabs { display: flex; list-style: none; margin: 0; padding: 0; overflow-x: auto; align-items: stretch; }
-.repo-tabs li { padding: 0 14px; cursor: pointer; color: var(--text-dim); white-space: nowrap; border-right: 1px solid var(--line); display: flex; align-items: center; gap: 7px; max-width: 190px; font-size: 12px; }
+.repo-tabs li { padding: 0 16px; cursor: pointer; color: var(--text-dim); white-space: nowrap; border-right: 1px solid var(--line); display: flex; align-items: center; gap: 7px; max-width: 210px; font-size: 12.5px; }
 .repo-tabs li:hover { background: var(--hover); }
 .repo-tabs li.active { background: var(--panel); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
 .repo-tabs li .rn { overflow: hidden; text-overflow: ellipsis; }
@@ -128,10 +135,10 @@ textarea { resize: none; }
 /* ---- Status bar ---------------------------------------------------------
    App-level controls belong in one fixed corner, not competing with per-repo
    actions at the top of the window. */
-.statusbar { display: flex; align-items: center; gap: 14px; height: 26px; padding: 0 6px 0 12px; background: var(--tabbar); border-top: 1px solid var(--line); font-size: 11px; color: var(--text-dim); flex: none; }
+.statusbar { display: flex; align-items: center; gap: 14px; height: 33px; padding: 0 8px 0 12px; background: var(--tabbar); border-top: 1px solid var(--line); font-size: 11.5px; color: var(--text-dim); flex: none; }
 .sb-item { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .sb-quiet { color: var(--text-faint); }
-.sb-btn { display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; font-size: 11px; background: none; border: none; border-radius: 3px; color: var(--text-dim); }
+.sb-btn { display: flex; align-items: center; gap: 5px; height: 25px; padding: 0 10px; font-size: 11.5px; background: none; border: none; border-radius: 3px; color: var(--text-dim); }
 .sb-btn:hover { background: var(--hover); color: var(--text); }
 .sb-btn.active { background: var(--sel); color: var(--text); }
 .sb-btn .ti { font-size: 11px; }
@@ -163,7 +170,13 @@ textarea { resize: none; }
 .tree li { padding: 3px 12px 3px 26px; cursor: pointer; display: flex; align-items: center; gap: 7px; overflow: hidden; white-space: nowrap; }
 .tree li:hover { background: var(--hover); }
 .tree li.current { font-weight: 700; }
-.tree .bico { color: var(--text-faint); font-size: 11px; flex: none; }
+.tree .bico { color: var(--text-faint); font-size: 11px; flex: none; display: inline-flex; align-items: center; }
+/* Branch icon: same shape as the app icon, sized to the text next to it. */
+.gico { width: 12px; height: 12px; flex: none; vertical-align: -1px; }
+.reflabel .gico { width: 11px; height: 11px; }
+#sb-branch { cursor: default; }
+#sb-sync { cursor: pointer; }
+#sb-sync:hover { color: var(--text); }
 .tree li.current .bico { color: var(--green); }
 .tree .bname { overflow: hidden; text-overflow: ellipsis; }
 .tree .behind { margin-left: auto; font-size: 10px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
@@ -226,6 +239,18 @@ textarea { resize: none; }
 
 /* Drag handles between panes. Deliberately 5px of hit area with a 1px visible line:
    a handle you have to aim at is worse than no handle. */
+/* Tooltip. Positioned by script; must sit above modals and never catch the mouse -
+   a tooltip that steals hover flickers as the pointer crosses it. */
+.tip {
+  position: fixed; z-index: 9999; pointer-events: none; max-width: 340px;
+  padding: 7px 10px; border-radius: 6px; font-size: 11.5px; line-height: 1.45;
+  background: var(--tip-bg); color: var(--tip-fg); border: 1px solid var(--tip-bd);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .35);
+}
+/* Deliberately NOT animated. A fade-in whose keyframes start at opacity:0 leaves the
+   tooltip invisible whenever the animation does not run (a throttled or backgrounded
+   window is enough), and an invisible tooltip is worse than an abrupt one. */
+
 .splitter { flex: none; background: var(--line); transition: background .12s; }
 .splitter-v { width: 5px; margin: 0 -2px; cursor: col-resize; z-index: 5; }
 .splitter-h { height: 5px; margin: -2px 0; cursor: row-resize; z-index: 5; }
@@ -253,10 +278,17 @@ body.resizing.row { cursor: row-resize; }
 .lockbadge.busy { color: var(--red); border-color: var(--red); background: var(--lb-busy-bg); }
 .lockbadge.stale { color: var(--gold); border-color: var(--gold); background: var(--lb-stale-bg); }
 
-.commit-box { border-top: 1px solid var(--line); padding: 8px; background: var(--sidebar); flex: none; }
-.commit-box #commit-subject { width: 100%; margin-bottom: 6px; }
-.commit-box textarea { width: 100%; height: 56px; }
-.commit-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+/* A flex column, so shrinking the box shrinks the DESCRIPTION and never pushes the
+   Commit button out of sight. It used to be a fixed-height stack: drag the splitter
+   down and the buttons slid under the window edge. */
+/* min-height is the guarantee, not a suggestion: it beats the inline height the
+   splitter writes, so no drag - and no size restored from an older build with looser
+   limits - can ever push the Commit button out of the window. 126px is subject +
+   a one-line description + the button row + padding. */
+.commit-box { border-top: 1px solid var(--line); padding: 8px; background: var(--sidebar); flex: none; display: flex; flex-direction: column; min-height: 126px; overflow: hidden; }
+.commit-box #commit-subject { width: 100%; margin-bottom: 6px; flex: none; }
+.commit-box textarea { width: 100%; height: auto; flex: 1; min-height: 34px; resize: none; }
+.commit-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; flex: none; }
 .amend { font-size: 12px; color: var(--text-dim); }
 
 .diff-head, .commit-meta { padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar); color: var(--text-dim); font-size: 12px; }
@@ -270,7 +302,7 @@ body.resizing.row { cursor: row-resize; }
 .diff .hunk-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
 
 /* History (Fork-style rows) */
-.history-top { flex: 1.4; overflow-y: auto; border-bottom: 1px solid var(--line); }
+.history-top { flex: 1.4; overflow-y: auto; overflow-x: hidden; border-bottom: 1px solid var(--line); min-height: 90px; }
 .commit-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .commit-table tr { cursor: pointer; }
 .commit-table tr:hover { background: var(--hover); }
@@ -278,7 +310,10 @@ body.resizing.row { cursor: row-resize; }
 .commit-table td { padding: 0 10px; height: 30px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .commit-table .c-graph { padding: 0 0 0 6px; vertical-align: middle; width: 1px; }
 .commit-table .c-graph svg { display: block; }
-.commit-table .c-msg { width: 100%; }
+/* auto, NOT 100%. With table-layout:fixed a 100% column plus the fixed pixel columns
+   sums past the table width, and the overflow lands on author/sha/date - they vanished
+   off the right edge on any window narrower than about 1800px. */
+.commit-table .c-msg { width: auto; }
 .commit-table .c-msg.head { font-weight: 700; }
 .commit-table .c-author { width: 170px; }
 .commit-table .c-author .who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; }
@@ -292,10 +327,13 @@ body.resizing.row { cursor: row-resize; }
 .reflabel.remote { background: var(--rl-remote-bg); border-color: var(--rl-remote-bd); color: var(--rl-remote-fg); }
 .reflabel.tag { background: var(--rl-tag-bg); border-color: var(--rl-tag-bd); color: var(--rl-tag-fg); }
 
-.history-detail { flex: 1; display: flex; flex-direction: column; min-height: 130px; }
+.history-detail { flex: 1; display: flex; flex-direction: column; min-height: 140px; }
 .detail-split { flex: 1; display: flex; min-height: 0; }
-.detail-split .filelist { width: 40%; min-width: 220px; overflow-y: auto; border-right: 1px solid var(--line); }
-.detail-split .diff { flex: 1; }
+.detail-split .filelist { width: 40%; min-width: 220px; flex: none; overflow: auto; border-right: 1px solid var(--line); }
+/* min-width:0 is what stops it: a <pre> with white-space:pre has a huge min-content
+   width, and a flex item defaults to min-width:auto - so the pane refused to shrink and
+   the diff ran off the right edge instead of scrolling inside its own box. */
+.detail-split .diff { flex: 1; min-width: 0; }
 
 /* Coordination */
 .coord-wrap { flex: 1; padding: 16px; overflow-y: auto; }
@@ -411,8 +449,8 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 /* ---- Push dialog --------------------------------------------------------
    Wider than the default modal, because a branch name plus a remote name does not
    fit in 440px - that is why the title placeholder used to be cut off mid-word. */
-#push-modal .modal { width: 540px; }
-#push-modal .modal-body { gap: 14px; }
+#push-modal .modal, #pull-modal .modal { width: 540px; }
+#push-modal .modal-body, #pull-modal .modal-body { gap: 14px; }
 
 /* Source → destination, side by side. The arrow carries the meaning. */
 .push-route { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 10px; }
@@ -433,8 +471,17 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .opt-card-body select, .opt-card-body input[type="text"] { width: 100%; }
 
 /* Plain switches, grouped away from the ones that open sub-settings. */
-.opt-row-group { display: flex; flex-direction: column; gap: 10px; padding-top: 2px; }
-.check-note { font-size: 11px; color: var(--text-faint); }
+/* Grid, not flex: checkbox | label+note | (!) . A flex row let the label wrap while the
+   note sat beside it in its own column, which read as two unrelated sentences. */
+.opt-row-group { display: flex; flex-direction: column; gap: 12px; padding-top: 2px; }
+.opt-row-group .set-check { display: grid; grid-template-columns: auto auto 1fr; align-items: center; column-gap: 8px; row-gap: 3px; }
+.opt-row-group .set-check > input[type="checkbox"] { grid-row: 1; align-self: center; }
+.opt-row-group .opt-title { grid-row: 1; grid-column: 2; }
+.opt-row-group .info { grid-row: 1; grid-column: 3; justify-self: start; }
+/* The note sits under the title, not beside it - side by side they read as two
+   unrelated sentences competing for the same line. */
+.opt-row-group .check-note { grid-row: 2; grid-column: 2 / -1; }
+.check-note { font-size: 11.5px; color: var(--text-faint); line-height: 1.35; }
 .danger-check input:checked ~ * { color: var(--red); }
 
 /* Remote + branch side by side in the Push dialog's "Custom…" row. */
@@ -460,6 +507,12 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .lockbadge.queued { border-color: var(--gold); }
 .lockbadge.granted { color: var(--green); border-color: var(--green); }
 /* Small "!" badge that explains a checkbox on hover. */
+.modal-lede { color: var(--text-dim); font-size: 12px; margin-bottom: 12px; }
+.static-value { padding: 5px 2px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.rules-note { color: var(--text-dim); font-size: 11.5px; margin: -2px 0 6px; }
+.set-area { width: 100%; min-height: 74px; resize: vertical; font-family: var(--mono); font-size: 11.5px; }
+
 .info { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 2px; border: 1px solid var(--line-2); border-radius: 50%; font-size: 10px; font-weight: 700; color: var(--text-faint); cursor: help; flex: none; }
+.info:hover, .info:focus { border-color: var(--accent); color: var(--accent); outline: none; }
 .info:hover, .info:focus { color: var(--accent); border-color: var(--accent); outline: none; }
 .modal-foot { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }

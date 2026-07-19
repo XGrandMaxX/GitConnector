@@ -239,7 +239,52 @@ function commit(repo, message, { amend = false } = {}) {
   return runGitMut(repo, args);
 }
 const fetch = (repo) => runGit(repo, ['fetch', '--all', '--prune']);
-const pull = (repo) => runGitMut(repo, ['pull', '--ff']);
+/** Split out so the argument shaping is testable without a remote. */
+function buildPullArgs(opts = {}) {
+  const { remote = '', branch = '', rebase = false } = opts;
+  const args = ['pull'];
+  // Always explicit: relying on pull.rebase from the user's git config means the same
+  // checkbox produces different results on different machines.
+  args.push(rebase ? '--rebase' : '--no-rebase');
+  if (!rebase) args.push('--ff');
+  if (remote) args.push(remote);
+  if (remote && branch) args.push(branch.startsWith(remote + '/') ? branch.slice(remote.length + 1) : branch);
+  return args;
+}
+/**
+ * Pull, optionally stashing local changes around it.
+ *
+ * The stash is only taken when the tree is actually dirty - `stash push` on a clean
+ * tree stores nothing, and a later `pop` would then restore somebody else's stash.
+ */
+async function pull(repo, opts = {}) {
+  const { stash = false } = opts;
+  let stashed = false;
+  if (stash) {
+    const st = await status(repo);
+    const dirty = st.staged.length || st.unstaged.length || st.untracked.length;
+    if (dirty) {
+      await runGitMut(repo, ['stash', 'push', '-u', '-m', 'GitConnector: before pull']);
+      stashed = true;
+    }
+  }
+  try {
+    const res = await runGitMut(repo, buildPullArgs(opts));
+    if (stashed) {
+      const pop = await runGitMut(repo, ['stash', 'pop']).catch((e) => ({ ok: false, error: String(e) }));
+      if (pop && pop.ok === false) {
+        return { ...res, stashConflict: true, out: (res.stdout || '') +
+          '\n\nPull succeeded, but reapplying your changes hit a conflict. They are safe in ' +
+          'the stash - resolve the conflict, or run: git stash pop' };
+      }
+    }
+    return res;
+  } catch (e) {
+    // Never leave the user's work parked in a stash they do not know about.
+    if (stashed) await runGitMut(repo, ['stash', 'pop']).catch(() => {});
+    throw e;
+  }
+}
 /** Split out from push() so the argument shaping can be tested without a remote. */
 function buildPushArgs(opts = {}) {
   const {
@@ -417,6 +462,7 @@ module.exports = {
   pull,
   push,
   buildPushArgs,
+  buildPullArgs,
   remotes,
   remoteInfo,
   remoteBranches,

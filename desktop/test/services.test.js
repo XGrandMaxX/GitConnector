@@ -293,6 +293,20 @@ async function main() {
   check('a normal push carries no merge-request options', !plain.some((a) => a.startsWith('merge_request')), plain.join(' '));
   check('a normal push still targets the branch', plain[plain.length - 1] === 'feature-x', plain.join(' '));
 
+  // Pull: the dialog's two checkboxes must produce explicit flags. Leaving the merge
+  // strategy to the user's pull.rebase config means the same checkbox does different
+  // things on different machines.
+  const pMerge = gitSvc.buildPullArgs({ remote: 'origin', branch: 'origin/dev' });
+  check('pull is explicitly a merge by default', pMerge.includes('--no-rebase'), pMerge.join(' '));
+  check('pull strips the remote prefix from the branch', pMerge[pMerge.length - 1] === 'dev', pMerge.join(' '));
+  check('pull names the remote before the branch', pMerge[pMerge.length - 2] === 'origin', pMerge.join(' '));
+  const pReb = gitSvc.buildPullArgs({ remote: 'origin', branch: 'dev', rebase: true });
+  check('rebase checkbox produces --rebase', pReb.includes('--rebase'), pReb.join(' '));
+  check('rebase and --ff are never combined', !(pReb.includes('--rebase') && pReb.includes('--ff')), pReb.join(' '));
+  check('a bare branch name is passed through', pReb[pReb.length - 1] === 'dev', pReb.join(' '));
+  const pBare = gitSvc.buildPullArgs({});
+  check('pull with no remote takes no refspec', pBare.length === 3 && pBare[0] === 'pull', pBare.join(' '));
+
   // ---- worker lanes ------------------------------------------------------
   // Reads must never be routed onto the worker that does fetch/push, or a slow remote
   // stalls the whole UI. This asserts the routing table matches the engine.

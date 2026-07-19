@@ -91,7 +91,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   handle('git:fetch', ({ repo }) => gitSvc.fetch(repo));
-  handle('git:pull', ({ repo }) => gitSvc.pull(repo));
+  handle('git:pull', ({ repo, remote, branch, rebase, stash }) =>
+    gitSvc.pull(repo, { remote, branch, rebase, stash }));
   handle('git:push', ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) =>
     gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }));
   // Free-form git, typed by the user in the console view.
