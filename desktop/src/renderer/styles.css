@@ -1,5 +1,6 @@
 /* ===== Dark theme (default) ===== */
 :root {
+  --incoming-bg: #17251d;
   --unpushed-bg: #1b2333;
   --warn-bg: #3a2f22;
   --warn-bd: #6b5326;
@@ -48,6 +49,7 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --incoming-bg: #edf7f0;
   --unpushed-bg: #eef3fb;
   --warn-bg: #fdf3dc;
   --warn-bd: #e0c98a;
@@ -627,13 +629,16 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .coord-warn button { margin-left: 8px; }
 .sec-action { margin-left: 10px; font-size: 11px; padding: 1px 9px; }
 
-/* A commit that exists only on this machine. Marked, not merely counted: the Push
-   button says "3", but not WHICH three, and in a list where every row looks alike there
-   is no way to see what you are about to send. */
+/* Commits that are not shared yet, in both directions. Marked, not merely counted: the
+   Pull and Push buttons carry numbers, but a number does not say WHICH commits it means,
+   and in a list where every row looks alike there is no way to tell. */
+.commit-table tr.incoming { background: var(--incoming-bg); }
 .commit-table tr.unpushed { background: var(--unpushed-bg); }
-.commit-table tr.unpushed:hover { background: var(--hover); }
-.commit-table tr.unpushed.selected { background: var(--sel); }
-.commit-table tr.unpushed .c-msg { font-style: italic; }
+.commit-table tr.incoming:hover, .commit-table tr.unpushed:hover { background: var(--hover); }
+.commit-table tr.incoming.selected, .commit-table tr.unpushed.selected { background: var(--sel); }
+.commit-table tr.incoming .c-msg, .commit-table tr.unpushed .c-msg { font-style: italic; }
+.commit-table tr.incoming .c-sha { color: var(--green); }
 .commit-table tr.unpushed .c-sha { color: var(--accent); }
-.up-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%;
-  background: var(--accent); vertical-align: middle; }
+.sync-dot { display: inline-block; width: 12px; margin-right: 3px; font-size: 10px; font-weight: 700; text-align: center; }
+.sync-dot.in { color: var(--green); }
+.sync-dot.out { color: var(--accent); }

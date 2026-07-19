@@ -407,6 +407,34 @@ async function main() {
   const afterPush = (await gitSvc.log(up, 20)).filter((c) => c.unpushed).map((c) => c.subject);
   check('the flag clears once the commit is pushed', afterPush.length === 0, JSON.stringify(afterPush));
 
+  // The other direction: a teammate pushed something this machine has not pulled. That
+  // is the case that was actually asked for, and it is NOT the same as unpushed.
+  const mate = path.join(tmp, 'mate');
+  git(tmp, ['clone', '-q', remote, mate]);
+  git(mate, ['config', 'user.email', 'mate@x']);
+  git(mate, ['config', 'user.name', 'mate']);
+  git(mate, ['checkout', '-q', 'main']);
+  write(path.join(mate, 'theirs.txt'), 'theirs\n');
+  git(mate, ['add', '-A']);
+  git(mate, ['commit', '-qm', 'pushed by a teammate']);
+  git(mate, ['push', '-q', 'origin', 'main']);
+
+  git(up, ['fetch', '-q']);
+  write(path.join(up, 'later.txt'), 'later\n');
+  git(up, ['add', '-A']);
+  git(up, ['commit', '-qm', 'mine, not sent yet']);
+
+  const both = await gitSvc.log(up, 20);
+  const byName = (s) => both.find((c) => c.subject === s) || {};
+  check('a commit waiting on the server is flagged as incoming',
+    byName('pushed by a teammate').incoming === true);
+  check('...and is NOT flagged as unpushed - the two are opposites',
+    byName('pushed by a teammate').unpushed !== true);
+  check('a local commit is flagged as unpushed, not incoming',
+    byName('mine, not sent yet').unpushed === true && byName('mine, not sent yet').incoming !== true);
+  check('a commit both sides already have is flagged as neither',
+    !byName('this one is pushed').incoming && !byName('this one is pushed').unpushed);
+
   // A repo with no remote at all: everything is technically unpushed, which would mark
   // every row and say nothing.
   const solo = path.join(tmp, 'solo');

@@ -127,16 +127,27 @@ async function status(repo) {
 }
 
 /**
- * SHAs that exist on a local branch and on no remote - i.e. not pushed anywhere.
+ * Commits on one side of the sync line but not the other.
  *
- * Returns an empty set when the repository has no remote refs at all: there, "unpushed"
- * would be true of every commit and marking all of them says nothing.
+ *   unpushed - on a local branch, on no remote: yours, nobody else has it yet.
+ *   incoming - on a remote, on no local branch: theirs, you have not pulled it.
+ *
+ * Both are empty when the repository has no remote refs at all: there, "unpushed" is
+ * true of every commit and says nothing.
  */
-async function unpushedShas(repo) {
+async function syncState(repo) {
+  const empty = { unpushed: new Set(), incoming: new Set() };
   const remotes = await out(repo, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
-  if (!remotes) return new Set();
-  const raw = await out(repo, ['rev-list', '--branches', '--not', '--remotes']);
-  return new Set(raw ? raw.split('\n').map((s) => s.trim()).filter(Boolean) : []);
+  if (!remotes) return empty;
+  const toSet = (raw) => new Set(raw ? raw.split('\n').map((s) => s.trim()).filter(Boolean) : []);
+  const [mine, theirs] = await Promise.all([
+    out(repo, ['rev-list', '--branches', '--not', '--remotes']),
+    // The registry branch is our own bookkeeping and is excluded from the graph, so it
+    // must not be counted as something waiting to be pulled either.
+    out(repo, ['rev-list', '--remotes', '--not', '--branches',
+      '--exclude=refs/remotes/*/claude-connector']),
+  ]);
+  return { unpushed: toSet(mine), incoming: toSet(theirs) };
 }
 
 async function log(repo, limit = 200) {
@@ -152,7 +163,7 @@ async function log(repo, limit = 200) {
     '--date-order',
   ]);
   if (!raw) return [];
-  const unpushed = await unpushedShas(repo);
+  const sync = await syncState(repo);
   return raw
     .split(REC)
     .map((line) => line.replace(/^\n/, ''))
@@ -168,9 +179,9 @@ async function log(repo, limit = 200) {
         ts: parseInt(ts, 10) * 1000,
         subject,
         refs: refs ? refs.split(',').map((s) => s.trim()).filter(Boolean) : [],
-        // Only on this machine. Worth showing: until it is pushed, nobody else has it
-        // and no teammate's lock can resolve against it.
-        unpushed: unpushed.has(sha),
+        // Which side of the sync line this commit sits on.
+        unpushed: sync.unpushed.has(sha),
+        incoming: sync.incoming.has(sha),
       };
     });
 }

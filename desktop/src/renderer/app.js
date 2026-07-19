@@ -1534,15 +1534,23 @@ function rowWindow() {
   return { start, end, total };
 }
 
+/** The one-glyph answer to "is this commit shared yet?". */
+function syncDot(c) {
+  if (c.incoming) return '<span class="sync-dot in" title="Not pulled yet - on the server, not in your branch">↓</span>';
+  if (c.unpushed) return '<span class="sync-dot out" title="Not pushed yet - only on this machine">↑</span>';
+  return '';
+}
+
 function commitRowEl(c, i, gw) {
   const tr = document.createElement('tr');
-  tr.className = (state.selectedCommit === c.sha ? 'selected' : '') + (c.unpushed ? ' unpushed' : '');
+  tr.className = (state.selectedCommit === c.sha ? 'selected' : '') +
+    (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '');
   const isHead = c.refs.some(isHeadRef);
   tr.innerHTML =
     `<td class="c-graph" style="width:${gw}px">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
     `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${esc(c.subject)}</span></td>` +
     `<td class="c-author"><span class="who">${avatarHTML(c.author)}<span class="an">${esc(c.author)}</span></span></td>` +
-    `<td class="c-sha">${c.unpushed ? '<span class="up-dot" title="Not pushed yet - only on this machine"></span>' : ''}${esc(c.short)}</td>` +
+    `<td class="c-sha">${syncDot(c)}${esc(c.short)}</td>` +
     `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
   // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
   // added at the top, index-based lookup would silently select the neighbour.
