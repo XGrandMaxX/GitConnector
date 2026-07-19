@@ -50,6 +50,9 @@ const logLines = [];
 function log(line) {
   logLines.push(`${new Date().toISOString().slice(11, 19)} ${line}`);
   if (logLines.length > LOG_MAX) logLines.shift();
+  // Also to the console: with only an in-memory buffer, diagnosing "the check does
+  // nothing" on someone else's machine was impossible. Visible via --enable-logging.
+  try { process.stdout.write(`[updater] ${line}\n`); } catch { /* no console */ }
 }
 
 let win = null;
@@ -176,9 +179,40 @@ function publicState() {
 }
 
 async function check({ silent = true } = {}) {
-  if (!state.enabled || state.checking) return publicState();
+  if (!state.enabled) {
+    log(`check skipped: updater disabled (${state.lastError || 'no reason recorded'})`);
+    return publicState();
+  }
+  // A check that never emitted a terminal event used to leave this stuck true forever,
+  // silently swallowing every later attempt. Time it out instead.
+  if (state.checking) {
+    if (Date.now() - (state.checkStartedAt || 0) < 60000) {
+      log('check skipped: another check is already running');
+      return publicState();
+    }
+    log('previous check never finished - starting a new one');
+  }
+  state.checkStartedAt = Date.now();
   try {
-    await autoUpdater.checkForUpdates();
+    log('checkForUpdates()');
+    const r = await autoUpdater.checkForUpdates();
+    // electron-updater returns null (no events, no error) when it decides not to run,
+    // e.g. an unpacked build. That looked identical to "nothing happened".
+    if (r == null) {
+      state.checking = false;
+      state.lastError = 'the updater declined to run (is this a packaged build?)';
+      log('checkForUpdates() returned null');
+      if (!silent) {
+        dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Update check did not run',
+          message: state.lastError,
+          buttons: ['OK'],
+        });
+      }
+      return publicState();
+    }
+    log(`checkForUpdates() -> version ${r.updateInfo && r.updateInfo.version}`);
   } catch (err) {
     state.lastError = err && err.message ? err.message : String(err);
     if (!silent) {

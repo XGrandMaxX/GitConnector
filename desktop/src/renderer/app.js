@@ -1167,6 +1167,15 @@ async function refreshVersionRow() {
   const last = st.lastSuccessfulCheckAt ? relTime(st.lastSuccessfulCheckAt).replace('active ', '') : 'never';
   hint.textContent = `Checked automatically every few hours. Last successful check: ${last}.` +
     (st.transfer ? ` Last download: ${st.transfer}.` : '');
+  // When something is wrong, show what the updater actually did. Without this, "the
+  // check does nothing" is unanswerable without shipping a debug build.
+  if (st.lastError || !st.lastSuccessfulCheckAt) {
+    const tail = (st.log || []).slice(-6).join('\n');
+    hint.textContent += (st.lastError ? `\nLast error: ${st.lastError}` : '') + (tail ? `\n${tail}` : '');
+    hint.style.whiteSpace = 'pre-wrap';
+  } else {
+    hint.style.whiteSpace = '';
+  }
 }
 
 // ---- Toolbar -------------------------------------------------------------
