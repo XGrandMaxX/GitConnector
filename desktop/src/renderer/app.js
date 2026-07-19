@@ -295,6 +295,9 @@ async function refreshActive({ claim = true } = {}) {
   renderStatus(state.overview);
   if (state.view === 'changes') renderChanges();
   if (state.view === 'coord') renderCoord();
+  // A fetch or pull changes which commits are still unsynced. The history kept showing
+  // the answer from before it until the view happened to be re-entered.
+  if (state.view === 'history') loadHistory(false);
   if (claim) maybeAutoClaim();
 }
 
@@ -2105,53 +2108,94 @@ async function loadOriginUrl() {
 function originUrl() { return originUrlCache.url; }
 
 async function renderTeam() {
+  // The team is whoever works here, and the app already knows that from the coordination
+  // registry - the same people the roster on Coordination shows. GitLab is asked only for
+  // what it alone can answer: the role the server will actually enforce.
+  const c = (state.overview && state.overview.coordination) || {};
+  const seen = new Map();
+  const note = (owner, patch) => {
+    if (!owner) return;
+    seen.set(owner, { owner, ...(seen.get(owner) || {}), ...patch });
+  };
+  for (const m of c.members || []) note(m.owner, { self: !!m.self, away: m.away, lastSeen: m.lastSeen });
+  for (const l of c.others || []) note(l.owner, { locks: ((seen.get(l.owner) || {}).locks || 0) + 1 });
+  for (const l of c.mine || []) note(c.owner, { self: true, locks: ((seen.get(c.owner) || {}).locks || 0) + 1 });
+  if (c.owner) note(c.owner, { self: true });
+
   const remoteUrl = await loadOriginUrl();
   const res = await invoke('gitlab:team', { remoteUrl }).catch(() => null);
-  const setup = $('team-setup');
-  if (!res || !res.configured) {
-    setup.classList.remove('hidden');
-    $('team-me').classList.add('hidden');
-    $('team-members').innerHTML = '';
-    $('team-protected').innerHTML = '';
-    $('team-setup-note').textContent = remoteUrl
-      ? 'Paste a personal access token for ' + esc(remoteUrl.replace(/^https?:\/\//, '').split('/')[0]) +
-        ' to see the team. It stays on this machine and is never written into the shared registry.'
-      : 'This project has no origin remote, so there is no GitLab to ask.';
-    return;
-  }
-  setup.classList.add('hidden');
-  $('team-me').classList.remove('hidden');
+  const connected = !!(res && res.configured);
 
-  // Me, and what my role means. An unknown role is said as unknown - a token that cannot
-  // read the members is not the same thing as an account with no rights.
-  const me = res.me || {};
-  if (me.ok) {
+  $('team-setup').classList.toggle('hidden', connected);
+  $('protected-section').classList.toggle('hidden', !connected);
+  $('team-me').classList.toggle('hidden', !connected);
+
+  // Match a coordination owner to a GitLab account by the name in front of the @ or #.
+  // Best effort on purpose: the two identities are chosen independently, so a miss must
+  // leave the person listed rather than hide them.
+  const glBy = new Map();
+  if (connected && res.members && res.members.ok) {
+    for (const m of res.members.members) {
+      glBy.set(String(m.username).toLowerCase(), m);
+      if (m.name) glBy.set(String(m.name).toLowerCase(), m);
+    }
+    // Anyone GitLab knows but who has never opened the app still belongs on the list.
+    for (const m of res.members.members) {
+      const key = 'gl:' + m.username;
+      if (![...seen.keys()].some((o) => matchesGitlab(o, m))) note(key, { gitlabOnly: m });
+    }
+  }
+
+  if (connected && res.me && res.me.ok) {
+    const me = res.me;
     const role = me.roleName ? `<b>${esc(me.roleName)}</b>` : '<b>role unknown</b>';
     $('team-me-text').innerHTML =
       `You are <b>${esc(me.user.username)}</b> on ${esc(me.projectPath)} - ${role}` +
       (me.roleNote ? ` · <span class="muted">${esc(me.roleNote)}</span>` : '');
-    // Someone with no membership can ask for one; everyone else has nothing to request.
     $('team-request').classList.toggle('hidden', me.accessLevel != null);
-  } else {
-    $('team-me-text').innerHTML = `<span class="muted">${esc(me.error || 'could not read your role')}</span>`;
+  } else if (connected) {
+    $('team-me-text').innerHTML = `<span class="muted">${esc((res.me && res.me.error) || 'could not read your role')}</span>`;
   }
 
-  fillTeamList('team-members', 'cnt-members', (res.members || {}), 'members', (m) =>
-    `<span class="lp"><span class="lock-name">${esc(m.name || m.username)}</span>` +
-    `<span class="lock-dir">@${esc(m.username)} · ${esc(m.roleNote)}</span></span>` +
-    `<span class="who"><span class="owner-chip">${esc(m.roleName)}</span></span>`);
-
-  fillTeamList('team-protected', 'cnt-protected', (res.protected || {}), 'branches', (b) =>
-    `<span class="lp"><span class="lock-name">${esc(b.name)}</span>` +
-    `<span class="lock-dir">push: ${esc(b.push)} · merge: ${esc(b.merge)}` +
-    (b.allowForcePush ? ' · force push allowed' : '') + '</span></span>');
-
-  const reqs = res.requests || {};
-  const list = reqs.ok ? reqs.requests : [];
-  $('team-requests').classList.toggle('hidden', !reqs.ok || !list.length);
-  $('cnt-requests').textContent = list.length || '';
-  const ul = $('team-request-list');
+  // ---- the list itself ----
+  const ul = $('team-members');
   ul.innerHTML = '';
+  const rows = [...seen.values()];
+  $('cnt-members').textContent = rows.length || '';
+  if (!rows.length) {
+    ul.innerHTML = '<li class="empty">Nobody has used GitConnector on this project yet.</li>';
+  }
+  for (const r of rows) {
+    const gl = r.gitlabOnly || (connected ? findGitlab(glBy, r.owner) : null);
+    const display = r.gitlabOnly ? (gl.name || gl.username) : shortOwner(r.owner);
+    const bits = [];
+    if (r.self) bits.push('you');
+    if (r.gitlabOnly) bits.push('has repository access, has not used the app here');
+    if (r.locks) bits.push(r.locks + (r.locks === 1 ? ' file held' : ' files held'));
+    if (r.away) bits.push('away');
+    else if (r.lastSeen) bits.push('active ' + esc(relTime(r.lastSeen)));
+    const li = document.createElement('li');
+    li.innerHTML =
+      `<span class="lp"><span class="lock-name">${esc(display)}</span>` +
+      `<span class="lock-dir">${esc(bits.join(' · ') || (r.gitlabOnly ? '' : 'no files held'))}</span></span>` +
+      `<span class="who">${gl ? `<span class="owner-chip" title="${esc(gl.roleNote || '')}">${esc(gl.roleName)}</span>` : ''}</span>`;
+    if (!r.gitlabOnly) li.title = r.owner;
+    ul.appendChild(li);
+  }
+
+  if (connected) {
+    fillTeamList('team-protected', 'cnt-protected', (res.protected || {}), 'branches', (b) =>
+      `<span class="lp"><span class="lock-name">${esc(b.name)}</span>` +
+      `<span class="lock-dir">push: ${esc(b.push)} · merge: ${esc(b.merge)}` +
+      (b.allowForcePush ? ' · force push allowed' : '') + '</span></span>');
+  }
+
+  const reqs = (connected && res.requests) || {};
+  const list = reqs.ok ? reqs.requests : [];
+  $('team-requests').classList.toggle('hidden', !list.length);
+  $('cnt-requests').textContent = list.length || '';
+  const rul = $('team-request-list');
+  rul.innerHTML = '';
   for (const r of list) {
     const li = document.createElement('li');
     li.innerHTML =
@@ -2167,10 +2211,18 @@ async function renderTeam() {
       else { toast((out && out.error) || 'GitLab refused', 'err'); btn.disabled = false; }
     };
     li.appendChild(btn);
-    ul.appendChild(li);
+    rul.appendChild(li);
   }
-  $('n-team').textContent = list.length ? String(list.length) : '';
-  $('n-team').classList.toggle('show', !!list.length);
+  setPill('n-team', list.length, true);
+}
+
+/** Does this coordination owner look like that GitLab account? */
+function matchesGitlab(owner, m) {
+  const head = shortOwner(owner).toLowerCase();
+  return head === String(m.username).toLowerCase() || head === String(m.name || '').toLowerCase();
+}
+function findGitlab(map, owner) {
+  return map.get(shortOwner(owner).toLowerCase()) || null;
 }
 
 /** One list, or the reason it could not be read - never an empty list standing in for both. */
@@ -2839,8 +2891,11 @@ async function openPullDialog() {
     $('pull-branch').innerHTML = bs.length
       ? bs.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')
       : `<option value="${esc(remote + '/' + cur)}">${esc(remote + '/' + cur)}</option>`;
-    // Prefer the tracked branch, then one matching the current branch name.
-    const want = upstream || `${remote}/${cur}`;
+    // The list comes back WITHOUT the remote prefix, so the wanted name has to lose it
+    // too: matching "origin/dev" against an entry called "dev" never succeeded, and the
+    // select quietly fell back to whatever sorted first.
+    const strip = (n) => String(n || '').replace(new RegExp('^' + remote + '/'), '');
+    const want = strip(upstream) || cur;
     if (bs.includes(want)) $('pull-branch').value = want;
     pullHint();
   };

@@ -47,16 +47,18 @@
           </div>
 
           <ul class="nav">
+            <li class="nav-group">Repository</li>
             <li class="nav-item active" data-view="changes">
               <span class="ic">◔</span> Local Changes <span id="n-changes" class="pill"></span>
             </li>
             <li class="nav-item" data-view="history" title="Every commit in this repository, across all branches">
               <span class="ic">⎇</span> All Commits <span id="n-history" class="pill"></span>
             </li>
-            <li class="nav-item" data-view="team" title="Who is on this project, and what the server actually lets them do">
+            <li class="nav-group">People</li>
+            <li class="nav-item" data-view="team" title="Who is working on this project, and what the server actually lets them do">
               <span class="ic">👥</span> Team <span id="n-team" class="pill"></span>
             </li>
-            <li class="nav-item" data-view="coord">
+            <li class="nav-item" data-view="coord" title="Which files are being edited elsewhere, and the rules this team agreed on">
               <span class="ic">🔒</span> Coordination <span id="n-coord" class="pill warn"></span>
             </li>
           </ul>
@@ -282,23 +284,27 @@
           <section id="view-team" class="view hidden">
             <div class="coord-wrap">
               <div class="coord-intro">
-                <b>Team</b> shows who has access to this project and what the server lets
-                each of them do. These roles come from GitLab and are enforced there, so they
-                hold regardless of which git client anyone uses. Coordination rules - locks,
-                hand-offs, the integration branch - live on the
-                <b>Coordination</b> tab and are agreements between you, not server rules.
+                <b>Team</b> is everyone working on this project. Membership is not something
+                this app grants: whoever can clone the repository is on the team, and for a
+                private project that access was already granted deliberately. Listed below is
+                everyone GitConnector has seen here.
+                <br /><br />
+                Connecting GitLab is optional and adds what the <b>server</b> enforces on top:
+                each person's role, and which branches they may push to. Those rules hold no
+                matter which git client is used. Everything on <b>Coordination</b> is an
+                agreement between you instead.
               </div>
 
               <div id="team-setup" class="claude-row hidden">
                 <div>
-                  <b>Connect this project's GitLab</b><br />
-                  <span class="muted" id="team-setup-note">
-                    Paste a personal access token to see the team. It stays on this machine and is
-                    never written into the shared registry.
+                  <b>Server roles</b> <span class="muted" id="team-setup-note">- optional</span><br />
+                  <span class="muted">
+                    Connect GitLab to also see each person's role and which branches they may push
+                    to. The token stays on this machine and is never written into the shared registry.
                   </span>
                   <div class="row-inline" style="margin-top:8px">
                     <input id="team-token" type="password" spellcheck="false" placeholder="glpat-…" />
-                    <button id="team-token-save" class="accent">Connect</button>
+                    <button id="team-token-save">Connect</button>
                   </div>
                   <div id="team-setup-hint" class="set-hint"></div>
                 </div>
@@ -322,7 +328,7 @@
                   <h3>Members <span id="cnt-members" class="sec-count"></span></h3>
                   <ul id="team-members" class="lock-items"></ul>
                 </section>
-                <section class="lock-col">
+                <section class="lock-col" id="protected-section">
                   <h3>Protected branches
                     <span class="info" tabindex="0" title="Enforced by GitLab itself. It applies no matter which program is used - this app, Fork, or the command line - because the server rejects the push.">!</span>
                     <span id="cnt-protected" class="sec-count"></span>

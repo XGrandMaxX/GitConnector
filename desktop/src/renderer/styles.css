@@ -691,3 +691,11 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 #view-team .lock-dir { direction: ltr; }
 #view-team .lock-items li { align-items: center; }
 #view-team .owner-chip { flex: none; }
+
+/* Section captions inside the nav, matching the Branches/Remotes headings below it so
+   the sidebar reads as one thing rather than a list plus some trees. */
+.nav-group {
+  padding: 12px 12px 4px; font-size: 10px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-faint); cursor: default; user-select: none;
+}
+.nav-group:first-child { padding-top: 8px; }

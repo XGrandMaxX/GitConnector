@@ -4,6 +4,37 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.8.2
+
+<!-- en
+- **Team works without a token** and lists everyone the app has seen, not only GitLab members.
+- **Pull defaults to the branch you are on**, instead of the first one alphabetically.
+- **The commit list updates right after a pull** instead of when the view is next opened.
+- **The sidebar is grouped** into Repository and People.
+-->
+
+- **Вкладка Team больше не требует токен.** Ты был прав: доступ к приватному репозиторию
+  и есть членство в команде, и приложение его не выдаёт. Теперь Team показывает всех, кого
+  видела координация, - поэтому NeTBoyBot, который был в Coordination, но отсутствовал в
+  Team, теперь на месте.
+
+  Подключение GitLab стало **необязательным дополнением**: оно добавляет роль каждого и
+  список защищённых веток, то есть ровно то, что может сказать только сервер. Без него
+  экран работает и показывает команду.
+
+- **Pull подставляет ветку, на которой ты сейчас.** Список веток приходит без префикса
+  `origin/`, а искал я в нём `origin/dev` - совпадения не было никогда, и выбиралась
+  первая по алфавиту.
+
+- **Список коммитов обновляется сразу после пула.** Серый текст непринятых коммитов
+  оставался серым до перезахода во вкладку: после пула перерисовывались только Local
+  Changes и Coordination, а история - нет.
+
+- **Боковое меню разделено** на «Repository» (изменения и коммиты) и «People» (команда и
+  координация). Это два разных вопроса: первый задают постоянно, второй - редко и про
+  других людей. В одном списке они выглядели как четыре равные кнопки, и редкие мешались
+  под руками у частых.
+
 ## 0.8.1
 
 <!-- en
