@@ -15,13 +15,16 @@ const SEP = String.fromCharCode(31); // unit separator between log fields (US)
 const REC = String.fromCharCode(30); // record separator between commits (RS)
 // NUL must never be passed as an ARG (Node rejects null bytes), so `log` uses REC.
 
-function runGit(repo, args, { timeoutMs = 0, readOnly = false } = {}) {
+function runGit(repo, args, { timeoutMs = 0, readOnly = false, env: envOverride = null } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
   // any other process - our own worker, a Claude Code hook, or Fork - fails hard with
   // "Unable to create index.lock". Measured on git 2.51: it works for `status` but is
   // ignored by `git diff`, so it is a partial fix and the retry below is the other half.
-  const env = readOnly ? { ...process.env, GIT_OPTIONAL_LOCKS: '0' } : process.env;
+  const base = readOnly ? { ...process.env, GIT_OPTIONAL_LOCKS: '0' } : process.env;
+  // Callers may need their own variables - probing an unknown URL must set
+  // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
+  const env = envOverride ? { ...base, ...envOverride } : base;
   return new Promise((resolve) => {
     execFile(
       'git',
@@ -480,7 +483,73 @@ async function remoteBranches(repo, remote) {
     .map((n) => n.slice(prefix.length))
     .filter((n) => n && n !== 'claude-connector'); // hide the coordination registry branch
 }
-const checkout = (repo, branch) => runGitMut(repo, ['checkout', branch]);
+/**
+ * Switch branches, deciding what happens to uncommitted work.
+ *
+ *   keep    - carry the changes across. git refuses when they would be overwritten,
+ *             and that refusal is the right answer: it protects work.
+ *   stash   - put them aside, switch, put them back.
+ *   discard - throw them away (checkout --force). Tracked files only, which is what
+ *             --force means; untracked files are never touched by it.
+ */
+/** Names git will accept for a remote. Checked here so the error is ours, not git's. */
+function remoteNameProblem(name) {
+  if (!name) return 'give the remote a name';
+  if (/\s/.test(name)) return 'a remote name cannot contain spaces';
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) return 'use letters, digits, dot, dash or underscore';
+  return '';
+}
+
+async function addRemote(repo, name, url) {
+  const bad = remoteNameProblem(name);
+  if (bad) return { ok: false, stderr: bad };
+  if (!url || !String(url).trim()) return { ok: false, stderr: 'give the repository URL' };
+  return runGitMut(repo, ['remote', 'add', name, String(url).trim()]);
+}
+
+/**
+ * Can git reach this URL, and is it a repository?
+ *
+ * ls-remote is the cheapest question that answers both, and it is capped: a wrong host
+ * can otherwise hang on a credential prompt or a DNS timeout for minutes.
+ */
+async function testRemote(repo, url) {
+  const r = await runGit(repo, ['ls-remote', '--heads', String(url || '').trim()],
+    { timeoutMs: 15000, env: { GIT_TERMINAL_PROMPT: '0' } });
+  if (r.ok) {
+    const n = (r.stdout || '').split('\n').filter(Boolean).length;
+    return { ok: true, branches: n };
+  }
+  return { ok: false, stderr: r.stderr || 'could not reach that repository' };
+}
+
+async function checkout(repo, branch, opts = {}) {
+  const mode = opts.localChanges || 'keep';
+  if (mode === 'discard') return runGitMut(repo, ['checkout', '--force', branch]);
+  if (mode !== 'stash') return runGitMut(repo, ['checkout', branch]);
+
+  // Only stash when something is actually there: `stash push` on a clean tree stores
+  // nothing, and the `pop` afterwards would then restore somebody else's stash.
+  const st = await status(repo);
+  const dirty = st.staged.length || st.unstaged.length || st.untracked.length;
+  if (!dirty) return runGitMut(repo, ['checkout', branch]);
+
+  const pushed = await runGitMut(repo, ['stash', 'push', '-u', '-m', `GitConnector: switching to ${branch}`]);
+  if (!pushed.ok) return pushed;
+  const co = await runGitMut(repo, ['checkout', branch]);
+  if (!co.ok) {
+    // Never leave the work parked in a stash the user does not know about.
+    await runGitMut(repo, ['stash', 'pop']).catch(() => {});
+    return co;
+  }
+  const pop = await runGitMut(repo, ['stash', 'pop']);
+  if (!pop.ok) {
+    return { ...co, stashConflict: true,
+      out: 'Switched to ' + branch + ', but reapplying your changes hit a conflict. ' +
+        'They are safe in the stash - resolve it, or run: git stash pop' };
+  }
+  return co;
+}
 /** `checkout: false` creates the branch without leaving the current one. */
 function createBranch(repo, name, { checkout: co = true, from = '' } = {}) {
   const args = co ? ['checkout', '-b', name] : ['branch', name];
@@ -616,6 +685,9 @@ module.exports = {
   runUserGit,
   checkout,
   createBranch,
+  addRemote,
+  testRemote,
+  remoteNameProblem,
   checkoutRemote,
   deleteBranch,
   tags,

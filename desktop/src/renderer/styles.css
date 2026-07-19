@@ -672,3 +672,8 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
   background: var(--sync-chip); }
 .sync-dot.in { color: var(--sync-in); }
 .sync-dot.out { color: var(--sync-out); }
+
+/* Radio rows reuse the checkbox grid; only the control differs. */
+.opt-row-group .set-check > input[type="radio"] { grid-row: 1; align-self: center; margin: 0; }
+#checkout-modal .modal, #remote-modal .modal { width: 500px; }
+#rm-test-result { margin-left: 10px; }

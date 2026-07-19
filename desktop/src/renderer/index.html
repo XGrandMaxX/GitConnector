@@ -65,7 +65,10 @@
             <ul id="side-branches" class="tree"></ul>
           </div>
           <div class="side-section">
-            <div class="side-title"><span class="tri">▾</span> Remotes</div>
+            <div class="side-title">
+              <span class="tri">▾</span> Remotes
+              <button id="btn-new-remote" class="side-btn" title="Add another remote repository (git remote add)">+ New</button>
+            </div>
             <ul id="side-remotes" class="tree"></ul>
           </div>
           <div class="side-section hidden" id="sec-tags">
@@ -316,6 +319,72 @@
           <div class="modal-foot">
             <button id="update-later">Later</button>
             <button id="update-go" class="accent">Download and install</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Checkout: what happens to uncommitted work when the branch changes -->
+      <div id="checkout-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Checkout Branch</span><span class="x" id="co-close">✕</span></div>
+          <div class="modal-body">
+            <div class="modal-lede">Switch to another branch.</div>
+            <div class="set-row">
+              <label>Switch to</label>
+              <div id="co-target" class="static-value"></div>
+            </div>
+            <div class="set-row">
+              <label>Local changes</label>
+              <div class="opt-row-group" id="co-choices">
+                <label class="set-check" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first.">
+                  <input type="radio" name="co-mode" value="keep" checked /><span class="opt-title">Don't change</span>
+                  <span class="info" tabindex="0" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first.">!</span>
+                  <span class="check-note">take them with you; git refuses if they would be overwritten</span>
+                </label>
+                <label class="set-check" title="Put your changes aside (git stash), switch, then put them back. Use this when "Don't change" refuses because the branches touch the same files.">
+                  <input type="radio" name="co-mode" value="stash" /><span class="opt-title">Stash and reapply</span>
+                  <span class="info" tabindex="0" title="Put your changes aside (git stash), switch, then put them back. Use this when "Don't change" refuses because the branches touch the same files.">!</span>
+                  <span class="check-note">set aside, switch, put back</span>
+                </label>
+                <label class="set-check danger-check" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone.">
+                  <input type="radio" name="co-mode" value="discard" /><span class="opt-title">Discard</span>
+                  <span class="info" tabindex="0" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone.">!</span>
+                  <span class="check-note">discard local changes (--force) - not recoverable</span>
+                </label>
+              </div>
+            </div>
+            <div id="co-hint" class="set-hint"></div>
+          </div>
+          <div class="modal-foot">
+            <button id="co-cancel">Cancel</button>
+            <button id="co-go" class="accent">Checkout</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Add remote -->
+      <div id="remote-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>Add Remote</span><span class="x" id="rm-close">✕</span></div>
+          <div class="modal-body">
+            <div class="modal-lede">Add a new remote repository reference.</div>
+            <div class="set-row">
+              <label>Remote</label>
+              <input id="rm-name" type="text" spellcheck="false" placeholder="origin" />
+            </div>
+            <div class="set-row">
+              <label>Repository URL</label>
+              <input id="rm-url" type="text" spellcheck="false" placeholder="https://gitlab.com/team/project.git" />
+            </div>
+            <div class="row-inline">
+              <button id="rm-test">Test connection</button>
+              <span id="rm-test-result" class="set-hint"></span>
+            </div>
+            <div id="rm-hint" class="set-hint"></div>
+          </div>
+          <div class="modal-foot">
+            <button id="rm-cancel">Cancel</button>
+            <button id="rm-go" class="accent">Add remote</button>
           </div>
         </div>
       </div>

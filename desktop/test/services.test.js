@@ -448,6 +448,87 @@ async function main() {
   check('a repo with no remote marks nothing', soloLog.every((c) => !c.unpushed),
     JSON.stringify(soloLog.map((c) => c.unpushed)));
 
+  // ---- switching branches with uncommitted work --------------------------
+  console.log(String.fromCharCode(10) + "[checkout with local changes]");
+  const coBase = path.join(tmp, "co");
+  git(tmp, ["init", "-q", "-b", "main", coBase]);
+  git(coBase, ["config", "user.email", "d@x"]);
+  git(coBase, ["config", "user.name", "d"]);
+  write(path.join(coBase, "shared.txt"), "base" + String.fromCharCode(10));
+  write(path.join(coBase, "mine.txt"), "base" + String.fromCharCode(10));
+  git(coBase, ["add", "-A"]);
+  git(coBase, ["commit", "-qm", "base"]);
+  git(coBase, ["checkout", "-qb", "other"]);
+  write(path.join(coBase, "shared.txt"), "changed on other" + String.fromCharCode(10));
+  git(coBase, ["add", "-A"]);
+  git(coBase, ["commit", "-qm", "other touches shared"]);
+  git(coBase, ["checkout", "-q", "main"]);
+
+  // A change git CAN carry across comes with you.
+  write(path.join(coBase, "mine.txt"), "my edit" + String.fromCharCode(10));
+  await gitSvc.checkout(coBase, "other", { localChanges: "keep" });
+  check("keep: switches and brings the change along",
+    git(coBase, ["rev-parse", "--abbrev-ref", "HEAD"]) === "other" &&
+    fs.readFileSync(path.join(coBase, "mine.txt"), "utf8").trim() === "my edit");
+  git(coBase, ["checkout", "-q", "--", "."]);
+  git(coBase, ["checkout", "-q", "main"]);
+
+  // One it CANNOT is refused - and refusing is the point: the work is protected.
+  write(path.join(coBase, "shared.txt"), "my edit to the same file" + String.fromCharCode(10));
+  const refused = await gitSvc.checkout(coBase, "other", { localChanges: "keep" });
+  check("keep: refuses rather than overwrite, and stays put",
+    refused.ok === false && git(coBase, ["rev-parse", "--abbrev-ref", "HEAD"]) === "main" &&
+    fs.readFileSync(path.join(coBase, "shared.txt"), "utf8").includes("my edit"));
+
+  // Stash on a change that does NOT collide: carried across and put back, nothing left
+  // in the stash.
+  git(coBase, ["checkout", "-q", "--", "."]);
+  write(path.join(coBase, "mine.txt"), "stash me" + String.fromCharCode(10));
+  await gitSvc.checkout(coBase, "other", { localChanges: "stash" });
+  check("stash: switches, restores the change, leaves no stash behind",
+    git(coBase, ["rev-parse", "--abbrev-ref", "HEAD"]) === "other" &&
+    fs.readFileSync(path.join(coBase, "mine.txt"), "utf8").trim() === "stash me" &&
+    git(coBase, ["stash", "list"]).length === 0);
+
+  // Stash on a change that DOES collide: the switch happens, reapplying conflicts, and
+  // the work must be reported as parked rather than silently lost.
+  git(coBase, ["checkout", "-q", "--", "."]);
+  git(coBase, ["checkout", "-q", "main"]);
+  write(path.join(coBase, "shared.txt"), "collides" + String.fromCharCode(10));
+  const conflicted = await gitSvc.checkout(coBase, "other", { localChanges: "stash" });
+  check("stash: a conflicting reapply is reported, not swallowed",
+    conflicted.stashConflict === true, JSON.stringify(conflicted).slice(0, 120));
+  check("stash: the work is still in the stash after a conflict",
+    git(coBase, ["stash", "list"]).length > 0);
+  git(coBase, ["checkout", "-q", "--force", "other"]);
+  git(coBase, ["stash", "drop"]);
+
+  // Discard throws tracked edits away - and leaves untracked files alone, which is
+  // what --force means and what people expect it NOT to touch.
+  git(coBase, ["checkout", "-q", "--", "."]);
+  git(coBase, ["checkout", "-q", "main"]);
+  write(path.join(coBase, "shared.txt"), "will be thrown away" + String.fromCharCode(10));
+  write(path.join(coBase, "untracked.txt"), "not git-managed" + String.fromCharCode(10));
+  await gitSvc.checkout(coBase, "other", { localChanges: "discard" });
+  check("discard: switches and drops the tracked edit",
+    git(coBase, ["rev-parse", "--abbrev-ref", "HEAD"]) === "other" &&
+    fs.readFileSync(path.join(coBase, "shared.txt"), "utf8").trim() === "changed on other");
+  check("discard: leaves untracked files alone", fs.existsSync(path.join(coBase, "untracked.txt")));
+
+  // ---- adding a remote ---------------------------------------------------
+  check("a remote name with a space is rejected before git sees it",
+    gitSvc.remoteNameProblem("my remote") !== "");
+  check("a normal remote name is accepted", gitSvc.remoteNameProblem("upstream") === "");
+  const addBad = await gitSvc.addRemote(coBase, "up stream", "https://x/y.git");
+  check("addRemote refuses a bad name", addBad.ok === false, JSON.stringify(addBad));
+  const addNoUrl = await gitSvc.addRemote(coBase, "upstream", "");
+  check("addRemote refuses an empty URL", addNoUrl.ok === false, JSON.stringify(addNoUrl));
+  const added = await gitSvc.addRemote(coBase, "upstream", remote);
+  check("addRemote adds a working remote", added.ok === true, added.stderr);
+  check("the new remote is listed", (await gitSvc.remotes(coBase)).some((r) => (r.name || r) === "upstream"));
+  const probe = await gitSvc.testRemote(coBase, remote);
+  check("testRemote reaches a real repository", probe.ok === true, JSON.stringify(probe));
+
   // ---- the short changelog the update dialog shows ------------------------
   // RELEASE_NOTES.md is written for whoever decides whether to restart now; the dialog
   // needs the lead of each bullet and nothing else, in plain punctuation.

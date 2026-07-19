@@ -102,9 +102,11 @@ function registerIpc(ipcMain, { repoManager }) {
   // Free-form git, typed by the user in the console view.
   handle('git:run', ({ repo, argv }) => gitSvc.runUserGit(repo, argv));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
+  handle('git:addRemote', ({ repo, name, url }) => gitSvc.addRemote(repo, name, url));
+  handle('git:testRemote', ({ repo, url }) => gitSvc.testRemote(repo, url));
   handle('git:remoteInfo', ({ repo }) => gitSvc.remoteInfo(repo));
   handle('git:remoteBranches', ({ repo, remote }) => gitSvc.remoteBranches(repo, remote));
-  handleMut('git:checkout', ({ repo, branch }) => gitSvc.checkout(repo, branch));
+  handleMut('git:checkout', ({ repo, branch, localChanges }) => gitSvc.checkout(repo, branch, { localChanges }));
   handleMut('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
   handleMut('git:createBranch', ({ repo, name, checkout, from }) => gitSvc.createBranch(repo, name, { checkout, from }));
   handleMut('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));

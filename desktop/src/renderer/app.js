@@ -488,14 +488,87 @@ function renderTree(ulId, secId, items, itemHtml) {
     ul.appendChild(li);
   }
 }
+/**
+ * Switch branches.
+ *
+ * The three-way question is only asked when there is something to ask about: with a
+ * clean tree "keep", "stash" and "discard" all do exactly the same thing, and offering a
+ * choice that cannot change the outcome is noise on every single branch switch.
+ */
 async function checkout(branch) {
-  if (!confirm(`Switch to branch "${branch}"? Uncommitted changes may block the switch.`)) return;
+  const st = (state.overview && state.overview.status) || { staged: [], unstaged: [], untracked: [] };
+  const dirty = st.staged.length + st.unstaged.length + st.untracked.length;
+  if (!dirty) return doCheckout(branch, 'keep');
+
+  $('co-target').innerHTML = BRANCH_SVG + ' ' + esc(branch);
+  const keep = document.querySelector('#co-choices input[value="keep"]');
+  if (keep) keep.checked = true;
+  $('co-hint').textContent = dirty === 1
+    ? 'You have 1 uncommitted change.'
+    : `You have ${dirty} uncommitted changes.`;
+  $('checkout-modal').dataset.branch = branch;
+  $('checkout-modal').classList.remove('hidden');
+}
+
+async function doCheckout(branch, localChanges) {
   await withBusy(async () => {
-    if (await gitMut('git:checkout', { repo: state.repo, branch }, 'Checked out ' + branch)) {
-      await refreshActive();
-      await renderSidebarBranches();
+    const r = await invoke('git:checkout', { repo: state.repo, branch, localChanges });
+    if (r && r.ok === false) {
+      toast(r.stderr || r.error || 'Could not switch branch', 'err');
+      return;
     }
+    if (r && r.stashConflict) {
+      toast('Switched, but your changes conflict - they are safe in the stash', 'warn');
+      termWrite(r.out || '', 'err');
+    } else {
+      toast('Checked out ' + branch, 'ok');
+    }
+    await refreshActive();
+    await renderSidebarBranches();
   });
+}
+
+/** Add a remote. The name and URL are checked before git is asked, so the error is ours. */
+function openRemoteDialog() {
+  const existing = ((state.branches && state.branches.remote) || []).map((b) => b.name.split('/')[0]);
+  $('rm-name').value = existing.includes('origin') ? '' : 'origin';
+  $('rm-url').value = '';
+  $('rm-hint').textContent = '';
+  $('rm-test-result').textContent = '';
+  $('remote-modal').classList.remove('hidden');
+  $('rm-name').focus();
+}
+
+async function testRemoteUrl() {
+  const url = $('rm-url').value.trim();
+  const out = $('rm-test-result');
+  if (!url) { out.textContent = 'Enter a URL first.'; return; }
+  const btn = $('rm-test');
+  btn.disabled = true;
+  out.textContent = 'Checking…';
+  try {
+    const r = await invoke('git:testRemote', { repo: state.repo, url });
+    out.textContent = r && r.ok
+      ? `Reachable - ${r.branches} branch${r.branches === 1 ? '' : 'es'} found.`
+      : 'Not reachable: ' + String((r && r.stderr) || 'unknown error').split('\n')[0];
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function addRemote() {
+  const name = $('rm-name').value.trim();
+  const url = $('rm-url').value.trim();
+  const r = await invoke('git:addRemote', { repo: state.repo, name, url });
+  if (r && r.ok === false) {
+    $('rm-hint').textContent = String(r.stderr || 'could not add the remote').split('\n')[0];
+    return;
+  }
+  $('remote-modal').classList.add('hidden');
+  toast('Added remote ' + name, 'ok');
+  await gitMut('git:fetch', { repo: state.repo });
+  await refreshActive();
+  await renderSidebarBranches();
 }
 async function checkoutRemote(remoteRef) {
   const local = remoteRef.includes('/') ? remoteRef.slice(remoteRef.indexOf('/') + 1) : remoteRef;
@@ -2781,6 +2854,17 @@ function wire() {
   $('btn-unlock-all').onclick = unlockAllMine;
   $('btn-commit').onclick = doCommit;
   $('btn-new-branch').onclick = openBranchDialog;
+  $('btn-new-remote').onclick = openRemoteDialog;
+  $('rm-close').onclick = $('rm-cancel').onclick = () => $('remote-modal').classList.add('hidden');
+  $('rm-test').onclick = testRemoteUrl;
+  $('rm-go').onclick = addRemote;
+  $('co-close').onclick = $('co-cancel').onclick = () => $('checkout-modal').classList.add('hidden');
+  $('co-go').onclick = () => {
+    const picked = document.querySelector('#co-choices input[name="co-mode"]:checked');
+    const branch = $('checkout-modal').dataset.branch;
+    $('checkout-modal').classList.add('hidden');
+    if (branch) doCheckout(branch, picked ? picked.value : 'keep');
+  };
   $('branch-close').onclick = closeBranchDialog;
   $('branch-cancel').onclick = closeBranchDialog;
   $('branch-go').onclick = createBranchFromDialog;
