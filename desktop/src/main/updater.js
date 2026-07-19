@@ -29,7 +29,10 @@ try {
   autoUpdater = null; // not installed (e.g. a stripped dev checkout)
 }
 
-const CHECK_DELAY_MS = 60 * 1000; // never during window creation
+// First check is driven by the window, not by a timer from app start: the result is a
+// dialog, and a dialog fired before the renderer has subscribed goes nowhere. main.js
+// calls checkOnStartup() once the window has loaded.
+const CHECK_DELAY_MS = 4 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
 const state = {
@@ -80,6 +83,21 @@ function send(channel, payload) {
  * @param {BrowserWindow} opts.window
  * @param {() => boolean} opts.isBusy  true while it would be unsafe to quit
  */
+/**
+ * The check that runs once, shortly after the window appears.
+ *
+ * It used to be a 60-second timer started at app launch, which in practice meant the
+ * offer arrived long after you had stopped thinking about the app - or never, if you
+ * closed the window first. A few seconds is enough for the window to finish loading and
+ * subscribe; the periodic 4-hourly check carries on independently.
+ */
+let startupChecked = false;
+function checkOnStartup(delayMs = 4000) {
+  if (startupChecked) return; // a reopened window must not re-announce on every open
+  startupChecked = true;
+  setTimeout(() => { check({ silent: true }).catch(() => {}); }, delayMs);
+}
+
 /** Point the updater at the current window - closing to the tray destroys the old one. */
 function setWindow(w) { win = w || null; }
 
@@ -317,4 +335,5 @@ function openReleasesPage(url) {
 
 module.exports = {
   setWindow,
+  checkOnStartup,
   replay, init, check, download, install, stop, publicState, openReleasesPage };

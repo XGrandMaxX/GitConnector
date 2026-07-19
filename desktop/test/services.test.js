@@ -379,6 +379,24 @@ async function main() {
   const binRead = await gitSvc.fileAtCommit(cd, git(cd, ['rev-parse', 'HEAD']).trim(), 'blob.bin');
   check('a binary file is flagged rather than rendered as text', binRead.binary === true, JSON.stringify(binRead));
 
+  // ---- updater: the check that runs at startup ---------------------------
+  // It has to fire ONCE. It is wired to the window's did-finish-load, and closing to the
+  // tray and reopening builds a new window - so without a guard the offer would reappear
+  // every single time the window came back.
+  console.log('\n[updater startup check]');
+  const upd = require('../src/main/updater');
+  check('checkOnStartup is exported', typeof upd.checkOnStartup === 'function');
+  const linesBefore = upd.publicState().log.length;
+  upd.checkOnStartup(5);
+  await new Promise((r) => setTimeout(r, 60));
+  const afterFirst = upd.publicState().log.length;
+  check('checkOnStartup actually runs a check', afterFirst > linesBefore,
+    `${linesBefore} -> ${afterFirst} log lines`);
+  upd.checkOnStartup(5);
+  await new Promise((r) => setTimeout(r, 60));
+  check('a second call is a no-op (a reopened window must not re-announce)',
+    upd.publicState().log.length === afterFirst, `${afterFirst} -> ${upd.publicState().log.length}`);
+
   // ---- worker lanes ------------------------------------------------------
   // Reads must never be routed onto the worker that does fetch/push, or a slow remote
   // stalls the whole UI. This asserts the routing table matches the engine.

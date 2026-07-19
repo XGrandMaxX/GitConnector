@@ -32,11 +32,11 @@ Var /GLOBAL tries
 
       ; Polite first - it lets the app run its own shutdown (workers, tray, git).
       !ifdef INSTALL_MODE_PER_ALL_USERS
-        nsExec::Exec `taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $myPid"`
+        nsExec::Exec `taskkill /im "${APP_EXECUTABLE_FILENAME}"`
       !else
-        nsExec::Exec `%SYSTEMROOT%\System32\cmd.exe /c taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $myPid" /fi "USERNAME eq %USERNAME%"`
+        nsExec::Exec `%SYSTEMROOT%\System32\cmd.exe /c taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
       !endif
-      Sleep 700
+      Sleep 500
 
       StrCpy $tries 0
       gc_wait:
@@ -49,9 +49,9 @@ Var /GLOBAL tries
         ; process. Re-checking straight after the kill is what made the stock version
         ; declare failure on an app that was already on its way out.
         !ifdef INSTALL_MODE_PER_ALL_USERS
-          nsExec::Exec `taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $myPid"`
+          nsExec::Exec `taskkill /f /im "${APP_EXECUTABLE_FILENAME}"`
         !else
-          nsExec::Exec `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "PID ne $myPid" /fi "USERNAME eq %USERNAME%"`
+          nsExec::Exec `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
         !endif
         Sleep 800
 

@@ -137,7 +137,11 @@ function createWindow() {
   // A silent check can find (and download) an update while the window is closed to the
   // tray, where every event is dropped for want of a webContents. Replay the state into
   // the new window, or the dialog stays invisible until the next check hours later.
-  win.webContents.once('did-finish-load', () => { try { updater.replay(); } catch { /* ignore */ } });
+  win.webContents.once('did-finish-load', () => {
+    try { updater.replay(); } catch { /* ignore */ }
+    // Offer an update as soon as the app is usable, rather than a minute later.
+    try { updater.checkOnStartup(); } catch { /* ignore */ }
+  });
 }
 
 function createTray() {
