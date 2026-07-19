@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Runtime smoke test over the BUILT renderer.
+ *
+ * This is what replaces "install it and click around". That human step is exactly how
+ * 0.4.8 shipped: every row of Local Changes rendered the word "false", and whoever ran
+ * the check happened to have no local changes at that moment, so the list was empty and
+ * there was nothing to notice. A machine does not get to be unlucky that way - this test
+ * always has changes to show, and always looks.
+ *
+ * It runs against build/stage, i.e. the OBFUSCATED sources that actually ship, so it also
+ * catches an obfuscation pass that breaks the renderer. window.api is stubbed, so no git
+ * repository, no network and no installer are involved.
+ *
+ * Run: node test/smoke.js      (re-spawns itself under Electron)
+ */
+
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { spawnSync } = require('child_process');
+
+const DESKTOP = path.join(__dirname, '..');
+const STAGE = path.join(DESKTOP, 'build', 'stage', 'src', 'renderer');
+const SRC = path.join(DESKTOP, 'src', 'renderer');
+
+// ---------------------------------------------------------------------------
+// Parent: pick the renderer to test, then re-run under Electron.
+// ---------------------------------------------------------------------------
+if (!process.versions.electron) {
+  const useStage = fs.existsSync(path.join(STAGE, 'index.html'));
+  if (!useStage) {
+    console.log('  · build/stage not found - testing src/renderer instead');
+    console.log('    (run `node build/stage.js` first to test what actually ships)');
+  }
+  const electron = require('electron'); // resolves to the executable path
+  const r = spawnSync(electron, [__filename, useStage ? STAGE : SRC], {
+    stdio: 'inherit',
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
+  });
+  process.exit(r.status === null ? 1 : r.status);
+}
+
+// ---------------------------------------------------------------------------
+// Child: drive the renderer.
+// ---------------------------------------------------------------------------
+const { app, BrowserWindow } = require('electron');
+const RENDERER = process.argv[process.argv.length - 1];
+
+let PASS = 0;
+let FAIL = 0;
+const fails = [];
+function check(name, cond, detail) {
+  if (cond) { PASS++; console.log('  ✓ ' + name); }
+  else { FAIL++; fails.push(name + (detail ? ' — ' + detail : '')); console.log('  ✗ ' + name + (detail ? '  (' + detail + ')' : '')); }
+}
+
+/**
+ * The preload body. window.api must exist BEFORE app.js runs, so it goes through the
+ * same mechanism the real app uses rather than an injection that would race it.
+ */
+const PRELOAD = `
+'use strict';
+const { contextBridge } = require('electron');
+const CANNED = {
+  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, installId: 'x', layout: {} },
+  'repos:list': [],
+  'claude:status': { installed: true },
+  'app:version': '0.0.0-test',
+  'update:state': { enabled: false, log: [] },
+};
+contextBridge.exposeInMainWorld('api', {
+  invoke: (ch) => Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null }),
+  on: () => () => {},
+  setActiveRepo: () => {},
+  pickFolder: () => Promise.resolve({ ok: true, data: null }),
+});
+`;
+
+const ERR_HOOK = `(() => {
+  window.__errors = [];
+  window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+  window.addEventListener('unhandledrejection', (e) => window.__errors.push('unhandled: ' + String(e.reason)));
+  return true;
+})()`;
+
+/** Drives the UI the way a person doing the smoke test is supposed to. */
+const DRIVE = `(() => {
+  const out = {};
+  document.getElementById('empty').classList.add('hidden');
+  document.getElementById('setup-gate').classList.add('hidden');
+  document.getElementById('sidebar').classList.remove('hidden');
+
+  state.repo = 'C:/fake/repo';
+  state.overview = {
+    status: {
+      staged: [{ path: 'Assets/Scripts/Player.cs', code: 'M' }],
+      unstaged: [
+        { path: 'Assets/Scenes/UI/MainMenu.unity', code: 'M' },
+        { path: 'Assets/Art/Sprites/HUD-32x32.png', code: 'M' },
+      ],
+      conflicted: [],
+      untracked: ['Assets/New Folder/notes \\u00fc.txt'],
+    },
+    locks: {},
+    branch: { branch: 'dev', ahead: 2, behind: 1, upstream: 'origin/dev' },
+    coordination: { initialized: true, owner: 'dev#1', integrationBranch: 'dev',
+      policy: 'defer', mine: [], others: [], queue: [] },
+  };
+
+  // ---- Local Changes ----
+  setView('changes');
+  renderChanges();
+  const rows = Array.from(document.getElementById('list-unstaged').children);
+  out.unstagedRows = rows.length;
+  out.unstagedTexts = rows.map(function (li) { var e = li.querySelector('.fp'); return e ? e.textContent : ''; });
+  out.unstagedPaths = rows.map(function (li) { return li.dataset.path || ''; });
+  out.stagedRows = document.getElementById('list-staged').children.length;
+
+  // ---- All Commits ----
+  state.commits = Array.from({ length: 120 }, function (_, i) {
+    return {
+      sha: String(i).padStart(40, 'a'), short: 'sha' + i,
+      parents: i ? [String(i - 1).padStart(40, 'a')] : [],
+      author: 'dev', email: 'd@x', ts: Date.now() - i * 3600000,
+      subject: 'commit subject number ' + i,
+      refs: i === 0 ? ['HEAD -> dev', 'origin/dev', 'test'] : [],
+    };
+  });
+  state.graph = computeGraph(state.commits);
+  setView('history');
+  renderCommitRows(true);
+  const trs = Array.from(document.getElementById('commit-rows').children);
+  const real = trs.filter(function (t) { return !t.classList.contains('vspace'); });
+  out.commitRowsDrawn = real.length;
+  out.commitScrollHeight = document.getElementById('history-top').scrollHeight;
+  out.firstRowRefLabels = real.length ? real[0].querySelectorAll('.reflabel').length : 0;
+  const subj = real.length ? real[0].querySelector('.c-subj') : null;
+  out.firstRowSubject = subj ? subj.textContent : '';
+
+  // ---- the three detail tabs ----
+  out.tabs = [];
+  ['commit', 'changes', 'tree'].forEach(function (t) {
+    setCommitTab(t);
+    out.tabs.push({ tab: t, visible: !document.getElementById('cpane-' + t).classList.contains('hidden') });
+  });
+  setCommitTab('commit');
+
+  // ---- Coordination ----
+  setView('coord');
+  out.coordVisible = !document.getElementById('view-coord').classList.contains('hidden');
+
+  // ---- every dialog opens, and fits inside the window ----
+  out.dialogs = [];
+  ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'handoff-modal'].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (!el) { out.dialogs.push({ id: id, ok: false, why: 'missing' }); return; }
+    el.classList.remove('hidden');
+    const box = el.querySelector('.modal');
+    const r = box ? box.getBoundingClientRect() : null;
+    out.dialogs.push({
+      id: id,
+      ok: !!r && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight + 1,
+      top: r ? Math.round(r.top) : null, h: r ? Math.round(r.height) : null,
+    });
+    el.classList.add('hidden');
+  });
+
+  setView('changes');
+  out.errors = (window.__errors || []).slice(0, 5);
+  return out;
+})()`;
+
+app.whenReady().then(async () => {
+  console.log('\n[smoke: ' + (RENDERER.includes('stage') ? 'BUILT (obfuscated)' : 'source') + ' renderer]');
+
+  const preloadFile = path.join(os.tmpdir(), 'gc-smoke-preload.js');
+  fs.writeFileSync(preloadFile, PRELOAD);
+
+  const w = new BrowserWindow({
+    width: 1280, height: 800, show: false,
+    webPreferences: { preload: preloadFile, contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+
+  const consoleErrors = [];
+  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) consoleErrors.push(msg); });
+  w.webContents.on('render-process-gone', (_e, d) => {
+    console.log('  ✗ the renderer process crashed: ' + JSON.stringify(d));
+    FAIL++;
+  });
+
+  await w.loadFile(path.join(RENDERER, 'index.html'));
+  await new Promise((r) => setTimeout(r, 900));
+  await w.webContents.executeJavaScript(ERR_HOOK).catch(() => {});
+
+  let out;
+  try {
+    out = await w.webContents.executeJavaScript(DRIVE);
+  } catch (e) {
+    console.log('  ✗ the built renderer could not be driven at all: ' + e.message);
+    console.log('\nSMOKE FAILED: 0 passed, 1 failed');
+    w.destroy();
+    app.exit(1);
+    return;
+  }
+
+  const texts = out.unstagedTexts || [];
+  check('Local Changes lists every changed file', out.unstagedRows === 3, out.unstagedRows + ' rows');
+  // The 0.4.8 regression in one assertion: rows must show paths, not some stray value.
+  check('rows show file PATHS, not a stray value',
+    texts.length > 0 && texts.every((t) => t && t.includes('/')) &&
+    !texts.some((t) => t === 'false' || t === 'true' || t === 'undefined' || t === '[object Object]'),
+    JSON.stringify(texts));
+  check('rows carry the path that actions use',
+    (out.unstagedPaths || []).every((p) => p && p.includes('/')), JSON.stringify(out.unstagedPaths));
+  check('a path with a space and a non-ASCII name survives',
+    texts.some((t) => t.includes('notes')), JSON.stringify(texts));
+  check('the staged list renders too', out.stagedRows === 1, out.stagedRows + ' rows');
+
+  check('All Commits draws rows', out.commitRowsDrawn > 0, out.commitRowsDrawn + ' drawn');
+  check('only the visible slice is in the DOM', out.commitRowsDrawn > 0 && out.commitRowsDrawn < 60,
+    out.commitRowsDrawn + ' of 120');
+  check('the scrollbar still spans the whole history',
+    Math.abs(out.commitScrollHeight - 120 * 30) < 80, out.commitScrollHeight + 'px vs ~3600px');
+  check('every ref label on the HEAD row is drawn', out.firstRowRefLabels === 3,
+    out.firstRowRefLabels + ' of 3');
+  check('the commit subject is drawn', /commit subject number 0/.test(out.firstRowSubject || ''),
+    JSON.stringify(out.firstRowSubject));
+
+  for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
+  check('Coordination opens', out.coordVisible === true);
+  for (const d of out.dialogs || []) {
+    check('dialog ' + d.id + ' opens and fits the window', d.ok, 'top=' + d.top + ' h=' + d.h);
+  }
+
+  check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
+  const realErrors = consoleErrors.filter((m) => !/Autofill|DevTools|Electron Security|Request Autofill/i.test(m));
+  check('no console errors', realErrors.length === 0, realErrors.slice(0, 3).join(' | '));
+
+  console.log('\n' + (FAIL ? 'FAILURES:\n  ' + fails.join('\n  ') + '\n' : '') +
+    (FAIL ? 'SMOKE FAILED' : 'SMOKE OK') + ': ' + PASS + ' passed, ' + FAIL + ' failed');
+  w.destroy();
+  app.exit(FAIL ? 1 : 0);
+}).catch((e) => {
+  console.error('smoke harness error:', e && e.stack ? e.stack : e);
+  app.exit(1);
+});

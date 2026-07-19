@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
-const { execFileSync, spawn } = require('child_process');
+const { execFileSync, spawn, spawnSync } = require('child_process');
 const { uploadAll, exists, rangeWorks, authHeader, putText, tokenProblem } = require('./upload-gitlab');
 
 const DESKTOP = path.join(__dirname, '..');
@@ -216,35 +216,39 @@ async function main() {
   if (actual !== mSha[1].trim()) die('sha512 in latest.yml does NOT match the built installer.');
   console.log(`  ok: ${exeName}, sha512 verified`);
 
-  step(7, 'SMOKE TEST (required)');
-  console.log('  Launching the installer for you - nothing needs to be pasted here.');
-  console.log('  ' + exePath);
-  try {
-    // Spawn the installer directly and detached: going through `cmd /c start` would
-    // drag in cmd's own quoting rules for a path we do not control.
-    spawn(exePath, [], { detached: true, stdio: 'ignore' }).unref();
-  } catch {
-    console.log('  (could not launch it automatically - open the path above by hand)');
+  step(7, 'Smoke test the built app');
+  // This replaces "install it and click around", and it replaces it because that step
+  // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever
+  // ran the manual check happened to have no local changes at that moment, so the list
+  // was empty and there was nothing to see. The automated one always has changes to
+  // show, always looks, and runs against build/stage - the obfuscated code that is
+  // actually inside the installer, not the readable sources.
+  const smoke = spawnSync(process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
+    cwd: DESKTOP, stdio: 'inherit',
+  });
+  if (smoke.status !== 0) {
+    die('the built app failed its smoke test. Nothing was uploaded.\n' +
+      '  Scroll up for the failing checks - they name what broke.');
   }
-  console.log('\n  Install it, start the app, and check: repo opens, Local Changes lists');
-  console.log('  files, Stage/Unstage works, Coordination opens.');
-  // Re-ask rather than aborting on stray input: a mistyped or pasted line used to
-  // throw away a completed build.
-  let answer = '';
-  for (;;) {
-    answer = await ask('\n  Take your time. When you have checked it, answer y or n: ');
-    if (answer === null) {
-      die('cannot read your answer - this console has no input.\n' +
-        '  Run ship.bat from a normal terminal window (not from an editor task runner).');
+
+  // --ask keeps the old behaviour on top: useful when the change is visual and no
+  // assertion can judge it.
+  if (process.argv.includes('--ask')) {
+    console.log('\n  Launching the installer so you can look at it as well.');
+    console.log('  ' + exePath);
+    try {
+      spawn(exePath, [], { detached: true, stdio: 'ignore' }).unref();
+    } catch {
+      console.log('  (could not launch it - open the path above by hand)');
     }
-    if (['y', 'yes', 'n', 'no'].includes(answer)) break;
-    // Bare Enter is NOT taken as "no": that is how a stray keypress used to discard a
-    // finished build. Declining has to be typed.
-    console.log('  Please type y (it works, publish it) or n (abort, upload nothing).');
-  }
-  if (answer[0] !== 'y') {
-    die('smoke test not confirmed. Nothing was uploaded.\n' +
-      '  Nothing is broken - just run the same command again when ready.');
+    let answer = '';
+    for (;;) {
+      answer = await ask('\n  Publish it? y / n: ');
+      if (answer === null) die('cannot read your answer - run this from a terminal, or drop --ask.');
+      if (['y', 'yes', 'n', 'no'].includes(answer)) break;
+      console.log('  Please type y (publish) or n (abort, upload nothing).');
+    }
+    if (answer[0] !== 'y') die('not confirmed. Nothing was uploaded.');
   }
 
   step(8, 'Upload (latest.yml last - it is the commit point)');
