@@ -1,9 +1,10 @@
 /* ===== Dark theme (default) ===== */
 :root {
   --panel-2: #232830;
-  --unsynced-bg: #1b2333;
-  --sync-chip: #1e2a40;
-  --sync-fg: #7aa9f8;
+  --unsynced-bg: #252a33;
+  --sync-chip: #2f353f;
+  --sync-in: #e0b070;
+  --sync-out: #7aa9f8;
   --warn-bg: #3a2f22;
   --warn-bd: #6b5326;
   /* Tooltip: lighter than the panel so it reads as floating above, not part of it. */
@@ -52,9 +53,10 @@
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
   --panel-2: #f6f7f9;
-  --unsynced-bg: #eef3fb;
-  --sync-chip: #d7e4fa;
-  --sync-fg: #1a55c0;
+  --unsynced-bg: #eaeaee;
+  --sync-chip: #e8e8ec;
+  --sync-in: #8a5a00;
+  --sync-out: #1a55c0;
   --warn-bg: #fdf3dc;
   --warn-bd: #e0c98a;
   --tip-bg: #2f3440;
@@ -646,17 +648,21 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .coord-warn button { margin-left: 8px; }
 .sec-action { margin-left: 10px; font-size: 11px; padding: 1px 9px; }
 
-/* Commits that are not shared yet.
-   One colour, not two: incoming and outgoing are the same state - out of sync, action
-   pending - and only the direction differs, which the arrow already says. Green was
-   wrong for incoming because green means approved, and here it means you are missing
-   something. Red, green and gold are also spoken for elsewhere (deleted / added / stale),
-   so reusing any of them would collide with a meaning that is already established. */
+/* Commits that are not shared yet, borrowed from how mail marks unread: the row is set
+   apart in NEUTRAL grey - "not dealt with", carrying no verdict - and the colour is spent
+   only on the arrow, where it means direction and nothing else.
+
+   The palette is why the row itself cannot be coloured: green is an added file and a lock
+   you hold, red a deletion and a destructive action, gold a modified file and a stale
+   lock. Any of those on a whole row would be read as a judgement about the commit. */
 .commit-table tr.incoming, .commit-table tr.unpushed { background: var(--unsynced-bg); }
 .commit-table tr.incoming:hover, .commit-table tr.unpushed:hover { background: var(--hover); }
 .commit-table tr.incoming.selected, .commit-table tr.unpushed.selected { background: var(--sel); }
-.commit-table tr.incoming .c-sha, .commit-table tr.unpushed .c-sha { color: var(--sync-fg); }
-/* The arrow is the loud part, so the direction is scannable without a second hue. */
+
+/* Amber points down (waiting for you to pull), blue points up (waiting to be pushed).
+   Direction, not quality - which is why neither is green or red. */
 .sync-dot { display: inline-block; min-width: 15px; margin-right: 6px; padding: 0 3px;
   border-radius: 4px; font-size: 10px; font-weight: 700; text-align: center;
-  color: var(--sync-fg); background: var(--sync-chip); }
+  background: var(--sync-chip); }
+.sync-dot.in { color: var(--sync-in); }
+.sync-dot.out { color: var(--sync-out); }

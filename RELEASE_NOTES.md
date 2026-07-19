@@ -4,6 +4,23 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.6.8
+
+<!-- en
+- **Unsynced commits now read like unread mail**: a neutral grey row, with the colour spent only on the arrow.
+- **Amber points down** (waiting for you to pull), **blue points up** (waiting to be pushed).
+-->
+
+- **Несинхронизированные коммиты теперь выглядят как непрочитанное письмо** — твоя же
+  метафора и оказалась правильной. Строка подсвечена нейтральным серым: "ещё не
+  разобрано", без оценки хорошо это или плохо.
+- **Цвет остался только на стрелке, и означает направление, а не качество.** Янтарная
+  вниз - ждёт, когда ты подтянешь; синяя вверх - ждёт отправки. Ни зелёного, ни красного:
+  в этом приложении они уже значат "добавлен/удалён" и "твой лок/чужой лок", и целая
+  строка такого цвета читалась бы как приговор коммиту.
+- Цветной хеш убран: стрелка и так всё сказала, а два маркера на один факт - это шум.
+  Контраст обеих стрелок замерен в обеих темах.
+
 ## 0.6.7
 
 <!-- en
