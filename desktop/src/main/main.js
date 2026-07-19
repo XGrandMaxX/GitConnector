@@ -9,7 +9,7 @@ const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dial
 const path = require('path');
 
 const { RepoManager } = require('./repo-manager');
-const { registerIpc } = require('./ipc');
+const { registerIpc, mutationsInFlight } = require('./ipc');
 const { LockService } = require('./lock-service');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
@@ -280,7 +280,9 @@ app.whenReady().then(() => {
   // Update checks start a minute after launch, never during window creation.
   // `isBusy` gates the install: quitAndInstall kills the process, and this app may be
   // holding a half-written coordination registry.
-  updater.init({ window: win, isBusy: () => polling });
+  // Busy means "a git command that writes the index is running", not "a background
+  // sync is in progress" - the latter is safe to interrupt and happens constantly.
+  updater.init({ window: win, isBusy: () => mutationsInFlight() > 0 });
   ipcMain.handle('update:state', () => ({ ok: true, data: updater.publicState() }));
   ipcMain.handle('update:check', () => updater.check({ silent: false }).then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));

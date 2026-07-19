@@ -125,8 +125,10 @@ function init(opts = {}) {
   autoUpdater.logger = {
     info: (m) => {
       const s = String(m);
-      // Progress is reported through update:progress; keep this for the size only.
-      if (/^Download(ing)? /.test(s)) state.transfer = s;
+      // Only keep a line that actually states a SIZE. Matching any "Downloading…"
+      // line put the installer's file name into the UI where a size belonged.
+      const size = /Full:\s*([\d.,]+\s*\w+).*?To download:\s*([\d.,]+\s*\w+)\s*\(([^)]+)\)/i.exec(s);
+      if (size) state.transfer = `${size[2]} of ${size[1]} (${size[3]})`;
       log(s);
     },
     warn: (m) => log(String(m)),
@@ -254,17 +256,28 @@ async function download() {
  */
 async function install() {
   if (!state.downloaded) return { ok: false, reason: 'nothing downloaded' };
+  // WAIT for in-flight work instead of refusing. Git commands finish in seconds, and
+  // "press Restart, get told no" is a far worse outcome than a two-second pause. Only
+  // if something is STILL running after the deadline do we fall back to install-on-quit.
+  const deadline = Date.now() + 25000;
+  let waited = false;
+  while (isBusy() && Date.now() < deadline) {
+    waited = true;
+    send('update:waiting', {});
+    await new Promise((r) => setTimeout(r, 250));
+  }
   if (isBusy()) {
-    const { response } = await dialog.showMessageBox(win, {
+    log('install deferred: a git operation was still running after 25s');
+    await dialog.showMessageBox(win, {
       type: 'info',
-      title: 'Busy right now',
-      message: 'A git or lock operation is still running.',
-      detail: 'The update is downloaded and will install the next time you restart.',
+      title: 'Still finishing a git operation',
+      message: 'The update will be installed when you close the app.',
+      detail: 'Nothing is lost - it is already downloaded.',
       buttons: ['OK'],
     });
-    void response;
     return { ok: false, reason: 'busy' };
   }
+  if (waited) log('waited for a git operation to finish, installing now');
   // isSilent = true: run the NSIS installer without showing its window at all. The
   // visible installer during an UPDATE is pure noise - the user already said yes.
   setImmediate(() => autoUpdater.quitAndInstall(true, true));

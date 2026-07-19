@@ -1546,18 +1546,33 @@ function wireUpdates() {
     // between people postponing once and postponing forever.
     text.textContent =
       'Restart now to apply it, or press Later - it will be installed automatically when you close the app.' +
-      (transfer ? `  (downloaded: ${transfer})` : '');
+      (transfer ? `  (downloaded ${transfer})` : '');
     wrap.classList.add('hidden');
     go.textContent = 'Restart now';
     go.disabled = false;
     open();
   });
 
+  // While the updater waits for a git command to finish, say so on the button rather
+  // than looking frozen.
+  window.api.on('update:waiting', () => {
+    if (stage === 'ready') {
+      go.disabled = true;
+      go.textContent = 'Finishing…';
+      text.textContent = 'Waiting for a git operation to finish, then restarting.';
+    }
+  });
+
   go.onclick = async () => {
     if (stage === 'ready') {
+      go.disabled = true;
       const r = await invoke('update:install');
-      // Refused because a git/lock operation is running - it installs on next start.
-      if (r && r.ok === false) close();
+      // Only reached if it gave up waiting - it will install on quit instead.
+      if (r && r.ok === false) {
+        go.disabled = false;
+        go.textContent = 'Restart now';
+        close();
+      }
       return;
     }
     go.disabled = true;

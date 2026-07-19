@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // Subscribe to main-process events (e.g. background lock updates).
   on: (channel, cb) => {
-    const allowed = ['repo:changed', 'update:available', 'update:downloaded', 'update:progress', 'update:state'];
+    const allowed = ['repo:changed', 'update:available', 'update:downloaded', 'update:progress', 'update:state', 'update:waiting'];
     if (!allowed.includes(channel)) return () => {};
     const listener = (_e, data) => cb(data);
     ipcRenderer.on(channel, listener);

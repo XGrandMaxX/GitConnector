@@ -9,6 +9,17 @@ const gitSvc = require('./git-service');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
 
+/**
+ * How many index-mutating git commands are running right now.
+ *
+ * This is the only thing that is genuinely unsafe to interrupt - a background fetch or
+ * a registry read is not. The updater used to treat "a poll is happening" as busy,
+ * which, with a poll every 8 seconds taking 2-5 of them, refused the restart about half
+ * the time.
+ */
+let inFlight = 0;
+const mutationsInFlight = () => inFlight;
+
 function registerIpc(ipcMain, { repoManager }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (_evt, payload = {}) => {
@@ -33,7 +44,12 @@ function registerIpc(ipcMain, { repoManager }) {
   let gate = Promise.resolve();
   const handleMut = (channel, fn) => {
     handle(channel, (payload) => {
-      const run = () => fn(payload);
+      const run = () => {
+        inFlight++;
+        return Promise.resolve()
+          .then(() => fn(payload))
+          .finally(() => { inFlight--; });
+      };
       gate = gate.then(run, run); // a rejection must not wedge the queue
       return gate;
     });
@@ -115,4 +131,4 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('claude:uninstall', () => claudeSetup.uninstall());
 }
 
-module.exports = { registerIpc };
+module.exports = { registerIpc, mutationsInFlight };
