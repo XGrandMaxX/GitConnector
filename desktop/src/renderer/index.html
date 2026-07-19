@@ -129,6 +129,13 @@
           <section id="view-history" class="view hidden">
             <div class="history-top" id="history-top">
               <table class="commit-table">
+                <!-- Column widths live here, not in the first row. With table-layout:fixed the
+                     browser sizes columns from the first row, and the windowed list puts a
+                     colspan spacer there as soon as you scroll - which silently reflowed the
+                     whole table into five equal columns. -->
+                <colgroup>
+                  <col id="col-graph" /><col class="col-msg" /><col class="col-author" /><col class="col-sha" /><col class="col-date" />
+                </colgroup>
                 <tbody id="commit-rows"></tbody>
               </table>
             </div>

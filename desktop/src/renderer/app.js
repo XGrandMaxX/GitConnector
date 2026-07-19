@@ -1547,7 +1547,7 @@ function commitRowEl(c, i, gw) {
     (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '');
   const isHead = c.refs.some(isHeadRef);
   tr.innerHTML =
-    `<td class="c-graph" style="width:${gw}px">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
+    `<td class="c-graph">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
     `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${esc(c.subject)}</span></td>` +
     `<td class="c-author"><span class="who">${avatarHTML(c.author)}<span class="an">${esc(c.author)}</span></span></td>` +
     `<td class="c-sha">${syncDot(c)}${esc(c.short)}</td>` +
@@ -1574,6 +1574,10 @@ function renderCommitRows(force) {
   if (!force && start === drawnWindow.start && end === drawnWindow.end) return;
   drawnWindow = { start, end };
   const gw = state.graph.maxLanes * LANE_W;
+  // Defensive: a missing element here should not take the whole history view down
+  // with it - the columns would merely fall back to their CSS widths.
+  const gcol = $('col-graph');
+  if (gcol) gcol.style.width = gw + 'px';
   const tb = $('commit-rows');
   const frag = document.createDocumentFragment();
   if (start > 0) frag.appendChild(spacerRow(start));

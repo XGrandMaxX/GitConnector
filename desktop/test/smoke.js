@@ -123,7 +123,7 @@ const DRIVE = `(() => {
   state.commits = Array.from({ length: 120 }, function (_, i) {
     return {
       sha: String(i).padStart(40, 'a'), short: 'sha' + i,
-      parents: i ? [String(i - 1).padStart(40, 'a')] : [],
+      parents: i < 119 ? [String(i + 1).padStart(40, 'a')] : [],
       author: 'dev', email: 'd@x', ts: Date.now() - i * 3600000,
       subject: 'commit subject number ' + i,
       refs: i === 0 ? ['HEAD -> dev', 'origin/dev', 'test'] : [],
@@ -139,6 +139,24 @@ const DRIVE = `(() => {
   out.firstRowRefLabels = real.length ? real[0].querySelectorAll('.reflabel').length : 0;
   const subj = real.length ? real[0].querySelector('.c-subj') : null;
   out.firstRowSubject = subj ? subj.textContent : '';
+
+  // Scrolling must not move the columns. With table-layout:fixed the browser sizes
+  // columns from the FIRST ROW, and once the list is scrolled the first row is a colspan
+  // spacer - which reflowed the whole table into five equal columns halfway down.
+  const colLefts = () => {
+    const row = Array.from(document.getElementById('commit-rows').children)
+      .find(function (t) { return !t.classList.contains('vspace'); });
+    return row ? Array.from(row.children).map(function (td) {
+      return Math.round(td.getBoundingClientRect().left);
+    }) : [];
+  };
+  out.colsAtTop = colLefts();
+  const histBox = document.getElementById('history-top');
+  histBox.scrollTop = 60 * 30;
+  renderCommitRows();
+  out.colsScrolled = colLefts();
+  histBox.scrollTop = 0;
+  renderCommitRows();
 
   // ---- the three detail tabs ----
   out.tabs = [];
@@ -228,6 +246,14 @@ app.whenReady().then(async () => {
     out.firstRowRefLabels + ' of 3');
   check('the commit subject is drawn', /commit subject number 0/.test(out.firstRowSubject || ''),
     JSON.stringify(out.firstRowSubject));
+
+  check('the columns do not move when the list is scrolled',
+    JSON.stringify(out.colsAtTop) === JSON.stringify(out.colsScrolled),
+    JSON.stringify(out.colsAtTop) + ' vs ' + JSON.stringify(out.colsScrolled));
+  // The WIDTH of the graph column, not its position on screen.
+  const graphW = Array.isArray(out.colsAtTop) && out.colsAtTop.length === 5
+    ? out.colsAtTop[1] - out.colsAtTop[0] : -1;
+  check('the graph column stays narrow', graphW > 0 && graphW < 80, graphW + 'px');
 
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);

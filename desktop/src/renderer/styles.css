@@ -354,7 +354,7 @@ body.resizing.row { cursor: row-resize; }
 .commit-table tr:hover { background: var(--hover); }
 .commit-table tr.selected { background: var(--sel); }
 .commit-table td { padding: 0 10px; height: 30px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.commit-table .c-graph { padding: 0 0 0 6px; vertical-align: middle; width: 1px; }
+.commit-table .c-graph { padding: 0 0 0 6px; vertical-align: middle; }
 .commit-table .c-graph svg { display: block; }
 /* auto, NOT 100%. With table-layout:fixed a 100% column plus the fixed pixel columns
    sums past the table width, and the overflow lands on author/sha/date - they vanished
@@ -365,12 +365,14 @@ body.resizing.row { cursor: row-resize; }
 .commit-table .c-msg .reflabel { flex: none; }
 .commit-table .c-subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .commit-table .c-msg.head { font-weight: 700; }
-.commit-table .c-author { width: 170px; }
+.commit-table .col-author { width: 170px; }
 .commit-table .c-author .who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; }
 .avatar { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; text-transform: uppercase; }
 .commit-table .c-author .an { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
-.commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); width: 100px; }
-.commit-table .c-date { color: var(--text-faint); width: 156px; }
+.commit-table .col-sha { width: 100px; }
+.commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); }
+.commit-table .col-date { width: 156px; }
+.commit-table .c-date { color: var(--text-faint); }
 .reflabel { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; padding: 1px 7px; border-radius: 9px; margin-right: 5px; border: 1px solid; vertical-align: middle; }
 .reflabel.local { background: var(--rl-local-bg); border-color: var(--rl-local-bd); color: var(--rl-local-fg); }
 .reflabel.head { background: var(--rl-head-bg); border-color: var(--rl-head-bd); color: var(--rl-head-fg); font-weight: 600; }
