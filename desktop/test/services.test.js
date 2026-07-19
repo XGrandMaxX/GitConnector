@@ -529,6 +529,42 @@ async function main() {
   const probe = await gitSvc.testRemote(coBase, remote);
   check("testRemote reaches a real repository", probe.ok === true, JSON.stringify(probe));
 
+  // ---- the git hook for people who never open this app -------------------
+  console.log(String.fromCharCode(10) + "[git hook]");
+  const gitHooks = require("../src/main/git-hooks");
+  const hookRepo = path.join(tmp, "hookrepo");
+  git(tmp, ["init", "-q", "-b", "main", hookRepo]);
+  check("absent before it is installed", (await gitHooks.status(hookRepo)).state === "absent");
+  const ins = await gitHooks.install(hookRepo);
+  check("installs", ins.ok === true, JSON.stringify(ins));
+  check("reports itself as installed", (await gitHooks.status(hookRepo)).state === "installed");
+  const body = fs.readFileSync(path.join(hookRepo, ".git", "hooks", "pre-commit"), "utf8");
+  check("the hook fails open when there is no registry", /rev-parse --verify/.test(body) && /exit 0/.test(body));
+  check("the hook says how to bypass it", /--no-verify/.test(body));
+  // Someone else's hook is left alone: it may be the thing running their tests.
+  fs.writeFileSync(path.join(hookRepo, ".git", "hooks", "pre-commit"), "#!/bin/sh" + String.fromCharCode(10) + "echo theirs" + String.fromCharCode(10));
+  check("another hook is recognised as foreign", (await gitHooks.status(hookRepo)).state === "foreign");
+  const over = await gitHooks.install(hookRepo);
+  check("refuses to overwrite a foreign hook", over.ok === false, JSON.stringify(over));
+  await gitHooks.uninstall(hookRepo);
+  check("uninstall leaves a foreign hook in place", fs.existsSync(path.join(hookRepo, ".git", "hooks", "pre-commit")));
+
+  // ---- the flat index the hook reads -------------------------------------
+  const locksMod2 = require("../../scripts/locks");
+  const fakeStore = { listPrefix: () => [], read: () => null };
+  const idx = locksMod2.locksIndexChange(fakeStore, [
+    { path: "locks/abc.json", content: JSON.stringify({ path: "Assets/A.unity", owner: "dani#1", mode: "file", status: "active", branch: "dev", updatedAt: "t" }) },
+    { path: "locks/def.json", content: JSON.stringify({ path: "Assets/B.cs", owner: "me#2", mode: "lite", status: "active", branch: "dev", updatedAt: "t" }) },
+    { path: "locks/ghi.json", content: JSON.stringify({ path: "Assets/C.unity", owner: "x#3", mode: "file", status: "released", branch: "dev", updatedAt: "t" }) },
+  ]);
+  check("the index is written where the hook looks", idx.path === locksMod2.INDEX_PATH);
+  const TAB = String.fromCharCode(9);
+  check('an active whole-file claim is listed',
+    idx.content.includes(['Assets/A.unity', 'dani#1', 'file'].join(TAB)), JSON.stringify(idx.content));
+  check('a lite claim is listed and marked lite',
+    idx.content.includes(['Assets/B.cs', 'me#2', 'lite'].join(TAB)));
+  check('a released claim is not listed', !idx.content.includes('Assets/C.unity'));
+
   // ---- the short changelog the update dialog shows ------------------------
   // RELEASE_NOTES.md is written for whoever decides whether to restart now; the dialog
   // needs the lead of each bullet and nothing else, in plain punctuation.

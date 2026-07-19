@@ -20,6 +20,8 @@ const claudeSetup = require('./claude-setup');
 let inFlight = 0;
 const mutationsInFlight = () => inFlight;
 
+const gitHooks = require('./git-hooks');
+
 function registerIpc(ipcMain, { repoManager }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (_evt, payload = {}) => {
@@ -101,6 +103,10 @@ function registerIpc(ipcMain, { repoManager }) {
     gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }));
   // Free-form git, typed by the user in the console view.
   handle('git:run', ({ repo, argv }) => gitSvc.runUserGit(repo, argv));
+  // The git hook that protects people who never open this app.
+  handle('hooks:status', ({ repo }) => gitHooks.status(repo));
+  handle('hooks:install', ({ repo }) => gitHooks.install(repo));
+  handle('hooks:uninstall', ({ repo }) => gitHooks.uninstall(repo));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
   handle('git:addRemote', ({ repo, name, url }) => gitSvc.addRemote(repo, name, url));
   handle('git:testRemote', ({ repo, url }) => gitSvc.testRemote(repo, url));

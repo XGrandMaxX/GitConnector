@@ -54,7 +54,7 @@ function ctx(repo) {
   const key = `${cfg.remote}|${cfg.syncBranch}|${cfg.integrationBranch}`;
   let entry = storeCache.get(repo);
   if (!entry || entry.key !== key) {
-    const store = new GitStore(repo, cfg);
+    const store = locks.attachIndex(new GitStore(repo, cfg));
     store.ensureBranch();
     entry = { key, store };
     storeCache.set(repo, entry);

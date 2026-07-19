@@ -211,6 +211,15 @@
                 <span id="coord-warn-text"></span>
                 <button id="btn-fix-integration"></button>
               </div>
+              <div class="claude-row">
+                <div>
+                  <b>Warn outside this app</b> <span id="hook-status" class="muted"></span>
+                  <span class="info" tabindex="0" title="Installs a pre-commit hook into this repository. It warns before you commit a file somebody else has claimed - including when you are working in Fork or the command line, where this app is not watching. It never blocks on error, and "git commit --no-verify" always skips it, so it guards against mistakes rather than preventing anything outright.">!</span><br />
+                  <span class="muted">Adds a git hook so a commit over someone else's claim is caught
+                  even in Fork or the terminal. Per machine - it is not pushed to anyone.</span>
+                </div>
+                <button id="btn-hook-toggle">Install</button>
+              </div>
               <div class="coord-bar">
                 <span id="coord-meta" class="coord-meta"></span>
                 <span class="policy-row">

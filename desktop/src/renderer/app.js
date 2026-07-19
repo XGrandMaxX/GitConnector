@@ -2041,6 +2041,52 @@ async function openTreeFile(path) {
   renderPlain(pre, r.text || '(empty file)');
 }
 
+/**
+ * The git hook that speaks to people who never open this app.
+ *
+ * Reported plainly, including the case we refuse to touch: a repository that already has
+ * its own pre-commit hook keeps it, because that hook might be the thing running their
+ * tests.
+ */
+async function refreshHookStatus() {
+  const el = $('hook-status');
+  const btn = $('btn-hook-toggle');
+  if (!el || !state.repo) return;
+  const st = await invoke('hooks:status', { repo: state.repo }).catch(() => null);
+  if (!st || !st.ok) { el.textContent = ''; btn.disabled = true; return; }
+  btn.disabled = false;
+  if (st.state === 'installed') {
+    el.textContent = '· installed';
+    el.className = 'muted on';
+    btn.textContent = 'Remove';
+    btn.dataset.state = 'installed';
+  } else if (st.state === 'foreign') {
+    el.textContent = '· another pre-commit hook is already installed here';
+    el.className = 'muted off';
+    btn.textContent = 'Install';
+    btn.dataset.state = 'foreign';
+  } else {
+    el.textContent = '· not installed';
+    el.className = 'muted off';
+    btn.textContent = 'Install';
+    btn.dataset.state = 'absent';
+  }
+}
+
+async function toggleHook() {
+  const btn = $('btn-hook-toggle');
+  const installed = btn.dataset.state === 'installed';
+  btn.disabled = true;
+  try {
+    const r = await invoke(installed ? 'hooks:uninstall' : 'hooks:install', { repo: state.repo });
+    if (r && r.ok === false) toast(r.error || 'could not change the hook', 'err');
+    else toast(installed ? 'Hook removed' : 'Hook installed', 'ok');
+  } finally {
+    btn.disabled = false;
+    await refreshHookStatus();
+  }
+}
+
 // ---- Team ----------------------------------------------------------------
 /**
  * The origin URL - what identifies this project to GitLab.
@@ -2295,6 +2341,7 @@ async function renderCoord() {
   const text = await invoke('lock:rulesGet', { repo: state.repo });
   if (document.activeElement !== $('rules-text')) $('rules-text').value = text || '';
   refreshClaudeStatus();
+  refreshHookStatus();
 }
 
 async function refreshClaudeStatus() {
@@ -3046,6 +3093,7 @@ function wire() {
   $('btn-commit').onclick = doCommit;
   $('btn-new-branch').onclick = openBranchDialog;
   $('btn-new-remote').onclick = openRemoteDialog;
+  $('btn-hook-toggle').onclick = toggleHook;
   $('team-token-save').onclick = saveTeamToken;
   $('team-refresh').onclick = renderTeam;
   $('team-request').onclick = async () => {

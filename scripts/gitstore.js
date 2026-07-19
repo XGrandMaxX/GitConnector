@@ -399,6 +399,12 @@ class GitStore {
    * Returns the new commit sha.
    */
   write(changes, message) {
+    // A domain on top of this store may need to keep a derived file in step with what is
+    // being written. Doing it here means it rides in the SAME commit and cannot be
+    // forgotten by one of the many call sites.
+    if (typeof this.augment === 'function') {
+      try { changes = this.augment(changes) || changes; } catch { /* never block a write */ }
+    }
     this._invalidate();
     for (let attempt = 0; attempt < 8; attempt++) {
       const tip = this.localTip(); // may be null on first ever write

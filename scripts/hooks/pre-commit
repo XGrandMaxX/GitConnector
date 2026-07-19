@@ -1,0 +1,68 @@
+#!/bin/sh
+#
+# GitConnector: warn before committing a file somebody else has claimed.
+#
+# This exists for people who do NOT use the GitConnector app or Claude Code. Coordination
+# is otherwise invisible to them: they open Fork, commit over a locked scene, and nobody
+# finds out until the merge. A git hook is the only thing every client runs.
+#
+# Deliberate properties:
+#
+#   * It FAILS OPEN. No registry, no network, an unreadable index, a missing tool - the
+#     commit proceeds. A hook that blocks work when something is merely off is worse than
+#     no hook at all, and it would be the first thing anyone deleted.
+#   * It reads only what is already on disk (the last fetched registry ref). No network,
+#     so it costs milliseconds and works offline. The trade is that a claim made in the
+#     last few minutes may not be here yet - it says so when it blocks.
+#   * Pure POSIX sh and git plumbing. No Node, no jq: the people this protects are the
+#     ones without the tooling installed.
+#   * `git commit --no-verify` skips it, as it skips every hook. That is git's design and
+#     not something a hook can prevent - so this is a guard against mistakes, not a lock.
+
+REF="refs/remotes/origin/claude-connector"
+INDEX="index/locks.tsv"
+
+# No registry fetched here? Nothing to check.
+git rev-parse --verify --quiet "$REF" >/dev/null 2>&1 || exit 0
+
+TSV=$(git cat-file -p "$REF:$INDEX" 2>/dev/null) || exit 0
+[ -n "$TSV" ] || exit 0
+
+# Who am I, as coordination knows me. A machine without the app has no config, and then
+# every claim is somebody else's - which is exactly right for this hook's purpose.
+ME=""
+if [ -f ".claude-connector/config.json" ]; then
+  ME=$(sed -n 's/.*"owner"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ".claude-connector/config.json" | head -n 1)
+fi
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$STAGED" ] || exit 0
+
+CONFLICTS=""
+for f in $STAGED; do
+  # Whole-file claims only. A "lite" claim is line-level and advisory by design: git
+  # merges non-overlapping edits on its own, so blocking a commit over one would be wrong.
+  hit=$(printf '%s\n' "$TSV" | awk -F'\t' -v p="$f" -v me="$ME" \
+    '$1 == p && $3 == "file" && $2 != me { print $2 "\t" $4 }' | head -n 1)
+  [ -n "$hit" ] && CONFLICTS="${CONFLICTS}${f}\t${hit}\n"
+done
+
+[ -n "$CONFLICTS" ] || exit 0
+
+echo ""
+echo "  GitConnector: these files are claimed by someone else right now"
+echo ""
+printf "$CONFLICTS" | while IFS="$(printf '\t')" read -r file owner branch; do
+  [ -n "$file" ] || continue
+  who=$(printf '%s' "$owner" | sed 's/[@#].*//')
+  echo "    $file"
+  echo "      held by $who${branch:+ on $branch}"
+done
+echo ""
+echo "  Committing over an open claim is how two people end up with the same scene"
+echo "  edited twice. Talk to them, wait for it to free, or ask them to hand it over."
+echo ""
+echo "  This check reads the registry as it was last fetched, so a very recent claim"
+echo "  may be missing. To commit anyway:  git commit --no-verify"
+echo ""
+exit 1

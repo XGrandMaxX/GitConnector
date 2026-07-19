@@ -39,7 +39,7 @@ function activeContext(input, { ensure = true } = {}) {
   if (!isInitialized(root)) return null;
   const cfg = loadConfig(root);
   if (cfg.enabled === false) return null;
-  const store = new GitStore(root, cfg);
+  const store = locks.attachIndex(new GitStore(root, cfg));
   if (ensure) store.ensureBranch();
   return { root, cfg, store };
 }

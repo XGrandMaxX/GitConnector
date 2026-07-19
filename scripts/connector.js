@@ -128,7 +128,7 @@ function initRepo(root, opts = {}) {
   ensureGitignore(root);
 
   // Ensure the sync branch exists (local; pushed on first sync).
-  const store = new GitStore(root, cfg);
+  const store = locks.attachIndex(new GitStore(root, cfg));
   store.ensureBranch();
 
   // Seed shared rules if absent.
@@ -171,7 +171,7 @@ function defaultRules() {
 }
 
 function withStore(cfg, root) {
-  const store = new GitStore(root, cfg);
+  const store = locks.attachIndex(new GitStore(root, cfg));
   store.ensureBranch();
   return store;
 }

@@ -295,6 +295,71 @@ function allLocks(store) {
   return out;
 }
 
+/** Where the flat, machine-readable index of active locks lives in the registry. */
+const INDEX_PATH = 'index/locks.tsv';
+
+/**
+ * A plain-text mirror of who holds what.
+ *
+ * The real records are JSON keyed by the SHA-1 of the path, which is fine for this app
+ * and useless to anything else. A git hook has to answer "is this file taken?" from a
+ * shell, on a machine that may have neither Node nor this app installed - so the same
+ * facts are also written as tab-separated lines that grep can read.
+ *
+ * Regenerated inside the SAME commit as the change it describes, so the index can never
+ * disagree with the records it mirrors.
+ *
+ * @param {object} store           the GitStore
+ * @param {Array}  pendingChanges  writes about to be committed, applied on top
+ * @returns {{path: string, content: string}} one more change for that commit
+ */
+function locksIndexChange(store, pendingChanges) {
+  const byPath = new Map();
+  const take = (rec) => {
+    if (!rec || !rec.path) return;
+    if (rec.status !== 'active') { byPath.delete(rec.path + '|' + rec.owner); return; }
+    byPath.set(rec.path + '|' + rec.owner, rec);
+  };
+  for (const rec of allLocks(store)) take(rec);
+  for (const p of store.listPrefix('locks/')) {
+    // Region records live under locks/<pathkey>/o-<owner>.json and allLocks reads the
+    // whole prefix, so they are already covered above.
+    void p;
+  }
+  for (const ch of pendingChanges || []) {
+    if (!ch || !ch.path || !ch.path.startsWith('locks/')) continue;
+    try { take(JSON.parse(ch.content)); } catch { /* not a lock record */ }
+  }
+
+  const lines = [
+    '# Active file claims, mirrored from the JSON records for tools that cannot read them.',
+    '# path\towner\tmode\tbranch\tupdatedAt   (mode: file = whole file, lite = line ranges)',
+  ];
+  for (const rec of [...byPath.values()].sort((a, b) => String(a.path).localeCompare(String(b.path)))) {
+    lines.push([
+      String(rec.path).replace(/\t/g, ' '),
+      String(rec.owner || '').replace(/\t/g, ' '),
+      rec.mode === 'lite' ? 'lite' : 'file',
+      String(rec.branch || '').replace(/\t/g, ' '),
+      String(rec.updatedAt || ''),
+    ].join('\t'));
+  }
+  return { path: INDEX_PATH, content: lines.join('\n') + '\n' };
+}
+
+/**
+ * Keep the flat index in step with every lock write on this store.
+ *
+ * Called once where the store is built; after that no write can miss it.
+ */
+function attachIndex(store) {
+  store.augment = (changes) => {
+    if (!(changes || []).some((c) => c && c.path && c.path.startsWith('locks/'))) return changes;
+    return changes.concat(locksIndexChange(store, changes));
+  };
+  return store;
+}
+
 function getLock(store, repoRelPath) {
   const raw = store.read(lockStorePath(repoRelPath));
   if (!raw) return null;
@@ -397,6 +462,9 @@ function classify(store, cfg, repoRelPath) {
 
 module.exports = {
   isSelfOwned,
+  attachIndex,
+  INDEX_PATH,
+  locksIndexChange,
   lockStorePath,
   tombstoneRecord,
   isExpired,
