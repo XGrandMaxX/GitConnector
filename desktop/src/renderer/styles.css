@@ -195,9 +195,18 @@ textarea { resize: none; }
 .filelist .code.R { color: var(--purple); }
 .filelist .code.U { color: var(--text-dim); }
 .filelist .fp { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.filelist .row-actions { display: none; gap: 4px; }
-.filelist li:hover .row-actions { display: flex; }
-.filelist .row-actions button { padding: 1px 6px; font-size: 10px; }
+/* Right-click menu. Replaces the hover buttons that used to sit on each file row:
+   they were invisible until you pointed at the row and competed with long paths. */
+.ctx-menu { position: fixed; z-index: 60; min-width: 210px; padding: 4px; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: 12px; user-select: none; }
+.ctx-item { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; border-radius: 3px; cursor: pointer; color: var(--text); white-space: nowrap; }
+.ctx-item:hover { background: var(--sel); }
+.ctx-item.danger { color: var(--red); }
+.ctx-item.danger:hover { background: var(--lb-busy-bg); }
+.ctx-item.disabled { color: var(--text-faint); cursor: default; }
+.ctx-item.disabled:hover { background: none; }
+.ctx-label { flex: 1; }
+.ctx-hint { font-size: 10px; color: var(--text-faint); }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
 .lockbadge { font-size: 10px; padding: 1px 6px; border-radius: 8px; white-space: nowrap; border: 1px solid; }
 .lockbadge.self { color: var(--green); border-color: var(--green); background: var(--lb-self-bg); }

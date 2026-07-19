@@ -411,6 +411,76 @@ async function newBranch() {
   });
 }
 
+// ---- Context menu --------------------------------------------------------
+/**
+ * A single reusable menu. Items are `{label, action, danger, disabled, hint}` or the
+ * string 'sep'. Actions are grouped so the destructive one is never adjacent to the
+ * one you press all the time.
+ */
+function openContextMenu(x, y, items) {
+  const menu = $('ctx-menu');
+  menu.innerHTML = '';
+  for (const it of items) {
+    if (it === 'sep') {
+      const hr = document.createElement('div');
+      hr.className = 'ctx-sep';
+      menu.appendChild(hr);
+      continue;
+    }
+    const row = document.createElement('div');
+    row.className = 'ctx-item' + (it.danger ? ' danger' : '') + (it.disabled ? ' disabled' : '');
+    row.innerHTML = `<span class="ctx-label">${esc(it.label)}</span>` +
+      (it.hint ? `<span class="ctx-hint">${esc(it.hint)}</span>` : '');
+    if (!it.disabled) {
+      row.onclick = () => {
+        closeContextMenu();
+        it.action();
+      };
+    }
+    menu.appendChild(row);
+  }
+  // Show first so the size is measurable, then keep it inside the window.
+  menu.classList.remove('hidden');
+  const r = menu.getBoundingClientRect();
+  const left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4));
+  const top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+function closeContextMenu() {
+  const menu = $('ctx-menu');
+  if (menu) menu.classList.add('hidden');
+}
+
+/** What you can do to a file right now, in a sensible order. */
+function fileMenuItems(p, staged, lock) {
+  const items = [];
+  if (staged) {
+    items.push({ label: 'Unstage', action: () => rowAction('unstage', p) });
+  } else {
+    items.push({ label: 'Stage', action: () => rowAction('stage', p) });
+  }
+  items.push('sep');
+
+  const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
+  if (lock && lock.state === 'self') {
+    items.push({ label: 'Hand off to teammate…', hint: 'give the lock away', action: () => rowAction('handoff', p) });
+    items.push({ label: 'Unlock', hint: 'release your lock', action: () => rowAction('release', p) });
+  } else if (busy && lock.queued) {
+    items.push({ label: 'Leave queue', hint: `#${lock.queuePos}`, action: () => rowAction('leave', p) });
+  } else if (busy) {
+    items.push({ label: 'Wait for it', hint: 'claimed for you when free', action: () => rowAction('wait', p) });
+  } else {
+    items.push({ label: 'Lock whole file', hint: 'nobody else may edit it', action: () => rowAction('claim', p) });
+  }
+
+  if (!staged) {
+    items.push('sep');
+    items.push({ label: 'Discard changes', danger: true, action: () => rowAction('discard', p) });
+  }
+  return items;
+}
+
 // ---- Changes -------------------------------------------------------------
 function lockFor(file) {
   return (state.overview && state.overview.locks && state.overview.locks[file]) || null;
@@ -441,35 +511,21 @@ function fileRow(f, staged) {
       lockHtml = `<span class="lockbadge stale" title="${tip}">⚠ stale</span>`;
     }
   }
-  // Working-tree rows get Discard + Lock/Unlock on hover; staged rows have no row actions.
-  // A busy row used to offer nothing at all - now it offers a place in the queue.
-  // 'lines' is not busy: you may edit the rest of the file, so no queue button.
-  const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
-  const actions = staged
-    ? ''
-    : `<button data-a="discard" title="Discard changes">Discard</button>` +
-      (busy && lock.queued ? `<button data-a="leave" title="Give up your place in line">Leave queue</button>` : '') +
-      (busy && !lock.queued ? `<button data-a="wait" title="Join the line - the file is claimed for you when it frees">Wait for it</button>` : '') +
-      (lock && lock.state === 'self' ? `<button data-a="handoff" title="Give this lock to a teammate">Hand off</button>` : '') +
-      (lock && lock.state === 'self' ? `<button data-a="release">Unlock</button>` : '') +
-      (!lock || lock.state === 'free' || lock.state === 'lines'
-        ? `<button data-a="claim" title="Lock the WHOLE file so nobody else can edit any part of it">Lock file</button>`
-        : '');
   li.innerHTML =
     `<span class="code ${codeClass(code)}">${code}</span>` +
-    `<span class="fp">${esc(p)}</span>` + lockHtml +
-    `<span class="row-actions">${actions}</span>`;
-  li.title = p + (staged ? '  (double-click to unstage)' : '  (double-click to stage)');
+    `<span class="fp">${esc(p)}</span>` + lockHtml;
+  li.title = p + (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
   // Single click only SELECTS (shows the diff). Staging is explicit: the header
   // Stage/Unstage button or a double-click - so nothing moves by accident.
-  li.onclick = (e) => {
-    if (e.target.dataset.a) { e.stopPropagation(); rowAction(e.target.dataset.a, p); }
-    else selectFile(p, staged);
+  li.onclick = () => selectFile(p, staged);
+  // Actions moved off hover and onto right-click: hover buttons were invisible until
+  // you happened to point at the row, cramped the line, and hid behind long paths.
+  li.oncontextmenu = (e) => {
+    e.preventDefault();
+    selectFile(p, staged);
+    openContextMenu(e.clientX, e.clientY, fileMenuItems(p, staged, lock));
   };
-  li.ondblclick = (e) => {
-    if (e.target.dataset.a) return;
-    rowAction(staged ? 'unstage' : 'stage', p);
-  };
+  li.ondblclick = () => rowAction(staged ? 'unstage' : 'stage', p);
   return li;
 }
 function renderChanges() {
@@ -1341,6 +1397,20 @@ function wire() {
   $('push-close').onclick = closePush;
   $('push-cancel').onclick = closePush;
   $('push-go').onclick = doPush;
+  // The menu must go away on anything that means "I'm doing something else now" -
+  // a menu left hanging over the UI after a scroll or an alt-tab is worse than no menu.
+  document.addEventListener('mousedown', (e) => {
+    if (!$('ctx-menu').contains(e.target)) closeContextMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeContextMenu(); });
+  document.addEventListener('scroll', closeContextMenu, true);
+  window.addEventListener('blur', closeContextMenu);
+  window.addEventListener('resize', closeContextMenu);
+  // Right-clicking anywhere else dismisses it rather than stacking menus.
+  document.addEventListener('contextmenu', (e) => {
+    if (!e.target.closest('.filelist li')) closeContextMenu();
+  });
+
   wireUpdates();
   $('set-check-update').onclick = async (e) => {
     const btn = e.target;

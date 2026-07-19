@@ -4,6 +4,15 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.3.4
+
+- Действия над файлом переехали с наведения мыши на **правую кнопку**. Раньше кнопки
+  (Discard, Unlock, Hand off, Lock) появлялись только при наведении на строку, теснили
+  путь к файлу и прятались за длинными именами. Теперь — вертикальное меню по ПКМ,
+  сгруппированное: сверху Stage/Unstage, ниже блокировки и очередь, а «Discard changes»
+  отделён и выделен красным, чтобы не попасть в него случайно.
+- Меню закрывается по Esc, клику мимо, прокрутке и переключению окна.
+
 ## 0.3.3
 
 - Обновление больше не зависает на 1%. GitLab выдаёт одноразовые ссылки на скачивание,
