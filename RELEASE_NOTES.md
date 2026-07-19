@@ -4,6 +4,15 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.3.1
+
+- Номер версии теперь виден прямо в приложении, рядом с названием слева вверху.
+  Раньше единственным способом узнать версию было открыть About в трее — а это первое,
+  что спрашивают, когда что-то работает не так.
+
+Первый релиз, который приезжает автообновлением. Если ты читаешь это в окне обновления —
+значит всё работает.
+
 ## 0.3.0
 
 Главное: теперь двое могут спокойно работать в одном скрипте.

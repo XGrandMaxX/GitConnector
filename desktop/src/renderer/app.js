@@ -1405,3 +1405,5 @@ loadAppSettings(); // apply theme ASAP
 wire();
 enforceGate(); // locked until Claude Code coordination is enabled
 loadRepos();
+// Show which version is running, next to the app name.
+invoke('app:version').then((v) => { if (v) $('brand-version').textContent = 'v' + v; }).catch(() => {});
