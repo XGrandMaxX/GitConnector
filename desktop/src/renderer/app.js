@@ -1261,7 +1261,8 @@ async function renderCoord() {
     const w = waitersBy[l.path] || [];
     return {
       path: l.path,
-      who: `${l.branch}${w.length ? `  ·  ${w.length} waiting` : ''}`,
+      note: `on ${l.branch}`,
+      who: w.length ? `${w.length} waiting` : '',
       release: true,
       actions: [{
         label: w.length ? `Hand off (${w.length})` : 'Hand off',
@@ -1276,8 +1277,13 @@ async function renderCoord() {
   // Others' locks: queueing is the first-class action; Force unlock stays available
   // but is no longer the only thing you can do about a busy file.
   fillLockCol('locks-others', (c.others || []).map((l) => ({
-    path: l.path + (l.mode === 'lite' && l.regions ? `  ·L ${fmtRegions(l.regions)}` : ''),
-    who: `${l.owner}${l.away ? ' ⚠ away' : ''}${l.stale ? ' (stale)' : ''}`,
+    path: l.path,
+    owner: l.owner,
+    note: [
+      l.mode === 'lite' && l.regions ? `lines ${fmtRegions(l.regions)}` : 'whole file',
+      `on ${l.branch}`,
+    ].join(' · '),
+    who: `${l.away ? '⚠ away' : ''}${l.stale ? ' stale' : ''}`.trim(),
     force: true,
     forcePath: l.path,
     actions: [queued.has(l.path)
@@ -1288,11 +1294,16 @@ async function renderCoord() {
   // The shared queue, from your side.
   fillLockCol('locks-deferred', (c.queue || []).map((q) => ({
     path: q.path,
-    who: q.ready
-      ? 'ready - claiming for you'
-      : `#${q.position}${q.holder ? ' behind ' + q.holder : ''}${q.holderAway ? ' ⚠ away' : ''}`,
+    owner: q.holder || '',
+    note: q.ready ? 'ready - claiming it for you' : `#${q.position} in line${q.holderAway ? ' · holder is away' : ''}`,
+    who: '',
     actions: [{ label: 'Leave', title: 'Leave the line for this file.', onClick: () => queueAction('lock:dequeue', q.path) }],
   })), 'You are not waiting for anything.');
+
+  // Counts in the section headings: knowing there are 12 without scrolling matters.
+  $('cnt-others').textContent = (c.others || []).length || '';
+  $('cnt-mine').textContent = (c.mine || []).length || '';
+  $('cnt-queue').textContent = (c.queue || []).length || '';
 
   renderRoster(c.members || [], c.others || []);
   if (document.activeElement !== $('ignore-text')) $('ignore-text').value = (c.lockIgnore || []).join('\n');
@@ -1336,13 +1347,32 @@ async function saveIgnore() {
   toast('Ignore list saved', 'ok');
   await refreshActive();
 }
+/** "a/b/c.cs" -> { dir: "a/b/", name: "c.cs" } so each part can be styled separately. */
+function splitPath(p) {
+  const i = String(p).lastIndexOf('/');
+  return i < 0 ? { dir: '', name: p } : { dir: p.slice(0, i + 1), name: p.slice(i + 1) };
+}
+/** "toolumini@DESKTOP-KU3HSG9#f813f447" -> "toolumini" (full id stays in the tooltip). */
+function shortOwner(o) {
+  return String(o || '').split('@')[0].split('#')[0] || String(o || '');
+}
+
 function fillLockCol(id, items, emptyText) {
   const ul = $(id);
   ul.innerHTML = '';
   if (!items.length) { ul.innerHTML = `<li class="who">${esc(emptyText || '(none)')}</li>`; return; }
   for (const it of items) {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="lp" title="${esc(it.path)}">${esc(it.path)}</span><span class="who">${esc(it.who || '')}</span>`;
+    const { dir, name } = splitPath(it.path);
+    const meta = [dir, it.note].filter(Boolean).join(' ');
+    li.innerHTML =
+      `<span class="lp">` +
+      `<span class="lock-name" title="${esc(it.path)}">${esc(name)}</span>` +
+      (meta ? `<span class="lock-dir" title="${esc(it.path)}"><bdi>${esc(meta)}</bdi></span>` : '') +
+      `</span>` +
+      (it.owner
+        ? `<span class="who"><span class="owner-chip" title="${esc(it.owner)}">${esc(shortOwner(it.owner))}</span>${it.who ? esc(it.who) : ''}</span>`
+        : `<span class="who">${esc(it.who || '')}</span>`);
     // Generic extra buttons (Hand off, Wait for it, Leave queue, ...).
     for (const a of it.actions || []) {
       const btn = document.createElement('button');
@@ -1444,7 +1474,8 @@ function renderRoster(members, others) {
     // this person is reasonable or whether you should force-unlock.
     const seen = o.lastSeen ? relTime(o.lastSeen) : 'never seen';
     li.innerHTML =
-      `<span class="lp"><span class="owner-name">${esc(owner)}</span>${o.stale ? ' <span class="who">(stale)</span>' : ''}` +
+      `<span class="lp">` +
+      `<span class="lock-name" title="${esc(owner)}">${esc(shortOwner(owner))}${o.stale ? ' (stale)' : ''}</span>` +
       `<span class="seen ${o.away ? 'away' : 'on'}">${o.away ? '⚠ ' : ''}${esc(seen)}</span></span>` +
       `<span class="who">${o.count ? o.count + ' lock' + (o.count > 1 ? 's' : '') : 'no locks'}</span>`;
     if (!o.count) { ul.appendChild(li); continue; }

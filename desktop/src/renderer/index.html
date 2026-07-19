@@ -171,10 +171,22 @@
                   <button data-act="sync" class="accent">⟳ Sync now</button>
                 </span>
               </div>
-              <div class="locks-cols">
-                <div class="lock-col"><h3>Your claims</h3><ul id="locks-mine" class="lock-items"></ul></div>
-                <div class="lock-col"><h3>Locked by others</h3><ul id="locks-others" class="lock-items"></ul></div>
-                <div class="lock-col"><h3>Queue</h3><ul id="locks-deferred" class="lock-items"></ul></div>
+              <!-- Full width, stacked. Three side-by-side columns left a third of the
+                   window for a file path plus an owner id plus buttons, so all three
+                   were permanently truncated. -->
+              <div class="lock-sections">
+                <section class="lock-col">
+                  <h3>Locked by others <span id="cnt-others" class="sec-count"></span></h3>
+                  <ul id="locks-others" class="lock-items"></ul>
+                </section>
+                <section class="lock-col">
+                  <h3>Your claims <span id="cnt-mine" class="sec-count"></span></h3>
+                  <ul id="locks-mine" class="lock-items"></ul>
+                </section>
+                <section class="lock-col">
+                  <h3>Queue <span id="cnt-queue" class="sec-count"></span></h3>
+                  <ul id="locks-deferred" class="lock-items"></ul>
+                </section>
               </div>
               <div class="roster-block">
                 <div class="rules-head"><h3>Team roster (admin)</h3></div>

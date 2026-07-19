@@ -310,14 +310,30 @@ body.resizing.row { cursor: row-resize; }
 .coord-meta b { color: var(--text); }
 .policy-row { display: flex; align-items: center; gap: 8px; color: var(--text-dim); flex-wrap: wrap; }
 .notif-toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
-.locks-cols { display: flex; gap: 14px; margin-bottom: 18px; }
-.lock-col { flex: 1; min-width: 0; background: var(--sidebar); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; min-height: 110px; }
-.lock-col h3 { margin: 0 0 8px; font-size: 11px; color: var(--text-dim); text-transform: uppercase; }
-.lock-items { list-style: none; margin: 0; padding: 0; }
-.lock-items li { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); font-size: 12px; }
-.lock-items .lp { flex: 1 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lock-items .who { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-faint); }
-.lock-items button { flex: 0 0 auto; padding: 1px 8px; font-size: 11px; }
+/* ---- Lock lists ---------------------------------------------------------
+   Full-width sections, two lines per entry. Everything used to share one line inside
+   a third-width column, so the file name, the owner and the buttons all fought for the
+   same ~250px and all three lost. */
+.lock-sections { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+.lock-col { min-width: 0; background: var(--sidebar); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.lock-col h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .3px; }
+.sec-count { text-transform: none; letter-spacing: 0; color: var(--text-faint); font-weight: 400; }
+/* Long lists scroll instead of pushing everything below them off the screen. */
+.lock-items { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.lock-items li { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.lock-items li:last-child { border-bottom: none; }
+.lock-items li:hover { background: var(--hover); }
+/* The text block gets everything the buttons do not need, and may shrink to nothing
+   before the buttons do - min-width:0 is what allows the ellipsis to work at all. */
+.lock-items .lp { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lock-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Directories are truncated from the LEFT: the end of a path identifies a file, the
+   beginning is usually the same for everything in the project. */
+.lock-dir { font-size: 11px; color: var(--text-faint); direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lock-dir bdi { direction: ltr; }
+.lock-items .who { flex: none; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.lock-items .owner-chip { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 7px; border-radius: 10px; background: var(--pill-bg); color: var(--pill-fg); font-weight: 600; }
+.lock-items button { flex: 0 0 auto; padding: 2px 9px; font-size: 11px; }
 .roster-block { margin-bottom: 18px; }
 .roster-block .rules-head { margin-bottom: 8px; }
 .admin-note { font-size: 11px; color: var(--text-faint); margin-top: 8px; line-height: 1.5; }
