@@ -195,6 +195,23 @@ textarea { resize: none; }
 .filelist .code.R { color: var(--purple); }
 .filelist .code.U { color: var(--text-dim); }
 .filelist .fp { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Small action button inside a sidebar section header. */
+.side-btn { margin-left: auto; padding: 1px 8px; font-size: 11px; background: none; border: 1px solid var(--line-2); color: var(--text-dim); }
+.side-btn:hover { color: var(--text); border-color: var(--accent); background: var(--hover); }
+
+/* Git console */
+.term-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.term-head { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar); font-size: 12px; font-weight: 600; }
+.term-cwd { font-weight: 400; font-size: 11px; color: var(--text-faint); margin-left: auto; font-family: var(--mono); }
+.term-head .link { margin-left: 10px; }
+.term-out { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.term-out .cmd { color: var(--accent); }
+.term-out .err { color: var(--red); }
+.term-out .ok { color: var(--text-dim); }
+.term-input { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+.term-prompt { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 700; }
+.term-input input { flex: 1; font-family: var(--mono); font-size: 12px; background: var(--bg); }
+
 /* Drag handles between panes. Deliberately 5px of hit area with a 1px visible line:
    a handle you have to aim at is worse than no handle. */
 .splitter { flex: none; background: var(--line); transition: background .12s; }

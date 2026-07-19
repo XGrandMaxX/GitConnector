@@ -76,14 +76,16 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   handle('git:fetch', ({ repo }) => gitSvc.fetch(repo));
   handle('git:pull', ({ repo }) => gitSvc.pull(repo));
-  handle('git:push', ({ repo, remote, branch, remoteBranch, force, tags, setUpstream }) =>
-    gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream }));
+  handle('git:push', ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) =>
+    gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }));
+  // Free-form git, typed by the user in the console view.
+  handle('git:run', ({ repo, argv }) => gitSvc.runUserGit(repo, argv));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
   handle('git:remoteInfo', ({ repo }) => gitSvc.remoteInfo(repo));
   handle('git:remoteBranches', ({ repo, remote }) => gitSvc.remoteBranches(repo, remote));
   handleMut('git:checkout', ({ repo, branch }) => gitSvc.checkout(repo, branch));
   handleMut('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
-  handleMut('git:createBranch', ({ repo, name }) => gitSvc.createBranch(repo, name));
+  handleMut('git:createBranch', ({ repo, name, checkout, from }) => gitSvc.createBranch(repo, name, { checkout, from }));
   handleMut('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));
   handleMut('git:apply', ({ repo, patch, reverse }) => gitSvc.applyPatch(repo, patch, { reverse }));
 

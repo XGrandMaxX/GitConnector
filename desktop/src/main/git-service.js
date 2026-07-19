@@ -240,17 +240,32 @@ function commit(repo, message, { amend = false } = {}) {
 }
 const fetch = (repo) => runGit(repo, ['fetch', '--all', '--prune']);
 const pull = (repo) => runGitMut(repo, ['pull', '--ff']);
-function push(repo, opts = {}) {
-  const { remote = 'origin', branch, remoteBranch, force = false, tags = false, setUpstream = false } = opts;
+/** Split out from push() so the argument shaping can be tested without a remote. */
+function buildPushArgs(opts = {}) {
+  const {
+    remote = 'origin', branch, remoteBranch, force = false, tags = false, setUpstream = false,
+    mergeRequest = false, mrTarget = '', mrTitle = '', mrRemoveSource = false,
+  } = opts;
   const args = ['push'];
   if (setUpstream) args.push('-u');
   if (force) args.push('--force-with-lease'); // safer than --force
   if (tags) args.push('--tags');
+  // GitLab push options: the server creates the merge request as part of the push, so
+  // this needs no API token and no extra round trip.
+  if (mergeRequest) {
+    args.push('-o', 'merge_request.create');
+    if (mrTarget) args.push('-o', `merge_request.target=${mrTarget}`);
+    if (mrTitle) args.push('-o', `merge_request.title=${mrTitle}`);
+    if (mrRemoveSource) args.push('-o', 'merge_request.remove_source_branch');
+  }
   if (remote) args.push(remote);
   // A refspec lets you push a local branch onto a differently-named branch on the
   // server (same as Fork); a plain branch name when the two match.
   if (branch) args.push(remoteBranch && remoteBranch !== branch ? `${branch}:${remoteBranch}` : branch);
-  return runGit(repo, args);
+  return args;
+}
+function push(repo, opts = {}) {
+  return runGit(repo, buildPushArgs(opts));
 }
 async function remotes(repo) {
   const raw = await out(repo, ['remote']);
@@ -278,7 +293,44 @@ async function remoteBranches(repo, remote) {
     .filter((n) => n && n !== 'claude-connector'); // hide the coordination registry branch
 }
 const checkout = (repo, branch) => runGitMut(repo, ['checkout', branch]);
-const createBranch = (repo, name) => runGitMut(repo, ['checkout', '-b', name]);
+/** `checkout: false` creates the branch without leaving the current one. */
+function createBranch(repo, name, { checkout: co = true, from = '' } = {}) {
+  const args = co ? ['checkout', '-b', name] : ['branch', name];
+  if (from) args.push(from);
+  return runGitMut(repo, args);
+}
+
+/**
+ * Run a git command typed by the user and return its output.
+ *
+ * Deliberately git-only and non-interactive: this is a console for git, not a shell.
+ * GIT_TERMINAL_PROMPT=0 matters - without it a command that wants credentials would
+ * block forever on a prompt nobody can see or answer.
+ */
+function runUserGit(repo, argv, timeoutMs = 120000) {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      argv,
+      {
+        cwd: repo,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' },
+        maxBuffer: 32 * 1024 * 1024,
+        windowsHide: true,
+        timeout: timeoutMs,
+      },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
+          stdout: stdout || '',
+          stderr: stderr || '',
+          timedOut: !!(err && err.killed),
+        });
+      }
+    );
+  });
+}
 
 /**
  * Check out a remote branch by creating (or switching to) a local tracking branch.
@@ -364,9 +416,11 @@ module.exports = {
   fetch,
   pull,
   push,
+  buildPushArgs,
   remotes,
   remoteInfo,
   remoteBranches,
+  runUserGit,
   checkout,
   createBranch,
   checkoutRemote,

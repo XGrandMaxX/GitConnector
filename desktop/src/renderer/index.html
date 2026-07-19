@@ -53,9 +53,13 @@
             <li class="nav-item" data-view="coord">
               <span class="ic">🔒</span> Coordination <span id="n-coord" class="pill warn"></span>
             </li>
+            <li class="nav-item" data-view="term"><span class="ic">▸</span> Git console</li>
           </ul>
           <div class="side-section">
-            <div class="side-title"><span class="tri">▾</span> Branches <button id="btn-new-branch" class="link add" title="Create branch">＋</button></div>
+            <div class="side-title">
+              <span class="tri">▾</span> Branches
+              <button id="btn-new-branch" class="side-btn" title="Create a new branch">+ New</button>
+            </div>
             <ul id="side-branches" class="tree"></ul>
           </div>
           <div class="side-section">
@@ -191,6 +195,23 @@
               </div>
             </div>
           </section>
+
+          <!-- GIT CONSOLE -->
+          <section id="view-term" class="view hidden">
+            <div class="term-wrap">
+              <div class="term-head">
+                <span>Git console</span>
+                <span class="term-cwd" id="term-cwd"></span>
+                <button id="term-clear" class="link">Clear</button>
+              </div>
+              <pre id="term-out" class="term-out"></pre>
+              <div class="term-input">
+                <span class="term-prompt">git</span>
+                <input id="term-cmd" type="text" spellcheck="false" autocomplete="off"
+                       placeholder="status -sb    (Enter to run, ↑/↓ for history)" />
+              </div>
+            </div>
+          </section>
         </main>
       </div>
 
@@ -208,6 +229,26 @@
           <div class="modal-foot">
             <button id="update-later">Later</button>
             <button id="update-go" class="accent">Download and install</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- New branch -->
+      <div id="branch-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span>New branch</span><span class="x" id="branch-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-row">
+              <label>Branch name</label>
+              <input id="branch-name" type="text" placeholder="feature/my-change" spellcheck="false" />
+              <div id="branch-hint" class="set-hint"></div>
+            </div>
+            <div class="set-row"><label>Starting from</label><input id="branch-from" type="text" readonly /></div>
+            <label class="set-check"><input type="checkbox" id="branch-checkout" checked /> Switch to it after creating</label>
+          </div>
+          <div class="modal-foot">
+            <button id="branch-cancel">Cancel</button>
+            <button id="branch-go" class="accent">Create</button>
           </div>
         </div>
       </div>
@@ -274,6 +315,21 @@
               <input type="checkbox" id="push-tags" /> Push all tags
               <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
             </label>
+            <label class="set-check" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
+              <input type="checkbox" id="push-mr" /> Create merge request
+              <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">!</span>
+            </label>
+            <div id="push-mr-opts" class="hidden">
+              <div class="set-row">
+                <label>Merge into</label>
+                <select id="push-mr-target"></select>
+              </div>
+              <div class="set-row">
+                <label>Title (optional)</label>
+                <input id="push-mr-title" type="text" placeholder="defaults to the last commit subject" />
+              </div>
+              <label class="set-check"><input type="checkbox" id="push-mr-remove" /> Delete source branch when merged</label>
+            </div>
             <label class="set-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
               <input type="checkbox" id="push-force" /> Force push (with lease - safer)
               <span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>

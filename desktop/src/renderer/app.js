@@ -312,11 +312,16 @@ function setView(view) {
   if (view === 'changes') renderChanges();
   if (view === 'history') loadHistory(true);
   if (view === 'coord') renderCoord();
+  if (view === 'term') {
+    $('term-cwd').textContent = state.repo || '';
+    setTimeout(() => $('term-cmd').focus(), 30);
+  }
 }
 
 // ---- Sidebar branches ----------------------------------------------------
 async function renderSidebarBranches() {
   const b = await invoke('git:branches', { repo: state.repo });
+  state.branches = b; // reused by the new-branch dialog to reject duplicate names
   const bl = $('side-branches');
   const br = $('side-remotes');
   bl.innerHTML = '';
@@ -402,15 +407,149 @@ async function deleteLocalBranch(name) {
     await renderSidebarBranches();
   });
 }
-async function newBranch() {
-  const name = prompt('New branch name:');
-  if (!name) return;
+/**
+ * New-branch dialog.
+ *
+ * This used to call window.prompt(), which Electron does not implement at all - the
+ * button silently did nothing. Nothing in the console, no error, just no dialog.
+ */
+function openBranchDialog() {
+  if (!state.repo) return;
+  const cur = (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
+  $('branch-from').value = cur;
+  $('branch-name').value = '';
+  $('branch-checkout').checked = true;
+  $('branch-hint').textContent = '';
+  $('branch-modal').classList.remove('hidden');
+  setTimeout(() => $('branch-name').focus(), 30);
+}
+function closeBranchDialog() { $('branch-modal').classList.add('hidden'); }
+
+/** git refuses a lot of names; say so before the command fails. */
+function branchNameProblem(name) {
+  if (!name) return 'Enter a name.';
+  if (/\s/.test(name)) return 'Spaces are not allowed in a branch name.';
+  if (/^[-.]|[.]$|\.\.|@\{|[~^:?*\[\\]|\/\/|\/$/.test(name)) return 'That name contains characters git does not allow.';
+  const existing = (state.branches && state.branches.local) || [];
+  if (existing.some((b) => b.name === name)) return 'A branch with this name already exists.';
+  return null;
+}
+
+async function createBranchFromDialog() {
+  const name = $('branch-name').value.trim();
+  const problem = branchNameProblem(name);
+  if (problem) {
+    $('branch-hint').textContent = problem;
+    return;
+  }
+  const checkout = $('branch-checkout').checked;
+  closeBranchDialog();
   await withBusy(async () => {
-    if (await gitMut('git:createBranch', { repo: state.repo, name: name.trim() }, 'Created ' + name)) {
+    const ok = await gitMut('git:createBranch', { repo: state.repo, name, checkout }, `Created ${name}`);
+    if (ok) {
       await refreshActive();
       await renderSidebarBranches();
     }
   });
+}
+
+// ---- Git console ---------------------------------------------------------
+/**
+ * A console for git, not a shell.
+ *
+ * Deliberate limits: it runs `git` only, and it runs it non-interactively. A real
+ * terminal needs a pseudo-terminal (a native module that has to be rebuilt for every
+ * Electron version), and anything interactive - a credential prompt, an editor for a
+ * commit message, a pager - would hang forever behind a UI that cannot answer it.
+ * So: type the arguments, get the output.
+ */
+const term = { history: [], pos: -1 };
+
+function termWrite(text, cls) {
+  const out = $('term-out');
+  const span = document.createElement('span');
+  if (cls) span.className = cls;
+  span.textContent = text.endsWith('\n') ? text : text + '\n';
+  out.appendChild(span);
+  out.scrollTop = out.scrollHeight;
+}
+
+/** Split a command line into argv, respecting quotes: git commit -m "two words". */
+function splitArgs(line) {
+  const out = [];
+  let cur = '';
+  let quote = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (/\s/.test(ch)) {
+      if (cur) { out.push(cur); cur = ''; }
+    } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+// Commands that would sit waiting for input nobody can provide.
+const TERM_BLOCKED = /^(rebase|add|commit|citool|gui|mergetool|difftool|config)$/;
+
+async function runTermCommand(raw) {
+  const line = raw.trim();
+  if (!line) return;
+  term.history.push(line);
+  term.pos = term.history.length;
+  termWrite('git ' + line, 'cmd');
+
+  if (line === 'clear' || line === 'cls') { $('term-out').innerHTML = ''; return; }
+  let argv = splitArgs(line);
+  if (argv[0] === 'git') argv = argv.slice(1); // typing "git status" is a reflex
+
+  // -i / --interactive would block on input this console cannot deliver.
+  if (argv.some((a) => a === '-i' || a === '--interactive' || a === '-p' || a === '--patch')) {
+    termWrite('Interactive mode is not supported here - this console cannot answer prompts.', 'err');
+    return;
+  }
+  if (TERM_BLOCKED.test(argv[0]) && argv.includes('--edit')) {
+    termWrite('That command wants to open an editor, which this console cannot show.', 'err');
+    return;
+  }
+
+  setBusy(true);
+  try {
+    const r = await invoke('git:run', { repo: state.repo, argv });
+    if (r.stdout) termWrite(r.stdout, '');
+    if (r.stderr) termWrite(r.stderr, r.ok ? 'ok' : 'err');
+    if (r.timedOut) termWrite('(timed out after 2 minutes and was stopped)', 'err');
+    else if (!r.ok && !r.stderr) termWrite(`(exit code ${r.code})`, 'err');
+    // Anything could have changed the working tree or the refs.
+    await refreshActive();
+    await renderSidebarBranches();
+  } catch (e) {
+    termWrite(String((e && e.message) || e), 'err');
+  } finally {
+    setBusy(false);
+  }
+}
+
+function wireTerminal() {
+  const input = $('term-cmd');
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const v = input.value;
+      input.value = '';
+      runTermCommand(v);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (term.pos > 0) input.value = term.history[--term.pos] || '';
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (term.pos < term.history.length - 1) input.value = term.history[++term.pos] || '';
+      else { term.pos = term.history.length; input.value = ''; }
+    }
+  });
+  $('term-clear').onclick = () => { $('term-out').innerHTML = ''; };
 }
 
 // ---- Resizable panes -----------------------------------------------------
@@ -604,30 +743,92 @@ function closeContextMenu() {
 /** What you can do to a file right now, in a sensible order. */
 function fileMenuItems(p, staged, lock) {
   const items = [];
+  // Acts on the whole selection when you right-click inside it - otherwise on the one
+  // row you pointed at.
+  const targets = actionTargets(p, staged);
+  const n = targets.length > 1 ? ` (${targets.length})` : '';
   if (staged) {
-    items.push({ label: 'Unstage', action: () => rowAction('unstage', p) });
+    items.push({ label: 'Unstage' + n, action: () => rowAction('unstage', targets) });
   } else {
-    items.push({ label: 'Stage', action: () => rowAction('stage', p) });
+    items.push({ label: 'Stage' + n, action: () => rowAction('stage', targets) });
   }
   items.push('sep');
 
   const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
   if (lock && lock.state === 'self') {
     items.push({ label: 'Hand off to teammate…', hint: 'give the lock away', action: () => rowAction('handoff', p) });
-    items.push({ label: 'Unlock', hint: 'release your lock', action: () => rowAction('release', p) });
+    items.push({ label: 'Unlock' + n, hint: 'release your lock', action: () => rowAction('release', targets) });
   } else if (busy && lock.queued) {
-    items.push({ label: 'Leave queue', hint: `#${lock.queuePos}`, action: () => rowAction('leave', p) });
+    items.push({ label: 'Leave queue', hint: `#${lock.queuePos}`, action: () => rowAction('leave', targets) });
   } else if (busy) {
-    items.push({ label: 'Wait for it', hint: 'claimed for you when free', action: () => rowAction('wait', p) });
+    items.push({ label: 'Wait for it' + n, hint: 'claimed for you when free', action: () => rowAction('wait', targets) });
   } else {
-    items.push({ label: 'Lock whole file', hint: 'nobody else may edit it', action: () => rowAction('claim', p) });
+    items.push({ label: 'Lock whole file' + n, hint: 'nobody else may edit it', action: () => rowAction('claim', targets) });
   }
 
   if (!staged) {
     items.push('sep');
-    items.push({ label: 'Discard changes', danger: true, action: () => rowAction('discard', p) });
+    items.push({ label: 'Discard changes' + n, danger: true, action: () => rowAction('discard', targets) });
   }
   return items;
+}
+
+// ---- Multi-select --------------------------------------------------------
+/**
+ * Selection across the two file lists.
+ *
+ * Plain click selects one file and shows its diff. Shift+click extends from the last
+ * clicked row; Ctrl/Cmd+click toggles one. Selection is per list ("staged" vs not),
+ * because Stage and Unstage are different operations and a range spanning both would
+ * mean nothing.
+ */
+const picked = { staged: new Set(), unstaged: new Set(), anchor: null, anchorStaged: null };
+
+const bucket = (staged) => (staged ? picked.staged : picked.unstaged);
+const isPicked = (p, staged) => bucket(staged).has(p);
+/** Paths currently shown in a list, in display order - the axis a Shift range walks. */
+function visiblePaths(staged) {
+  const ul = $(staged ? 'list-staged' : 'list-unstaged');
+  return [...ul.children].map((li) => li.dataset.path).filter(Boolean);
+}
+
+function pickFile(p, staged, e) {
+  const set = bucket(staged);
+  const other = bucket(!staged);
+  if (e && e.shiftKey && picked.anchor && picked.anchorStaged === staged) {
+    const order = visiblePaths(staged);
+    const a = order.indexOf(picked.anchor);
+    const b = order.indexOf(p);
+    if (a >= 0 && b >= 0) {
+      set.clear();
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) set.add(order[i]);
+      other.clear();
+    }
+  } else if (e && (e.ctrlKey || e.metaKey)) {
+    if (set.has(p)) set.delete(p);
+    else set.add(p);
+    picked.anchor = p;
+    picked.anchorStaged = staged;
+  } else {
+    set.clear();
+    other.clear();
+    set.add(p);
+    picked.anchor = p;
+    picked.anchorStaged = staged;
+  }
+  selectFile(p, staged); // the diff always follows the row you actually clicked
+}
+
+/** Files the next action applies to: the selection, or just `p` if it is outside it. */
+function actionTargets(p, staged) {
+  const set = bucket(staged);
+  if (set.has(p) && set.size > 1) return [...set];
+  return [p];
+}
+function clearPicked() {
+  picked.staged.clear();
+  picked.unstaged.clear();
+  picked.anchor = null;
 }
 
 // ---- Changes -------------------------------------------------------------
@@ -638,7 +839,7 @@ function fileRow(f, staged) {
   const code = typeof f === 'string' ? '?' : f.code;
   const p = typeof f === 'string' ? f : f.path;
   const li = document.createElement('li');
-  li.className = state.selected && state.selected.file === p && state.selected.staged === staged ? 'selected' : '';
+  li.className = '';
   const lock = lockFor(p);
   let lockHtml = '';
   if (lock && lock.state) {
@@ -666,12 +867,13 @@ function fileRow(f, staged) {
   li.title = p + (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
   // Single click only SELECTS (shows the diff). Staging is explicit: the header
   // Stage/Unstage button or a double-click - so nothing moves by accident.
-  li.onclick = () => selectFile(p, staged);
+  li.onclick = (e) => pickFile(p, staged, e);
   // The right-click handler lives on the document (see wire()), so it needs the row to
   // carry its own identity: selecting a file re-renders the list, which detaches this
   // element mid-event.
   li.dataset.path = p;
   li.dataset.staged = staged ? '1' : '';
+  if (isPicked(p, staged)) li.classList.add('selected');
   li.ondblclick = () => rowAction(staged ? 'unstage' : 'stage', p);
   return li;
 }
@@ -692,10 +894,11 @@ function renderChanges() {
   // Both sections always visible, with live counts.
   $('h-staged').textContent = `Staged (${status.staged.length})`;
   $('h-unstaged').textContent = `Unstaged (${changed.length})`;
-  const sel = state.selected;
   // Header buttons act on the selection, or on everything when nothing is selected.
-  $('btn-stage').textContent = sel && !sel.staged ? 'Stage' : 'Stage all';
-  $('btn-unstage').textContent = sel && sel.staged ? 'Unstage' : 'Unstage all';
+  const nUn = picked.unstaged.size;
+  const nSt = picked.staged.size;
+  $('btn-stage').textContent = nUn ? `Stage ${nUn > 1 ? nUn : ''}`.trim() : 'Stage all';
+  $('btn-unstage').textContent = nSt ? `Unstage ${nSt > 1 ? nSt : ''}`.trim() : 'Unstage all';
   $('btn-stage').disabled = changed.length === 0;
   $('btn-unstage').disabled = status.staged.length === 0;
   $('grp-staged').classList.remove('hidden');
@@ -705,21 +908,29 @@ function renderChanges() {
   if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
   if (state.selected) selectFile(state.selected.file, state.selected.staged, true);
 }
+/** `file` may be one path or several - every action here works on a set. */
 async function rowAction(action, file) {
+  const files = Array.isArray(file) ? file : [file];
+  const one = files[0];
+  const many = files.length > 1 ? ` (${files.length} files)` : '';
   // Lock/Unlock: optimistic + background (feels instant), syncs via origin.
-  if (action === 'claim') { toast('Locked ' + file, 'ok'); return runClaim([file]); }
-  if (action === 'release') { toast('Unlocked ' + file, 'ok'); return runRelease('lock:release', [file]); }
-  if (action === 'wait') return queueAction('lock:enqueue', file);
-  if (action === 'leave') return queueAction('lock:dequeue', file);
+  if (action === 'claim') { toast('Locked ' + (many ? files.length + ' files' : one), 'ok'); return runClaim(files); }
+  if (action === 'release') { toast('Unlocked ' + (many ? files.length + ' files' : one), 'ok'); return runRelease('lock:release', files); }
+  if (action === 'wait') return queueAction('lock:enqueue', files);
+  if (action === 'leave') return queueAction('lock:dequeue', files);
   if (action === 'handoff') {
     const c = (state.overview && state.overview.coordination) || {};
-    return openHandoff(file, (c.waitersByPath || {})[file] || []);
+    return openHandoff(one, (c.waitersByPath || {})[one] || []);
   }
-  if (action === 'discard' && !confirm(`Discard changes to ${file}?`)) return;
+  if (action === 'discard') {
+    const what = files.length > 1 ? `${files.length} files` : one;
+    if (!confirm(`Discard changes to ${what}? This cannot be undone.`)) return;
+  }
   await withBusy(async () => {
-    if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files: [file] });
-    else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files: [file] });
-    else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files: [file] });
+    if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files }, `Staged${many}`);
+    else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
+    else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
+    clearPicked();
     // Staging does not change which files are modified, so skip the auto-claim pass.
     await refreshActive({ claim: action !== 'stage' && action !== 'unstage' });
   });
@@ -1124,11 +1335,13 @@ function runClaim(files) {
     });
 }
 
-/** Join / leave the shared line for one file. Optimistic like Lock/Unlock. */
+/** Join / leave the shared line. Optimistic like Lock/Unlock. */
 function queueAction(channel, file) {
-  toast(channel === 'lock:enqueue' ? 'Queued for ' + file : 'Left the queue for ' + file, 'ok');
+  const files = Array.isArray(file) ? file : [file];
+  const what = files.length > 1 ? `${files.length} files` : files[0];
+  toast(channel === 'lock:enqueue' ? 'Queued for ' + what : 'Left the queue for ' + what, 'ok');
   setBusy(true);
-  invoke(channel, { repo: state.repo, files: [file] })
+  invoke(channel, { repo: state.repo, files })
     .catch(() => toast('Sync failed - will retry on next sync', 'err'))
     .finally(async () => {
       setBusy(false);
@@ -1422,6 +1635,27 @@ async function openPushDialog() {
   fillPushTargets();
   $('push-tags').checked = false;
   $('push-force').checked = false;
+
+  // Merge-request options. GitLab creates the MR as part of the push, so this needs no
+  // API token; on a non-GitLab host the options are simply ignored by the server.
+  $('push-mr').checked = false;
+  $('push-mr-title').value = '';
+  $('push-mr-remove').checked = false;
+  $('push-mr-opts').classList.add('hidden');
+  const mrSel = $('push-mr-target');
+  mrSel.innerHTML = '';
+  const integration =
+    (state.overview && state.overview.coordination && state.overview.coordination.integrationBranch) || 'main';
+  for (const full of state.pushRemoteBranches) {
+    const name = full.includes('/') ? full.slice(full.indexOf('/') + 1) : full;
+    if (name === bi.branch) continue; // a branch cannot be merged into itself
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name;
+    if (name === integration) o.selected = true;
+    mrSel.appendChild(o);
+  }
+
   $('push-modal').classList.remove('hidden');
 }
 
@@ -1496,13 +1730,28 @@ async function doPush() {
     : splitTarget(target).remoteBranch;
   const force = $('push-force').checked;
   const tags = $('push-tags').checked;
+  const mergeRequest = $('push-mr').checked;
+  const mrTarget = mergeRequest ? $('push-mr-target').value : '';
+  const mrTitle = mergeRequest ? $('push-mr-title').value.trim() : '';
+  const mrRemoveSource = mergeRequest && $('push-mr-remove').checked;
   // Track the branch we just pushed to, unless it already has an upstream.
   const setUpstream = !pushUpstream();
   closePush();
   await withBusy(async () => {
-    if (await gitMut('git:push', { repo: state.repo, remote, branch, remoteBranch, force, tags, setUpstream }, 'Pushed')) {
-      await refreshActive();
+    const r = await invoke('git:push', {
+      repo: state.repo, remote, branch, remoteBranch, force, tags, setUpstream,
+      mergeRequest, mrTarget, mrTitle, mrRemoveSource,
+    });
+    if (r && r.ok === false) {
+      toast(r.stderr || r.error || 'Push failed', 'err');
+      return;
     }
+    // GitLab prints the merge-request URL on the push output - worth surfacing, since
+    // the whole point of the checkbox is to get that link.
+    const url = /https?:\/\/\S*merge_requests\/\d+/.exec(`${r.stderr || ''}\n${r.stdout || ''}`);
+    toast(url ? `Pushed - merge request: ${url[0]}` : 'Pushed', 'ok');
+    if (url) termWrite(`merge request: ${url[0]}`, 'ok');
+    await refreshActive();
   });
 }
 
@@ -1534,7 +1783,15 @@ function wire() {
   for (const btn of document.querySelectorAll('#toolbar button')) btn.onclick = () => toolbar(btn.dataset.act);
   for (const btn of document.querySelectorAll('#view-coord [data-act="sync"]')) btn.onclick = () => toolbar('sync');
   $('btn-commit').onclick = doCommit;
-  $('btn-new-branch').onclick = newBranch;
+  $('btn-new-branch').onclick = openBranchDialog;
+  $('branch-close').onclick = closeBranchDialog;
+  $('branch-cancel').onclick = closeBranchDialog;
+  $('branch-go').onclick = createBranchFromDialog;
+  $('branch-modal').onclick = (e) => { if (e.target === $('branch-modal')) closeBranchDialog(); };
+  $('branch-name').onkeydown = (e) => { if (e.key === 'Enter') createBranchFromDialog(); };
+  $('branch-name').oninput = () => { $('branch-hint').textContent = ''; };
+  wireTerminal();
+  $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);
   $('btn-rules-save').onclick = saveRules;
   $('btn-ignore-save').onclick = saveIgnore;
   $('btn-claude-toggle').onclick = toggleClaude;
@@ -1626,16 +1883,24 @@ function wire() {
   };
   $('policy-select').onchange = setPolicy;
   $('btn-stage').onclick = async () => {
-    const sel = state.selected;
-    const files = sel && !sel.staged
-      ? [sel.file]
+    const files = picked.unstaged.size
+      ? [...picked.unstaged]
       : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
-    if (files.length) { await gitMut('git:stage', { repo: state.repo, files }); state.selected = null; await refreshActive({ claim: false }); }
+    if (files.length) {
+      await gitMut('git:stage', { repo: state.repo, files });
+      clearPicked();
+      state.selected = null;
+      await refreshActive({ claim: false });
+    }
   };
   $('btn-unstage').onclick = async () => {
-    const sel = state.selected;
-    const files = sel && sel.staged ? [sel.file] : state.overview.status.staged.map((f) => f.path);
-    if (files.length) { await gitMut('git:unstage', { repo: state.repo, files }); state.selected = null; await refreshActive({ claim: false }); }
+    const files = picked.staged.size ? [...picked.staged] : state.overview.status.staged.map((f) => f.path);
+    if (files.length) {
+      await gitMut('git:unstage', { repo: state.repo, files });
+      clearPicked();
+      state.selected = null;
+      await refreshActive({ claim: false });
+    }
   };
   window.api.on('repo:changed', ({ repo }) => {
     if (repo === state.repo) refreshActive();

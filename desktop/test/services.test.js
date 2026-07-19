@@ -261,6 +261,38 @@ async function main() {
   const awayOther = LockService.summary(repo).others.find((l) => l.path === 'src/away.asset');
   check('away flag set for an offline owner', awayOther && awayOther.away === true, JSON.stringify(awayOther));
 
+  // ---- branch creation, git console, push options ------------------------
+  console.log('\n[branches + console]');
+  // Whatever branch the earlier tests left us on - the point is that it does not change.
+  const beforeBranch = (await gitSvc.branchInfo(repo)).branch;
+  const cb = await gitSvc.createBranch(repo, 'side-branch', { checkout: false });
+  check('createBranch without checkout succeeds', cb.ok === true, cb.stderr);
+  check('...and HEAD did not move', (await gitSvc.branchInfo(repo)).branch === beforeBranch, beforeBranch);
+  check('...but the branch exists', (await gitSvc.branches(repo)).local.some((b) => b.name === 'side-branch'));
+  // And the normal case still switches.
+  const cb2 = await gitSvc.createBranch(repo, 'switch-branch', { checkout: true });
+  check('createBranch with checkout switches', cb2.ok === true && (await gitSvc.branchInfo(repo)).branch === 'switch-branch', cb2.stderr);
+
+  // The git console runs arbitrary git and returns output.
+  const t1 = await gitSvc.runUserGit(repo, ['status', '-sb']);
+  check('console runs a command', t1.ok === true && t1.stdout.startsWith('##'), JSON.stringify(t1.stdout.slice(0, 40)));
+  const t2 = await gitSvc.runUserGit(repo, ['no-such-command']);
+  check('console reports a failing command', t2.ok === false && t2.stderr.length > 0, t2.stderr.slice(0, 60));
+  check('console does not throw on failure', typeof t2.code === 'number');
+
+  // Merge-request push options must reach the git command line verbatim.
+  const mrArgs = gitSvc.buildPushArgs({
+    remote: 'origin', branch: 'feature-x', mergeRequest: true,
+    mrTarget: 'main', mrTitle: 'My MR title', mrRemoveSource: true,
+  });
+  check('push builds merge_request.create', mrArgs.includes('merge_request.create'), mrArgs.join(' '));
+  check('push builds merge_request.target', mrArgs.includes('merge_request.target=main'));
+  check('push builds a title with spaces as ONE argument', mrArgs.includes('merge_request.title=My MR title'));
+  check('push builds remove_source_branch', mrArgs.includes('merge_request.remove_source_branch'));
+  const plain = gitSvc.buildPushArgs({ remote: 'origin', branch: 'feature-x' });
+  check('a normal push carries no merge-request options', !plain.some((a) => a.startsWith('merge_request')), plain.join(' '));
+  check('a normal push still targets the branch', plain[plain.length - 1] === 'feature-x', plain.join(' '));
+
   // ---- worker lanes ------------------------------------------------------
   // Reads must never be routed onto the worker that does fetch/push, or a slow remote
   // stalls the whole UI. This asserts the routing table matches the engine.
