@@ -364,9 +364,23 @@ const BRANCH_SVG =
   '9.5 3.25Zm-6 8.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0-9a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 ' +
   '0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z"/></g></svg>';
 
+/** Thousands separated with a space: 12 480 reads faster than 12480 at 10px. */
+function groupNum(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
 function renderStatus(ov) {
   const b = (ov && ov.branch) || {};
   const c = (ov && ov.coordination) || {};
+  // Total history size, next to the view it belongs to. The list itself is capped at
+  // 300 rows, so this is the only place the real number appears.
+  const total = ov && ov.commitCount;
+  const nHist = $('n-history');
+  if (nHist) {
+    nHist.textContent = total ? groupNum(total) : '';
+    nHist.classList.toggle('show', !!total);
+  }
+
   $('behind').textContent = b.behind ? String(b.behind) : '';
   $('ahead').textContent = b.ahead ? String(b.ahead) : '';
 
@@ -1645,12 +1659,13 @@ async function renderCommitTab(c, files) {
   const parents = (det.parents || []).map((p) =>
     `<a class="plink" data-sha="${esc(p.sha)}">${esc(p.short)}</a> <span class="muted">${esc(p.subject)}</span>`).join('<br />');
   info.innerHTML =
-    // Message first: it is what the panel is opened to read.
-    `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
-    (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '') +
-    // ...then who and when, on ONE line, and the reference rows.
+    // Who and when first, on ONE line - the two-line block this replaced cost as much
+    // vertical space as the subject and the first line of the description together, and
+    // pushed both below the fold at the default window size.
     `<div class="ci-head">${avatarHTML(det.author || c.author)}<b>${esc(det.author || c.author)}</b>` +
       `<span class="muted">${esc(det.email || '')}</span><span class="muted ci-when">${esc(when)}</span></div>` +
+    `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
+    (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '') +
     (det.refs && det.refs.length ? `<div class="ci-row"><span class="ci-k">Refs</span><span class="ci-v">${reflabelHTML(det.refs)}</span></div>` : '') +
     `<div class="ci-row"><span class="ci-k">SHA</span><span class="ci-v mono">${esc(det.sha || c.sha)}</span></div>` +
     (parents ? `<div class="ci-row"><span class="ci-k">Parents</span><span class="ci-v">${parents}</span></div>` : '');

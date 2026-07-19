@@ -150,6 +150,19 @@ async function syncState(repo) {
   return { unpushed: toSet(mine), incoming: toSet(theirs) };
 }
 
+/**
+ * How many commits this repository holds, across every branch.
+ *
+ * Counted rather than taken from the list, which is capped at 300 rows - the point of
+ * showing it is to say how much history there is, and a capped list cannot.
+ */
+async function commitCount(repo) {
+  const raw = await out(repo, ['rev-list', '--count', '--all',
+    '--exclude=refs/remotes/*/claude-connector', '--exclude=refs/claude-connector/*']);
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
 async function log(repo, limit = 200) {
   const fmt = ['%H', '%h', '%P', '%an', '%ae', '%ct', '%s', '%D'].join(SEP);
   // Hide the coordination lock-registry from the history graph (excludes must precede --all).
@@ -584,6 +597,7 @@ module.exports = {
   diff,
   commitFileDiff,
   commitFiles,
+  commitCount,
   commitDetail,
   treeFiles,
   fileAtCommit,

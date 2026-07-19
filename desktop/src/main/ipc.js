@@ -65,13 +65,14 @@ function registerIpc(ipcMain, { repoManager }) {
 
   // ---- one-shot overview for the Changes view ----------------------------
   handle('repo:overview', async ({ repo }) => {
-    const [branch, status, locks, coordination] = await Promise.all([
+    const [branch, status, locks, coordination, commitCount] = await Promise.all([
       gitSvc.branchInfo(repo),
       gitSvc.status(repo),
       LockService.lockMap(repo),
       LockService.summary(repo),
+      gitSvc.commitCount(repo),
     ]);
-    return { branch, status, locks, coordination };
+    return { branch, status, locks, coordination, commitCount };
   });
 
   // ---- git reads ---------------------------------------------------------

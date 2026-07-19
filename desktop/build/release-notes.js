@@ -56,12 +56,28 @@ function leadOf(bullet) {
 }
 
 /**
+ * The English list for the dialog, taken from the "<!-- en ... -->" block that each
+ * version's section carries.
+ *
+ * The app is in English; RELEASE_NOTES.md is in Russian because it is written for the
+ * person running the release. Rather than translate prose at build time - which is how
+ * you end up shipping a machine translation of your own changelog - each section states
+ * its own short English list, right next to the long Russian one so the two cannot drift
+ * apart unnoticed.
+ */
+function englishBlock(markdown, version) {
+  const body = sectionFor(markdown, version);
+  const m = /<!--\s*en\s*([\s\S]*?)-->/.exec(body);
+  return m ? m[1] : '';
+}
+
+/**
  * @param {string} markdown  the whole RELEASE_NOTES.md
  * @param {string} version   e.g. "0.6.2"
- * @returns {string} "Изменения:\n-item\n-item", at most MAX_CHARS characters, or ''
+ * @returns {string} "Changes:\n-item\n-item", at most MAX_CHARS characters, or ''
  */
 function compactNotes(markdown, version) {
-  const body = sectionFor(markdown, version);
+  const body = englishBlock(markdown, version);
   if (!body) return '';
 
   // Top-level bullets only: an indented one is a sub-point of the bullet above it.
@@ -83,7 +99,7 @@ function compactNotes(markdown, version) {
   const items = bullets.map(leadOf).filter(Boolean).slice(0, MAX_ITEMS);
   if (!items.length) return '';
 
-  const header = 'Изменения:';
+  const header = 'Changes:';
   const out = [];
   let used = header.length;
   for (const it of items) {
@@ -103,4 +119,4 @@ function compactNotes(markdown, version) {
   return [header, ...out].join('\n');
 }
 
-module.exports = { compactNotes, sectionFor, leadOf, plain, MAX_CHARS };
+module.exports = { compactNotes, sectionFor, englishBlock, leadOf, plain, MAX_CHARS };

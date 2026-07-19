@@ -4,6 +4,23 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.6.7
+
+<!-- en
+- **Author now comes before the commit message** in the Commit tab.
+- **The update dialog is in English**, matching the rest of the app.
+- **Total commit count** next to All Commits in the sidebar.
+-->
+
+- **Автор теперь идёт перед описанием коммита** во вкладке Commit, а не после.
+- **Список изменений в окне обновления теперь на английском** — как и весь остальной
+  интерфейс. Заметки к релизу остаются на русском, потому что их читаешь ты; короткий
+  английский список лежит в том же разделе рядом с русским текстом, поэтому разойтись
+  они не могут незаметно.
+- **Общее число коммитов** показывается рядом с пунктом All Commits. Список отрисовывает
+  не больше 300 строк, так что это единственное место, где видно настоящий размер
+  истории. Считается по всем веткам, служебная ветка координации не учитывается.
+
 ## 0.6.6
 
 - **Список коммитов больше не перестраивается при прокрутке.** Ниже первого экрана

@@ -456,28 +456,34 @@ async function main() {
   const sample = [
     '# Release notes', '', 'preamble that must never be shown', '',
     '## 1.2.3', '',
-    '- **Первое изменение.** Длинное объяснение с тире - и «кавычками»,',
-    '  продолжение на второй строке.',
-    '- **Второе изменение.** Ещё объяснение...', '',
-    '  Отдельный абзац внутри пункта.', '',
-    '- Пункт без выделения. Вторая фраза не нужна.', '',
-    '## 1.2.2', '', '- Старое изменение', '',
+    '<!-- en',
+    '- **First change.** The long explanation with a dash - and "quotes",',
+    '  continued on a second line.',
+    '- **Second change.** More explanation...',
+    '- A bullet with no bold. A second sentence is not needed.',
+    '-->', '',
+    '- **Русский текст.** Он в диалог попадать не должен.', '',
+    '## 1.2.2', '', '<!-- en', '- Old change', '-->', '',
   ].join('\n');
   const out = notesMod.compactNotes(sample, '1.2.3');
-  check('starts with the header', out.startsWith('Изменения:'), JSON.stringify(out));
+  check('starts with the English header', out.startsWith('Changes:'), JSON.stringify(out));
   check('one line per bullet', out.split('\n').length === 4, JSON.stringify(out));
   check('takes the bold lead, not the explanation',
-    out.includes('-Первое изменение') && !out.includes('Длинное объяснение'), JSON.stringify(out));
+    out.includes('-First change') && !out.includes('long explanation'), JSON.stringify(out));
   check('a bullet without bold falls back to its first sentence',
-    out.includes('-Пункт без выделения') && !out.includes('Вторая фраза'), JSON.stringify(out));
-  check('never reaches into the next version', !out.includes('Старое изменение'));
+    out.includes('-A bullet with no bold') && !out.includes('second sentence'), JSON.stringify(out));
+  check('never reaches into the next version', !out.includes('Old change'));
   check('never shows the file preamble', !out.includes('preamble'));
+  check('the Russian prose never reaches the dialog', !/[А-Яа-я]/.test(out), JSON.stringify(out));
   check('no em-dashes or curly quotes survive', !/[—–…«»“”]/.test(out), JSON.stringify(out));
   check('stays within 300 characters', out.length <= notesMod.MAX_CHARS, out.length + ' chars');
   check('an unknown version yields nothing', notesMod.compactNotes(sample, '9.9.9') === '');
+  check('a version with no English block yields nothing',
+    notesMod.compactNotes(['## 3.0.0', '', '- only russian', ''].join('\n'), '3.0.0') === '');
 
-  const longSection = ['## 2.0.0', ''].concat(
-    Array.from({ length: 12 }, (_, i) => '- **' + ('Пункт номер ' + i).repeat(4) + '.** x')).join('\n');
+  const longSection = ['## 2.0.0', '', '<!-- en'].concat(
+    Array.from({ length: 12 }, (_, i) => '- **' + ('Item number ' + i).repeat(4) + '.** x'))
+    .concat(['-->']).join('\n');
   const capped = notesMod.compactNotes(longSection, '2.0.0');
   check('a long list is cut at a line boundary, never mid-sentence',
     capped.length <= notesMod.MAX_CHARS && !capped.endsWith('-'), capped.length + ' chars');
