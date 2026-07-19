@@ -15,7 +15,8 @@
     "stage": "node build/stage.js",
     "installer": "node build/make-icon.js && node build/fix-wincodesign.js && node build/stage.js && electron-builder --win nsis --publish never",
     "ship": "node build/ship.js",
-    "portable": "node build/make-icon.js && node build/stage.js && electron-packager . \"GitConnector Desktop\" --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --extra-resource=../scripts --ignore=\"node_modules|/release|/build|(^/test)\""
+    "portable": "node build/make-icon.js && node build/stage.js && electron-packager . \"GitConnector Desktop\" --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --extra-resource=../scripts --ignore=\"node_modules|/release|/build|(^/test)\"",
+    "bump": "node build/bump.js"
   },
   "engines": {
     "node": ">=18"

@@ -193,7 +193,8 @@ async function main() {
     if (r.status === 3) {
       // Not a failure: there is simply nothing newer to publish.
       console.log('\n  Nothing was uploaded, and nothing needed to be.\n' +
-        '  To publish new work, raise the version first:  npm run bump\n');
+        '  To publish new work:  npm run bump  ->  add a "## <version>" section to\n' +
+        '  RELEASE_NOTES.md  ->  run this again.\n');
       process.exit(0);
     }
     if (r.status !== 0) die('could not set the version.');
