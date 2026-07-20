@@ -415,7 +415,11 @@ function maybeAutoClaim() {
   setBusy(true);
   invoke('lock:autoClaim', { repo: state.repo, changedPaths: need })
     .then((r) => {
-      for (const p of (r && r.skipped) || []) autoClaimSkip.add(p);
+      // Only the refusals that cannot change: this file is ours, or it matches an ignore
+      // pattern. Caching every refusal meant one "not right now" - a hand-unlock from an
+      // hour ago, a file a teammate briefly held - took the file out of auto-claim for the
+      // rest of the session, and it went into a merge unclaimed.
+      for (const p of (r && r.permanent) || []) autoClaimSkip.add(p);
       // Line-level files are deliberately NOT remembered as "skip": their ranges change
       // as you keep editing, so they must be re-offered on every pass.
       const moved = ((r && r.claimed) || []).length + ((r && r.regioned) || []).length;

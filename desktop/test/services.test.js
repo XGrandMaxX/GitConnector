@@ -1221,6 +1221,34 @@ async function main() {
   const rGone = pre.editTargetRange(rangeRepo, 'NoSuchFile.cs', { tool_name: 'Edit', tool_input: { old_string: 'x' } });
   check('a missing file falls back to the whole file', rGone.e >= 1e9, JSON.stringify(rGone));
 
+  // ---- a "no" for now must not become a "no" forever ----
+  // A text asset went into a merge unclaimed: the app remembers refusals so it stops
+  // re-offering the same files every poll, but it remembered ALL of them - including
+  // "you unlocked this by hand an hour ago", which stops being true the moment the file
+  // is edited again.
+  console.log('\n[auto-claim refusals]');
+  const ar_ac = P.join(tmp, 'autoclaim');
+  git(tmp, ['clone', '-q', remote, ar_ac]);
+  git(ar_ac, ['config', 'user.email', 'ac@x']);
+  git(ar_ac, ['config', 'user.name', 'ac']);
+  LockService.init(ar_ac);
+  LockService.setConfig(ar_ac, 'lockIgnore', ['*.tmp']);
+  write(P.join(ar_ac, 'notes.txt'), 'v1\n');
+  write(P.join(ar_ac, 'scratch.tmp'), 'v1\n');
+  const ar_first = LockService.autoClaimChanges(ar_ac, ['notes.txt', 'scratch.tmp']);
+  check('an ignored file is refused permanently', (ar_first.permanent || []).includes('scratch.tmp'), JSON.stringify(ar_first.permanent));
+  check('a normal file is claimed', (ar_first.claimed || []).includes('notes.txt'), JSON.stringify(ar_first.claimed));
+
+  // Unlock by hand, then edit it ar_again: the refusal must expire, and must never have been
+  // cached as permanent in the ar_first place.
+  LockService.release(ar_ac, ['notes.txt']);
+  const ar_held = LockService.autoClaimChanges(ar_ac, ['notes.txt']);
+  check('a hand-unlocked file is refused for now', (ar_held.skipped || []).includes('notes.txt'), JSON.stringify(ar_held.skipped));
+  check('but that refusal is NOT cached forever', !(ar_held.permanent || []).includes('notes.txt'), JSON.stringify(ar_held.permanent));
+  write(P.join(ar_ac, 'notes.txt'), 'v2 - edited ar_again\n');
+  const ar_again = LockService.autoClaimChanges(ar_ac, ['notes.txt']);
+  check('editing it brings the claim back', (ar_again.claimed || []).includes('notes.txt'), JSON.stringify(ar_again));
+
   // ---- but the things a person clicks may ask them to sign in ----
   // Forbidding the prompt everywhere turned "sign in" into "fatal: could not read Username
   // for https://gitlab.com" on push and on creating a merge request - the one moment when

@@ -4,6 +4,24 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.11.7
+
+<!-- en
+- **A file refused once is offered again.** "Not right now" was being remembered as "never", and a text asset walked into a merge unclaimed.
+-->
+
+- **Файл, которому один раз отказали, снова предлагается к захвату.** Приложение помнит
+  отказы, чтобы не предлагать одни и те же файлы каждые восемь секунд, - но помнило
+  **все** отказы до конца сеанса. А среди них есть такие, которые перестают быть правдой:
+  «ты сам его разлочил час назад» - до первой правки, «его на секунду держал товарищ» - до
+  того, как он отпустит.
+
+  Достаточно было одного «не сейчас», чтобы файл выпал из автозахвата насовсем. Так текст
+  и уехал в мерж незалоченным.
+
+  Теперь кэшируются только те отказы, которые не могут измениться: файл принадлежит самому
+  приложению, или подходит под твой шаблон в Settings. Всё остальное спрашивается заново.
+
 ## 0.11.6
 
 <!-- en

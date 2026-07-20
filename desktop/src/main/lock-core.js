@@ -307,6 +307,8 @@ const core = {
     // otherwise it re-sends the same list forever and every pass costs a network round
     // trip for zero claims.
     const skipped = [];
+    // The subset of  that can never change: safe for the caller to cache.
+    const permanent = [];
     // Kept apart from `changes`: whole-file claims are re-checked against teammates
     // after the fetch below, while a region record just states which lines YOUR working
     // tree touches - it never needs to win a race with anyone.
@@ -317,7 +319,20 @@ const core = {
       // because claiming it is always wrong: every machine's copy legitimately differs
       // from the shared branch, so the claim can never resolve and has to be cleared by
       // hand. Both people in the field report were holding config.json.
-      if (locks.isSelfOwned(rel) || matchesIgnore(rel, ignore) || exceptionHolds(repo, exceptions, rel)) { skipped.push(rel); continue; }
+      // Two different kinds of "no", and the caller must not treat them alike.
+      //
+      // Self-owned and ignore-matched are facts about the path: they will be true next
+      // time too, so the caller can stop offering them. An expired hand-unlock is a fact
+      // about RIGHT NOW - the file becomes claimable again the moment it is edited. The
+      // caller used to remember every refusal for the life of the session, so a file
+      // refused once was never offered again, and a text asset walked into a merge
+      // unclaimed because of a "no" from an hour earlier.
+      if (locks.isSelfOwned(rel) || matchesIgnore(rel, ignore)) {
+        skipped.push(rel);
+        permanent.push(rel);
+        continue;
+      }
+      if (exceptionHolds(repo, exceptions, rel)) { skipped.push(rel); continue; }
       // Mergeable code ("lite") is never whole-file locked - git merges non-overlapping
       // line edits. It used to be skipped entirely, which meant a file edited by hand in
       // Rider registered nothing at all and only Claude's edits were visible to the team.
@@ -344,7 +359,7 @@ const core = {
     }
     // Network only when there is actually something to publish. This used to fetch
     // unconditionally, up front, so a pass that claimed nothing still paid two fetches.
-    if (!changes.length && !regionChanges.length) return { ok: true, claimed, skipped, regioned };
+    if (!changes.length && !regionChanges.length) return { ok: true, claimed, skipped, permanent, regioned };
 
     store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
@@ -361,7 +376,7 @@ const core = {
       store.write(batch, `connector: auto-claim ${kept.length} lock(s), ${regionChanges.length} region(s) by ${cfg.owner}`);
       store.push(cfg.hookNetTimeoutMs);
     }
-    return { ok: true, claimed: kept, skipped, regioned };
+    return { ok: true, claimed: kept, skipped, permanent, regioned };
   },
 
   /** Has the holder of `rel` stopped heartbeating? (surfaced, never acted on automatically) */
