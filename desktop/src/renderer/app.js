@@ -1362,48 +1362,168 @@ function clearPicked() {
 function lockFor(file) {
   return (state.overview && state.overview.locks && state.overview.locks[file]) || null;
 }
-function fileRow(f, staged) {
+/**
+ * File-type marks.
+ *
+ * Drawn, not typed. The list used Unicode symbols, and a font without the glyph renders
+ * "?" - which is how a column of scenes and scripts became a column of question marks. An
+ * inline SVG looks the same on every machine.
+ */
+const FICONS = {
+  folder: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.2 1.5H13A1.5 1.5 0 0 1 14.5 5v6.5A1.5 1.5 0 0 1 13 13H3a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
+  image: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.6" cy="6.4" r="1.1" fill="currentColor" stroke="none"/><path d="M2.6 11.5 6 8.4l2.2 2 2-1.7 2.9 2.8"/></svg>',
+  scene: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2 14 5.5 8 8.8 2 5.5z"/><path d="M2 8.2 8 11.5l6-3.3"/><path d="M2 10.9 8 14.2l6-3.3"/></svg>',
+  asset: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2 13.4 5.3v5.4L8 13.8 2.6 10.7V5.3z"/><path d="M8 8.1 13.4 5.3M8 8.1v5.7M8 8.1 2.6 5.3"/></svg>',
+  code: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h7L13 6.5v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9.6 3.6v3h3.2"/><path d="M6 9.6 4.9 10.7 6 11.8M9.6 9.6l1.1 1.1-1.1 1.1"/></svg>',
+  audio: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8.6 3 5.4 5.6H3v4.8h2.4L8.6 13z" fill="currentColor"/><path d="M10.8 5.9a3 3 0 0 1 0 4.2M12.6 4.2a5.4 5.4 0 0 1 0 7.6"/></svg>',
+  video: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="2" y="3.4" width="12" height="9.2" rx="1.4"/><path d="M6.6 6.3 10.3 8l-3.7 1.7z" fill="currentColor"/></svg>',
+  file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.5 2.5h5.6L12.5 6v7.5a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M8.9 2.6v3.3h3.4"/></svg>',
+};
+
+const EXT_KIND = {
+  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', bmp: 'image', tga: 'image',
+  psd: 'image', tif: 'image', tiff: 'image', webp: 'image', svg: 'image', ico: 'image',
+  wav: 'audio', mp3: 'audio', ogg: 'audio', aiff: 'audio', flac: 'audio',
+  mp4: 'video', mov: 'video', avi: 'video', webm: 'video', mkv: 'video',
+  unity: 'scene', prefab: 'asset', asset: 'asset', mat: 'asset', controller: 'asset',
+  fbx: 'asset', obj: 'asset', anim: 'asset',
+  cs: 'code', js: 'code', ts: 'code', shader: 'code', cginc: 'code', hlsl: 'code',
+  json: 'code', xml: 'code', yml: 'code', yaml: 'code', md: 'code', asmdef: 'code',
+};
+
+function fileKind(name) {
+  const n = String(name).toLowerCase();
+  // A Unity .meta describes the file beside it, so it reads better as that file's
+  // companion than as a document of its own.
+  const base = n.endsWith('.meta') ? n.slice(0, -5) : n;
+  return EXT_KIND[base.split('.').pop()] || 'file';
+}
+
+/** Status letter -> what actually happened, for the badge's tooltip. */
+const CODE_MEANS = {
+  M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied',
+  U: 'conflicted', '?': 'new, not tracked yet', '!': 'ignored',
+};
+
+/**
+ * Group a flat list of paths into folders.
+ *
+ * A repository path is mostly repetition: eleven rows beginning
+ * "Assets/_Project/Develop/Scripts/Core/" say the same thing eleven times and push the
+ * name - the only part that differs - off the right edge. A folder carries that once and
+ * the row is left showing the file.
+ *
+ * Folders with a single child fold into one row ("Core/Game/Dialogue&VOSystem"), so depth
+ * costs a line only where something actually branches.
+ */
+function buildFileTree(items) {
+  const root = { dirs: new Map(), files: [] };
+  for (const it of items) {
+    const parts = it.path.split('/');
+    const name = parts.pop();
+    let node = root;
+    for (const part of parts) {
+      if (!node.dirs.has(part)) node.dirs.set(part, { dirs: new Map(), files: [] });
+      node = node.dirs.get(part);
+    }
+    node.files.push({ ...it, name });
+  }
+  return root;
+}
+
+function foldersOf(node, prefix) {
+  const out = [];
+  for (const [name, child] of node.dirs) {
+    let label = name;
+    let cur = child;
+    let path = prefix ? prefix + '/' + name : name;
+    while (cur.files.length === 0 && cur.dirs.size === 1) {
+      const [onlyName, onlyChild] = [...cur.dirs][0];
+      label += '/' + onlyName;
+      path += '/' + onlyName;
+      cur = onlyChild;
+    }
+    out.push({ label, path, node: cur });
+  }
+  out.sort((a, b) => a.label.localeCompare(b.label));
+  return out;
+}
+
+/** Folders the user has collapsed, per pane. Open by default - this is a list of changes. */
+const closedDirs = { staged: new Set(), unstaged: new Set() };
+
+function renderChangeTree(ul, items, staged) {
+  const closed = closedDirs[staged ? 'staged' : 'unstaged'];
+  const walk = (node, prefix, depth) => {
+    for (const d of foldersOf(node, prefix)) {
+      const li = document.createElement('li');
+      li.className = 'dirrow';
+      li.style.paddingLeft = (6 + depth * 14) + 'px';
+      const shut = closed.has(d.path);
+      li.innerHTML =
+        '<span class="tw">' + (shut ? '▸' : '▾') + '</span>' +
+        '<span class="fico dir">' + FICONS.folder + '</span>' +
+        '<span class="dname">' + esc(d.label) + '</span>';
+      li.onclick = () => {
+        if (shut) closed.delete(d.path); else closed.add(d.path);
+        renderChanges();
+      };
+      ul.appendChild(li);
+      if (!shut) walk(d.node, d.path, depth + 1);
+    }
+    // Files after folders: the folders are the route, the files are the destination.
+    for (const f of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) {
+      ul.appendChild(fileRow(f, staged, depth));
+    }
+  };
+  walk(buildFileTree(items), '', 0);
+}
+
+function fileRow(f, staged, depth = 0) {
   const code = typeof f === 'string' ? '?' : f.code;
   const p = typeof f === 'string' ? f : f.path;
+  const name = (typeof f === 'object' && f.name) || p.split('/').pop();
   const li = document.createElement('li');
-  li.className = '';
+  li.style.paddingLeft = (6 + depth * 14) + 'px';
   const lock = lockFor(p);
   let lockHtml = '';
   if (lock && lock.state) {
-    const tip = `${esc(lock.owner || '')} · ${esc(lock.branch || '')}${lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegionsFull(lock.regions) : ''}`;
+    const tip = esc(lock.owner || '') + ' · ' + esc(lock.branch || '') +
+      (lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegionsFull(lock.regions) : '');
     if (lock.state === 'self') {
-      // A lock the queue handed us reads differently from one we took ourselves.
       const label = lock.granted ? '🟢 yours (your turn)' : '🔒 you';
-      const wait = lock.waiters ? ` · ${lock.waiters} waiting` : '';
-      lockHtml = `<span class="lockbadge ${lock.granted ? 'granted' : 'self'}" title="${tip}">${label}${wait}</span>`;
+      const wait = lock.waiters ? ' · ' + lock.waiters + ' waiting' : '';
+      lockHtml = '<span class="lockbadge ' + (lock.granted ? 'granted' : 'self') + '" title="' + tip + '">' + label + wait + '</span>';
     } else if (lock.state === 'lines') {
-      // Informational, not a block: git merges non-overlapping edits, so you can work
-      // in this file - just not on these lines.
       const where = lock.regions ? fmtRegions(lock.regions) : '';
-      lockHtml = `<span class="lockbadge lines" title="${tip} - you can edit other lines of this file">✎ ${esc(lock.owner)}${where ? ' · ' + where : ''}</span>`;
+      lockHtml = '<span class="lockbadge lines" title="' + tip + ' - you can edit other lines of this file">✎ ' +
+        esc(lock.owner) + (where ? ' · ' + where : '') + '</span>';
     } else if (lock.state === 'busy') {
-      const pos = lock.queued ? ` · #${lock.queuePos}` : '';
-      lockHtml = `<span class="lockbadge busy${lock.queued ? ' queued' : ''}" title="${tip}">🔒 ${esc(lock.owner)}${pos}</span>`;
+      const pos = lock.queued ? ' · #' + lock.queuePos : '';
+      lockHtml = '<span class="lockbadge busy' + (lock.queued ? ' queued' : '') + '" title="' + tip + '">🔒 ' + esc(lock.owner) + pos + '</span>';
     } else if (lock.state === 'stale') {
-      lockHtml = `<span class="lockbadge stale" title="${tip}">⚠ stale</span>`;
+      lockHtml = '<span class="lockbadge stale" title="' + tip + '">⚠ stale</span>';
     }
   }
+  const kind = fileKind(name);
   li.innerHTML =
-    `<span class="code ${codeClass(code)}">${code}</span>` +
-    `<span class="fp">${esc(p)}</span>` + lockHtml;
+    '<span class="code ' + codeClass(code) + '" title="' + esc(CODE_MEANS[code] || code) + '">' + esc(code) + '</span>' +
+    '<span class="fico ' + kind + '">' + FICONS[kind] + '</span>' +
+    '<span class="fname">' + esc(name) + '</span>' + lockHtml;
   li.title = p + (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
-  // Single click only SELECTS (shows the diff). Staging is explicit: the header
-  // Stage/Unstage button or a double-click - so nothing moves by accident.
   li.onclick = (e) => pickFile(p, staged, e);
-  // The right-click handler lives on the document (see wire()), so it needs the row to
-  // carry its own identity: selecting a file re-renders the list, which detaches this
-  // element mid-event.
   li.dataset.path = p;
   li.dataset.staged = staged ? '1' : '';
   if (isPicked(p, staged)) li.classList.add('selected');
   li.ondblclick = () => rowAction(staged ? 'unstage' : 'stage', p);
   return li;
 }
+
+/** A row can arrive as a bare path or as {path, code}; the tree wants one shape. */
+function asItem(f) {
+  return typeof f === 'string' ? { path: f, code: '?' } : f;
+}
+
 function renderChanges() {
   if (!state.overview) return;
   const { status } = state.overview;
@@ -1411,13 +1531,13 @@ function renderChanges() {
   const unstaged = $('list-unstaged');
   stagedList.innerHTML = '';
   unstaged.innerHTML = '';
-  for (const f of status.staged) stagedList.appendChild(fileRow(f, true));
+  renderChangeTree(stagedList, status.staged.map(asItem), true);
   const changed = [
     ...status.unstaged,
     ...status.conflicted.map((p) => ({ path: p, code: 'U' })),
     ...status.untracked.map((p) => ({ path: p, code: '?' })),
   ];
-  for (const f of changed) unstaged.appendChild(fileRow(f, false));
+  renderChangeTree(unstaged, changed.map(asItem), false);
   // Both sections always visible, with live counts.
   $('h-staged').textContent = `Staged (${status.staged.length})`;
   $('h-unstaged').textContent = `Unstaged (${changed.length})`;
