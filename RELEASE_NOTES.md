@@ -4,6 +4,25 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.12
+
+<!-- en
+- **No more wip commits on dev.** Delivering a hand-off by committing to the shared branch is withdrawn.
+-->
+
+- **Больше никаких «wip: handing over…» в dev.** Доставка отданного файла коммитом в
+  текущую ветку была неправильным транспортом дважды: она писала мусор прямо в общую
+  историю, и получить один файл означало притянуть ветку.
+
+  Историю чинить дороже всего, поэтому опция убрана сразу, не дожидаясь замены. Hand off
+  пока передаёт только claim, и окно прямо говорит, что незакоммиченные изменения с ним
+  не уезжают.
+
+  Замена - боковая ссылка: коммит одного файла в `refs/gitconnector/handoff`, пуш только
+  этой ссылки, а на той стороне fetch и выкладка этого пути в рабочее дерево, где он
+  появляется обычным незакоммиченным изменением в Local Changes. Без коммита в общую
+  ветку и без pull.
+
 ## 0.9.11
 
 <!-- en

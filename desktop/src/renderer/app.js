@@ -2592,7 +2592,14 @@ function openHandoff(file, waiters) {
   const st = (state.overview && state.overview.status) || {};
   const changedHere = [...(st.unstaged || []), ...(st.staged || [])]
     .some((f) => (typeof f === 'string' ? f : f.path) === file);
-  $('ho-deliver-row').classList.toggle('hidden', !changedHere);
+  // Withdrawn: delivering by committing to the CURRENT branch put "wip: handing over ..."
+  // straight onto dev and made the recipient pull a branch to receive one file. Both are
+  // wrong, and history is the expensive one to undo. Hand-off transfers the claim only
+  // until the file itself can be sent out of band - see the note this shows instead.
+  $('ho-deliver-row').classList.add('hidden');
+  $('ho-hint').textContent = changedHere
+    ? 'This hands over the claim. Your uncommitted changes to this file are NOT sent yet - push them, or tell them what to expect.'
+    : '';
   $('ho-deliver').checked = true;
   // A native <select> truncates long owner ids and can't do two lines, so this is a
   // list: full name on top, presence underneath.
