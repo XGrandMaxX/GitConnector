@@ -268,7 +268,7 @@ async function branches(repo) {
   return { local, remote };
 }
 
-async function diff(repo, file, { staged = false } = {}) {
+async function diff(repo, file, { staged = false, full = false } = {}) {
   // "Is this file tracked?" via ls-files (one cheap index read) instead of a second
   // full `status --untracked-files=all`, which the caller already ran milliseconds ago
   // and which is itself an index.lock writer.
@@ -286,7 +286,7 @@ async function diff(repo, file, { staged = false } = {}) {
   if (staged) args.push("--cached");
   args.push("--", file);
   const r = await runGit(repo, args);
-  const full = r.ok ? r.stdout : "";
+  const text = r.ok ? r.stdout : "";
   // Cut it here, not in the renderer.
   //
   // A Unity .asset with a texture baked into it produces megabytes of "0000000...", and
@@ -294,14 +294,13 @@ async function diff(repo, file, { staged = false } = {}) {
   // the whole thing had been produced by git, serialised across the process boundary and
   // split into an array. That is where the freeze was: the work happened in full and then
   // most of it was thrown away.
-  const LIMIT = 400 * 1024;
-  if (full.length <= LIMIT) return { text: full, staged };
-  return {
-    text: full.slice(0, LIMIT),
-    truncated: true,
-    bytes: full.length,
-    staged,
-  };
+  // "full" is the person saying they want it anyway, having been told how big it is.
+  const LIMIT = full ? Infinity : 400 * 1024;
+  if (text.length <= LIMIT) return { text, staged };
+  // Nothing of the text is sent when it is over the limit. Half a megabyte of "0000000..."
+  // is not a partial answer to "what changed here" - it is the same non-answer, only
+  // slower. The size goes instead, so the pane can offer to fetch it on request.
+  return { text: '', truncated: true, bytes: text.length, staged };
 }
 
 /**

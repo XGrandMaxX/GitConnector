@@ -1734,6 +1734,30 @@ async function selectFile(file, staged, keep) {
   $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
   if (await previewBinary(file)) return;
   const d = await invoke('git:diff', { repo: state.repo, file, staged });
+  // Too big to be worth drawing unasked. A Unity .asset with a texture inside it is
+  // megabytes of "0000000..." - not an answer to "what changed here", just a slower way
+  // of not answering. Offered rather than imposed: the button is there for the rare
+  // occasion when somebody does want to look.
+  if (d.truncated) {
+    const pane = $('diff');
+    pane.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'bin-note big-diff';
+    box.innerHTML =
+      `<div class="bd-title">This change is ${esc(fmtBytes(d.bytes))} of diff - too large to draw.</div>` +
+      '<div class="muted">In a file like this it is mostly embedded data, not lines anybody wrote.</div>';
+    const btn = document.createElement('button');
+    btn.textContent = 'Load it anyway';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = 'Loading…';
+      const whole = await invoke('git:diff', { repo: state.repo, file, staged, full: true }).catch(() => null);
+      if (whole) renderDiff(pane, whole.text, null);
+    };
+    box.appendChild(btn);
+    pane.appendChild(box);
+    return;
+  }
   const hunkAction = d.untracked
     ? null
     : { label: staged ? 'Unstage hunk' : 'Stage hunk', fn: (i) => applyHunk(file, staged, i) };

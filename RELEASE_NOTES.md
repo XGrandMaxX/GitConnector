@@ -4,6 +4,23 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.4
+
+<!-- en
+- **A huge diff is offered, not drawn.** It says how big it is and waits for you to ask.
+-->
+
+- **Слишком большой дифф больше не рисуется сам.** Раньше приложение всё равно выводило
+  первые тысячи строк - у файлов вроде `SDF.asset` это стена нулей: не ответ на вопрос
+  «что изменилось», а тот же неответ, только дольше.
+
+  Теперь панель пишет, **сколько там** («3.2 MB of diff»), поясняет, что в таких файлах
+  это в основном вшитые данные, а не написанные кем-то строки, - и предлагает кнопку
+  **Load it anyway** для редкого случая, когда посмотреть всё-таки надо.
+
+  Заодно текст такого диффа больше не пересылается между процессами впустую: раньше
+  400 КБ отправлялись, чтобы почти сразу быть выброшенными.
+
 ## 0.12.3
 
 <!-- en

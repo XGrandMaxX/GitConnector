@@ -86,7 +86,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:branches', ({ repo }) => gitSvc.branches(repo));
   handle('git:tags', ({ repo }) => gitSvc.tags(repo));
   handle('git:stashes', ({ repo }) => gitSvc.stashes(repo));
-  handle('git:diff', ({ repo, file, staged }) => gitSvc.diff(repo, file, { staged }));
+  handle('git:diff', ({ repo, file, staged, full }) => gitSvc.diff(repo, file, { staged, full }));
   handle('git:commitFiles', ({ repo, sha, parents }) => gitSvc.commitFiles(repo, sha, parents));
   handle('git:commitDetail', ({ repo, sha }) => gitSvc.commitDetail(repo, sha));
   handle('git:treeFiles', ({ repo, sha }) => gitSvc.treeFiles(repo, sha));
