@@ -1586,11 +1586,79 @@ async function rowAction(action, file) {
     await refreshActive({ claim: action !== 'stage' && action !== 'unstage' });
   });
 }
+/** Types worth looking at rather than reading. */
+const PREVIEW_MIME = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon',
+  wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+};
+
+function fmtBytes(n) {
+  const b = Number(n) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * Show a binary file instead of printing it.
+ *
+ * A PNG rendered as a unified diff is several thousand lines of mojibake: it tells you
+ * nothing, it is slow to lay out, and it buries the one thing you wanted - what the
+ * picture looks like. Images, audio and video are shown; anything else binary says what it
+ * is and how big, which is the whole of what text can honestly convey about it.
+ *
+ * Returns true when it took over the pane.
+ */
+async function previewBinary(file) {
+  const ext = file.toLowerCase().split('.').pop();
+  const mime = PREVIEW_MIME[ext];
+  const pane = $('diff');
+  if (!mime) return false;
+  pane.textContent = '';
+  const r = await invoke('app:readFile', { path: absPath(file) }).catch(() => null);
+  if (!r || !r.ok) {
+    pane.innerHTML = `<div class="bin-note">${r && r.tooBig
+      ? `Too large to preview (${esc(fmtBytes(r.size))}).`
+      : 'This file could not be read.'}</div>`;
+    return true;
+  }
+  const src = `data:${mime};base64,${r.base64}`;
+  const wrap = document.createElement('div');
+  wrap.className = 'preview';
+  // Declared before the image, because the image's onload writes into it.
+  const meta = document.createElement('div');
+  meta.className = 'preview-meta';
+  meta.textContent = fmtBytes(r.size);
+  if (mime.startsWith('image/')) {
+    const img = document.createElement('img');
+    img.src = src;
+    // The checkerboard is behind the image, so transparency reads as transparency rather
+    // than as whatever colour the theme happens to be.
+    img.className = 'checker';
+    img.onload = () => { meta.textContent = `${img.naturalWidth} × ${img.naturalHeight} px · ${fmtBytes(r.size)}`; };
+    wrap.appendChild(img);
+  } else if (mime.startsWith('audio/')) {
+    const a = document.createElement('audio');
+    a.controls = true; a.src = src;
+    wrap.appendChild(a);
+  } else {
+    const v = document.createElement('video');
+    v.controls = true; v.src = src;
+    wrap.appendChild(v);
+  }
+  wrap.appendChild(meta);
+  pane.appendChild(wrap);
+  return true;
+}
+
 async function selectFile(file, staged, keep) {
   state.selected = { file, staged };
   if (!keep) renderChanges();
-  const d = await invoke('git:diff', { repo: state.repo, file, staged });
   $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
+  if (await previewBinary(file)) return;
+  const d = await invoke('git:diff', { repo: state.repo, file, staged });
   const hunkAction = d.untracked
     ? null
     : { label: staged ? 'Unstage hunk' : 'Stage hunk', fn: (i) => applyHunk(file, staged, i) };

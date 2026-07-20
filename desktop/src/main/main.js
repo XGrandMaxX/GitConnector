@@ -356,6 +356,20 @@ app.whenReady().then(() => {
     }
   });
 
+  // Read a working-tree file for the preview pane. Capped, because the point is to SHOW
+  // the file - a 200 MB video is not going to be shown, and reading it would only stall
+  // the app to produce something unusable.
+  ipcMain.handle('app:readFile', (_e, { path: p, max = 24 * 1024 * 1024 } = {}) => {
+    try {
+      const fsx = require("fs");
+      const st = fsx.statSync(p);
+      if (st.size > max) return { ok: false, tooBig: true, size: st.size };
+      return { ok: true, size: st.size, base64: fsx.readFileSync(p).toString("base64") };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
   ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
   ipcMain.handle('app:setSettings', (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
