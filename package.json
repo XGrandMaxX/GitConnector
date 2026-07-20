@@ -1,6 +1,6 @@
 {
   "name": "git-connector",
-  "version": "0.11.8",
+  "version": "0.12.0",
   "description": "Cross-machine soft file-locking for Claude Code sessions on a shared git repo.",
   "type": "commonjs",
   "private": true,
