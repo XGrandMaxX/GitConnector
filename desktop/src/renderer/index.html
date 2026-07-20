@@ -443,7 +443,7 @@
               <input id="branch-name" type="text" placeholder="feature/my-change" spellcheck="false" />
               <div id="branch-hint" class="set-hint"></div>
             </div>
-            <div class="set-row"><label>Starting from</label><input id="branch-from" type="text" readonly /></div>
+            <div class="set-row"><label>Starting from</label><span id="branch-from" class="set-readonly"></span></div>
             <label class="set-check"><input type="checkbox" id="branch-checkout" checked /> Switch to it after creating</label>
           </div>
           <div class="modal-foot">
@@ -488,7 +488,7 @@
             <div class="set-row">
               <label>Version</label>
               <div class="row-inline">
-                <input id="set-version" type="text" readonly />
+                <span id="set-version" class="set-readonly"></span>
                 <button id="set-check-update">Check for updates</button>
               </div>
               <div id="set-update-hint" class="set-hint"></div>

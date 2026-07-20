@@ -4,6 +4,25 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.1
+
+<!-- en
+- **Read-only fields stop pretending to be inputs** - Starting from, and the version in Settings.
+- **Show in File Explorer** on files, and a full menu on the project tab.
+-->
+
+- **Поля, в которые нельзя писать, больше не выглядят как поля ввода.** «Starting from» в
+  окне новой ветки и номер версии в настройках были рамкой с утопленным фоном - это
+  обещание места для курсора, и клик по нему обещание нарушал. Теперь это просто текст.
+
+- **По правой кнопке на файле: «Show in File Explorer»** - открывает папку и выделяет сам
+  файл, - и «Copy path». Координация целыми днями говорит про пути, а посмотреть на путь
+  было нельзя.
+
+- **По правой кнопке на вкладке проекта:** Open in File Explorer, Copy path, Close, Close
+  others, Close all. У Close подписано, что закрывается вкладка, а не папка - рядом с
+  путём это читается двусмысленно.
+
 ## 0.10.0
 
 <!-- en

@@ -201,6 +201,19 @@ function renderTabs() {
         loadRepos();
       });
     };
+    // Everything you might want to do to a project, where the project is.
+    li.oncontextmenu = (e) => {
+      e.preventDefault();
+      const others = state.repos.filter((x) => x.path !== r.path).length;
+      openContextMenu(e.clientX, e.clientY, [
+        { label: 'Open in File Explorer', hint: r.path, action: () => invoke('app:reveal', { path: r.path, folder: true }) },
+        { label: 'Copy path', action: () => navigator.clipboard.writeText(r.path).catch(() => {}) },
+        'sep',
+        { label: 'Close', hint: 'removes the tab, never the folder', action: () => closeRepoTab(r) },
+        ...(others ? [{ label: `Close others (${others})`, action: () => closeRepoTabs(state.repos.filter((x) => x.path !== r.path)) }] : []),
+        { label: `Close all (${state.repos.length})`, action: () => closeRepoTabs([...state.repos]) },
+      ]);
+    };
     // drag & drop reorder
     li.draggable = true;
     li.ondragstart = (e) => { dragPath = r.path; e.dataTransfer.effectAllowed = 'move'; };
@@ -211,6 +224,23 @@ function renderTabs() {
     ul.appendChild(li);
   }
 }
+/**
+ * Close a tab. Nothing on disk is touched - the wording says so, because "Close" next to a
+ * folder path reads like it might.
+ */
+async function closeRepoTab(r) {
+  await invoke('repos:remove', { path: r.path });
+  if (state.repo === r.path) resetToEmpty();
+  await loadRepos();
+}
+
+async function closeRepoTabs(list) {
+  if (list.length > 1 && !confirm(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`)) return;
+  for (const r of list) await invoke('repos:remove', { path: r.path });
+  if (list.some((r) => r.path === state.repo)) resetToEmpty();
+  await loadRepos();
+}
+
 async function reorderTabs(from, to) {
   if (!from || from === to) return;
   const order = state.repos.map((r) => r.path);
@@ -643,7 +673,7 @@ async function deleteLocalBranch(name) {
 function openBranchDialog() {
   if (!state.repo) return;
   const cur = (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
-  $('branch-from').value = cur;
+  $('branch-from').textContent = cur;
   $('branch-name').value = '';
   $('branch-checkout').checked = true;
   $('branch-hint').textContent = '';
@@ -1216,6 +1246,14 @@ function fileMenuItems(p, staged, lock) {
   } else {
     items.push({ label: 'Stage' + n, action: () => rowAction('stage', targets) });
   }
+  // Where the file actually is. Coordination talks about paths all day and there was no
+  // way to go and look at one.
+  items.push({
+    label: 'Show in File Explorer',
+    hint: 'open the folder and select it',
+    action: () => invoke('app:reveal', { path: absPath(p) }),
+  });
+  items.push({ label: 'Copy path', action: () => navigator.clipboard.writeText(p).catch(() => {}) });
   items.push('sep');
 
   const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
@@ -2517,6 +2555,12 @@ function queueAction(channel, file) {
  * Admin roster: everyone the registry knows about (not just current lock holders,
  * so you can hand a file to someone who happens to hold nothing right now).
  */
+/** Repo-relative path -> absolute, for handing to the OS. */
+function absPath(rel) {
+  const root = String(state.repo || '').replace(/[\\/]+$/, '');
+  return root ? `${root}\\${String(rel).replace(/\//g, '\\')}` : rel;
+}
+
 /** Human size for a transfer row. Bytes are meaningless; "2.4 MB" is the useful part. */
 function fmtSize(n) {
   const b = Number(n) || 0;
@@ -2910,7 +2954,7 @@ async function refreshVersionRow() {
     hint.textContent = '';
     return; // an older main process without these channels: show nothing rather than break
   }
-  $('set-version').value = v || '';
+  $('set-version').textContent = v || '';
   if (!st) return;
   if (!st.enabled) {
     hint.textContent = 'Automatic updates are not available in this build.' + (st.lastError ? ` (${st.lastError})` : '');

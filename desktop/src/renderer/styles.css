@@ -740,3 +740,11 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 #team-members .avatar { width: 24px; height: 24px; font-size: 11px; margin-right: 10px; }
 #team-members li { display: flex; align-items: center; }
 #team-members li.role-group { display: flex; }
+
+/* Something you can only read should not look like something you can type into. A box with
+   a border and an inset background is a promise of an insertion point; when clicking it
+   does nothing, the control is lying about itself. */
+.set-readonly {
+  display: inline-flex; align-items: center; min-height: 30px; padding: 6px 0;
+  font: inherit; font-size: 12px; color: var(--text-dim); user-select: text; cursor: default;
+}

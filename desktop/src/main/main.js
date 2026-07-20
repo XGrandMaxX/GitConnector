@@ -5,7 +5,7 @@
  * Owns the window, the tray, the background lock poller, and wires up IPC.
  */
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 
 const { RepoManager } = require('./repo-manager');
@@ -343,6 +343,19 @@ app.whenReady().then(() => {
     return { ok: true };
   });
   // ---- GitLab: the roles and push rules that are actually enforced -------
+  // Reveal a path in the OS file manager. Selects the file itself where the platform
+  // supports it, which is the difference between "here is the folder" and "here it is".
+  ipcMain.handle('app:reveal', (_e, { path: p, folder } = {}) => {
+    try {
+      if (!p) return { ok: false, error: 'no path' };
+      if (folder) shell.openPath(p);
+      else shell.showItemInFolder(p);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
   ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
   ipcMain.handle('app:setSettings', (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
