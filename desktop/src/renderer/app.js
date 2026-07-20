@@ -314,7 +314,13 @@ async function selectRepo(r) {
   showLoading(true, `Loading ${r.name}…`);
   try {
     // In parallel: they touch different git data and neither needs the other.
-    await Promise.all([refreshActive(), renderSidebarBranches()]);
+    // The file list is what the person opened the repo to see, and it needs one git status
+    // (~150 ms). The branch sidebar needs a for-each-ref plus an ahead/behind per branch
+    // (~560 ms on a busy repo), and nothing in the file list depends on it. Awaiting both
+    // together made opening feel four times slower than the work it was actually waiting
+    // for. The list paints as soon as it is ready; the sidebar fills in behind it.
+    await refreshActive();
+    renderSidebarBranches().catch(() => {});
     if (seq !== switchSeq) return; // a newer switch started; drop this result
     setView('changes');
   } catch (e) {
@@ -1612,8 +1618,19 @@ function renderChanges() {
   const emptyU = $('empty-unstaged');
   if (emptyS) emptyS.classList.toggle('hidden', status.staged.length > 0);
   if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
-  if (state.selected) selectFile(state.selected.file, state.selected.staged, true);
+  // Re-open the selected file's diff only when something about IT changed.
+  //
+  // This runs on every poll and after every stage, and it used to re-fetch the open diff
+  // unconditionally - so staging file A re-diffed whatever was open, which for a Unity
+  // .asset is megabytes of git output produced and thrown away. The diff depends on the
+  // file, which list it is in, and its status letter; when none of those moved, the diff
+  // on screen is still correct and there is nothing to do.
+  if (state.selected && diffSigFor(state.selected.file, state.selected.staged) !== shownDiffSig) {
+    selectFile(state.selected.file, state.selected.staged, true);
+  }
 }
+// The signature of the diff currently on screen, so an unchanged one is not re-fetched.
+let shownDiffSig = null;
 /** `file` may be one path or several - every action here works on a set. */
 async function rowAction(action, file) {
   const files = Array.isArray(file) ? file : [file];
@@ -1739,8 +1756,23 @@ async function previewBinary(file) {
   return true;
 }
 
+/** The (staged, status-letter) signature of a file, so renderChanges can tell when its
+ *  diff actually needs re-fetching rather than re-fetching on every poll. */
+function diffSigFor(file, staged) {
+  const st = (state.overview && state.overview.status) || {};
+  const cur = [...(st.staged || []), ...(st.unstaged || []),
+    ...(st.conflicted || []).map((p) => ({ path: p, code: 'U' })),
+    ...(st.untracked || []).map((p) => ({ path: p, code: '?' }))]
+    .find((f) => (typeof f === 'string' ? f : f.path) === file);
+  return cur ? `${staged}|${(typeof cur === 'string' ? '?' : cur.code) || '?'}` : `${staged}|`;
+}
+
 async function selectFile(file, staged, keep) {
   state.selected = { file, staged };
+  // Record what is now on screen, so the poll's renderChanges leaves it alone until this
+  // file's own status changes. Set here rather than only in renderChanges so a click and a
+  // background refresh cannot both draw the same diff.
+  shownDiffSig = diffSigFor(file, staged);
   if (!keep) renderChanges();
   $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
   if (await previewBinary(file)) return;

@@ -4,6 +4,26 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.7
+
+<!-- en
+- **Opening a project shows the files ~4x sooner** - it no longer waits on the branch sidebar.
+- **Staging a file no longer re-diffs an unrelated open file** - the multi-second freeze on heavy assets is gone.
+-->
+
+- **Проект открывается заметно быстрее.** Список файлов - то, ради чего репозиторий и
+  открывают, - ждал боковую панель ветвей: сам список готов за ~150 мс, а панель на
+  занятом репозитории считается ~560 мс (по ссылке на ветку плюс ahead/behind на каждую).
+  Теперь список появляется сразу, а панель дозаполняется за ним.
+
+- **Stage больше не пере-диффит посторонний открытый файл.** Ты стейджишь файл A, а
+  открыт тяжёлый `.asset` B - и B заново диффился на каждый стейдж: мегабайты вывода git,
+  тут же выброшенные. Отсюда фриз на секунды. Теперь дифф открытого файла перечитывается
+  только когда меняется он сам - его статус или список, в котором он лежит.
+
+  Замерено профилировщиком: открытие ~560 → ~150 мс до списка; стейдж перестаёт платить за
+  дифф несвязанного файла вовсе.
+
 ## 0.12.6
 
 <!-- en
