@@ -113,11 +113,14 @@ const DRIVE = `(() => {
   // ---- Local Changes ----
   setView('changes');
   renderChanges();
-  const rows = Array.from(document.getElementById('list-unstaged').children);
+  // The list is a tree: folder rows are <li> too, so a FILE row is one carrying a path.
+  var rows = Array.from(document.querySelectorAll('#list-unstaged li[data-path]'));
   out.unstagedRows = rows.length;
-  out.unstagedTexts = rows.map(function (li) { var e = li.querySelector('.fp'); return e ? e.textContent : ''; });
+  // The row shows the NAME; the full path lives on the row and in its tooltip.
+  out.unstagedTexts = rows.map(function (li) { var e = li.querySelector('.fname'); return e ? e.textContent : ''; });
   out.unstagedPaths = rows.map(function (li) { return li.dataset.path || ''; });
-  out.stagedRows = document.getElementById('list-staged').children.length;
+  out.unstagedDirs = document.querySelectorAll('#list-unstaged li.dirrow').length;
+  out.stagedRows = document.querySelectorAll('#list-staged li[data-path]').length;
 
   // ---- All Commits ----
   state.commits = Array.from({ length: 120 }, function (_, i) {
@@ -245,14 +248,15 @@ app.whenReady().then(async () => {
   const texts = out.unstagedTexts || [];
   check('Local Changes lists every changed file', out.unstagedRows === 3, out.unstagedRows + ' rows');
   // The 0.4.8 regression in one assertion: rows must show paths, not some stray value.
-  check('rows show file PATHS, not a stray value',
-    texts.length > 0 && texts.every((t) => t && t.includes('/')) &&
+  check('rows show a real file name, not a stray value',
+    texts.length > 0 && texts.every((t) => t && t.length > 0) &&
     !texts.some((t) => t === 'false' || t === 'true' || t === 'undefined' || t === '[object Object]'),
     JSON.stringify(texts));
   check('rows carry the path that actions use',
     (out.unstagedPaths || []).every((p) => p && p.includes('/')), JSON.stringify(out.unstagedPaths));
   check('a path with a space and a non-ASCII name survives',
     texts.some((t) => t.includes('notes')), JSON.stringify(texts));
+  check('folders are drawn, so the tree really is a tree', (out.unstagedDirs || 0) > 0, String(out.unstagedDirs));
   check('the staged list renders too', out.stagedRows === 1, out.stagedRows + ' rows');
 
   check('All Commits draws rows', out.commitRowsDrawn > 0, out.commitRowsDrawn + ' drawn');

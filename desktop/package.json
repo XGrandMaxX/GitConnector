@@ -1,6 +1,6 @@
 {
   "name": "gitconnector-desktop",
-  "version": "0.10.7",
+  "version": "0.11.0",
   "description": "GitConnector Desktop - a Fork-like git client with built-in cross-machine file coordination (soft locks).",
   "author": "GitConnector",
   "main": "src/main/main.js",
