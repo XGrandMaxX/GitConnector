@@ -1796,6 +1796,7 @@ function renderDiff(container, text, hunkAction) {
     frag.appendChild(more);
   }
   container.appendChild(frag);
+  return { shown: lines.length, total: all.length };
 }
 
 // ---- Commit --------------------------------------------------------------

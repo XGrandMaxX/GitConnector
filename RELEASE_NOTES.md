@@ -4,6 +4,25 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.11.4
+
+<!-- en
+- **No more freeze on a Unity .asset with a texture inside it.** The diff is cut where it is produced.
+-->
+
+- **Больше нет фриза на .asset с зашитой текстурой.** `CormorantGaramond-Regular SDF.asset`
+  несёт в себе мегабайт данных (`image data: 1048576`), и git выдавал их целиком как
+  дифф - строками нулей.
+
+  Ограничение на отрисовку в четыре тысячи строк было, но платилось оно **слишком
+  поздно**: мегабайт уже произведён git, передан между процессами и разрезан на массив, и
+  только потом почти весь выброшен. Работа делалась полностью и выбрасывалась. Теперь
+  обрезка стоит там, где текст рождается.
+
+  Это же лечит и медленный Unstage: после него список перерисовывается и **заново
+  запрашивает дифф выбранного файла** - то есть тот же мегабайт ещё раз. Отсюда и
+  4-5 секунд на файле, в котором ты отменял всего одну строку.
+
 ## 0.11.3
 
 <!-- en

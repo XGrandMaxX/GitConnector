@@ -274,11 +274,26 @@ async function diff(repo, file, { staged = false } = {}) {
     }
     return { untracked: true, text };
   }
-  const args = ['diff'];
-  if (staged) args.push('--cached');
-  args.push('--', file);
+  const args = ["diff"];
+  if (staged) args.push("--cached");
+  args.push("--", file);
   const r = await runGit(repo, args);
-  return { text: r.ok ? r.stdout : '', staged };
+  const full = r.ok ? r.stdout : "";
+  // Cut it here, not in the renderer.
+  //
+  // A Unity .asset with a texture baked into it produces megabytes of "0000000...", and
+  // the renderer already refused to draw more than a few thousand lines - but only after
+  // the whole thing had been produced by git, serialised across the process boundary and
+  // split into an array. That is where the freeze was: the work happened in full and then
+  // most of it was thrown away.
+  const LIMIT = 400 * 1024;
+  if (full.length <= LIMIT) return { text: full, staged };
+  return {
+    text: full.slice(0, LIMIT),
+    truncated: true,
+    bytes: full.length,
+    staged,
+  };
 }
 
 /**
