@@ -675,6 +675,25 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .commit-table tr.incoming .c-msg, .commit-table tr.incoming .c-author, .commit-table tr.incoming .c-date { color: var(--unsynced-fg); }
 .commit-table tr.incoming .an { color: var(--unsynced-fg); }
 
+/* Grey text alone was not enough. A slightly dimmer row among twenty rows is not a
+   difference, it is a shade - you can only see it by comparing against its neighbours,
+   which is exactly the work the marking was supposed to save. A bar down the edge is a
+   SHAPE: present or absent, readable without comparison. The same thing unread mail uses,
+   for the same reason. */
+.commit-table tr.incoming td:first-child,
+.commit-table tr.unpushed td:first-child { position: relative; }
+.commit-table tr.incoming td:first-child::before,
+.commit-table tr.unpushed td:first-child::before {
+  content: ''; position: absolute; left: 0; top: 3px; bottom: 3px; width: 3px;
+  border-radius: 2px; background: var(--accent);
+}
+/* Yours-not-sent is a different situation from theirs-not-taken, so it gets its own
+   colour rather than the same bar meaning two things. */
+.commit-table tr.unpushed td:first-child::before { background: var(--gold); }
+/* Weight rather than colour: the row reads as unfinished business without shouting over
+   the twenty rows that are settled. */
+.commit-table tr.incoming .c-msg, .commit-table tr.unpushed .c-msg { font-weight: 600; }
+
 /* Amber points down (waiting for you to pull), blue points up (waiting to be pushed).
    Direction, not quality - which is why neither is green or red. */
 .sync-dot { display: inline-block; min-width: 15px; margin-right: 6px; padding: 0 3px;
