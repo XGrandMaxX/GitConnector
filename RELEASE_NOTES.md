@@ -4,6 +4,23 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.7
+
+<!-- en
+- **A half-written commit message survives** an update, a restart, and switching repositories.
+- **Long diff lines wrap** instead of running off the right edge.
+-->
+
+- **Недописанное сообщение коммита больше не пропадает.** Обновление, перезапуск или
+  переход на другой репозиторий стирали его - а это обычно самое обдуманное, что есть на
+  экране. Черновик хранится отдельно для каждого репозитория и живёт, пока не станет
+  коммитом.
+
+- **Длинные строки в панели diff переносятся, а не обрезаются.** Текст был на месте - за
+  горизонтальной полосой прокрутки, которую никто не догадывается тянуть, читая файл
+  сверху вниз. Перенос идёт с висячим отступом, поэтому продолжение строки видно как
+  продолжение, а не как новую строку.
+
 ## 0.10.6
 
 <!-- en

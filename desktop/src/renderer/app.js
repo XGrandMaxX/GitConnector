@@ -301,6 +301,7 @@ async function selectRepo(r) {
   if ($('ftree-filter')) $('ftree-filter').value = '';
   clearCommitDetail();
   clearPicked();
+  loadDraft();
   autoInstallHook();
   window.api.setActiveRepo(r.path);
   $('sidebar').classList.remove('hidden');
@@ -1585,6 +1586,7 @@ async function doCommit() {
       $('commit-subject').value = '';
       $('commit-msg').value = '';
       $('amend').checked = false;
+      saveDraft(); // the draft is spent - it is a commit now
       await refreshActive();
     }
   });
@@ -2593,6 +2595,32 @@ function queueAction(channel, file) {
  * Admin roster: everyone the registry knows about (not just current lock holders,
  * so you can hand a file to someone who happens to hold nothing right now).
  */
+/**
+ * The commit message you were part-way through writing, kept per repository.
+ *
+ * A message is often the most considered thing on the screen - and it was thrown away by
+ * an update, a restart, or switching tabs to check something. Losing it costs the one part
+ * of a commit a person actually composed, so it survives until it becomes a commit.
+ */
+function draftKey(repo) {
+  return `gc:draft:${repo || ''}`;
+}
+function saveDraft() {
+  if (!state.repo) return;
+  const subject = $('commit-subject').value;
+  const body = $('commit-msg').value;
+  try {
+    if (subject || body) localStorage.setItem(draftKey(state.repo), JSON.stringify({ subject, body }));
+    else localStorage.removeItem(draftKey(state.repo));
+  } catch { /* private mode, quota - never worth an error over a draft */ }
+}
+function loadDraft() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(draftKey(state.repo)) || 'null'); } catch { d = null; }
+  $('commit-subject').value = (d && d.subject) || '';
+  $('commit-msg').value = (d && d.body) || '';
+}
+
 /** Repo-relative path -> absolute, for handing to the OS. */
 function absPath(rel) {
   const root = String(state.repo || '').replace(/[\\/]+$/, '');
@@ -3343,6 +3371,8 @@ function wire() {
     el.value = el.value.replace(/\s/g, '_');
     el.setSelectionRange(at, at);
   };
+  $("commit-subject").oninput = saveDraft;
+  $("commit-msg").oninput = saveDraft;
   wireTerminal();
   $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);
   $('btn-rules-save').onclick = saveRules;
