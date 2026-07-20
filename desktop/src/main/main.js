@@ -211,8 +211,12 @@ function notifyQueue(repo, granted, summary) {
   const fresh = granted.filter((p) => !seen.has(p));
   for (const p of fresh) seen.add(p);
   notifiedGrants.set(repo, seen);
-  if (fresh.length === 1) notify('Your turn', `${fresh[0]} is yours now - claimed from the queue`);
-  else if (fresh.length > 1) notify('Your turn', `${fresh.length} files are yours now - claimed from the queue`);
+  // A claim is permission, not content: the work behind it is on the server until it is
+  // pulled. Saying "it is yours now" and stopping there is what produced a file that
+  // existed in Coordination and nowhere else.
+  const andPull = ' - pull if their work is not here yet';
+  if (fresh.length === 1) notify('Your turn', `${fresh[0]} is yours now${andPull}`);
+  else if (fresh.length > 1) notify('Your turn', `${fresh.length} files are yours now${andPull}`);
 
   // Someone joined the line behind one of your locks: worth knowing, once.
   const prev = knownWaiters.get(repo);

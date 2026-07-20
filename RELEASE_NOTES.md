@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.11
+
+<!-- en
+- **A handed-over claim now tells you to pull**, with the button in the row.
+-->
+
+- **Переданный claim теперь говорит, что работу надо забрать.** Файл-призрак получался
+  так: товарищ отдал claim и запушил работу, у тебя на кнопке Pull загорелась единица - а
+  в списке ничего про это не было сказано. Claim это право править, а не содержимое:
+  работа лежит на сервере, пока её не заберёшь.
+
+  Теперь строка такого claim пишет **«handed to you - pull to get the work (N to pull)»**
+  и рядом стоит кнопка **Pull**. Уведомление о переходе файла тоже больше не
+  заканчивается на «теперь твой».
+
 ## 0.9.10
 
 <!-- en

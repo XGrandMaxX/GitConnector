@@ -2279,18 +2279,27 @@ async function renderCoord() {
       // A claim whose file already matches the shared branch looks like it should have
       // released. Saying why it did not is the difference between "the app is broken" and
       // "my work is still sitting on a branch".
-      note: l.unmergedOn
-        ? `held until ${esc(l.unmergedOn)} reaches ${esc(c.integrationBranch || 'the shared branch')}`
-        : `on ${l.branch}`,
+      // A claim that arrived from somebody else is permission, not content: their work is
+      // on the server, and until it is pulled this file looks untouched here. That is the
+      // "I got the claim but not the file" report, and the app already knows the answer -
+      // it just never said it.
+      note: l.granted && behindCount() > 0
+        ? `handed to you - pull to get the work (${behindCount()} to pull)`
+        : l.unmergedOn
+          ? `held until ${esc(l.unmergedOn)} reaches ${esc(c.integrationBranch || 'the shared branch')}`
+          : `on ${l.branch}`,
       who: w.length ? `${w.length} waiting` : '',
       release: true,
-      actions: [{
+      actions: (l.granted && behindCount() > 0
+        ? [{ label: `Pull (${behindCount()})`, title: 'Bring in the work that was handed to you.', onClick: () => runPull({}) }]
+        : []
+      ).concat([{
         label: w.length ? `Hand off (${w.length})` : 'Hand off',
         title: w.length
           ? `Waiting: ${w.map((x) => x.owner).join(', ')}. Hand this file to one of them instead of making them wait.`
           : 'Give this lock to a teammate.',
         onClick: () => openHandoff(l.path, w),
-      }],
+      }]),
     };
   }), 'You hold no locks.');
 
@@ -2507,6 +2516,12 @@ function queueAction(channel, file) {
  * Admin roster: everyone the registry knows about (not just current lock holders,
  * so you can hand a file to someone who happens to hold nothing right now).
  */
+/** How many commits are waiting on the remote for the current branch. */
+function behindCount() {
+  const b = (state.overview && state.overview.branch) || {};
+  return Number(b.behind) || 0;
+}
+
 /** The branch this team has agreed to merge into, for messages that compare against it. */
 function teamIntegration() {
   const c = (state.overview && state.overview.coordination) || {};
