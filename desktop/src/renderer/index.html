@@ -601,6 +601,13 @@
               <ul id="ho-owner" class="picker"></ul>
             </div>
             <div class="set-row"><label>Note (optional)</label><input id="ho-note" type="text" placeholder="what still needs doing" /></div>
+            <!-- Only shown when the file has uncommitted changes, because only then is
+                 there anything to send. Handing over the claim without them leaves the
+                 recipient looking at the shared version and wondering where the work is. -->
+            <label id="ho-deliver-row" class="set-check hidden" title="Commits this one file on your current branch and pushes it, so the person taking over actually receives your work. Without this they get the right to edit the file, but not your changes - those exist only on this machine until they are pushed.">
+              <input type="checkbox" id="ho-deliver" checked /><span class="opt-title">Send my changes too</span>
+              <span class="info" tabindex="0" title="A claim is permission, not content. Uncommitted changes live on this machine only, so unless they are committed and pushed the person taking over starts from the shared version of the file.">!</span>
+            </label>
             <div id="ho-hint" class="set-hint"></div>
           </div>
           <div class="modal-foot">

@@ -2557,6 +2557,13 @@ function openHandoff(file, waiters) {
   const c = (state.overview && state.overview.coordination) || {};
   $('ho-file').value = file;
   $('ho-note').value = '';
+  // Only offer to send the work when there is work to send: the file has to be showing as
+  // changed here. Otherwise the claim IS the whole hand-off.
+  const st = (state.overview && state.overview.status) || {};
+  const changedHere = [...(st.unstaged || []), ...(st.staged || [])]
+    .some((f) => (typeof f === 'string' ? f : f.path) === file);
+  $('ho-deliver-row').classList.toggle('hidden', !changedHere);
+  $('ho-deliver').checked = true;
   // A native <select> truncates long owner ids and can't do two lines, so this is a
   // list: full name on top, presence underneath.
   const sel = $('ho-owner');
@@ -2600,17 +2607,39 @@ async function doHandoff() {
   const toOwner = state.handoffTo;
   if (!toOwner) return toast('Pick who gets the file', 'err');
   const note = $('ho-note').value.trim();
+  const deliver = !$('ho-deliver-row').classList.contains('hidden') && $('ho-deliver').checked;
   closeHandoff();
   setBusy(true);
   try {
+    // A claim is permission, not content. Uncommitted work exists on this machine only, so
+    // handing over the claim alone leaves the other person looking at the shared version of
+    // the file and asking where the work went. Send it first, and if it cannot be sent, do
+    // not hand over either - a claim that arrives without the work is worse than no claim.
+    if (deliver) {
+      const staged = await invoke('git:stage', { repo: state.repo, files: [file] }).catch(() => null);
+      if (!staged) { toast('Could not stage ' + file, 'err'); return; }
+      const msg = note ? `wip: ${file} - ${note}` : `wip: handing over ${file}`;
+      const committed = await invoke('git:commit', { repo: state.repo, message: msg }).catch(() => null);
+      if (!committed || committed.ok === false) {
+        toast((committed && committed.error) || 'Could not commit ' + file, 'err');
+        return;
+      }
+      const pushed = await invoke('git:push', { repo: state.repo }).catch(() => null);
+      if (!pushed || pushed.ok === false) {
+        toast('Committed, but the push failed - nothing was handed over. Push and try again.', 'err');
+        return;
+      }
+    }
     const r = await invoke('lock:handoff', { repo: state.repo, files: [file], toOwner, note });
     const one = r && r.offered && r.offered[0];
     // It is theirs now either way. When the file is still dirty that is worth saying, not
     // worth overriding: two people editing one file is the sender's call to make.
     if (one && one.ok) {
-      toast(one.dirty
-        ? `Handed ${file} to ${toOwner} - your changes to it are still here, so agree who edits it`
-        : `Handed ${file} to ${toOwner}`, 'ok');
+      toast(deliver
+        ? `Sent ${file} and handed it to ${toOwner} - they can pull it now`
+        : one.dirty
+          ? `Handed ${file} to ${toOwner} - your changes to it were NOT sent, they are still only here`
+          : `Handed ${file} to ${toOwner}`, 'ok');
     }
     else toast((one && one.reason) || 'Hand-off failed', 'err');
   } catch {

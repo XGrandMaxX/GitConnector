@@ -572,6 +572,12 @@ function runGc(root, cfg, store) {
   const now = Date.now();
   const hbMs = (cfg.heartbeatMinutes || 3) * 60000;
   const heartbeatStale = (rec) => now - Date.parse(rec.updatedAt || 0) > hbMs;
+  // Where the integration branch points. The same answer for every claim in this pass, so
+  // it is read once here rather than once per claim - at fifty claims that alone was fifty
+  // git processes per tick, asking the same question fifty times.
+  const intTip = util.gitOut(
+    ['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: root }
+  ) || '';
   for (const rec of mine) {
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
@@ -587,6 +593,25 @@ function runGc(root, cfg, store) {
       }
       continue;
     }
+    // Nothing moved since we last looked at this claim, so the answer cannot have changed.
+    //
+    // Deciding whether a claim is finished costs a handful of git invocations, and it was
+    // paid for every held claim on every tick. On a repository with fifty claims that is
+    // several hundred processes every eight seconds - measured at 7-9 per claim - which is
+    // most of the wait behind "Sync locks", and it grows with the size of the team's work.
+    //
+    // The answer depends on exactly two things: the bytes of the file here, and where the
+    // integration branch points. Both are one cheap read. When neither has moved since the
+    // last pass, the previous verdict still stands and the rest is skipped entirely.
+    const wh0 = util.workingBlobHash(root, rec.path);
+    if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHeld === true) {
+      if (heartbeatStale(rec)) {
+        rec.updatedAt = util.nowIso();
+        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
+      }
+      continue;
+    }
+
     // Worked out once and handed to both users of it.
     const diverging = locks.divergesFromShared(root, cfg, rec.path);
     if (locks.isResolved(root, cfg, rec, diverging)) {
@@ -597,7 +622,15 @@ function runGc(root, cfg, store) {
       // Refresh workingHash + everDiverged, and re-stamp updatedAt as a heartbeat so
       // teammates can tell we're still around (a lock that still holds real work is
       // never auto-released - offline is only surfaced, not resolved).
-      const wh = util.workingBlobHash(root, rec.path);
+      // Remember what this verdict was based on, so the next pass can skip the work when
+      // neither input has moved. Only stamped on a claim that stays held - a released one
+      // is gone, and a claim we did not evaluate must never look evaluated.
+      const wh = wh0;
+      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHeld !== true) {
+        rec.checkedWorking = wh0;
+        rec.checkedInt = intTip;
+        rec.checkedHeld = true;
+      }
       let changed = false;
       if (wh !== rec.workingHash) {
         rec.workingHash = wh;
