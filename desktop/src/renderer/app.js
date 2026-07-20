@@ -294,13 +294,28 @@ async function selectRepo(r) {
  * the newer one - and how the work doubles just when the machine is already behind.
  */
 let refreshBusy = false;
+let refreshAgain = false;
 async function refreshActive(opts) {
-  if (refreshBusy) return undefined;
+  // Coalesce, do not drop.
+  //
+  // The guard used to return immediately while one was running, which throws that update
+  // away. The poll fires on a fixed interval, so any refresh slower than the interval made
+  // every subsequent tick a no-op and the view simply stopped changing - which is why
+  // switching to another tab and back "fixed" it: that path repaints unconditionally.
+  //
+  // Now a request that arrives during a refresh is remembered and runs once at the end, so
+  // the screen always converges on the latest state without the work piling up.
+  if (refreshBusy) { refreshAgain = true; return undefined; }
   refreshBusy = true;
   try {
     return await refreshActiveInner(opts);
   } finally {
     refreshBusy = false;
+    if (refreshAgain) {
+      refreshAgain = false;
+      // Not awaited: the caller asked for one refresh, and this is the app catching up.
+      refreshActive({ claim: false });
+    }
   }
 }
 

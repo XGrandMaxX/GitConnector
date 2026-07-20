@@ -4,6 +4,22 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.10
+
+<!-- en
+- **The open view updates on its own again.** A refresh arriving while another was running was thrown away, not queued.
+-->
+
+- **Открытая вкладка снова обновляется сама.** Чтобы увидеть свежее состояние, приходилось
+  уйти на другую вкладку и вернуться - потому что этот путь перерисовывает вид
+  безусловно, а фоновый цикл к нему не доходил.
+
+  Виноват мой же страж от наложения из 0.9.1: он **выбрасывал** обновление, если
+  предыдущее ещё шло. Опрос идёт по таймеру, поэтому любой проход дольше интервала
+  превращал все следующие тики в пустышки, и картинка замирала. Теперь запрос, пришедший
+  во время работы, запоминается и выполняется один раз в конце - экран всегда сходится к
+  текущему состоянию, а работа не копится.
+
 ## 0.9.9
 
 <!-- en
