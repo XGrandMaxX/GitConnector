@@ -91,6 +91,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:commitDetail', ({ repo, sha }) => gitSvc.commitDetail(repo, sha));
   handle('git:treeFiles', ({ repo, sha }) => gitSvc.treeFiles(repo, sha));
   handle('git:fileAtCommit', ({ repo, sha, file }) => gitSvc.fileAtCommit(repo, sha, file));
+  handle('git:blobBase64', ({ repo, rev, file }) => gitSvc.blobBase64(repo, rev, file));
   handle('git:commitFileDiff', ({ repo, sha, file, from }) => gitSvc.commitFileDiff(repo, sha, file, from));
 
   // ---- git mutations -----------------------------------------------------

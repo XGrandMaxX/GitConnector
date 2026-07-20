@@ -1234,6 +1234,32 @@ async function main() {
   const rGone = pre.editTargetRange(rangeRepo, 'NoSuchFile.cs', { tool_name: 'Edit', tool_input: { old_string: 'x' } });
   check('a missing file falls back to the whole file', rGone.e >= 1e9, JSON.stringify(rGone));
 
+  // ---- a deleted file is still previewable ----
+  // Clicking a deleted PNG asked the filesystem for it and got ENOENT in a red toast. The
+  // version being deleted is the only thing there is to show, and the thing worth seeing.
+  console.log('\n[preview a deleted file]');
+  const dp = P.join(tmp, 'delprev');
+  fs.mkdirSync(dp, { recursive: true });
+  git(dp, ['init', '-q', '-b', 'main', '.']);
+  git(dp, ['config', 'user.email', 'dp@x']);
+  git(dp, ['config', 'user.name', 'dp']);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const artRel = 'Assets/(OLD)Altar/(OLD)blackout.png';
+  fs.mkdirSync(P.join(dp, 'Assets', '(OLD)Altar'), { recursive: true });
+  fs.writeFileSync(P.join(dp, artRel), png);
+  git(dp, ['add', '-A']);
+  git(dp, ['commit', '-qm', 'add art']);
+  fs.unlinkSync(P.join(dp, artRel));
+  const fromHead = await gitSvc.blobBase64(dp, 'HEAD', artRel);
+  check('a deleted file is read from HEAD', fromHead.ok === true, JSON.stringify(fromHead.error || ''));
+  check('and the bytes are the ones that were committed',
+    fromHead.ok && Buffer.from(fromHead.base64, 'base64').equals(png));
+  const neverWas = await gitSvc.blobBase64(dp, 'HEAD', 'Assets/never-existed.png');
+  check('a path that was never committed fails without throwing', neverWas.ok === false);
+
   // ---- a "no" for now must not become a "no" forever ----
   // A text asset went into a merge unclaimed: the app remembers refusals so it stops
   // re-offering the same files every poll, but it remembered ALL of them - including

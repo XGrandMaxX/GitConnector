@@ -400,6 +400,20 @@ async function treeFiles(repo, sha) {
 }
 
 /** One file's content as of <sha>. Never returns a Buffer across IPC. */
+/**
+ * A file as bytes, from a commit rather than the working tree.
+ *
+ * A deleted file is not on disk, so previewing it means reading the version being
+ * deleted - which is also the more useful thing to look at: you are deciding whether to
+ * remove THAT picture.
+ */
+async function blobBase64(repo, rev, file, max = 24 * 1024 * 1024) {
+  const r = await runGitRaw(repo, ["show", rev + ":" + file], { maxBuffer: max });
+  if (r.tooLarge) return { ok: false, tooBig: true };
+  if (!r.ok) return { ok: false, error: r.stderr || "not in that commit" };
+  return { ok: true, size: r.buf.length, base64: r.buf.toString("base64") };
+}
+
 async function fileAtCommit(repo, sha, file) {
   const r = await runGitRaw(repo, ['show', sha + ':' + file]);
   if (r.tooLarge) return { tooLarge: true, text: '' };
@@ -726,6 +740,7 @@ module.exports = {
   commitDetail,
   treeFiles,
   fileAtCommit,
+  blobBase64,
   stage,
   unstage,
   discard,

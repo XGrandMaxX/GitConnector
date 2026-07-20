@@ -1665,7 +1665,16 @@ async function previewBinary(file) {
   const pane = $('diff');
   if (!mime) return false;
   pane.textContent = '';
-  const r = await invoke('app:readFile', { path: absPath(file) }).catch(() => null);
+  // A deleted file is not on disk. Reading it from HEAD shows the version being removed,
+  // which is both the only thing there is to show and the thing worth seeing - you are
+  // deciding whether to delete THAT picture. Asking the filesystem for it produced an
+  // ENOENT toast and an empty pane.
+  let r = await invoke('app:readFile', { path: absPath(file) }).catch(() => null);
+  let deleted = false;
+  if (!r || !r.ok) {
+    const fromHead = await invoke('git:blobBase64', { repo: state.repo, rev: 'HEAD', file }).catch(() => null);
+    if (fromHead && fromHead.ok) { r = fromHead; deleted = true; }
+  }
   if (!r || !r.ok) {
     pane.innerHTML = `<div class="bin-note">${r && r.tooBig
       ? `Too large to preview (${esc(fmtBytes(r.size))}).`
@@ -1678,14 +1687,18 @@ async function previewBinary(file) {
   // Declared before the image, because the image's onload writes into it.
   const meta = document.createElement('div');
   meta.className = 'preview-meta';
-  meta.textContent = fmtBytes(r.size);
+  // Say which version is on screen. Without it a deleted file looks like it is still there.
+  meta.textContent = (deleted ? 'being deleted · ' : '') + fmtBytes(r.size);
   if (mime.startsWith('image/')) {
     const img = document.createElement('img');
     img.src = src;
     // The checkerboard is behind the image, so transparency reads as transparency rather
     // than as whatever colour the theme happens to be.
     img.className = 'checker';
-    img.onload = () => { meta.textContent = `${img.naturalWidth} × ${img.naturalHeight} px · ${fmtBytes(r.size)}`; };
+    img.onload = () => {
+      meta.textContent = (deleted ? 'being deleted · ' : '') +
+        `${img.naturalWidth} × ${img.naturalHeight} px · ${fmtBytes(r.size)}`;
+    };
     wrap.appendChild(img);
   } else if (mime.startsWith('audio/')) {
     const a = document.createElement('audio');

@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.2
+
+<!-- en
+- **A deleted image is previewed from HEAD**, instead of an ENOENT error.
+-->
+
+- **Клик по удалённому файлу больше не выдаёт ошибку.** Превью просило файл у диска, а
+  удалённого файла там нет - отсюда красное `ENOENT: no such file or directory` и пустая
+  панель.
+
+  Теперь такие файлы читаются из последнего коммита: показывается **та версия, которую ты
+  удаляешь**. Это единственное, что вообще можно показать, и заодно именно то, на что
+  стоит посмотреть - ты решаешь, убирать ли эту картинку. Под превью подписано
+  «being deleted», чтобы удалённый файл не выглядел как существующий.
+
 ## 0.12.1
 
 <!-- en
