@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.4
+
+<!-- en
+- **The integration branch cannot be set on one machine only.** If the team cannot be told, nothing changes.
+-->
+
+- **Ветку интеграции больше нельзя поставить себе одному.** В проекте она одна на всех, и
+  теперь это не соглашение, а свойство: если реестр недоступен и команде сообщить не
+  вышло, изменение отменяется целиком - и на этой машине тоже.
+
+  Раньше значение писалось локально даже при неудавшемся пуше, и результат сообщался как
+  успех. Одной минуты без сети хватало, чтобы получить ровно то расхождение, ради
+  предотвращения которого настройка и стала общей: у одного `dev`, у другого `main`, и
+  тот, кто ошибся, держит все замки вечно.
+
 ## 0.9.3
 
 <!-- en

@@ -1159,6 +1159,23 @@ async function main() {
   LockService.setConfig(sib, 'integrationBranch', 'main');
   check('mate starts on its own value', LockService.summary(sib).integrationBranch === 'main');
 
+  // A project has one integration branch, so setting it on a machine that cannot tell the
+  // team must change nothing at all - otherwise being offline for a minute is enough to
+  // create exactly the disagreement the shared setting exists to prevent.
+  const lonely = require('path').join(tmp, 'lonely');
+  git(tmp, ['init', '-q', '-b', 'main', lonely]);
+  git(lonely, ['config', 'user.email', 'l@x']);
+  git(lonely, ['config', 'user.name', 'l']);
+  git(lonely, ['commit', '-q', '--allow-empty', '-m', 'init']);
+  git(lonely, ['remote', 'add', 'origin', 'https://example.invalid/nope.git']);
+  LockService.init(lonely);
+  const before = LockService.summary(lonely).integrationBranch;
+  const noTeam = LockService.setConfig(lonely, 'integrationBranch', 'totally-different');
+  check('setting it with no way to tell the team is refused', noTeam.ok === false, JSON.stringify(noTeam));
+  check('and nothing changed locally either',
+    LockService.summary(lonely).integrationBranch === before,
+    `${before} -> ${LockService.summary(lonely).integrationBranch}`);
+
   const setRes = LockService.setConfig(repo, 'integrationBranch', 'dev');
   check('owner publishes the branch', setRes && setRes.ok, JSON.stringify(setRes));
   check('owner sees dev', LockService.summary(repo).integrationBranch === 'dev');

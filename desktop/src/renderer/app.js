@@ -2461,10 +2461,10 @@ function warnIntegrationMismatch(current, shared) {
 async function setIntegrationBranch(name) {
   if (!name || !state.repo) return;
   const res = await invoke('lock:setConfig', { repo: state.repo, key: 'integrationBranch', value: name });
-  toast(res && res.pushed
-    ? `Locks now resolve against ${name}, for everyone on this project`
-    : `Locks now resolve against ${name} - not shared yet, no connection to the remote`,
-    res && res.pushed ? 'ok' : 'warn');
+  // Either the whole project moved, or nothing did. There is no third outcome worth
+  // offering: a branch set on one machine only is the bug this setting exists to prevent.
+  if (res && res.ok === false) toast(res.error || 'could not change the integration branch', 'err');
+  else toast(`Locks now resolve against ${name}, for everyone on this project`, 'ok');
   await refreshActive();
   if (state.view === 'coord') renderCoord();
 }

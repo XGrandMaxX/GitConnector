@@ -654,9 +654,31 @@ const core = {
     store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
     const body = JSON.stringify({ integrationBranch: name, setBy: cfg.owner, setAt: new Date().toISOString() }, null, 2);
+    // Where the registry stood before this write, so a failed push can be undone. write()
+    // lands locally first, and loadConfig reads the shared value from the LOCAL ref - so
+    // without this, a push that never left the machine still changed that machine.
+    const beforeTip = store.localTip();
     store.write([{ path: SETTINGS_STORE_PATH, content: body + '\n' }], `connector: integration branch -> ${name} (by ${cfg.owner})`);
     const pushed = store.push(cfg.hookNetTimeoutMs);
-    // Also keep the local copy in step, so a clone with no network still behaves.
+    // A project has ONE integration branch. If the team could not be told, this machine
+    // does not get to change its own either - that is precisely how two machines end up
+    // disagreeing about when a claim is finished, and the one that is wrong holds every
+    // lock forever. Refusing is the only answer that keeps the setting a team fact.
+    // push() answers with an object, not a boolean - `if (!pushed)` was never true, which
+    // is how a guard can read correctly and do nothing at all.
+    if (!pushed || pushed.ok !== true) {
+      store.resetLocal(beforeTip);
+      storeCache.delete(repo);
+      return {
+        ok: false,
+        pushed,
+        error: `could not reach ${cfg.remote} to tell the team, so nothing was changed. ` +
+          'The integration branch is one setting for the whole project - it cannot be set ' +
+          'on one machine only. Check the connection and try again.',
+      };
+    }
+    // The local copy is kept in step only as an offline fallback; the shared value always
+    // wins on read (see loadConfig).
     const local = loadConfig(repo);
     local.integrationBranch = name;
     delete local.integrationBranchShared;

@@ -61,6 +61,19 @@ class GitStore {
   localTip() {
     return this._rev(this.localRef);
   }
+
+  /**
+   * Move the local registry back to an earlier commit.
+   *
+   * For the one case where a write must be all-or-nothing across the team: publishing the
+   * integration branch. write() lands locally first, so a failed push would otherwise
+   * leave this machine using a value nobody else has - the exact disagreement that setting
+   * exists to prevent.
+   */
+  resetLocal(sha) {
+    if (!sha) return false;
+    return runGit(['update-ref', this.localRef, sha], { cwd: this.root }).ok;
+  }
   remoteTip() {
     return this._rev(this.remoteRef);
   }
