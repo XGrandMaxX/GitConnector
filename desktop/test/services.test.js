@@ -906,17 +906,27 @@ async function main() {
 
   git(sem, ['add', '-A']);
   git(sem, ['commit', '-qm', 'edit scene']);
-  git(sem, ['push', '-q', 'origin', 'feature/scene']);
+  // Committed but NOT pushed, then switched away: the work exists on exactly one machine,
+  // which is the whole reason claims exist. This must hold.
   git(sem, ['checkout', '-q', 'main']);
-  git(sem, ['fetch', '-q', 'origin']);
   LockService.sync(sem);
-  check('switching away does NOT release an unmerged claim',
+  check('work that is only on this machine keeps its claim',
     LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
   // ...and it says why, because the file on disk now matches main and the lock otherwise
   // looks broken rather than correct.
   const heldRow = LockService.summary(sem).mine.find((m) => m.path === 'Assets/Main.unity') || {};
-  check('a held claim names the branch it is waiting on', heldRow.unmergedOn === 'feature/scene', heldRow.unmergedOn);
+  check('and says which branch is holding it', heldRow.unmergedOn === 'feature/scene', heldRow.unmergedOn);
+
+  // Pushed - a teammate can fetch it now, so it is no longer only ours.
+  git(sem, ['checkout', '-q', 'feature/scene']);
+  git(sem, ['push', '-q', 'origin', 'feature/scene']);
+  git(sem, ['checkout', '-q', 'main']);
+  git(sem, ['fetch', '-q', 'origin']);
+  LockService.sync(sem);
+  check('pushing the branch releases the claim',
+    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
   // Merging it is what finishes the work - and then the lock must actually go.
   git(sem, ['merge', '-q', '--no-ff', '-m', 'merge scene', 'feature/scene']);
@@ -972,8 +982,11 @@ async function main() {
   git(sem, ['branch', '-qD', 'feature/gone']);
   git(sem, ['fetch', '-q', 'origin']);
   LockService.sync(sem);
-  check('deleting the local branch does not release unmerged work',
-    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Deleted.unity'),
+  // Pushed, then the local branch deleted - routine after a merge request. The work is on
+  // the server, so the claim is finished. Holding it is how three files stayed locked on a
+  // branch that had been merged and deleted days earlier.
+  check('a pushed branch deleted locally releases its claim',
+    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Deleted.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
   // Re-claiming a file you already hold must not throw away what is known about the work.

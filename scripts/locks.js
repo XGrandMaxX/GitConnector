@@ -496,18 +496,33 @@ function workIsShared(root, cfg, rec) {
   // being asked. Commit ancestry is only a proxy for it, and squash breaks the proxy.
   if (blobAtRev(root, intRef, rec.path) === mine) return true;
 
-  // Not there. Either the work still sits on a branch, or it was thrown away - and those
-  // want opposite answers, so look for the content. A ref still holding it means unshared
-  // work exists; nothing holding it means it was discarded and the claim is finished.
+  // Pushed anywhere counts as shared.
   //
-  // Only OUR OWN branches count. Searching every remote ref meant somebody else's branch
-  // could hold our claim open: a teammate's feature branch that happens to carry the same
-  // bytes is not our unshared work, and the claim was pinned open citing their branch by
-  // name. Unshared work of ours lives on a branch of ours.
+  // A claim exists so that work living on ONE machine is not silently overwritten. The
+  // moment it is on the server, that stops being true: a teammate can fetch it, and the
+  // branch it sits on is visible whether or not it has been merged yet. Holding until the
+  // work reached the integration branch was stricter than the problem, and it produced the
+  // opposite failure - three claims still held on a branch that had been merged and
+  // deleted days earlier, with no local changes on either machine.
+  const remotes = runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root });
+  if (remotes.ok) {
+    for (const ref of remotes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
+      if (ref.endsWith('/HEAD') || ref.endsWith('/' + cfg.syncBranch)) continue;
+      if (blobAtRev(root, ref, rec.path) === mine) return true;
+    }
+  }
+
+  // Not on the server. Either it is still only here, or it was thrown away - opposite
+  // answers, so look for the content on our own branches. Found means unshared work
+  // genuinely exists; found nowhere means it was discarded and the claim is finished.
   //
-  // Bounded by the number of local branches, and reached only when the working tree
-  // ALREADY matches the shared branch - a claim that looks finished. It never runs on the
-  // ordinary tick of a claim whose file is still being edited.
+  // Deliberately not every remote ref for THIS half: a teammate's branch carrying the same
+  // bytes is not our unshared work. Above, on the shared side, that same coincidence is
+  // harmless - if those bytes are on the server, they are retrievable by definition.
+  //
+  // Bounded by the number of refs, and reached only when the working tree ALREADY matches
+  // the shared branch - a claim that looks finished. It never runs on the ordinary tick of
+  // a claim whose file is still being edited.
   for (const ref of candidateRefs(root, cfg, rec)) {
     if (blobAtRev(root, ref, rec.path) === mine) return false;
   }

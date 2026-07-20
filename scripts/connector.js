@@ -578,6 +578,12 @@ function runGc(root, cfg, store) {
   const intTip = util.gitOut(
     ['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: root }
   ) || '';
+  // One line summarising every remote-tracking ref: name and object id. One git call for
+  // the whole pass, and it changes exactly when somebody pushes - which is the event the
+  // cache above has to notice.
+  const remoteFingerprint = util.gitOut(
+    ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
+  ) || '';
   for (const rec of mine) {
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
@@ -600,11 +606,17 @@ function runGc(root, cfg, store) {
     // several hundred processes every eight seconds - measured at 7-9 per claim - which is
     // most of the wait behind "Sync locks", and it grows with the size of the team's work.
     //
-    // The answer depends on exactly two things: the bytes of the file here, and where the
-    // integration branch points. Both are one cheap read. When neither has moved since the
-    // last pass, the previous verdict still stands and the rest is skipped entirely.
+    // The answer depends on three things: the bytes of the file here, where the
+    // integration branch points, and what is on the server. All three are cheap to read.
+    // When none has moved since the last pass, the previous verdict still stands.
+    //
+    // The third one was missing, and pushing moves ONLY the third. So a claim could never
+    // be released by a push: the file on disk had not changed, the integration branch had
+    // not changed, and the cache said there was nothing to reconsider. Claims outlived
+    // the branch they were made on because of a shortcut that never looked at the server.
     const wh0 = util.workingBlobHash(root, rec.path);
-    if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHeld === true) {
+    if (rec.checkedWorking === wh0 && rec.checkedInt === intTip
+        && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true) {
       if (heartbeatStale(rec)) {
         rec.updatedAt = util.nowIso();
         changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
@@ -626,9 +638,10 @@ function runGc(root, cfg, store) {
       // neither input has moved. Only stamped on a claim that stays held - a released one
       // is gone, and a claim we did not evaluate must never look evaluated.
       const wh = wh0;
-      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHeld !== true) {
+      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true) {
         rec.checkedWorking = wh0;
         rec.checkedInt = intTip;
+        rec.checkedRemotes = remoteFingerprint;
         rec.checkedHeld = true;
       }
       let changed = false;
