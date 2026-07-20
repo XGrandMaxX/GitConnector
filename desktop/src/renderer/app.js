@@ -1659,11 +1659,21 @@ function fmtBytes(n) {
  *
  * Returns true when it took over the pane.
  */
+/**
+ * Which preview is allowed to paint.
+ *
+ * Selecting a file starts one, and the refresh that follows starts another for the same
+ * file. Both clear the pane and both then await a read, so both appends land - which is
+ * why the same picture appeared twice, one under the other. Only the newest may paint.
+ */
+let previewSeq = 0;
+
 async function previewBinary(file) {
   const ext = file.toLowerCase().split('.').pop();
   const mime = PREVIEW_MIME[ext];
   const pane = $('diff');
   if (!mime) return false;
+  const seq = ++previewSeq;
   pane.textContent = '';
   // A deleted file is not on disk. Reading it from HEAD shows the version being removed,
   // which is both the only thing there is to show and the thing worth seeing - you are
@@ -1676,6 +1686,7 @@ async function previewBinary(file) {
     if (fromHead && fromHead.ok) { r = fromHead; deleted = true; }
   }
   if (!r || !r.ok) {
+    if (seq !== previewSeq) return true;
     pane.innerHTML = `<div class="bin-note">${r && r.tooBig
       ? `Too large to preview (${esc(fmtBytes(r.size))}).`
       : 'This file could not be read.'}</div>`;
@@ -1710,6 +1721,9 @@ async function previewBinary(file) {
     wrap.appendChild(v);
   }
   wrap.appendChild(meta);
+  // A newer selection started while this one was reading: the pane is its, not ours.
+  if (seq !== previewSeq) return true;
+  pane.textContent = '';
   pane.appendChild(wrap);
   return true;
 }

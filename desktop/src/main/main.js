@@ -363,10 +363,14 @@ app.whenReady().then(() => {
     try {
       const fsx = require("fs");
       const st = fsx.statSync(p);
-      if (st.size > max) return { ok: false, tooBig: true, size: st.size };
-      return { ok: true, size: st.size, base64: fsx.readFileSync(p).toString("base64") };
+      // Always a successful ENVELOPE, with the answer inside it. A missing file is an
+      // ordinary state here - a deleted file has no working copy - and reporting that as
+      // a transport failure made the generic wrapper raise a red error toast for it, over
+      // a pane that had already recovered by reading the file from HEAD.
+      if (st.size > max) return { ok: true, data: { ok: false, tooBig: true, size: st.size } };
+      return { ok: true, data: { ok: true, size: st.size, base64: fsx.readFileSync(p).toString("base64") } };
     } catch (e) {
-      return { ok: false, error: String(e.message || e) };
+      return { ok: true, data: { ok: false, error: String(e.message || e) } };
     }
   });
 
