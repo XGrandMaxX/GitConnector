@@ -629,6 +629,32 @@ function runGc(root, cfg, store) {
       }
     }
   }
+  // Somebody else's claim whose work has demonstrably landed.
+  //
+  // A claim could only ever be retired by the machine that made it, because only that
+  // machine can see its working tree. But a claim records the bytes its work produced, and
+  // "are those bytes on the integration branch" is a fact about the SHARED repository that
+  // any machine can check. When they are, the work is everyone's and the claim is finished
+  // - whether or not its owner's app is running, or recent enough to notice.
+  //
+  // This is what makes a teammate on an old version survivable: they merge, and the rest
+  // of the team stops being blocked by claims their machine will never retire. Nothing is
+  // guessed - a claim with no recorded content, or content not on the shared branch, is
+  // left strictly alone.
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  if (util.refExists(root, intRef)) {
+    for (const rec of locks.allLocks(store)) {
+      if (rec.status !== 'active' || rec.owner === cfg.owner || rec.mode === 'lite') continue;
+      if (!rec.divergedBlob) continue;
+      if (util.blobAtRev(root, intRef, rec.path) !== rec.divergedBlob) continue;
+      changes.push({
+        path: locks.lockStorePath(rec.path),
+        content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n',
+      });
+      freed.push(rec.path);
+    }
+  }
+
   // Taking our turn rides in the SAME commit as the releases above, so a file that
   // frees and is immediately re-claimed by the next in line costs one registry write.
   const q = runQueue(root, cfg, store);

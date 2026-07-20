@@ -1014,6 +1014,52 @@ async function main() {
   check('the roster reports it', mem && mem.integrationBranch === dupCfg.integrationBranch, JSON.stringify(mem));
   check('and does not flag agreement as a mismatch', mem && mem.integrationMismatch === false);
 
+  // ---- a claim whose work has landed is finished, whoever notices ----
+  // Two reports, one root: a claim could only ever be retired by the machine that made it.
+  // A teammate merges everything and goes home - or is running a version that resolves
+  // against the wrong branch - and 50+ files stay locked for everyone else, forever.
+  console.log('\n[claims land for everyone]');
+  const A = P.join(tmp, 'ownerA');
+  const B = P.join(tmp, 'ownerB');
+  git(tmp, ['clone', '-q', remote, A]);
+  git(tmp, ['clone', '-q', remote, B]);
+  for (const [dir, who] of [[A, 'a'], [B, 'b']]) {
+    git(dir, ['config', 'user.email', who + '@x']);
+    git(dir, ['config', 'user.name', who]);
+    LockService.init(dir);
+    LockService.setConfig(dir, 'integrationBranch', 'main');
+  }
+  // A edits and claims a scene, then merges it to main and pushes - but never syncs again.
+  const shared = P.join(A, 'Assets', 'Landed.unity');
+  write(shared, 'v1\n');
+  git(A, ['add', '-A']); git(A, ['commit', '-qm', 'add landed']); git(A, ['push', '-q', 'origin', 'main']);
+  git(A, ['fetch', '-q', 'origin']);
+  LockService.claim(A, ['Assets/Landed.unity'], 'editing');
+  write(shared, 'v2 - my work\n');
+  LockService.sync(A);
+  git(A, ['add', '-A']); git(A, ['commit', '-qm', 'edit landed']); git(A, ['push', '-q', 'origin', 'main']);
+
+  // B knows nothing about A's working tree - but can see that the work is on main now.
+  git(B, ['fetch', '-q', 'origin']);
+  LockService.sync(B);
+  const stillHeld = LockService.summary(B).others.some((l) => l.path === 'Assets/Landed.unity');
+  check('a merged claim is retired even by someone else', !stillHeld,
+    JSON.stringify(LockService.summary(B).others.map((l) => l.path)));
+
+  // And a claim whose work has NOT landed is left strictly alone.
+  const notYet = P.join(A, 'Assets', 'Pending.unity');
+  write(notYet, 'p1\n');
+  git(A, ['add', '-A']); git(A, ['commit', '-qm', 'add pending']); git(A, ['push', '-q', 'origin', 'main']);
+  git(A, ['fetch', '-q', 'origin']);
+  LockService.claim(A, ['Assets/Pending.unity'], 'editing');
+  write(notYet, 'p2 - unshared\n');
+  LockService.sync(A);
+  git(B, ['fetch', '-q', 'origin']);
+  LockService.sync(B);
+  check('an unmerged claim is not touched by anyone else',
+    LockService.summary(B).others.some((l) => l.path === 'Assets/Pending.unity'),
+    JSON.stringify(LockService.summary(B).others.map((l) => l.path)));
+
   // ---- Lock on code is not a wall; Full Lock is ----
   // A teammate holding lines 38, 318 and 331 of Entity.cs was refusing every edit to that
   // file. Locking a script because you are changing three lines of it must not stop

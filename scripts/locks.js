@@ -500,26 +500,53 @@ function workIsShared(root, cfg, rec) {
   // want opposite answers, so look for the content. A ref still holding it means unshared
   // work exists; nothing holding it means it was discarded and the claim is finished.
   //
-  // Bounded by the number of refs, and reached only when the working tree ALREADY matches
-  // the shared branch - a claim that looks finished. It never runs on the ordinary tick of
-  // a claim whose file is still being edited.
-  const refs = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads', `refs/remotes/${cfg.remote}`], { cwd: root });
-  if (!refs.ok) return false; // cannot tell - hold, and let the TTL and the UI handle it
-  for (const ref of refs.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
-    if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
+  // Only OUR OWN branches count. Searching every remote ref meant somebody else's branch
+  // could hold our claim open: a teammate's feature branch that happens to carry the same
+  // bytes is not our unshared work, and the claim was pinned open citing their branch by
+  // name. Unshared work of ours lives on a branch of ours.
+  //
+  // Bounded by the number of local branches, and reached only when the working tree
+  // ALREADY matches the shared branch - a claim that looks finished. It never runs on the
+  // ordinary tick of a claim whose file is still being edited.
+  for (const ref of candidateRefs(root, cfg, rec)) {
     if (blobAtRev(root, ref, rec.path) === mine) return false;
   }
   return true;
+}
+
+/**
+ * The refs that could still be holding THIS claim's unshared work.
+ *
+ * Every local branch, because the work may have been moved to one; plus the remote copy of
+ * the branch it was made on, because pushing a branch and deleting it locally is routine
+ * while a merge request is open, and the work is still only on the server.
+ *
+ * Deliberately NOT every remote ref. Searching those meant a teammate's branch that
+ * happens to carry the same bytes pinned the claim open, citing their branch by name -
+ * their work is not our unshared work.
+ */
+function candidateRefs(root, cfg, rec) {
+  const out = [];
+  const r = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: root });
+  if (r.ok) {
+    for (const ref of r.stdout.split('\n').map((x) => x.trim()).filter(Boolean)) {
+      if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
+      out.push(ref);
+    }
+  }
+  const wb = rec.workBranch;
+  if (wb && wb !== 'DETACHED' && wb !== cfg.integrationBranch) {
+    const remoteCopy = `${cfg.remote}/${wb}`;
+    if (refExists(root, remoteCopy)) out.push(remoteCopy);
+  }
+  return out;
 }
 
 /** Which ref is still holding the work behind this claim, for the UI to name. */
 function unmergedRefFor(root, cfg, rec) {
   const mine = rec.divergedBlob;
   if (!mine) return '';
-  const refs = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads', `refs/remotes/${cfg.remote}`], { cwd: root });
-  if (!refs.ok) return '';
-  for (const ref of refs.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
-    if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
+  for (const ref of candidateRefs(root, cfg, rec)) {
     if (blobAtRev(root, ref, rec.path) === mine) return ref;
   }
   return '';
