@@ -109,6 +109,24 @@ const light = varsOf(lightBlock);
 const onlyDark = [...dark].filter(([n, v]) => isColour(v) && !light.has(n)).map(([n]) => n);
 check('the light theme overrides every colour the dark theme defines', onlyDark.length === 0, onlyDark.join(', '));
 
+// ---- one handler per element property ----
+// oninput/onclick are PROPERTIES, not listener lists: assigning twice keeps only the last,
+// and the first silently never runs. That is how the branch-name space rule was written,
+// shipped, and did nothing - with no error anywhere to notice.
+{
+  const dupes = [];
+  const seen = new Map();
+  const re = /\$\('([a-z0-9-]+)'\)\.(on[a-z]+)\s*=/gi;
+  let m;
+  while ((m = re.exec(APP))) {
+    const key = `${m[1]}.${m[2]}`;
+    const line = APP.slice(0, m.index).split('\n').length;
+    if (seen.has(key)) dupes.push(`${key} (lines ${seen.get(key)} and ${line})`);
+    else seen.set(key, line);
+  }
+  check('no element handler is assigned twice', dupes.length === 0, dupes.slice(0, 3).join(' | '));
+}
+
 // ---- the markup still nests ----
 // Deleting a whole view by slicing between two markers is easy to get wrong by one closing
 // tag, and the result is not a crash: the browser silently reparents everything after the

@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.4
+
+<!-- en
+- **Spaces in a branch name really do become underscores now.** The rule shipped twice broken.
+-->
+
+- **Пробелы в имени ветки наконец заменяются.** В 0.10.2 правило было написано дважды
+  сломанным: обратный слэш потерялся при вставке, и вместо пробелов заменялась **буква s**
+  - а строкой ниже стоял второй обработчик того же события, который молча затирал первый
+  целиком. `oninput` - это свойство, а не список слушателей: присвоил дважды - остался
+  последний, первый не выполняется никогда, и нигде ни одной ошибки.
+
+  Теперь обработчик один, и есть тест, который падает с номерами обеих строк, если кто-то
+  снова назначит одно и то же событие дважды.
+
 ## 0.10.3
 
 <!-- en
