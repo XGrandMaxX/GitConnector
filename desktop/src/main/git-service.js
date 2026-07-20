@@ -520,9 +520,25 @@ function buildPushArgs(opts = {}) {
   if (branch) args.push(remoteBranch && remoteBranch !== branch ? `${branch}:${remoteBranch}` : branch);
   return args;
 }
-function push(repo, opts = {}) {
+/**
+ * The merge request URL GitLab prints when a push creates one.
+ *
+ * The server answers on stderr, prefixed with "remote:", either with a link to the new
+ * merge request or with one to open it by hand. Either way it is the next thing the
+ * person is going to want, and it is right there in the output.
+ */
+function mergeRequestUrl(out) {
+  const m = /https?:\/\/\S*\/-\/merge_requests\/\S*/.exec(String(out || ''));
+  if (!m) return '';
+  // git wraps long lines; strip anything the terminal added at the end.
+  return m[0].replace(/[)\].,'"]+$/, '');
+}
+
+async function push(repo, opts = {}) {
   // Started by a click, so a credential window is help rather than a hang.
-  return runGit(repo, buildPushArgs(opts), { interactive: true });
+  const r = await runGit(repo, buildPushArgs(opts), { interactive: true });
+  const mrUrl = mergeRequestUrl(`${r.stdout}\n${r.stderr}`);
+  return mrUrl ? { ...r, mrUrl } : r;
 }
 async function remotes(repo) {
   const raw = await out(repo, ['remote']);
@@ -748,6 +764,7 @@ module.exports = {
   pull,
   push,
   buildPushArgs,
+  mergeRequestUrl,
   buildPullArgs,
   remotes,
   remoteInfo,

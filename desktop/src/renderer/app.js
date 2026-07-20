@@ -3593,11 +3593,21 @@ async function doPush() {
       toast(explainPushFailure(r.stderr || r.error || '', branch, remote, remoteBranch), 'err');
       return;
     }
-    // GitLab prints the merge-request URL on the push output - worth surfacing, since
-    // the whole point of the checkbox is to get that link.
-    const url = /https?:\/\/\S*merge_requests\/\d+/.exec(`${r.stderr || ''}\n${r.stdout || ''}`);
-    toast(url ? `Pushed - merge request: ${url[0]}` : 'Pushed', 'ok');
-    if (url) termWrite(`merge request: ${url[0]}`, 'ok');
+    // The merge request is the point of the checkbox, and GitLab hands back its link. A
+    // toast you cannot click is a link you have to retype - so it opens. The pattern used
+    // to match only "merge_requests/<number>", which is the link to an EXISTING one;
+    // GitLab answers a fresh push with ".../merge_requests/new?..." instead, so the one
+    // case that mattered most was the one that never matched.
+    const url = r.mrUrl || '';
+    if (url) {
+      termWrite(`merge request: ${url}`, 'ok');
+      toast('Pushed - opening the merge request', 'ok');
+      await invoke('app:openExternal', { url }).catch(() => {
+        toast(`Pushed. Merge request: ${url}`, 'ok');
+      });
+    } else {
+      toast('Pushed', 'ok');
+    }
     await refreshActive();
   });
 }

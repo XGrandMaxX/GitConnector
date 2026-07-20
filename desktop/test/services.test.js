@@ -1234,6 +1234,24 @@ async function main() {
   const rGone = pre.editTargetRange(rangeRepo, 'NoSuchFile.cs', { tool_name: 'Edit', tool_input: { old_string: 'x' } });
   check('a missing file falls back to the whole file', rGone.e >= 1e9, JSON.stringify(rGone));
 
+  // ---- the merge request link comes back from the push ----
+  // Creating one left a "1" in GitLab's sidebar and nothing else: the app matched only
+  // ".../merge_requests/<number>", the link to an EXISTING one, while a fresh push is
+  // answered with ".../merge_requests/new?..." - so the case that mattered never matched.
+  console.log('\n[merge request link]');
+  const mrExisting = 'remote: View merge request for UI_Update_#3:\n' +
+    'remote:   https://gitlab.com/XGrandMaxX/ashenswarm/-/merge_requests/1\n' +
+    'To https://gitlab.com/XGrandMaxX/ashenswarm.git';
+  const mrNew = 'remote: To create a merge request for feat/x, visit:\n' +
+    'remote:   https://gitlab.com/XGrandMaxX/ashenswarm/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat%2Fx';
+  check('the link to an existing merge request is found',
+    gitSvc.mergeRequestUrl(mrExisting) === 'https://gitlab.com/XGrandMaxX/ashenswarm/-/merge_requests/1',
+    gitSvc.mergeRequestUrl(mrExisting));
+  check('and so is the link to create one',
+    /merge_requests\/new\?/.test(gitSvc.mergeRequestUrl(mrNew)), gitSvc.mergeRequestUrl(mrNew));
+  check('an ordinary push offers no link',
+    gitSvc.mergeRequestUrl('To https://gitlab.com/x/y.git\n   abc..def  dev -> dev') === '');
+
   // ---- a deleted file is still previewable ----
   // Clicking a deleted PNG asked the filesystem for it and got ENOENT in a red toast. The
   // version being deleted is the only thing there is to show, and the thing worth seeing.

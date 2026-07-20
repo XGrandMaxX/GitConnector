@@ -374,6 +374,20 @@ app.whenReady().then(() => {
     }
   });
 
+  // Open a link in the real browser. Restricted to http(s) on purpose: the only URLs
+  // handed here come from git output, and shell.openExternal will happily run a
+  // file:// or a custom scheme if given one.
+  ipcMain.handle('app:openExternal', (_e, { url } = {}) => {
+    try {
+      const u = new URL(String(url || ""));
+      if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, error: "not a web link" };
+      shell.openExternal(u.toString());
+      return { ok: true, data: { ok: true } };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  });
+
   ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
   ipcMain.handle('app:setSettings', (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped

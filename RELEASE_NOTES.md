@@ -4,6 +4,22 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.5
+
+<!-- en
+- **Creating a merge request opens it in the browser** instead of leaving you to find it.
+-->
+
+- **Мержреквест теперь открывается в браузере сам.** Раньше после пуша с галочкой в
+  GitLab просто появлялась «1» в разделе Merge requests, а ссылку надо было искать
+  вручную. GitLab отдаёт её прямо в ответ на push - приложение её ловит и открывает.
+
+  Причина, почему не открывалось: старый разбор ловил только ссылку на **уже созданный**
+  мержреквест (`merge_requests/1`), а на свежий push GitLab отвечает ссылкой
+  `merge_requests/new?...` - то есть ровно тот случай, ради которого всё и делается, не
+  распознавался. Теперь распознаются оба, и если браузер почему-то не открылся, ссылка
+  остаётся в уведомлении и в консоли.
+
 ## 0.12.4
 
 <!-- en
