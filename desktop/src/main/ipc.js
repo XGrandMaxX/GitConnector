@@ -146,7 +146,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
   handle('lock:map', ({ repo }) => LockService.lockMap(repo));
   handle('lock:init', ({ repo, opts }) => LockService.init(repo, opts));
-  handle('lock:claim', ({ repo, files, note }) => LockService.claim(repo, files, note));
+  handle('lock:claim', ({ repo, files, note, full }) => LockService.claim(repo, files, note, { full: full === true }));
   handle('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
   handle('lock:release', ({ repo, files }) => LockService.release(repo, files));
   handle('lock:enqueue', ({ repo, files, note }) => LockService.enqueue(repo, files, note));

@@ -1206,6 +1206,14 @@ function fileMenuItems(p, staged, lock) {
 
   const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
   if (lock && lock.state === 'self') {
+    // On code, holding a file and shutting it are different things, and the difference is
+    // the teammate who wants line 900 while you are in line 38. Say which one is on, and
+    // make the other one click away.
+    if (lock.mergeable) {
+      items.push(lock.escalated
+        ? { label: 'Back to Lite Lock', hint: 'let others edit other lines', action: () => rowAction('lite', p) }
+        : { label: 'Full Lock', hint: 'nobody else may edit this file at all', action: () => rowAction('full', p) });
+    }
     items.push({ label: 'Hand off to teammate…', hint: 'give the lock away', action: () => rowAction('handoff', p) });
     items.push({ label: 'Unlock' + n, hint: 'release your lock', action: () => rowAction('release', targets) });
   } else if (busy && lock.queued) {
@@ -1213,7 +1221,8 @@ function fileMenuItems(p, staged, lock) {
   } else if (busy) {
     items.push({ label: 'Wait for it' + n, hint: 'claimed for you when free', action: () => rowAction('wait', targets) });
   } else {
-    items.push({ label: 'Lock whole file' + n, hint: 'nobody else may edit it', action: () => rowAction('claim', targets) });
+    items.push({ label: 'Lock' + n, hint: 'mark it as yours', action: () => rowAction('claim', targets) });
+    items.push({ label: 'Full Lock' + n, hint: 'nobody else may edit it at all', action: () => rowAction('full', targets) });
   }
 
   if (!staged) {
@@ -1365,6 +1374,10 @@ async function rowAction(action, file) {
   const many = files.length > 1 ? ` (${files.length} files)` : '';
   // Lock/Unlock: optimistic + background (feels instant), syncs via origin.
   if (action === 'claim') { toast('Locked ' + (many ? files.length + ' files' : one), 'ok'); return runClaim(files); }
+  // Full and Lite are the same claim with one flag flipped, so switching between them is
+  // just re-claiming - no release in between, and nobody can slip in during the gap.
+  if (action === 'full') { toast('Full Lock on ' + (many ? files.length + ' files' : one), 'ok'); return runClaim(files, true); }
+  if (action === 'lite') { toast('Back to Lite Lock - others may edit other lines', 'ok'); return runClaim(files, false); }
   if (action === 'release') { toast('Unlocked ' + (many ? files.length + ' files' : one), 'ok'); return runRelease('lock:release', files); }
   if (action === 'wait') return queueAction('lock:enqueue', files);
   if (action === 'leave') return queueAction('lock:dequeue', files);
@@ -2685,13 +2698,15 @@ function runRelease(channel, files) {
     });
 }
 /** Fire a claim in the background; optimistically show the lock badge first. */
-function runClaim(files) {
+function runClaim(files, full) {
   if (state.overview && state.overview.locks) {
-    for (const f of files) state.overview.locks[f] = { state: 'self', owner: 'you', branch: '' };
+    for (const f of files) {
+      state.overview.locks[f] = { state: 'self', owner: 'you', branch: '', escalated: full === true, mergeable: true };
+    }
   }
   if (state.view === 'changes') renderChanges();
   setBusy(true);
-  invoke('lock:claim', { repo: state.repo, files, note: 'via desktop' })
+  invoke('lock:claim', { repo: state.repo, files, note: 'via desktop', full: full === true })
     .catch(() => toast('Lock failed - will retry on next sync', 'err'))
     .finally(async () => {
       setBusy(false);

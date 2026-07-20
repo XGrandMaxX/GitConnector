@@ -4,6 +4,35 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.2
+
+<!-- en
+- **The Claude Code engine now updates with the app.** It was written once, at Enable, so
+  every hook fix since then shipped to a directory nothing read.
+- **Locking a script no longer shuts it.** Only Full Lock does, and it can be handed back.
+- Full Lock / Lite Lock on the right-click menu.
+-->
+
+- **Движок для Claude Code наконец обновляется вместе с приложением.** Claude Code
+  запускает не код приложения, а копию в `~/.claude/gitconnector-engine` - и эта копия
+  писалась ровно один раз, при нажатии «Enable». Всё, что чинилось в хуках после этого,
+  уезжало в каталог, который никто не читает: исправления были настоящие,
+  протестированные, выпущенные - и мёртвые при доставке. Именно поэтому `Entity.cs`
+  продолжал блокироваться после починки.
+
+  Теперь при запуске приложение сверяет версию копии со своей и обновляет её.
+
+- **Замок на скрипте больше не закрывает файл целиком.** Ты правишь три строки в
+  `Player.cs` - товарищ должен спокойно править 900-ю: git сам сливает непересекающиеся
+  правки, а построчные записи и так защищают именно те строки, которых ты касался.
+
+  Закрыть файл полностью теперь отдельное решение: правой кнопкой - **Full Lock**. Вернуть
+  обратно - **Back to Lite Lock**, там же. У сцен, префабов и текстур выбора нет: git их не
+  сливает, поэтому любой замок на них по-прежнему стена.
+
+  Заодно приложение и хук перестали расходиться: карта замков считала чужой файловый claim
+  блокирующим, хотя хук его пропускал. Теперь правило одно на двоих.
+
 ## 0.9.1
 
 <!-- en

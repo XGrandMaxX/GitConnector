@@ -107,7 +107,13 @@ const core = {
       // A teammate's LINE ranges are information, not a wall: you can still edit other
       // parts of the file. Only a deliberate whole-file lock actually blocks you, and
       // the UI has to say which one it is looking at.
-      const advisoryOnly = !mine && l.mode === 'lite';
+      // The same rule the PreToolUse hook applies, so the app and the hook cannot say
+      // different things about the same file. On a mergeable file - code, shaders, json -
+      // only a deliberate Full Lock actually blocks anyone; a plain claim says "someone is
+      // working here". On a scene or a prefab there is no such distinction: git cannot
+      // merge them, so any claim is a wall.
+      const mergeable = locks.lockModeFor(l.path, cfg) === 'lite';
+      const advisoryOnly = !mine && (l.mode === 'lite' || (mergeable && l.escalated !== true));
       const state = mine
         ? 'self'
         : locks.isExpired(l, cfg.ttlHours)
@@ -130,6 +136,10 @@ const core = {
           // than one we took ourselves.
           granted: mine && l.origin === 'queue-turn',
           handoffTo: l.handoffTo || null,
+          // Whether this claim shuts the file to everyone, and whether it could be
+          // otherwise - the menu needs both to offer the right switch.
+          escalated: l.escalated === true,
+          mergeable,
         };
       }
     }
@@ -431,10 +441,17 @@ const core = {
       const rec = locks.makeClaimRecord(repo, cfg, rel, {
         note: note || '',
         origin: 'manual',
-        // The Lock button is the deliberate "nobody else touches this file" action,
-        // including on mergeable code. Marking it escalated is what makes it actually
-        // block - and what stops every OTHER record from blocking by accident.
-        escalated: true,
+        // Whether this claim shuts the whole file to everyone else.
+        //
+        // For a scene, a prefab or a texture there is no other option: git cannot merge
+        // them, so two people editing one is lost work either way.
+        //
+        // For code it is a choice, and the default is no. Locking Player.cs because you
+        // are changing three lines of it should not stop a teammate touching line 900 -
+        // git merges non-overlapping edits by itself, and the line-level records already
+        // protect the lines you actually touched. Full Lock is the deliberate opt-in for
+        // "nobody else in this file at all", and it can be handed back with Lite Lock.
+        escalated: opts && opts.full === true ? true : locks.lockModeFor(rel, cfg) === 'file',
         everDiverged: cl.state === 'self' && cl.lock ? cl.lock.everDiverged : false,
         workBranch: cl.state === 'self' && cl.lock ? cl.lock.workBranch : null,
         divergedBlob: cl.state === 'self' && cl.lock ? cl.lock.divergedBlob : null,

@@ -988,6 +988,43 @@ async function main() {
     !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Other.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
+  // ---- Lock on code is not a wall; Full Lock is ----
+  // A teammate holding lines 38, 318 and 331 of Entity.cs was refusing every edit to that
+  // file. Locking a script because you are changing three lines of it must not stop
+  // somebody touching line 900 - git merges non-overlapping edits by itself.
+  console.log('\n[full lock vs lite]');
+  const fl = path.join(tmp, 'fulllock');
+  git(tmp, ['clone', '-q', remote, fl]);
+  git(fl, ['config', 'user.email', 'fl@x']);
+  git(fl, ['config', 'user.name', 'fl']);
+  LockService.init(fl);
+  write(path.join(fl, 'Entity.cs'), 'class E {}\n');
+  write(path.join(fl, 'Scene.unity'), 'scene\n');
+  LockService.claim(fl, ['Entity.cs', 'Scene.unity'], 'plain lock');
+  const lm = LockService.lockMap(fl);
+  check('a plain Lock on code does not shut the file', lm['Entity.cs'].escalated === false, JSON.stringify(lm['Entity.cs']));
+  check('code is marked as mergeable', lm['Entity.cs'].mergeable === true);
+  // A scene cannot be merged, so any claim on one is a wall - there is no other option.
+  check('a plain Lock on a scene DOES shut it', lm['Scene.unity'].escalated === true, JSON.stringify(lm['Scene.unity']));
+  check('a scene is not mergeable', lm['Scene.unity'].mergeable === false);
+
+  LockService.claim(fl, ['Entity.cs'], 'full', { full: true });
+  check('Full Lock shuts the file', LockService.lockMap(fl)['Entity.cs'].escalated === true);
+  LockService.claim(fl, ['Entity.cs'], 'back to lite', { full: false });
+  check('Lite Lock opens it again', LockService.lockMap(fl)['Entity.cs'].escalated === false);
+
+  // What the hook asks: does an edit to OTHER lines get through?
+  const locksM = require('../../scripts/locks');
+  const flCfg = eng.config.loadConfig(fl);
+  const { GitStore: FlStore } = require('../../scripts/gitstore');
+  const flStore = locksM.attachIndex(new FlStore(fl, flCfg));
+  const asMate = { ...flCfg, owner: 'mate@host#z9' };
+  const seen2 = locksM.classifyRegionEdit(flStore, asMate, 'Entity.cs', { s: 900, e: 900 });
+  check('a teammate may edit other lines under a Lite Lock', seen2.conflict === false, JSON.stringify(seen2));
+  LockService.claim(fl, ['Entity.cs'], 'full again', { full: true });
+  const seen3 = locksM.classifyRegionEdit(flStore, asMate, 'Entity.cs', { s: 900, e: 900 });
+  check('Full Lock blocks a teammate everywhere in the file', seen3.conflict === true, JSON.stringify(seen3));
+
   // ---- an edit's own line range ----
   // Line-level coordination is only as good as this number. Every path that answered "the
   // whole file" overlapped every claim anybody held: a teammate editing line 38 of a 900

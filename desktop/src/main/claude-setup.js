@@ -87,6 +87,37 @@ function copyEngine() {
   for (const f of fs.readdirSync(src)) {
     if (f.endsWith('.js')) fs.copyFileSync(path.join(src, f), path.join(engineDir(), f));
   }
+  try { fs.writeFileSync(path.join(engineDir(), 'VERSION'), appVersion() + '\n'); } catch { /* best effort */ }
+}
+
+/** The app's own version, used to tell a stale engine copy from a current one. */
+function appVersion() {
+  try { return require('../../package.json').version || '0'; } catch { return '0'; }
+}
+
+/**
+ * Bring the installed engine up to date with this build.
+ *
+ * Claude Code does not run the engine from the app - it runs the copy under
+ * ~/.claude/gitconnector-engine, and until now that copy was written exactly once, by
+ * install(). Every update after that shipped a new engine to a place nothing read: the
+ * hooks kept running the code from whenever the user first clicked Enable. Fixes to the
+ * hooks were real, tested, released - and dead on arrival.
+ *
+ * Called on startup. Only touches a directory this app created, and only when the hooks
+ * are actually installed.
+ */
+function refreshEngine() {
+  try {
+    if (!status().installed) return { refreshed: false, reason: 'not installed' };
+    let have = '';
+    try { have = fs.readFileSync(path.join(engineDir(), 'VERSION'), 'utf8').trim(); } catch { /* never stamped */ }
+    if (have === appVersion()) return { refreshed: false, reason: 'current' };
+    copyEngine();
+    return { refreshed: true, from: have || 'unstamped', to: appVersion() };
+  } catch (e) {
+    return { refreshed: false, error: String(e.message || e) };
+  }
 }
 
 function stripOurs(hooks) {
@@ -129,4 +160,4 @@ function uninstall() {
   return { ok: true, ...status() };
 }
 
-module.exports = { status, install, uninstall };
+module.exports = { status, install, uninstall, refreshEngine };

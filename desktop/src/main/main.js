@@ -314,6 +314,15 @@ app.whenReady().then(() => {
   repoManager = new RepoManager(app.getPath('userData'));
   registerIpc(ipcMain, { repoManager });
 
+  // Claude Code runs the engine from ~/.claude/gitconnector-engine, not from this app.
+  // That copy used to be written exactly once - at Enable - so every update afterwards
+  // shipped fixes to a directory nothing read, and the hooks kept running whatever was
+  // current on the day the user first clicked the button.
+  try {
+    const r = require('./claude-setup').refreshEngine();
+    if (r && r.refreshed) console.log(`[claude] engine refreshed ${r.from} -> ${r.to}`);
+  } catch { /* never let this stop the app starting */ }
+
   // App-only settings (theme, display name, notifications) - never touches git/Fork.
   // The renderer owns the theme; the OS-drawn window buttons have to be told about it.
   ipcMain.handle('app:titleBarTheme', (_e, payload) => {
