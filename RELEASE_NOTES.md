@@ -4,6 +4,16 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.1
+
+<!-- en
+- **Commit is disabled when nothing is staged**, and says why.
+-->
+
+- **Кнопка Commit выключена, когда ничего не застейджено** - и в подсказке написано, что
+  сделать. Исключение одно: галочка Amend, где смысл может быть как раз в том, чтобы
+  поправить сообщение коммита, файлы которого уже в нём.
+
 ## 0.12.0
 
 <!-- en

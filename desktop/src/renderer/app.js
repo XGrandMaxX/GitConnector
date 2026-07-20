@@ -1589,6 +1589,13 @@ function renderChanges() {
   $('btn-unstage').textContent = nSt ? `Unstage ${nSt > 1 ? nSt : ''}`.trim() : 'Unstage all';
   $('btn-stage').disabled = changed.length === 0;
   $('btn-unstage').disabled = status.staged.length === 0;
+  // Commit needs something staged - except when amending, where the point can be to fix
+  // the message of a commit whose files are already in it.
+  const canCommit = status.staged.length > 0 || $('amend').checked;
+  $('btn-commit').disabled = !canCommit;
+  $('btn-commit').title = canCommit
+    ? ''
+    : 'Nothing is staged. Stage a file, or tick Amend to change the last commit.';
   $('grp-staged').classList.remove('hidden');
   const emptyS = $('empty-staged');
   const emptyU = $('empty-unstaged');
@@ -3600,6 +3607,8 @@ function wire() {
   $('integration-select').onchange = (e) => setIntegrationBranch(e.target.value);
   $('btn-unlock-all').onclick = unlockAllMine;
   $('btn-commit').onclick = doCommit;
+  // Ticking Amend makes an empty stage committable, so the button has to be told.
+  $("amend").onchange = () => renderChanges();
   $('btn-new-branch').onclick = openBranchDialog;
   $('btn-new-remote').onclick = openRemoteDialog;
   $('btn-hook-toggle').onclick = toggleHook;
