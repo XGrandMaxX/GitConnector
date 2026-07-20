@@ -69,7 +69,32 @@ Var /GLOBAL tries
           Goto gc_wait
 
       gc_gone:
-      Sleep 300   ; let file handles close before we overwrite the install directory
+      ; The process being gone is not the same as its files being free. Windows keeps the
+      ; image mapped for a moment after exit, and an antivirus scanning a freshly closed
+      ; 75 MB binary holds it longer still - which is what produced "could not delete the
+      ; old application files ... : 2" on one install and not the next.
+      ;
+      ; A fixed sleep is a guess about someone else's timing. This asks the actual
+      ; question instead: can the file we are about to replace be opened for writing? A
+      ; locked one cannot, so we wait until it can, or until it is clearly not going to be.
+      StrCpy $tries 0
+      gc_unlock:
+        ClearErrors
+        FileOpen $R1 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" a
+        ${ifNot} ${Errors}
+          FileClose $R1
+          Goto gc_free
+        ${endif}
+        ; Not there at all is also free - a first install, or a cleaned directory.
+        ${ifNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+          Goto gc_free
+        ${endif}
+        Sleep 400
+        IntOp $tries $tries + 1
+        ${if} $tries < 25          ; ~10 seconds; past that, retrying is not the answer
+          Goto gc_unlock
+        ${endif}
+      gc_free:
     ${endif}
   ${endif}
 !macroend
