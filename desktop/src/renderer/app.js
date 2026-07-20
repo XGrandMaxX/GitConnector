@@ -50,10 +50,25 @@ function esc(s) {
   return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 }
 const codeClass = (c) => (/[MADR]/.test(c) ? c : 'U');
-function fmtRegions(regions) {
-  return (regions || [])
-    .map((r) => (r.e >= 1e9 ? 'whole' : r.s === r.e ? `${r.s}` : `${r.s}-${r.e}`))
-    .join(', ');
+/** How many line ranges are worth reading before the row stops being a row. */
+const REGIONS_SHOWN = 10;
+
+/**
+ * Line ranges, cut short.
+ *
+ * Seventeen numbers ran the width of the panel and pushed the buttons off it, and nobody
+ * reads the seventeenth: what the list answers is "which part of the file", and ten ranges
+ * answer that as well as forty do. The rest is one more word.
+ */
+function fmtRegions(regions, limit = REGIONS_SHOWN) {
+  const all = (regions || []).map((r) => (r.e >= 1e9 ? 'whole' : r.s === r.e ? `${r.s}` : `${r.s}-${r.e}`));
+  if (all.length <= limit) return all.join(', ');
+  return `${all.slice(0, limit).join(', ')} etc.`;
+}
+
+/** Every range, for the tooltip - the full answer stays one hover away. */
+function fmtRegionsFull(regions) {
+  return fmtRegions(regions, 50) + ((regions || []).length > 50 ? ` (${regions.length} in all)` : '');
 }
 
 // Busy indicator (shows the top progress bar while async work runs).
@@ -1354,7 +1369,7 @@ function fileRow(f, staged) {
   const lock = lockFor(p);
   let lockHtml = '';
   if (lock && lock.state) {
-    const tip = `${esc(lock.owner || '')} · ${esc(lock.branch || '')}${lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegions(lock.regions) : ''}`;
+    const tip = `${esc(lock.owner || '')} · ${esc(lock.branch || '')}${lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegionsFull(lock.regions) : ''}`;
     if (lock.state === 'self') {
       // A lock the queue handed us reads differently from one we took ourselves.
       const label = lock.granted ? '🟢 yours (your turn)' : '🔒 you';

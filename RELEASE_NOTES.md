@@ -4,6 +4,20 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.6
+
+<!-- en
+- **Long line lists are cut at ten**, with the full list on hover.
+-->
+
+- **Длинные списки строк обрезаются на десяти.** Семнадцать номеров у `IceWallMesh.cs`
+  растягивали строку на всю панель и выталкивали кнопки за край, а семнадцатый номер никто
+  не читает: список отвечает на вопрос «какая часть файла», и десять диапазонов отвечают
+  на него не хуже сорока. Дальше - одно слово `etc.`
+
+  Полный список остался на расстоянии наведения мыши, до пятидесяти диапазонов, а сверх
+  того подписано, сколько их всего.
+
 ## 0.10.5
 
 <!-- en
