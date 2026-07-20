@@ -3438,6 +3438,32 @@ function fillPushTargets() {
   onPushTargetChange();
 }
 
+/**
+ * What git said, in a sentence.
+ *
+ * A rejected push answers with a wall: the refspec, "non-fast-forward", four hint lines
+ * and a pointer to the manual. All of it true, none of it saying which of the two things
+ * happened or what to do about it - and it arrives in a toast, where a paragraph cannot be
+ * read at all.
+ */
+function explainPushFailure(stderr, branch, remote, remoteBranch) {
+  const s = String(stderr);
+  if (/non-fast-forward|fetch first|behind its remote/i.test(s)) {
+    return remoteBranch !== branch
+      ? `${remote}/${remoteBranch} has commits ${branch} does not. Pushing would overwrite them - ` +
+        `if you meant to merge into ${remoteBranch}, open a merge request instead.`
+      : `${remote}/${remoteBranch} has moved on since you last fetched. Pull, then push again.`;
+  }
+  if (/could not read Username|Authentication failed|terminal prompts disabled/i.test(s)) {
+    return `${remote} did not accept your sign-in. Run Fetch to sign in again, then retry.`;
+  }
+  if (/protected branch|pre-receive hook declined/i.test(s)) {
+    return `${remote} refused: ${remoteBranch} is protected, so it only takes merge requests.`;
+  }
+  // Anything unrecognised keeps git's own words - a wrong guess is worse than a wall.
+  return s.split('\n').filter((l) => !/^hint:/i.test(l)).join(' ').trim() || 'Push failed';
+}
+
 /** Show the custom remote+name row only for "Custom…", and explain the target. */
 function onPushTargetChange() {
   const v = $('push-to').value;
@@ -3477,12 +3503,23 @@ async function doPush() {
   const target = $('push-to').value;
   const custom = target === '__custom__';
   const remote = custom ? $('push-remote').value : splitTarget(target).remote;
-  const remoteBranch = custom
+  let remoteBranch = custom
     ? $('push-remote-branch').value.trim() || branch
     : splitTarget(target).remoteBranch;
   const force = $('push-force').checked;
   const tags = $('push-tags').checked;
   const mergeRequest = $('push-mr').checked;
+  // "Push onto dev" and "open a merge request into dev" are opposite instructions, and
+  // both dropdowns list dev, so picking it in the wrong one asked for the first while
+  // meaning the second. The first is also the destructive one - it puts your branch
+  // straight onto the shared branch, which is what a merge request exists to avoid.
+  //
+  // A merge request always pushes the branch under its own name. There is nothing to
+  // choose here, so nothing is asked.
+  if (mergeRequest && remoteBranch !== branch) {
+    toast(`Pushing ${branch} under its own name - a merge request is how it reaches ${remoteBranch}`, 'ok');
+    remoteBranch = branch;
+  }
   const mrTarget = mergeRequest ? $('push-mr-target').value : '';
   const mrTitle = mergeRequest ? $('push-mr-title').value.trim() : '';
   const mrRemoveSource = mergeRequest && $('push-mr-remove').checked;
@@ -3495,7 +3532,7 @@ async function doPush() {
       mergeRequest, mrTarget, mrTitle, mrRemoveSource,
     });
     if (r && r.ok === false) {
-      toast(r.stderr || r.error || 'Push failed', 'err');
+      toast(explainPushFailure(r.stderr || r.error || '', branch, remote, remoteBranch), 'err');
       return;
     }
     // GitLab prints the merge-request URL on the push output - worth surfacing, since

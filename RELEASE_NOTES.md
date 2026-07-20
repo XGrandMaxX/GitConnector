@@ -4,6 +4,28 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.11.8
+
+<!-- en
+- **A merge request no longer pushes your branch onto the target branch.**
+- **A rejected push explains itself** in one sentence instead of eleven lines of git hints.
+-->
+
+- **Мержреквест больше не пушит твою ветку прямо в целевую.** В окне Push два списка -
+  «куда пушить» и «во что делать мержреквест», - и в обоих есть `dev`. Выбор не в том
+  означал «залей UI_Update_#3 прямо поверх dev»: ровно то, ради чего мержреквест и
+  существует, чтобы не делать. А как только dev ушёл вперёд, git это отклонил - отсюда
+  `UI_Update_#3 -> dev (non-fast-forward)`.
+
+  Теперь при создании мержреквеста ветка всегда уходит под своим именем. Выбирать тут
+  нечего, поэтому и не спрашивается.
+
+- **Отклонённый пуш объясняет себя одной фразой.** Раньше в уведомление падала стена:
+  рефспек, non-fast-forward, четыре строки hint и ссылка на руководство. Всё правда, но
+  прочитать в всплывающем окне невозможно, и там не сказано, что именно случилось. Теперь:
+  «origin/dev ушёл вперёд с последнего fetch. Сделай Pull и повтори» - или, если целевая
+  ветка чужая, предложение открыть мержреквест.
+
 ## 0.11.7
 
 <!-- en

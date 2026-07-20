@@ -109,6 +109,14 @@ const light = varsOf(lightBlock);
 const onlyDark = [...dark].filter(([n, v]) => isColour(v) && !light.has(n)).map(([n]) => n);
 check('the light theme overrides every colour the dark theme defines', onlyDark.length === 0, onlyDark.join(', '));
 
+// ---- a merge request never pushes onto the target branch ----
+// Both dropdowns list dev - "push to" and "merge request into" - so picking it in the
+// wrong one asked git to put the branch straight onto dev, which is the thing a merge
+// request exists to avoid. It is also non-fast-forward the moment dev has moved, which
+// is the error that arrived.
+check('a merge request forces the push onto the branch\'s own name',
+  /if \(mergeRequest && remoteBranch !== branch\)[\s\S]{0,400}?remoteBranch = branch;/.test(APP));
+
 // ---- one handler per element property ----
 // oninput/onclick are PROPERTIES, not listener lists: assigning twice keeps only the last,
 // and the first silently never runs. That is how the branch-name space rule was written,
