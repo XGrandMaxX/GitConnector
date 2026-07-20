@@ -238,6 +238,15 @@
               <!-- Full width, stacked. Three side-by-side columns left a third of the
                    window for a file path plus an owner id plus buttons, so all three
                    were permanently truncated. -->
+              <!-- Files being handed to you. Hidden until there are some: an empty box
+                   here would sit above the two lists that matter every day. -->
+              <section id="transfers-section" class="lock-col hidden" style="margin-bottom:12px">
+                <h3>Incoming files <span id="cnt-transfers" class="sec-count"></span>
+                  <span class="info" tabindex="0" title="A teammate handed you these files along with the claim. They travel on a ref of their own - nothing is committed to any branch and there is nothing to pull. Taking one writes it into your working tree, where it appears in Local Changes as an ordinary uncommitted change.">!</span>
+                </h3>
+                <ul id="transfers-list" class="lock-items"></ul>
+              </section>
+
               <div class="lock-sections">
                 <section class="lock-col">
                   <h3>Locked by others <span id="cnt-others" class="sec-count"></span></h3>

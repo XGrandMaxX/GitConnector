@@ -152,6 +152,9 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:enqueue', ({ repo, files, note }) => LockService.enqueue(repo, files, note));
   handle('lock:dequeue', ({ repo, files }) => LockService.dequeue(repo, files));
   handle('lock:handoff', ({ repo, files, toOwner, note }) => LockService.handoff(repo, files, toOwner, note));
+  handle('lock:handoffSend', ({ repo, files, toOwner, note }) => LockService.handoffSend(repo, files, toOwner, note));
+  handle('lock:incoming', ({ repo }) => LockService.incoming(repo));
+  handle('lock:receive', ({ repo, path: p, blob, force }) => LockService.receive(repo, p, blob, { force }));
   handle('lock:forceRelease', ({ repo, files }) => LockService.forceRelease(repo, files));
   handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
   handle('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));

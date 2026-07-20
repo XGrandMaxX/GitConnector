@@ -2336,6 +2336,7 @@ async function renderCoord() {
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
   renderRoster(c.members || [], c.others || []);
+  renderTransfers();
 }
 
 /**
@@ -2516,6 +2517,65 @@ function queueAction(channel, file) {
  * Admin roster: everyone the registry knows about (not just current lock holders,
  * so you can hand a file to someone who happens to hold nothing right now).
  */
+/** Human size for a transfer row. Bytes are meaningless; "2.4 MB" is the useful part. */
+function fmtSize(n) {
+  const b = Number(n) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * Files a teammate handed to us, with what taking one would cost.
+ *
+ * Both sides can see a hand-off in flight: the sender's file left their Local Changes when
+ * they sent it, and it shows up here until it is taken. A row that would overwrite local
+ * edits says so and makes the person choose, rather than picking for them.
+ */
+async function renderTransfers() {
+  const sec = $('transfers-section');
+  const ul = $('transfers-list');
+  if (!sec || !state.repo) return;
+  const list = (await invoke('lock:incoming', { repo: state.repo }).catch(() => [])) || [];
+  sec.classList.toggle('hidden', !list.length);
+  $('cnt-transfers').textContent = list.length || '';
+  ul.innerHTML = '';
+  for (const t of list) {
+    const li = document.createElement('li');
+    const from = shortOwner(t.from || '');
+    const bits = [t.path.split('/').slice(0, -1).join('/'), fmtSize(t.size), `from ${from}`];
+    if (t.note) bits.push(`"${t.note}"`);
+    li.innerHTML =
+      `<span class="lp"><span class="lock-name">${esc(t.path.split('/').pop())}</span>` +
+      `<span class="lock-dir">${esc(bits.join(' · '))}</span></span>`;
+    const take = document.createElement('button');
+    take.className = t.conflict ? '' : 'accent';
+    take.textContent = t.conflict ? 'Take theirs' : 'Take it';
+    take.title = t.conflict
+      ? 'You have your own uncommitted changes to this file. Taking theirs replaces yours, and yours are not recoverable.'
+      : 'Write it into your working tree - it appears in Local Changes.';
+    take.onclick = async () => {
+      if (t.conflict && !confirm(
+        `${t.path}\n\nYou have your own uncommitted changes to this file. Taking ${from}'s version ` +
+        'replaces them, and there is no copy of yours to go back to.\n\nTake theirs?')) return;
+      take.disabled = true;
+      const r = await invoke('lock:receive', { repo: state.repo, path: t.path, blob: t.blob, force: !!t.conflict });
+      if (r && r.ok) toast(`${t.path.split('/').pop()} is in Local Changes now`, 'ok');
+      else toast((r && r.error) || 'Could not take the file', 'err');
+      await refreshActive();
+    };
+    li.appendChild(take);
+    if (t.conflict) {
+      const keep = document.createElement('button');
+      keep.textContent = 'Keep mine';
+      keep.title = 'Leave your version alone. Theirs stays here until you decide.';
+      keep.onclick = () => toast('Kept your version - theirs is still listed here', 'ok');
+      li.appendChild(keep);
+    }
+    ul.appendChild(li);
+  }
+}
+
 /** How many commits are waiting on the remote for the current branch. */
 function behindCount() {
   const b = (state.overview && state.overview.branch) || {};
@@ -2648,37 +2708,15 @@ async function doHandoff() {
   closeHandoff();
   setBusy(true);
   try {
-    // A claim is permission, not content. Uncommitted work exists on this machine only, so
-    // handing over the claim alone leaves the other person looking at the shared version of
-    // the file and asking where the work went. Send it first, and if it cannot be sent, do
-    // not hand over either - a claim that arrives without the work is worse than no claim.
-    if (deliver) {
-      const staged = await invoke('git:stage', { repo: state.repo, files: [file] }).catch(() => null);
-      if (!staged) { toast('Could not stage ' + file, 'err'); return; }
-      const msg = note ? `wip: ${file} - ${note}` : `wip: handing over ${file}`;
-      const committed = await invoke('git:commit', { repo: state.repo, message: msg }).catch(() => null);
-      if (!committed || committed.ok === false) {
-        toast((committed && committed.error) || 'Could not commit ' + file, 'err');
-        return;
-      }
-      const pushed = await invoke('git:push', { repo: state.repo }).catch(() => null);
-      if (!pushed || pushed.ok === false) {
-        toast('Committed, but the push failed - nothing was handed over. Push and try again.', 'err');
-        return;
-      }
-    }
-    const r = await invoke('lock:handoff', { repo: state.repo, files: [file], toOwner, note });
-    const one = r && r.offered && r.offered[0];
-    // It is theirs now either way. When the file is still dirty that is worth saying, not
-    // worth overriding: two people editing one file is the sender's call to make.
+    const r = await invoke('lock:handoffSend', { repo: state.repo, files: [file], toOwner, note });
+    const one = r && r.sent && r.sent[0];
+    // The file went with the claim. Saying it left here is the part that matters: the
+    // sender should not go looking for it in Local Changes afterwards.
     if (one && one.ok) {
-      toast(deliver
-        ? `Sent ${file} and handed it to ${toOwner} - they can pull it now`
-        : one.dirty
-          ? `Handed ${file} to ${toOwner} - your changes to it were NOT sent, they are still only here`
-          : `Handed ${file} to ${toOwner}`, 'ok');
-    }
-    else toast((one && one.reason) || 'Hand-off failed', 'err');
+      toast(one.cleared
+        ? `Sent ${file.split('/').pop()} to ${toOwner} - it has left your Local Changes`
+        : `Sent ${file.split('/').pop()} to ${toOwner}`, 'ok');
+    } else toast((one && one.error) || 'Could not send it - nothing was handed over', 'err');
   } catch {
     toast('Hand-off failed - will retry on next sync', 'err');
   } finally {

@@ -37,4 +37,5 @@ module.exports = {
   queue: require(path.join(base, 'queue')),
   deferred: require(path.join(base, 'deferred')),
   util: require(path.join(base, 'util')),
+  transfer: require(path.join(base, 'transfer')),
 };

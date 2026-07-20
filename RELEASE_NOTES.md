@@ -4,6 +4,29 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.0
+
+<!-- en
+- **Hand off now moves the file itself**, over a ref of its own - no commits, no branches, no pull.
+- **Incoming files** panel in Coordination, with conflicts resolved by choosing.
+-->
+
+- **Hand off теперь передаёт сам файл.** Не коммитом, не веткой и без pull: рабочая копия
+  уезжает в собственную ссылку `refs/gitconnector/transfer`, а на той стороне
+  выкладывается прямо в рабочее дерево - и появляется в **Local Changes обычным
+  незакоммиченным изменением**. В истории проекта не остаётся ничего: тесты проверяют, что
+  ни одна ветка не сдвинулась и ни одной новой не появилось.
+
+  У отправителя файл **уходит из Local Changes** - работа оказывается в одном месте, у
+  того, кому её отдали, а не живёт в двух копиях сразу.
+
+- **В Coordination появилась панель «Incoming files»**: что передаётся, от кого, какого
+  размера и с какой запиской. Пустой не показывается.
+
+- **Конфликты решаются выбором.** Если у получателя есть свои несохранённые правки того же
+  файла, приложение не перезаписывает их молча: строка помечается, кнопка становится
+  **Take theirs** и предупреждает, что своя версия не восстановится, рядом - **Keep mine**.
+
 ## 0.9.12
 
 <!-- en

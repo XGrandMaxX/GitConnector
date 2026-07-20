@@ -1074,6 +1074,66 @@ async function main() {
     LockService.summary(B).others.some((l) => l.path === 'Assets/Pending.unity'),
     JSON.stringify(LockService.summary(B).others.map((l) => l.path)));
 
+  // ---- handing a file over actually moves the file ----
+  // A claim is permission; it never moved bytes, so the recipient held a lock on a file
+  // whose work they could not see. Delivering it by committing to the shared branch wrote
+  // "wip: handing over ..." into dev and made receiving one file mean pulling a branch.
+  console.log('\n[file transfer]');
+  const S = P.join(tmp, 'sender');
+  const Rr = P.join(tmp, 'receiver');
+  git(tmp, ['clone', '-q', remote, S]);
+  git(tmp, ['clone', '-q', remote, Rr]);
+  for (const [dir, who] of [[S, 's'], [Rr, 'r']]) {
+    git(dir, ['config', 'user.email', who + '@x']);
+    git(dir, ['config', 'user.name', who]);
+    LockService.init(dir);
+    LockService.setConfig(dir, 'integrationBranch', 'main');
+  }
+  const scenePath = 'Assets/Handover.unity';
+  write(P.join(S, scenePath), 'scene v1\n');
+  git(S, ['add', '-A']); git(S, ['commit', '-qm', 'add handover scene']); git(S, ['push', '-q', 'origin', 'main']);
+  git(S, ['fetch', '-q', 'origin']); git(Rr, ['pull', '-q', 'origin', 'main']);
+
+  const rOwner = LockService.summary(Rr).owner;
+  LockService.claim(S, [scenePath], 'mine');
+  write(P.join(S, scenePath), 'scene v2 - the work being handed over\n');
+  const branchesBefore = git(S, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes']);
+  const logBefore = git(S, ['rev-parse', 'origin/main']);
+
+  const handed = LockService.handoffSend(S, [scenePath], rOwner, 'all yours');
+  check('the file is sent', handed.ok === true && handed.sent[0].ok === true, JSON.stringify(handed.sent));
+  check('and leaves the sender Local Changes', handed.sent[0].cleared === true, JSON.stringify(handed.sent[0]));
+  // git restores a file with the checkout's line endings, which on Windows is CRLF.
+  const noCR = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+  check('the sender file is back to the committed version',
+    noCR(P.join(S, scenePath)) === 'scene v1\n', JSON.stringify(noCR(P.join(S, scenePath))));
+
+  // The whole point: nothing was written to any branch.
+  check('no commit landed on the shared branch', git(S, ['rev-parse', 'origin/main']) === logBefore);
+  check('no branch was created', git(S, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes']) === branchesBefore);
+
+  LockService.sync(Rr);
+  const inc = LockService.incoming(Rr);
+  check('the recipient sees it coming', inc.length === 1 && inc[0].path === scenePath, JSON.stringify(inc));
+  check('with who it is from and how big', !!inc[0].from && inc[0].size > 0, JSON.stringify(inc[0]));
+
+  const got = LockService.receive(Rr, scenePath, inc[0].blob);
+  check('receiving writes it into the working tree', got.ok === true, JSON.stringify(got));
+  check('the work is really there',
+    noCR(P.join(Rr, scenePath)) === 'scene v2 - the work being handed over\n');
+  check('and shows up as an ordinary local change, with no pull',
+    /Handover\.unity/.test(git(Rr, ['status', '--porcelain'])), git(Rr, ['status', '--porcelain']));
+  check('taken transfers stop being listed', LockService.incoming(Rr).length === 0);
+
+  // A recipient who has their own edits to that file must be asked, not overwritten.
+  write(P.join(Rr, scenePath), 'my own competing edit\n');
+  const clash = LockService.receive(Rr, scenePath, inc[0].blob);
+  check('a locally modified file is not overwritten', clash.ok === false && clash.conflict === true, JSON.stringify(clash));
+  check('their version is still on disk', noCR(P.join(Rr, scenePath)) === 'my own competing edit\n');
+  const forced = LockService.receive(Rr, scenePath, inc[0].blob, { force: true });
+  check('choosing theirs overwrites it', forced.ok === true &&
+    noCR(P.join(Rr, scenePath)) === 'scene v2 - the work being handed over\n');
+
   // ---- Lock on code is not a wall; Full Lock is ----
   // A teammate holding lines 38, 318 and 331 of Entity.cs was refusing every edit to that
   // file. Locking a script because you are changing three lines of it must not stop

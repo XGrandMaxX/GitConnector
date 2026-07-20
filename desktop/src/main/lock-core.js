@@ -16,6 +16,8 @@ const { GitStore } = eng.gitstore;
 const locks = eng.locks;
 const queue = eng.queue;
 const deferred = eng.deferred;
+const transfer = eng.transfer;
+const { nowIso } = eng.util;
 
 // Machine-local set of paths the user manually UNLOCKED. Auto-claim skips these so a
 // hand-unlocked file is not immediately re-locked; a manual Lock (or a fresh session)
@@ -429,6 +431,85 @@ const core = {
    * conflict): the lock is tagged instead and completes on its own once our work is
    * merged or reverted.
    */
+  /**
+   * Hand a file over AND send the work with it.
+   *
+   * The claim alone was never the thing the other person wanted. This puts the current
+   * working copy on a ref of our own, hands the claim over with a pointer to it, and takes
+   * the file out of the sender's Local Changes - so the work is in one place, theirs, the
+   * way handing something over is supposed to feel. Nothing is written to any branch.
+   *
+   * If it cannot be sent, nothing is handed over either: a claim without the work is the
+   * exact confusion this replaces.
+   */
+  handoffSend(repo, files, toOwner, note) {
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
+    if (!toOwner) return { ok: false, error: 'no recipient' };
+    const { cfg, store } = ctx(repo);
+    const sent = [];
+    for (const rel of files) {
+      const rec = queue.lockRecordFor(store, rel, cfg.owner);
+      if (!rec || rec.status !== 'active' || rec.owner !== cfg.owner) {
+        sent.push({ path: rel, ok: false, error: "you don't hold this lock" });
+        continue;
+      }
+      const out = transfer.send(repo, cfg, rel, { message: `handover ${rel} -> ${toOwner}` });
+      if (!out.ok) { sent.push({ path: rel, ...out }); continue; }
+      const stamp = {
+        handoffTo: toOwner,
+        handoffNote: note || '',
+        handoffAt: nowIso(),
+        transferRef: out.ref,
+        transferBlob: out.blob,
+        transferSize: out.size,
+        transferFrom: cfg.owner,
+        transferAt: out.sentAt,
+      };
+      store.write(
+        [{ path: locks.lockStorePath(rel), content: JSON.stringify({ ...locks.tombstoneRecord(rec), ...stamp }, null, 2) + '\n' }],
+        `connector: handover ${rel} to ${toOwner}`
+      );
+      // The sender's copy goes now that the wire has it, so the file is not live in two
+      // places at once - which is the whole point of handing it over.
+      const cleared = transfer.clearAfterSend(repo, rel);
+      sent.push({ path: rel, ok: true, to: toOwner, size: out.size, cleared: !!cleared.restored });
+    }
+    const pushed = store.push(cfg.hookNetTimeoutMs);
+    // Do not re-claim what we just gave away on the next auto-claim pass.
+    const given = sent.filter((s) => s.ok).map((s) => s.path);
+    if (given.length) writeExceptions(repo, [...readExceptions(repo), ...given]);
+    return { ok: sent.some((s) => s.ok), sent, pushed: !!(pushed && pushed.ok) };
+  },
+
+  /** Transfers addressed to us that have not been taken yet. */
+  incoming(repo) {
+    if (!isInitialized(repo)) return [];
+    const { cfg, store } = ctx(repo);
+    const out = [];
+    for (const rec of locks.allLocks(store)) {
+      if (rec.handoffTo !== cfg.owner || !rec.transferBlob) continue;
+      const state = transfer.inspect(repo, rec.path, rec.transferBlob);
+      if (state.identical) continue; // already taken
+      out.push({
+        path: rec.path,
+        from: rec.transferFrom || rec.owner,
+        note: rec.handoffNote || '',
+        size: rec.transferSize || 0,
+        at: rec.transferAt || rec.handoffAt || null,
+        blob: rec.transferBlob,
+        conflict: state.localModified,
+      });
+    }
+    return out;
+  },
+
+  /** Take one, or say why it cannot be taken without a decision. */
+  receive(repo, relPath, blob, opts) {
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
+    const { cfg } = ctx(repo);
+    return transfer.receive(repo, cfg, relPath, blob, { force: !!(opts && opts.force) });
+  },
+
   handoff(repo, files, toOwner, note, opts) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     if (!toOwner) return { ok: false, error: 'no recipient' };

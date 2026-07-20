@@ -113,6 +113,9 @@ const LANE_OF = {
   isInitialized: 'read', lockMap: 'read', summary: 'read', rulesGet: 'read', getConfig: 'read',
   // Local write now, push after - so these never wait on the network.
   claim: 'read', release: 'read', enqueue: 'read', dequeue: 'read', handoff: 'read',
+  incoming: 'read', receive: 'read',
+  // handoffSend pushes a ref, so it belongs on the network lane.
+  handoffSend: 'net',
   init: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
   forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net', setConfig: 'net',
 };
