@@ -254,7 +254,7 @@ textarea { resize: none; }
 .hbtn:hover { background: var(--hover); }
 .group-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--text-dim); background: var(--sidebar); border-bottom: 1px solid var(--line); flex: none; }
 .filelist { list-style: none; margin: 0; padding: 0; }
-.filelist li { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; user-select: none; }
+.filelist li { display: flex; align-items: center; gap: 7px; padding: 4px 10px; cursor: pointer; user-select: none; }
 .list-empty { padding: 7px 12px 9px; font-size: 11px; color: var(--text-faint); }
 .group { border-bottom: 1px solid var(--line); }
 .group-head .link { font-weight: 500; }
@@ -765,3 +765,38 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
   width: 8px; border-bottom-left-radius: 4px;
 }
 .lock-items li.nested .lock-name { color: var(--text-dim); font-weight: 400; }
+
+/* --- the changed-files tree ------------------------------------------------
+   The folder carries the shared part of the path once, so the row can show the name
+   instead of spending its width repeating where the file lives. */
+.filelist .dirrow { color: var(--text-dim); font-size: 12px; }
+.filelist .dirrow:hover { background: var(--hover); }
+.filelist .tw { width: 10px; flex: none; font-size: 9px; color: var(--text-faint); }
+.filelist .dname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filelist .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Drawn marks, not font glyphs: a missing glyph renders as ?, which is what the list
+   was showing where an icon should have been. */
+.fico { width: 14px; height: 14px; flex: none; display: inline-flex; color: var(--text-faint); }
+.fico svg { width: 14px; height: 14px; }
+.fico.dir { color: var(--gold); }
+.fico.image { color: var(--teal); }
+.fico.scene { color: var(--accent); }
+.fico.asset { color: #a78bfa; }
+.fico.code { color: var(--text-dim); }
+.fico.audio, .fico.video { color: var(--green); }
+
+/* The status letter reads as a mark rather than as the first character of the name. */
+.filelist .code {
+  width: 15px; height: 15px; flex: none; border-radius: 3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; line-height: 1;
+}
+
+/* Filled marks, so the letter reads at a glance down a long list. Colours are the ones the
+   list already used for these states - only the shape changed. */
+.filelist .code.M { color: #1d1a12; background: var(--gold); }
+.filelist .code.A { color: #10201a; background: var(--green); }
+.filelist .code.D { color: #2a1416; background: var(--red); }
+.filelist .code.R { color: #101c2e; background: var(--accent); }
+.filelist .code.U { color: var(--text-dim); background: var(--line-2); }
