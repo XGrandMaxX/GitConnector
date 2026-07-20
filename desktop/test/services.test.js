@@ -1221,6 +1221,20 @@ async function main() {
   const rGone = pre.editTargetRange(rangeRepo, 'NoSuchFile.cs', { tool_name: 'Edit', tool_input: { old_string: 'x' } });
   check('a missing file falls back to the whole file', rGone.e >= 1e9, JSON.stringify(rGone));
 
+  // ---- but the things a person clicks may ask them to sign in ----
+  // Forbidding the prompt everywhere turned "sign in" into "fatal: could not read Username
+  // for https://gitlab.com" on push and on creating a merge request - the one moment when
+  // asking is right, because the person is sitting in front of the window that would open.
+  console.log('\n[interactive git]');
+  const gsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
+  check('push may ask for credentials', /function push\([\s\S]{0,200}?interactive: true/.test(gsSrc));
+  check('fetch may ask for credentials', /args\.push\(remote\);\s*\n\s*return runGit\(repo, args, \{ interactive: true \}\)/.test(gsSrc));
+  check('pull may ask for credentials', /buildPullArgs\(opts\), \{ interactive: true \}/.test(gsSrc));
+  // And the default stays silent, because most git in this app is nobody's idea.
+  check('the default is still no prompting',
+    /const noPrompt = interactive \? \{\} : \{ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' \}/.test(gsSrc));
+  check('a read is never interactive', !/readOnly: true[^}]*interactive: true/.test(gsSrc));
+
   // ---- git must never wait for a human ----
   // When the stored gitlab.com credential lapsed, every poll left a git process blocked on
   // a credential prompt nobody could answer: 535 of them plus 205 orphaned credential
@@ -1232,7 +1246,7 @@ async function main() {
   check('and forbids the credential helper prompting too',
     utilMod.NO_PROMPT.GCM_INTERACTIVE === 'never', JSON.stringify(utilMod.NO_PROMPT));
   const svcSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
-  check('the desktop app sets both on every git call',
+  check('the desktop app sets both on every non-interactive git call',
     /GIT_TERMINAL_PROMPT: '0'[\s\S]{0,60}GCM_INTERACTIVE: 'never'/.test(svcSrc));
   // An unreachable host with no credentials must FAIL, not hang.
   const noAuth = path.join(tmp, 'noauth');

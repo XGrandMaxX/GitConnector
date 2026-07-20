@@ -26,16 +26,24 @@ function killTree(pid) {
   } catch { /* best effort - never let cleanup throw into the caller */ }
 }
 
-function runGit(repo, args, { timeoutMs = 0, readOnly = false, env: envOverride = null } = {}) {
+function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = false, env: envOverride = null } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
   // any other process - our own worker, a Claude Code hook, or Fork - fails hard with
   // "Unable to create index.lock". Measured on git 2.51: it works for `status` but is
   // ignored by `git diff`, so it is a partial fix and the retry below is the other half.
-  // Never wait for a human. An expired credential used to leave one git process blocked
-  // per poll - hundreds of them within a couple of hours, with the credential helper's
-  // orphans behind each. A stored credential is still used; only ASKING is forbidden.
-  const noPrompt = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  // Never wait for a human - unless a human is waiting for US.
+  //
+  // The background poll must never prompt: an expired credential left one blocked git per
+  // poll, hundreds within a couple of hours, each with an orphaned credential helper
+  // behind it. But the same rule applied to a push or a merge request, which nobody asked
+  // for automatically, turned "sign in" into "fatal: could not read Username" - forbidding
+  // the one moment when asking is exactly right, because the person is sitting in front of
+  // the window that would open.
+  //
+  // So it is the caller who says which of the two this is. Silence is the default,
+  // because most git in this app is nobody's idea.
+  const noPrompt = interactive ? {} : { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
   const base = readOnly
     ? { ...process.env, ...noPrompt, GIT_OPTIONAL_LOCKS: '0' }
     : { ...process.env, ...noPrompt };
@@ -427,7 +435,7 @@ function fetch(repo, { remote = '', all = false } = {}) {
   const args = ['fetch', '--prune'];
   if (all || !remote) args.push('--all');
   else args.push(remote);
-  return runGit(repo, args);
+  return runGit(repo, args, { interactive: true });
 }
 /** Split out so the argument shaping is testable without a remote. */
 function buildPullArgs(opts = {}) {
@@ -459,7 +467,7 @@ async function pull(repo, opts = {}) {
     }
   }
   try {
-    const res = await runGitMut(repo, buildPullArgs(opts));
+    const res = await runGitMut(repo, buildPullArgs(opts), { interactive: true });
     if (stashed) {
       const pop = await runGitMut(repo, ['stash', 'pop']).catch((e) => ({ ok: false, error: String(e) }));
       if (pop && pop.ok === false) {
@@ -500,7 +508,8 @@ function buildPushArgs(opts = {}) {
   return args;
 }
 function push(repo, opts = {}) {
-  return runGit(repo, buildPushArgs(opts));
+  // Started by a click, so a credential window is help rather than a hang.
+  return runGit(repo, buildPushArgs(opts), { interactive: true });
 }
 async function remotes(repo) {
   const raw = await out(repo, ['remote']);
@@ -615,6 +624,9 @@ function runUserGit(repo, argv, timeoutMs = 120000) {
       argv,
       {
         cwd: repo,
+        // The console has no terminal to prompt into, so git's own prompt stays off - but
+        // the credential manager has its own window and can still ask, which is the only
+        // way a typed `git push` in here could ever authenticate.
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' },
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,

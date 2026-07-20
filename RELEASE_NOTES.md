@@ -4,6 +4,22 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.11.6
+
+<!-- en
+- **Push, pull, fetch and merge requests can ask you to sign in again.** Forbidding the prompt everywhere broke them.
+-->
+
+- **Push, pull, fetch и создание мержреквеста снова могут спросить логин.**
+  `fatal: could not read Username for https://gitlab.com` - это моя правка из 0.9.1,
+  доведённая до абсурда: я запретил git спрашивать учётные данные **везде**, чтобы фоновый
+  опрос не копил зависшие процессы, и заодно запретил спрашивать в тот единственный
+  момент, когда спросить правильно, - когда ты сам нажал кнопку и сидишь перед экраном.
+
+  Теперь решает не глобальное правило, а то, кто затеял операцию. Фоновый опрос, хуки и
+  чтения по-прежнему молчат: их никто не просил, отвечать на их вопросы некому. Push,
+  pull, fetch и мержреквест - могут открыть окно входа.
+
 ## 0.11.5
 
 <!-- en
