@@ -4,6 +4,20 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.11.3
+
+<!-- en
+- **Fixes "pathspec undefined" when right-clicking a folder**, and gives folders their own actions.
+-->
+
+- **Правый клик по папке больше не ломает git.** Строка папки не несёт пути, а обработчик
+  был один на всё - её `undefined` уходил прямо в git, отсюда
+  `fatal: pathspec undefined did not match any files`.
+
+- **У папок появились свои действия.** Дерево - это теперь способ читать список, значит и
+  действовать надо папками: **Stage folder (N)**, **Unstage folder (N)**, Discard folder,
+  Show in File Explorer, Copy path. Стейджить двадцать файлов по одному - не работа.
+
 ## 0.11.2
 
 <!-- en

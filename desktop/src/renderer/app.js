@@ -1251,6 +1251,41 @@ function closeContextMenu() {
 }
 
 /** What you can do to a file right now, in a sensible order. */
+/** Every changed file under a folder, in the pane that folder is drawn in. */
+function filesUnder(dir, staged) {
+  const st = (state.overview && state.overview.status) || {};
+  const src = staged
+    ? (st.staged || [])
+    : [...(st.unstaged || []), ...(st.conflicted || []), ...(st.untracked || [])];
+  const pre = dir.endsWith('/') ? dir : dir + '/';
+  return src.map((f) => (typeof f === 'string' ? f : f.path)).filter((p) => p.startsWith(pre));
+}
+
+/**
+ * What you can do to a whole folder.
+ *
+ * Right-clicking one used to run the FILE menu against a row with no path, which git
+ * rejected as pathspec 'undefined'. Folders are how this list is read now, so they are
+ * also how it should be acted on - staging twenty files one at a time is not a workflow.
+ */
+function folderMenuItems(dir, staged) {
+  const files = filesUnder(dir, staged);
+  const n = files.length;
+  const items = [
+    staged
+      ? { label: `Unstage folder (${n})`, action: () => rowAction('unstage', files) }
+      : { label: `Stage folder (${n})`, action: () => rowAction('stage', files) },
+    'sep',
+    { label: 'Show in File Explorer', action: () => invoke('app:reveal', { path: absPath(dir), folder: true }) },
+    { label: 'Copy path', action: () => navigator.clipboard.writeText(dir).catch(() => {}) },
+  ];
+  if (!staged) {
+    items.push('sep');
+    items.push({ label: `Discard folder (${n})`, className: 'danger', action: () => rowAction('discard', files) });
+  }
+  return items;
+}
+
 function fileMenuItems(p, staged, lock) {
   const items = [];
   // Acts on the whole selection when you right-click inside it - otherwise on the one
@@ -1458,6 +1493,8 @@ function renderChangeTree(ul, items, staged) {
     for (const d of foldersOf(node, prefix)) {
       const li = document.createElement('li');
       li.className = 'dirrow';
+      li.dataset.dir = d.path;
+      li.dataset.staged = staged ? '1' : '';
       li.style.paddingLeft = (6 + depth * 14) + 'px';
       const shut = closed.has(d.path);
       li.innerHTML =
@@ -3601,8 +3638,15 @@ function wire() {
       return;
     }
     e.preventDefault();
-    const p = li.dataset.path;
     const staged = li.dataset.staged === '1';
+    // A folder row carries no path. Handing its undefined to the file menu is what produced
+    // "pathspec 'undefined' did not match any files" - and folders had no actions at all,
+    // which is the more useful half of this.
+    if (li.dataset.dir) {
+      openContextMenu(e.clientX, e.clientY, folderMenuItems(li.dataset.dir, staged));
+      return;
+    }
+    const p = li.dataset.path;
     openContextMenu(e.clientX, e.clientY, fileMenuItems(p, staged, lockFor(p)));
     selectFile(p, staged); // after the menu exists, so its re-render cannot disturb it
   });
