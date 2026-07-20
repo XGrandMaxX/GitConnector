@@ -215,9 +215,16 @@ function notifyQueue(repo, granted, summary) {
   const prev = knownWaiters.get(repo);
   const now = new Map(Object.entries(summary.waitersByPath || {}).map(([p, w]) => [p, w.length]));
   if (prev) {
+    const by = summary.waitersByPath || {};
     for (const [p, count] of now) {
       if (count > (prev.get(p) || 0)) {
-        notify('Someone is waiting', `${p} - ${count} person(s) queued behind your lock`);
+        // Name them. "1 person(s) queued" is a number to act on later; "Dani is waiting"
+        // is a person to answer, and answering is the whole point of the queue.
+        const who = (by[p] || []).map((w) => String(w.owner || '').split(/[@#]/)[0]).filter(Boolean);
+        const wait = who.length === 1 ? `${who[0]} is waiting for`
+          : who.length ? `${who.slice(0, 2).join(' and ')}${who.length > 2 ? ` +${who.length - 2}` : ''} are waiting for`
+            : `${count} waiting for`;
+        notify('Someone is waiting', `${wait} ${p.split('/').pop()} - hand it over when you can`);
       }
     }
   }

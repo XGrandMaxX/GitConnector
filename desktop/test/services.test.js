@@ -988,6 +988,44 @@ async function main() {
     !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Other.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
+  // ---- an edit's own line range ----
+  // Line-level coordination is only as good as this number. Every path that answered "the
+  // whole file" overlapped every claim anybody held: a teammate editing line 38 of a 900
+  // line script blocked an edit to line 900, while the app showed three specific lines and
+  // the refusal looked like the lock was simply broken.
+  console.log('\n[edit target range]');
+  const pre = require('../../scripts/hook-pretooluse');
+  const rangeRepo = path.join(tmp, 'ranges');
+  fs.mkdirSync(rangeRepo, { recursive: true });
+  const srcLines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
+  write(path.join(rangeRepo, 'Entity.cs'), srcLines.join('\n'));
+  const rangeOf = (toolName, toolInput) =>
+    pre.editTargetRange(rangeRepo, 'Entity.cs', { tool_name: toolName, tool_input: toolInput });
+
+  const rOne = rangeOf('Edit', { old_string: 'line 20', new_string: 'line 20 changed' });
+  check('an Edit is charged to the line it touches', rOne.s === 20 && rOne.e === 20, JSON.stringify(rOne));
+
+  // The file on disk has CRLF - every Unity project on Windows - and the needle has LF.
+  write(path.join(rangeRepo, 'Entity.cs'), srcLines.join('\r\n'));
+  const crlf = rangeOf('Edit', { old_string: 'line 20\nline 21', new_string: 'x' });
+  check('CRLF on disk does not defeat an LF needle', crlf.s === 20 && crlf.e === 21, JSON.stringify(crlf));
+  write(path.join(rangeRepo, 'Entity.cs'), srcLines.join('\n'));
+
+  // A whole-file Write that changes three srcLines is not a claim on the whole file.
+  const rewritten = srcLines.slice();
+  rewritten[9] = 'line 10 // touched';
+  const wrote = rangeOf('Write', { content: rewritten.join('\n') });
+  check('a Write is charged only to the lines it changes', wrote.s === 10 && wrote.e === 10, JSON.stringify(wrote));
+
+  const wrote2 = rangeOf('Write', { content: srcLines.join('\n') });
+  check('a Write that changes nothing claims nothing', wrote2.e < 1e9, JSON.stringify(wrote2));
+
+  // And the conservative answer still stands where it must.
+  const unlocatable = rangeOf('Edit', { old_string: 'nowhere in this file' });
+  check('an unlocatable edit still falls back to the whole file', unlocatable.e >= 1e9, JSON.stringify(unlocatable));
+  const rGone = pre.editTargetRange(rangeRepo, 'NoSuchFile.cs', { tool_name: 'Edit', tool_input: { old_string: 'x' } });
+  check('a missing file falls back to the whole file', rGone.e >= 1e9, JSON.stringify(rGone));
+
   // ---- git must never wait for a human ----
   // When the stored gitlab.com credential lapsed, every poll left a git process blocked on
   // a credential prompt nobody could answer: 535 of them plus 205 orphaned credential

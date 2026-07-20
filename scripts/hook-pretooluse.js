@@ -20,6 +20,27 @@ const fs = require('fs');
 const path = require('path');
 const H = require('./hook-common');
 
+/**
+ * The lines this edit actually touches, as a range in the CURRENT file.
+ *
+ * Accuracy here is the whole point of line-level coordination. Every path that gives up and
+ * answers "the whole file" overlaps every claim anybody holds, so one teammate editing line
+ * 38 blocks an edit to line 900 - and it looks like the lock is simply broken, because the
+ * app is showing three specific lines while the hook refuses everything.
+ */
+function changedLineRange(oldText, newText) {
+  const a = oldText.split('\n');
+  const b = newText.split('\n');
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  if (p >= a.length && p >= b.length) return null; // identical
+  let ea = a.length - 1;
+  let eb = b.length - 1;
+  while (ea >= p && eb >= p && a[ea] === b[eb]) { ea--; eb--; }
+  // A pure insertion touches no existing line; charge it to the line it lands after.
+  return { s: p + 1, e: Math.max(p + 1, ea + 1) };
+}
+
 /** Line range [s,e] (1-based, inclusive) this edit targets, in the current file. */
 function editTargetRange(root, rel, input) {
   const ti = input.tool_input || {};
@@ -30,13 +51,27 @@ function editTargetRange(root, rel, input) {
   } catch {
     return { s: 1, e: 1e9 }; // missing/unreadable -> treat as whole file
   }
+  // Compare with line endings normalised. A file checked out with CRLF - every Unity
+  // project on Windows - never contains an LF-only needle, so the search failed and every
+  // edit fell through to whole-file. Normalising cannot shift line NUMBERS, because
+  // "\r\n" -> "\n" removes no newlines.
+  const norm = (s) => String(s).replace(/\r\n/g, '\n');
+  const hay = norm(content);
   const rangeOf = (str) => {
     if (!str) return null;
-    const idx = content.indexOf(str);
+    const needle = norm(str);
+    const idx = hay.indexOf(needle);
     if (idx < 0) return { s: 1, e: 1e9 }; // can't locate -> conservative whole-file
-    const start = content.slice(0, idx).split('\n').length;
-    return { s: start, e: start + str.split('\n').length - 1 };
+    const start = hay.slice(0, idx).split('\n').length;
+    return { s: start, e: start + needle.split('\n').length - 1 };
   };
+  // A whole-file write usually changes a few lines, not the file. Diffing what is on disk
+  // against what is about to be written gives the lines that actually differ; claiming the
+  // file end to end was a guess, and the pessimistic one.
+  if (tool === 'Write' && typeof ti.content === 'string') {
+    const r = changedLineRange(hay, norm(ti.content));
+    return r || { s: 1, e: 1 }; // no change at all - nothing to conflict with
+  }
   if (tool === 'Write' || tool === 'NotebookEdit') return { s: 1, e: 1e9 };
   if (tool === 'MultiEdit' && Array.isArray(ti.edits)) {
     let s = Infinity;
@@ -178,8 +213,14 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
   );
 }
 
-try {
-  main();
-} catch {
-  H.passThrough();
+// Required as a module by the tests, run as a script by Claude Code. Deciding which by
+// require.main keeps the range logic testable without the hook trying to read stdin.
+if (require.main === module) {
+  try {
+    main();
+  } catch {
+    H.passThrough();
+  }
 }
+
+module.exports = { editTargetRange, changedLineRange };
