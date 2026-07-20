@@ -988,6 +988,32 @@ async function main() {
     !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Other.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
+  // ---- one row per file, and a teammate on the wrong branch is visible ----
+  // A claimed .cs has two records under locks/: the whole-file claim and the line-level
+  // one. Both were listed, so Entity.cs appeared twice and the count said 2 for one file.
+  console.log('\n[claims roster]');
+  const dup = path.join(tmp, 'dupes');
+  git(tmp, ['clone', '-q', remote, dup]);
+  git(dup, ['config', 'user.email', 'dup@x']);
+  git(dup, ['config', 'user.name', 'dup']);
+  LockService.init(dup);
+  write(path.join(dup, 'Dupe.cs'), 'class E { int a; }\n');
+  LockService.claim(dup, ['Dupe.cs'], 'whole-file claim');
+  LockService.autoClaimChanges(dup, ['Dupe.cs']);
+  const dupMine = LockService.summary(dup).mine.filter((m) => m.path === 'Dupe.cs');
+  check('one claimed file is one row', dupMine.length === 1, JSON.stringify(dupMine.map((m) => m.mode)));
+
+  // Every record now carries the integration branch of the machine that wrote it, so a
+  // teammate whose copy disagrees can be named instead of guessed at.
+  const locksM2 = require('../../scripts/locks');
+  const dupCfg = eng.config.loadConfig(dup);
+  const rec = locksM2.makeClaimRecord(dup, dupCfg, 'Dupe.cs', {});
+  check('a claim records which branch it resolves against',
+    rec.integrationBranch === dupCfg.integrationBranch, String(rec.integrationBranch));
+  const mem = LockService.summary(dup).members.find((m) => m.self);
+  check('the roster reports it', mem && mem.integrationBranch === dupCfg.integrationBranch, JSON.stringify(mem));
+  check('and does not flag agreement as a mismatch', mem && mem.integrationMismatch === false);
+
   // ---- Lock on code is not a wall; Full Lock is ----
   // A teammate holding lines 38, 318 and 331 of Entity.cs was refusing every edit to that
   // file. Locking a script because you are changing three lines of it must not stop

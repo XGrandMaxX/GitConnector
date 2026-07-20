@@ -2734,13 +2734,22 @@ function queueAction(channel, file) {
  * Admin roster: everyone the registry knows about (not just current lock holders,
  * so you can hand a file to someone who happens to hold nothing right now).
  */
+/** The branch this team has agreed to merge into, for messages that compare against it. */
+function teamIntegration() {
+  const c = (state.overview && state.overview.coordination) || {};
+  return c.integrationBranch || 'the shared branch';
+}
+
 function renderRoster(members, others) {
   const ul = $('roster');
   ul.innerHTML = '';
   const byOwner = new Map();
   for (const m of members) {
     if (m.self) continue;
-    byOwner.set(m.owner, { count: 0, stale: false, away: m.away, lastSeen: m.lastSeen });
+    byOwner.set(m.owner, {
+      count: 0, stale: false, away: m.away, lastSeen: m.lastSeen,
+      integ: m.integrationBranch, mismatch: m.integrationMismatch,
+    });
   }
   for (const l of others) {
     if (!byOwner.has(l.owner)) byOwner.set(l.owner, { count: 0, stale: false, away: l.away, lastSeen: null });
@@ -2758,6 +2767,11 @@ function renderRoster(members, others) {
       `<span class="lp">` +
       `<span class="lock-name" title="${esc(owner)}">${esc(shortOwner(owner))}${o.stale ? ' (stale)' : ''}</span>` +
       `<span class="seen ${o.away ? 'away' : 'on'}">${o.away ? '⚠ ' : ''}${esc(seen)}</span></span>` +
+      // A teammate whose machine resolves against a different branch holds every claim
+      // forever. Until this, the only symptom was somebody asking why a file never freed.
+      (o.mismatch
+        ? `<span class="who"><span class="owner-chip" title="Their machine resolves claims against ${esc(o.integ)}, but this team merges into ${esc(teamIntegration())}. Nothing they touch ever stops differing from ${esc(o.integ)}, so their claims are never released. They need a newer version of the app.">⚠ resolving against ${esc(o.integ)}</span></span>`
+        : '') +
       `<span class="who">${o.count ? o.count + ' lock' + (o.count > 1 ? 's' : '') : 'no locks'}</span>`;
     if (!o.count) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');

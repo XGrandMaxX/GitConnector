@@ -162,7 +162,23 @@ const core = {
     if (!isInitialized(repo)) return { initialized: false };
     const { cfg, store } = ctx(repo);
     const all = locks.allLocks(store).filter((l) => l.status === 'active');
-    const mineLocks = all.filter((l) => l.owner === cfg.owner);
+    // One row per file, not one per record.
+    //
+    // A claimed .cs has two records under locks/: the whole-file claim, and the
+    // line-level record for the lines actually edited. Both are ours and both were
+    // listed, so Entity.cs appeared twice and the count said 2 for one file. The
+    // line-level record is the more specific of the two, so it wins - it carries the
+    // lines - while the whole-file one contributes anything the other lacks.
+    const byPath = new Map();
+    for (const l of all) {
+      if (l.owner !== cfg.owner) continue;
+      const cur = byPath.get(l.path);
+      if (!cur) { byPath.set(l.path, l); continue; }
+      const better = l.mode === 'lite' && cur.mode !== 'lite' ? l : cur;
+      const other = better === l ? cur : l;
+      byPath.set(l.path, { ...other, ...better, escalated: cur.escalated === true || l.escalated === true });
+    }
+    const mineLocks = [...byPath.values()];
     // Who is stuck behind each lock we hold - this is what makes "you are blocking
     // someone" discoverable instead of something the other person has to come and ask about.
     const waitersByPath = {};
@@ -318,16 +334,30 @@ const core = {
    */
   _members(store, cfg) {
     const seen = new Map();
-    const note = (owner, ts) => {
+    const branchOf = new Map(); // owner -> the integration branch THEIR machine uses
+    const note = (owner, ts, integ) => {
       if (!owner) return;
       const t = Date.parse(ts || 0) || 0;
-      if (!seen.has(owner) || seen.get(owner) < t) seen.set(owner, t);
+      if (!seen.has(owner) || seen.get(owner) < t) {
+        seen.set(owner, t);
+        if (integ) branchOf.set(owner, integ);
+      }
     };
-    for (const l of locks.allLocks(store)) note(l.owner, l.updatedAt);
-    for (const q of queue.allRecords(store)) note(q.owner, q.updatedAt);
+    for (const l of locks.allLocks(store)) note(l.owner, l.updatedAt, l.integrationBranch);
+    for (const q of queue.allRecords(store)) note(q.owner, q.updatedAt, q.integrationBranch);
     const awayMs = (cfg.awayMinutes || 12) * 60000;
     return [...seen]
-      .map(([owner, ts]) => ({ owner, lastSeen: ts || null, away: !ts || Date.now() - ts > awayMs, self: owner === cfg.owner }))
+      .map(([owner, ts]) => ({
+        owner,
+        lastSeen: ts || null,
+        away: !ts || Date.now() - ts > awayMs,
+        self: owner === cfg.owner,
+        // Their integration branch, and whether it matches ours. A machine resolving
+        // against a branch the team does not merge into holds every claim forever, and
+        // the only symptom used to be somebody else asking why a file never freed.
+        integrationBranch: branchOf.get(owner) || null,
+        integrationMismatch: !!branchOf.get(owner) && branchOf.get(owner) !== cfg.integrationBranch,
+      }))
       .sort((a, b) => (a.away === b.away ? b.lastSeen - a.lastSeen : a.away ? 1 : -1));
   },
 

@@ -4,6 +4,23 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.3
+
+<!-- en
+- **One row per claimed file.** A claimed script had two records and both were listed.
+- **A teammate resolving against the wrong branch is now named** instead of guessed at.
+-->
+
+- **Один файл - одна строка в YOUR CLAIMS.** У занятого скрипта две записи: сам claim и
+  построчная для тронутых строк. Обе показывались, поэтому `Entity.cs` стоял дважды, и
+  счётчик писал 2 для одного файла.
+
+- **Видно, если у товарища другая ветка интеграции.** Каждая запись теперь несёт ветку той
+  машины, что её написала, и в списке участников рядом с человеком появляется
+  предупреждение: «resolving against main». Это не косметика - у такой машины **ни один
+  замок никогда не освобождается**, а единственным симптомом раньше был чужой вопрос,
+  почему файл не отпускает.
+
 ## 0.9.2
 
 <!-- en

@@ -190,6 +190,10 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
     mode: 'lite',
     regions,
     branch: currentBranch(root),
+    // Which branch THIS machine resolves claims against. Published so a teammate whose
+    // copy disagrees is visible: they hold every lock forever, and until now the only
+    // symptom was somebody else asking why a file never freed.
+    integrationBranch: cfg.integrationBranch || null,
     note: opts.note || '',
     origin: opts.origin || 'auto-edit',
     status: 'active',
@@ -399,6 +403,10 @@ function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
     owner: cfg.owner,
     sessionId: opts.sessionId || null,
     branch: currentBranch(root),
+    // Which branch THIS machine resolves claims against. Published so a teammate whose
+    // copy disagrees is visible: they hold every lock forever, and until now the only
+    // symptom was somebody else asking why a file never freed.
+    integrationBranch: cfg.integrationBranch || null,
     headBlob: headBlob || null,
     baseBlob: baseBlob || null,
     workingHash: wh,
