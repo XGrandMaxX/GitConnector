@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.5
+
+<!-- en
+- **A file you once unlocked can be auto-claimed again** as soon as you edit it.
+-->
+
+- **Файл, который ты когда-то разлочил вручную, снова захватывается - как только ты его
+  тронул.** Раньше исключение автозахвата было вечным и невидимым: сцена, отданная или
+  разлоченная месяц назад, больше не лочилась никогда, и в интерфейсе ничего не объясняло,
+  почему именно она одна среди одиннадцати изменённых файлов без значка.
+
+  Смысл исключения - чтобы опрос не залочил файл обратно через секунду после Unlock.
+  Поэтому оно теперь живёт ровно до следующей правки этого файла: изменил - значит
+  работаешь над ним, и claim возвращается.
+
 ## 0.10.4
 
 <!-- en

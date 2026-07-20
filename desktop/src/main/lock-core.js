@@ -25,17 +25,57 @@ const { nowIso } = eng.util;
 function exceptionsFile(repo) {
   return path.join(dataDir(repo), 'autoclaim-exceptions.json');
 }
+/**
+ * Paths auto-claim skips, and the version of each they were skipped AT.
+ *
+ * Unlocking a file by hand has to stop the next poll re-claiming it a second later. But
+ * the exception used to be permanent and invisible: a scene handed over months ago stayed
+ * un-claimable forever, with nothing in the interface saying why it alone never locked -
+ * which is exactly how GameSandbox.unity sat among eleven claimed files with no badge.
+ *
+ * So it lasts only while the file is untouched. Edit it again and you have plainly said
+ * you are working on it, so the exception is spent and the claim comes back.
+ */
 function readExceptions(repo) {
   try {
-    return JSON.parse(fs.readFileSync(exceptionsFile(repo), 'utf8')).paths || [];
+    const raw = JSON.parse(fs.readFileSync(exceptionsFile(repo), 'utf8'));
+    if (raw && raw.at && typeof raw.at === 'object') return raw.at;
+    // Older file: a bare list, with no version to compare against. Honour it once more
+    // and let the first edit clear it.
+    const out = {};
+    for (const p of raw.paths || []) out[p] = null;
+    return out;
   } catch {
-    return [];
+    return {};
   }
 }
+
+/** True if `rel` should still be skipped: it has not changed since it was excepted. */
+function exceptionHolds(repo, at, rel) {
+  if (!Object.prototype.hasOwnProperty.call(at, rel)) return false;
+  const when = at[rel];
+  if (when === null) return true; // migrated entry: one more pass, then it ages out
+  return eng.util.workingBlobHash(repo, rel) === when;
+}
+
+/** Locking a file by hand is the clearest possible "claim this one" - the exception goes. */
+function dropExceptions(repo, paths) {
+  try {
+    const at = readExceptions(repo);
+    for (const p of paths) delete at[p];
+    fs.mkdirSync(dataDir(repo), { recursive: true });
+    fs.writeFileSync(exceptionsFile(repo), JSON.stringify({ at }, null, 2));
+  } catch {
+    /* best effort */
+  }
+}
+
 function writeExceptions(repo, paths) {
   try {
     fs.mkdirSync(dataDir(repo), { recursive: true });
-    fs.writeFileSync(exceptionsFile(repo), JSON.stringify({ paths: [...new Set(paths)] }, null, 2));
+    const at = readExceptions(repo);
+    for (const p of paths) at[p] = eng.util.workingBlobHash(repo, p);
+    fs.writeFileSync(exceptionsFile(repo), JSON.stringify({ at }, null, 2));
   } catch {
     /* best effort */
   }
@@ -243,7 +283,9 @@ const core = {
       autoClaimLocalChanges: cfg.autoClaimLocalChanges !== false,
       notifications: cfg.notifications !== false,
       lockIgnore: cfg.lockIgnore || [],
-      exceptions: readExceptions(repo),
+      // Still a plain list of paths for anything reading the summary - the version each
+      // was excepted at is bookkeeping, not something a caller needs.
+      exceptions: Object.keys(readExceptions(repo)),
     };
   },
 
@@ -258,7 +300,7 @@ const core = {
     if (cfg.autoClaimLocalChanges === false) return { ok: true, claimed: [], skipped: changedPaths };
     const { store } = ctx(repo);
     const ignore = cfg.lockIgnore || [];
-    const exceptions = new Set(readExceptions(repo));
+    const exceptions = readExceptions(repo);
     const changes = [];
     const claimed = [];
     // Paths we will never claim. Reported back so the caller can stop offering them:
@@ -275,7 +317,7 @@ const core = {
       // because claiming it is always wrong: every machine's copy legitimately differs
       // from the shared branch, so the claim can never resolve and has to be cleared by
       // hand. Both people in the field report were holding config.json.
-      if (locks.isSelfOwned(rel) || matchesIgnore(rel, ignore) || exceptions.has(rel)) { skipped.push(rel); continue; }
+      if (locks.isSelfOwned(rel) || matchesIgnore(rel, ignore) || exceptionHolds(repo, exceptions, rel)) { skipped.push(rel); continue; }
       // Mergeable code ("lite") is never whole-file locked - git merges non-overlapping
       // line edits. It used to be skipped entirely, which meant a file edited by hand in
       // Rider registered nothing at all and only Claude's edits were visible to the team.
@@ -477,7 +519,7 @@ const core = {
     const pushed = store.push(cfg.hookNetTimeoutMs);
     // Do not re-claim what we just gave away on the next auto-claim pass.
     const given = sent.filter((s) => s.ok).map((s) => s.path);
-    if (given.length) writeExceptions(repo, [...readExceptions(repo), ...given]);
+    if (given.length) writeExceptions(repo, given);
     return { ok: sent.some((s) => s.ok), sent, pushed: !!(pushed && pushed.ok) };
   },
 
@@ -540,7 +582,7 @@ const core = {
       if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
       // Don't let our own auto-claimer immediately re-lock what we just gave away.
       const given = offered.filter((o) => o.ok && o.immediate).map((o) => o.path);
-      if (given.length) writeExceptions(repo, [...readExceptions(repo), ...given]);
+      if (given.length) writeExceptions(repo, given);
     }
     return { ok: true, offered };
   },
@@ -587,8 +629,7 @@ const core = {
     // Manual Lock re-enables auto-claim for these files.
     const claimedOk = result.filter((r) => r.ok).map((r) => r.path);
     if (claimedOk.length) {
-      const ex = readExceptions(repo).filter((p) => !claimedOk.includes(p));
-      writeExceptions(repo, ex);
+      dropExceptions(repo, claimedOk);
     }
     return { ok: true, result };
   },
@@ -613,7 +654,7 @@ const core = {
     }
     // Remember the manual unlock so auto-claim doesn't immediately re-lock these files.
     if (released.length) {
-      writeExceptions(repo, [...readExceptions(repo), ...released]);
+      writeExceptions(repo, released);
     }
     return { ok: true, released };
   },
