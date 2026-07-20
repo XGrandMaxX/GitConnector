@@ -91,15 +91,26 @@ function writeExceptions(repo, paths) {
  * twice). The store is rebuilt if the identity or the branch/remote it points at changes.
  */
 const storeCache = new Map();
-function ctx(repo) {
+/**
+ * @param {boolean} [allowFetch=true] whether building the store may hit the network to
+ *   seed the registry ref. The read worker passes false so a first open never blocks first
+ *   paint on a fetch; the net worker passes true so the ref actually gets its real content.
+ */
+function ctx(repo, allowFetch = true) {
   const cfg = loadConfig(repo);
   const key = `${cfg.remote}|${cfg.syncBranch}|${cfg.integrationBranch}`;
   let entry = storeCache.get(repo);
   if (!entry || entry.key !== key) {
     const store = locks.attachIndex(new GitStore(repo, cfg));
-    store.ensureBranch();
-    entry = { key, store };
+    store.ensureBranch({ allowFetch });
+    // A store seeded local-only (empty orphan, no fetch yet) is cached so reads are fast,
+    // but marked so the next net-lane use fetches the real registry into it.
+    entry = { key, store, seeded: allowFetch };
     storeCache.set(repo, entry);
+  } else if (allowFetch && !entry.seeded) {
+    entry.store.fetch(cfg.hookNetTimeoutMs);
+    entry.store.reconcile();
+    entry.seeded = true;
   }
   return { cfg, store: entry.store };
 }
@@ -141,7 +152,7 @@ const core = {
   /** path -> {state, owner, branch, note} for active locks (local read, no network). */
   lockMap(repo) {
     if (!isInitialized(repo)) return {};
-    const { cfg, store } = ctx(repo);
+    const { cfg, store } = ctx(repo, false);
     const map = {};
     for (const l of locks.allLocks(store)) {
       if (l.status !== 'active') continue;
@@ -202,7 +213,7 @@ const core = {
   /** Full coordination summary (local read, no network). */
   summary(repo) {
     if (!isInitialized(repo)) return { initialized: false };
-    const { cfg, store } = ctx(repo);
+    const { cfg, store } = ctx(repo, false);
     const all = locks.allLocks(store).filter((l) => l.status === 'active');
     // One row per file, not one per record.
     //

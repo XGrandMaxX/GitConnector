@@ -250,6 +250,7 @@ async function closeRepoTab(r) {
 }
 
 async function closeRepoTabs(list) {
+  for (const r of list) repoModels.delete(r.path);
   if (list.length > 1 && !confirm(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`)) return;
   for (const r of list) await invoke('repos:remove', { path: r.path });
   if (list.some((r) => r.path === state.repo)) resetToEmpty();
@@ -284,6 +285,21 @@ function showLoading(on, text) {
 }
 
 let switchSeq = 0;
+/**
+ * Per-repo view model, so returning to a tab is instant instead of a full recompute.
+ *
+ * A tab switch used to re-run everything - overview, branches, tags - about 10-18 git
+ * spawns and ~450 ms of wall-clock before anything appeared, even for a repo left two
+ * seconds ago whose state had not moved. Fork feels instant because it reads once and
+ * shows the last known state immediately. This holds the last overview and branch list
+ * for each path; the switch paints them at once and refreshes in the background.
+ */
+const repoModels = new Map();
+function cacheModel(repo, patch) {
+  if (!repo) return;
+  repoModels.set(repo, { ...(repoModels.get(repo) || {}), ...patch });
+}
+
 async function selectRepo(r) {
   // Last click wins. Clicking a second tab while the first is still loading used to
   // interleave two loads, and the slower one would overwrite the newer one's data -
@@ -311,14 +327,27 @@ async function selectRepo(r) {
   $('empty').classList.add('hidden');
   $('repo-title').textContent = r.name;
   renderTabs(); // paint the active tab immediately, before any git work
-  showLoading(true, `Loading ${r.name}…`);
+
+  // If this repo has been open before, show its last known state at once - no spinner,
+  // no wait. The refresh below then quietly brings it up to date.
+  const cached = repoModels.get(r.path);
+  if (cached && cached.overview) {
+    state.overview = cached.overview;
+    lastRefsSig = cached.overview.refsSig || null;
+    setView('changes');
+    renderChanges();
+    if (cached.branches) renderSidebarBranchesFrom(cached.branches);
+    if (cached.tags) renderTree('side-tags', 'sec-tags', cached.tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
+    if (cached.stashes) renderTree('side-stashes', 'sec-stashes', cached.stashes, (sh) => `<span class="bico">≡</span><span class="bname">${esc(sh)}</span>`);
+  } else {
+    showLoading(true, `Loading ${r.name}…`);
+  }
+
   try {
-    // In parallel: they touch different git data and neither needs the other.
     // The file list is what the person opened the repo to see, and it needs one git status
     // (~150 ms). The branch sidebar needs a for-each-ref plus an ahead/behind per branch
-    // (~560 ms on a busy repo), and nothing in the file list depends on it. Awaiting both
-    // together made opening feel four times slower than the work it was actually waiting
-    // for. The list paints as soon as it is ready; the sidebar fills in behind it.
+    // (~560 ms on a busy repo), and nothing in the file list depends on it. So the list
+    // paints as soon as it is ready and the sidebar fills in behind it.
     await refreshActive();
     renderSidebarBranches().catch(() => {});
     if (seq !== switchSeq) return; // a newer switch started; drop this result
@@ -375,7 +404,13 @@ async function refreshActive(opts) {
 let lastRefsSig = null;
 async function refreshActiveInner({ claim = true } = {}) {
   if (!state.repo) return;
-  state.overview = await invoke('repo:overview', { repo: state.repo });
+  const forRepo = state.repo;
+  const overview = await invoke('repo:overview', { repo: forRepo });
+  // A switch may have landed while this was in flight: keep the fresh data in that repo's
+  // cache, but do not paint it over the repo now on screen.
+  cacheModel(forRepo, { overview });
+  if (forRepo !== state.repo) return;
+  state.overview = overview;
   // Redraw the branch/remote sidebar when the refs actually moved - a push, a fetch, a
   // deleted branch. Keyed off the cheap fingerprint in the overview, so the poll pays one
   // git call for "did anything change" instead of the several branches() costs every tick,
@@ -541,7 +576,17 @@ function toggleTerminal(show) {
 
 // ---- Sidebar branches ----------------------------------------------------
 async function renderSidebarBranches() {
-  const b = await invoke('git:branches', { repo: state.repo });
+  const forRepo = state.repo;
+  const b = await invoke('git:branches', { repo: forRepo });
+  if (forRepo !== state.repo) return; // a switch landed while this was in flight
+  cacheModel(forRepo, { branches: b });
+  renderSidebarBranchesFrom(b);
+  renderSidebarExtras().catch(() => {});
+}
+
+/** Draw the branch/remote sidebar from an already-fetched model - no git call. */
+function renderSidebarBranchesFrom(b) {
+  if (!b) return;
   state.branches = b; // reused by the new-branch dialog to reject duplicate names
   const bl = $('side-branches');
   const br = $('side-remotes');
@@ -575,11 +620,17 @@ async function renderSidebarBranches() {
     li.onclick = () => checkoutRemote(x.name);
     br.appendChild(li);
   }
-  // Tags & Stashes: shown only when they actually exist.
+}
+
+/** Tags and stashes - their own git reads, so kept off the synchronous branch draw. */
+async function renderSidebarExtras() {
+  const forRepo = state.repo;
   const [tags, stashes] = await Promise.all([
-    invoke('git:tags', { repo: state.repo }),
-    invoke('git:stashes', { repo: state.repo }),
+    invoke('git:tags', { repo: forRepo }),
+    invoke('git:stashes', { repo: forRepo }),
   ]);
+  if (forRepo !== state.repo) return;
+  cacheModel(forRepo, { tags, stashes });
   renderTree('side-tags', 'sec-tags', tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
   renderTree('side-stashes', 'sec-stashes', stashes, (s) => `<span class="bico">≡</span><span class="bname">${esc(s)}</span>`);
 }

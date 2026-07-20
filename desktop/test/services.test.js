@@ -1252,6 +1252,26 @@ async function main() {
   check('an ordinary push offers no link',
     gitSvc.mergeRequestUrl('To https://gitlab.com/x/y.git\n   abc..def  dev -> dev') === '');
 
+  // ---- the read path never blocks on the network ----
+  // Opening a repo whose registry ref does not exist yet used to fetch from origin on the
+  // READ worker, blocking first paint for up to the network timeout. A summary read must
+  // return at once against a dead remote; the net worker seeds the real registry later.
+  console.log('\n[read path is offline]');
+  const off = P.join(tmp, 'offline');
+  git(tmp, ['init', '-q', '-b', 'main', off]);
+  git(off, ['config', 'user.email', 'o@x']);
+  git(off, ['config', 'user.name', 'o']);
+  git(off, ['commit', '-q', '--allow-empty', '-m', 'init']);
+  git(off, ['remote', 'add', 'origin', 'https://example.invalid/nope.git']);
+  LockService.init(off);
+  // Drop the registry ref so ctx has to (re)seed it, as on a genuine first open.
+  spawnSync('git', ['update-ref', '-d', 'refs/claude-connector/registry'], { cwd: off, encoding: 'utf8' });
+  const offStart = Date.now();
+  const offSum = LockService.summary(off);
+  const offMs = Date.now() - offStart;
+  check('a summary read returns fast against a dead remote', offMs < 2000, offMs + 'ms');
+  check('and it is a real, empty coordination view', offSum.initialized === true && (offSum.others || []).length === 0, JSON.stringify(offSum.others));
+
   // ---- a deleted file is still previewable ----
   // Clicking a deleted PNG asked the filesystem for it and got ENOENT in a red toast. The
   // version being deleted is the only thing there is to show, and the thing worth seeing.

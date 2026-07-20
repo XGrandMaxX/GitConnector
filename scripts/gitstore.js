@@ -467,13 +467,25 @@ class GitStore {
   // ---- lifecycle ---------------------------------------------------------
 
   /** Ensure the local registry ref exists (seed from remote or an empty root commit). */
-  ensureBranch() {
+  /**
+   * Make sure the registry ref exists and is an orphan.
+   *
+   * `allowFetch` decides whether this may touch the network. The read worker passes false:
+   * on a repo whose ref does not exist yet, the old unconditional `git fetch` here blocked
+   * first paint for up to the network timeout (~4 s, unbounded with no timeout) - on a lane
+   * that is documented never to wait on the network. With it false, an empty orphan is
+   * seeded locally so reads have something to return immediately, and the net worker's next
+   * sync fetches and reconciles the real registry into it. The gap is one poll, on the very
+   * first open of a repo only.
+   */
+  ensureBranch({ allowFetch = true } = {}) {
     this._invalidate();
     this._migrateLegacyBranch();
     if (!this.localTip()) {
-      this.fetch();
-      if (this.remoteTip()) {
-        runGit(['update-ref', this.localRef, this.remoteTip()], { cwd: this.root });
+      if (allowFetch) this.fetch();
+      const seed = allowFetch && this.remoteTip() ? this.remoteTip() : null;
+      if (seed) {
+        runGit(['update-ref', this.localRef, seed], { cwd: this.root });
       } else {
         const emptyTree = gitOut(['hash-object', '-t', 'tree', '--stdin', '-w'], {
           cwd: this.root,
