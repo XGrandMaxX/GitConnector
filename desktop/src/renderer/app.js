@@ -2605,7 +2605,13 @@ async function doHandoff() {
   try {
     const r = await invoke('lock:handoff', { repo: state.repo, files: [file], toOwner, note });
     const one = r && r.offered && r.offered[0];
-    if (one && one.ok) toast(one.immediate ? `Handed ${file} to ${toOwner}` : `${toOwner} gets ${file} when your changes land`, 'ok');
+    // It is theirs now either way. When the file is still dirty that is worth saying, not
+    // worth overriding: two people editing one file is the sender's call to make.
+    if (one && one.ok) {
+      toast(one.dirty
+        ? `Handed ${file} to ${toOwner} - your changes to it are still here, so agree who edits it`
+        : `Handed ${file} to ${toOwner}`, 'ok');
+    }
     else toast((one && one.reason) || 'Hand-off failed', 'err');
   } catch {
     toast('Hand-off failed - will retry on next sync', 'err');

@@ -441,9 +441,18 @@ const core = {
         offered.push({ path: rel, ok: false, reason: "you don't hold this lock" });
         continue;
       }
+      // Hand off means hand off - now.
+      //
+      // This used to keep the lock when the file still differed, and only tag it, so the
+      // recipient got it "when I'm done". The intent behind the click is the opposite: you
+      // are giving the file away, and having it stay in your name while the other person
+      // sits in a queue looks like the hand-off simply did not work. The reason for the
+      // old behaviour - that a dirty hand-off can produce a merge conflict - is real, but
+      // it is the sender's call to make, so it belongs in what the button says, not in
+      // quietly doing something else.
       const dirty = locks.divergesFromShared(repo, cfg, rel);
-      changes.push(queue.makeHandoff(rec, toOwner, note || '', { release: !dirty }));
-      offered.push({ path: rel, ok: true, immediate: !dirty, to: toOwner });
+      changes.push(queue.makeHandoff(rec, toOwner, note || '', { release: true }));
+      offered.push({ path: rel, ok: true, immediate: true, dirty, to: toOwner });
     }
     if (changes.length) {
       store.write(changes, `connector: handoff to ${toOwner} by ${cfg.owner}`);

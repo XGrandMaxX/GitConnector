@@ -36,6 +36,9 @@ let tray = null;
 let repoManager = null;
 let activeRepo = null;
 let pollTimer = null;
+// True while somebody is waiting on a file - us, or a teammate on us. The poll runs much
+// faster during that, and only during that.
+let waitingOnSomething = false;
 const knownOthers = new Map(); // repo -> Set of "owner:path" of others' locks (for notifications)
 
 // Icons live in assets/ because build/ is excluded from the packaged app - an icon
@@ -279,6 +282,12 @@ async function pollActiveRepo() {
       noteNetResult(repo, r);
     }
     const summary = await LockService.summary(repo);
+    // Is anyone waiting on anything right now - us on a file, or a teammate on us? That is
+    // the window where poll latency is felt, and the only one.
+    waitingOnSomething =
+      (summary.queue || []).length > 0 ||
+      Object.keys(summary.waitersByPath || {}).length > 0 ||
+      (summary.grantedToMe || []).length > 0;
     notifyQueue(repo, granted, summary);
     // Notify about newly-appeared locks by others - BATCHED per owner, and never on the
     // first poll (otherwise every pre-existing lock would fire a separate notification).
@@ -379,7 +388,16 @@ app.whenReady().then(() => {
       const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 8));
       const started = Date.now();
       await pollActiveRepo();
-      const wait = Math.max(500, secs * 1000 - (Date.now() - started));
+      // Check far more often while somebody is actually waiting on the answer.
+      //
+      // Eight seconds is right for "has anything changed lately". It is badly wrong for
+      // the minute you are sitting in a queue watching for a file to come free: a
+      // teammate discards a change and you stare at a stale row long enough to wonder
+      // whether the app is working at all. Waiting is a state the app knows it is in, so
+      // it should pay attention during it and go back to idle afterwards.
+      const wait = waitingOnSomething
+        ? Math.max(500, 2000 - (Date.now() - started))
+        : Math.max(500, secs * 1000 - (Date.now() - started));
       pollTimer = setTimeout(loop, wait);
     })();
   };

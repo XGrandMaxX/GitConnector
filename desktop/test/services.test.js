@@ -843,6 +843,20 @@ async function main() {
   check('hand-off tags the tombstone with the recipient', handedRec && handedRec.handoffTo === 'mate@host#m1', JSON.stringify(handedRec && handedRec.handoffTo));
 
   // Hand-off of a file you don't hold must be refused.
+  // Handing off a file you are still editing gives it away NOW. It used to keep the lock
+  // and only tag it, so the recipient sat in a queue and the hand-off looked broken.
+  write(path.join(repo, 'src', 'dirty.asset'), 'v1\n');
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-qm', 'add dirty asset']);
+  LockService.claim(repo, ['src/dirty.asset'], 'mine for now');
+  write(path.join(repo, 'src', 'dirty.asset'), 'v2 - still editing\n');
+  const hoDirty = LockService.handoff(repo, ['src/dirty.asset'], 'mate@host#m1', 'take it');
+  const dirtyRow = (hoDirty.offered || []).find((o) => o.path === 'src/dirty.asset') || {};
+  check('handing off a dirty file transfers it immediately', dirtyRow.immediate === true, JSON.stringify(dirtyRow));
+  check('and says the file is still dirty', dirtyRow.dirty === true, JSON.stringify(dirtyRow));
+  check('the lock really is released', !LockService.summary(repo).mine.some((m) => m.path === 'src/dirty.asset'),
+    JSON.stringify(LockService.summary(repo).mine.map((m) => m.path)));
+
   const hoBad = LockService.handoff(repo, ['src/busy.asset'], 'mate@host#m1', '');
   check('cannot hand off a lock you do not hold', hoBad.offered[0] && hoBad.offered[0].ok === false, JSON.stringify(hoBad.offered));
 
