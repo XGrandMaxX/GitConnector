@@ -4,6 +4,22 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.7
+
+<!-- en
+- **Fixes the broken layout in 0.9.6** - the Settings footer was gone and a stray heading appeared under the commit box.
+-->
+
+- **Чинит сломанную вёрстку из 0.9.6.** Удаляя вкладку Team, я срезал на один закрывающий
+  тег больше, чем нужно. Браузер на это не ругается - он молча переподчиняет всё, что
+  идёт следом. Отсюда пропавший футер с настройками и осиротевший заголовок «Protected
+  branches» под полем коммита.
+
+  Ни одна проверка этого не заметила: id на месте, переменные CSS определены, всё
+  «проходит». Поэтому теперь тест разбирает разметку и требует, чтобы каждый закрывающий
+  тег закрывал именно то, что открыто - с указанием места. Убрал один тег обратно для
+  проверки: тест падает с «</main> closes <section>».
+
 ## 0.9.6
 
 <!-- en

@@ -109,6 +109,33 @@ const light = varsOf(lightBlock);
 const onlyDark = [...dark].filter(([n, v]) => isColour(v) && !light.has(n)).map(([n]) => n);
 check('the light theme overrides every colour the dark theme defines', onlyDark.length === 0, onlyDark.join(', '));
 
+// ---- the markup still nests ----
+// Deleting a whole view by slicing between two markers is easy to get wrong by one closing
+// tag, and the result is not a crash: the browser silently reparents everything after the
+// mistake. That is how the Settings footer disappeared and a stray "Protected branches"
+// heading turned up under the commit box - with every other check in this file passing,
+// because ids still existed and CSS still resolved.
+{
+  const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+    'link', 'meta', 'param', 'source', 'track', 'wbr', '!doctype']);
+  const stack = [];
+  const problems = [];
+  const tagRe = /<(\/?)([a-zA-Z!][a-zA-Z0-9-]*)\b[^>]*?(\/?)>/g;
+  const withoutComments = HTML.replace(/<!--[\s\S]*?-->/g, '');
+  let t;
+  while ((t = tagRe.exec(withoutComments))) {
+    const [, closing, rawName, selfClose] = t;
+    const name = rawName.toLowerCase();
+    if (VOID.has(name) || selfClose) continue;
+    if (!closing) { stack.push(name); continue; }
+    if (!stack.length) { problems.push(`</${name}> with nothing open`); continue; }
+    const open = stack.pop();
+    if (open !== name) problems.push(`</${name}> closes <${open}>`);
+  }
+  for (const left of stack) problems.push(`<${left}> never closed`);
+  check('every tag in index.html closes the one it opened', problems.length === 0, problems.slice(0, 4).join(' | '));
+}
+
 // ---- attributes that end where they were not meant to ----
 // A double quote inside a double-quoted attribute closes it, and the browser turns the
 // rest of the sentence into attribute names. There is no error anywhere: the tooltip just
