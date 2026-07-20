@@ -748,3 +748,14 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
   display: inline-flex; align-items: center; min-height: 30px; padding: 6px 0;
   font: inherit; font-size: 12px; color: var(--text-dim); user-select: text; cursor: default;
 }
+
+/* A .meta sits under its asset: indented, with a short elbow so the pairing is visible
+   without a second label saying so. Quieter than its parent - it is a companion file, and
+   almost never the one you came to look at. */
+.lock-items li.nested { padding-left: 26px; position: relative; }
+.lock-items li.nested::before {
+  content: ''; position: absolute; left: 12px; top: 0; bottom: 50%;
+  border-left: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2);
+  width: 8px; border-bottom-left-radius: 4px;
+}
+.lock-items li.nested .lock-name { color: var(--text-dim); font-weight: 400; }

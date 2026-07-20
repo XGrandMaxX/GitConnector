@@ -4,6 +4,22 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.3
+
+<!-- en
+- **A .meta file now sits under the asset it belongs to** in the claim lists.
+-->
+
+- **Файл .meta встал под своим ассетом.** Unity пишет мету рядом с каждым ассетом, они
+  всегда ходят парой - а при сортировке по пути между ними попадало всё, что оказалось
+  между ними по алфавиту. Так `portraits 108x121.png` и его мета разъезжались на разные
+  концы одного списка.
+
+  Теперь мета идёт сразу под ассетом, с отступом и уголком, и тише по цвету - это файл-
+  спутник, и приходят смотреть почти всегда не на него. Это по-прежнему **отдельный claim**
+  со своей кнопкой Unlock; изменилось только то, что теперь видно, к чему он относится.
+  Мета без своего ассета в списке остаётся на своём месте.
+
 ## 0.10.2
 
 <!-- en

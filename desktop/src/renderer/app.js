@@ -2455,12 +2455,35 @@ function shortOwner(o) {
   return String(o || '').split('@')[0].split('#')[0] || String(o || '');
 }
 
+/**
+ * Put a Unity .meta file directly under the asset it belongs to.
+ *
+ * Unity writes one beside every asset, so they always travel in pairs - and sorted by path
+ * they end up separated by whatever falls between them alphabetically, which is how
+ * "portraits 108x121.png" and "portraits 108x121.png.meta" ended up at opposite ends of
+ * the same list. They remain separate claims that can be released on their own; this only
+ * says which asset each one is about, so the eye does not have to match up two names.
+ */
+function nestMeta(items) {
+  const byPath = new Map(items.map((i) => [i.path, i]));
+  const out = [];
+  for (const it of items) {
+    // Placed with its asset below, unless the asset is not in this list at all.
+    if (it.path.endsWith('.meta') && byPath.has(it.path.slice(0, -5))) continue;
+    out.push(it);
+    const child = byPath.get(it.path + '.meta');
+    if (child) out.push({ ...child, nested: true });
+  }
+  return out;
+}
+
 function fillLockCol(id, items, emptyText) {
   const ul = $(id);
   ul.innerHTML = '';
   if (!items.length) { ul.innerHTML = `<li class="who">${esc(emptyText || '(none)')}</li>`; return; }
-  for (const it of items) {
+  for (const it of nestMeta(items)) {
     const li = document.createElement('li');
+    if (it.nested) li.classList.add('nested');
     const { dir, name } = splitPath(it.path);
     const meta = [dir, it.note].filter(Boolean).join(' ');
     li.innerHTML =
