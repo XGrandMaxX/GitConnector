@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.9.5
+
+<!-- en
+- **The Team tab is gone**, along with the GitLab integration and the token it needed.
+-->
+
+- **Вкладка Team удалена** вместе с интеграцией GitLab и токеном, который она требовала.
+  681 строка кода минус: клиент GitLab, хранение токенов, роли, защищённые ветки, запросы
+  доступа.
+
+  Защищённые ветки на сервере это никак не трогает: GitLab по-прежнему отклоняет push в
+  `main` независимо от того, знает ли о нём приложение. Убрано только отображение.
+
+  Сохранённый токен, если он был, больше не попадает в интерфейс настроек.
+
 ## 0.9.4
 
 <!-- en

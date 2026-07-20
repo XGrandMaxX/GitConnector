@@ -1114,36 +1114,6 @@ async function main() {
   check('a remote needing credentials fails instead of hanging',
     authProbe.status !== 0 && Date.now() - t0 < 25000, `${Date.now() - t0}ms status=${authProbe.status}`);
 
-  // ---- a project access token is not a person ----
-  // Pasting the token used to publish releases identified the owner of the project as
-  // "project_84583184_bot_..." on somebody else's project, and the app offered them a
-  // Request access button for a repository they own.
-  console.log('\n[gitlab identity]');
-  const gl = require('../src/main/gitlab');
-  check('personal token is a person', gl.describeToken('GrandMax').kind === 'personal');
-  const bot = gl.describeToken('project_84583184_bot_62dd548a910c9f6e3af9cf6b8807eb4e');
-  check('project token is recognised', bot.kind === 'project-token', JSON.stringify(bot));
-  check('project token names its project', bot.ownerId === 84583184, String(bot.ownerId));
-  check('group token is recognised', gl.describeToken('group_77_bot_ab').kind === 'group-token');
-  check('a name that merely starts with project is still a person',
-    gl.describeToken('project_manager_bob').kind === 'personal');
-
-  // GitLab returns access-token bots in the SAME list as people, which is how a roster of
-  // two teammates came back showing three colleagues all named "OwnerToken".
-  const split = gl.classifyMembers([
-    { id: 1, username: 'GrandMax', name: 'GrandMax', access_level: 50, state: 'active' },
-    { id: 2, username: 'project_84603157_bot_a', name: 'OwnerToken', access_level: 50, state: 'active' },
-    { id: 3, username: 'project_84603157_bot_b', name: 'OwnerToken', access_level: 10, state: 'active' },
-    { id: 4, username: 'NeTBoyBot', name: 'NeTBoyBot', access_level: 40, state: 'active' },
-    { id: 5, username: 'oldmate', name: 'Old Mate', access_level: 30, state: 'blocked' },
-  ]);
-  check('tokens are kept out of the people list', split.members.length === 2, JSON.stringify(split.members.map((m) => m.name)));
-  check('tokens are still counted', split.tokens.length === 2, String(split.tokens.length));
-  check('a blocked account is not on the team', split.inactive.length === 1 && split.members.every((m) => m.username !== 'oldmate'));
-  check('people are ordered by what they can do', split.members[0].username === 'GrandMax', split.members[0].username);
-  check('a bot named like a person is not mistaken for one',
-    gl.classifyMembers([{ id: 9, username: 'NeTBoyBot', name: 'NeTBoyBot', access_level: 40, state: 'active' }]).members.length === 1);
-
   // ---- the integration branch is a team fact, not a machine preference ----
   // This is the bug a teammate hit: the owner set "dev", their own clone had detected
   // "main", and nothing they merged ever stopped differing from main - so every lock they

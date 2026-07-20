@@ -54,10 +54,6 @@
             <li class="nav-item" data-view="history" title="Every commit in this repository, across all branches">
               <span class="ic">⎇</span> All Commits <span id="n-history" class="pill"></span>
             </li>
-            <li class="nav-group">People</li>
-            <li class="nav-item" data-view="team" title="Who is working on this project, and what the server actually lets them do">
-              <span class="ic">👥</span> Team <span id="n-team" class="pill"></span>
-            </li>
             <li class="nav-item" data-view="coord" title="Which files are being edited elsewhere, and the rules this team agreed on">
               <span class="ic">🔒</span> Coordination <span id="n-coord" class="pill warn"></span>
             </li>
@@ -282,51 +278,6 @@
           </section>
 
           <!-- TEAM: roles and push rules, read from GitLab -->
-          <section id="view-team" class="view hidden">
-            <div class="coord-wrap">
-              <div class="team-head">
-                <span id="team-avatar" class="avatar lg">?</span>
-                <span class="team-id">
-                  <span id="team-id-name" class="team-id-name">Team</span>
-                  <span id="team-id-sub" class="team-id-sub">Everyone working on this project</span>
-                </span>
-                <span class="info" tabindex="0" title="Membership is not something this app grants: whoever can clone the repository is on the team, and for a private project somebody granted that access deliberately. Listed here is everyone GitConnector has seen, plus anyone GitLab knows about. Connecting GitLab is optional - it adds what the server enforces, each person's role and which branches they may push to, which holds no matter which git client is used. Everything on Coordination is an agreement between you instead.">!</span>
-                <span class="team-actions">
-                  <button id="team-request" class="accent hidden">Request access</button>
-                  <button id="team-token-edit" class="hidden">Change token</button>
-                  <button id="team-token-clear" class="hidden">Disconnect</button>
-                  <button id="team-refresh">⟳ Refresh</button>
-                </span>
-              </div>
-              <div id="team-note" class="team-note hidden"></div>
-
-              <div id="team-setup" class="claude-row hidden">
-                <div>
-                  <b>Server roles</b> <span class="muted" id="team-setup-note">- optional</span><br />
-                  <span class="muted">
-                    Connect GitLab to also see each person's role and which branches they may push
-                    to. The token stays on this machine and is never written into the shared registry.
-                  </span>
-                  <div class="row-inline" style="margin-top:8px">
-                    <input id="team-token" type="password" spellcheck="false" placeholder="glpat-…" />
-                    <button id="team-token-save">Connect</button>
-                    <button id="team-token-cancel" class="hidden">Cancel</button>
-                  </div>
-                  <div id="team-setup-hint" class="set-hint"></div>
-                </div>
-              </div>
-
-
-              <div id="team-requests" class="rules-block hidden">
-                <div class="rules-head"><h3>Pending access requests <span id="cnt-requests" class="sec-count"></span></h3></div>
-                <ul id="team-request-list" class="lock-items"></ul>
-              </div>
-
-              <div class="lock-sections">
-                <section class="lock-col">
-                  <h3>Members <span id="cnt-members" class="sec-count"></span><span id="team-tokens" class="team-tokens"></span></h3>
-                  <ul id="team-members" class="lock-items"></ul>
-                </section>
                 <section class="lock-col" id="protected-section">
                   <h3>Protected branches
                     <span class="info" tabindex="0" title="Enforced by GitLab itself. It applies no matter which program is used - this app, Fork, or the command line - because the server rejects the push.">!</span>

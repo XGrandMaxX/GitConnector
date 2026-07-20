@@ -78,8 +78,11 @@ function set(patch) {
  * list of hosts before it crosses the process boundary.
  */
 function getPublic() {
+  // gitlabTokens is gone from the app, but an existing install still has one on disk from
+  // when the Team tab was here. It is dropped on the way out rather than left to leak
+  // through a settings screen that no longer knows what it is.
   const { gitlabTokens, ...rest } = get();
-  return { ...rest, gitlabHosts: Object.keys(gitlabTokens || {}) };
+  return rest;
 }
 
 module.exports = { init, get, set, getPublic };
