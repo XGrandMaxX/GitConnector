@@ -3292,6 +3292,16 @@ function wire() {
   $('branch-go').onclick = createBranchFromDialog;
   $('branch-modal').onclick = (e) => { if (e.target === $('branch-modal')) closeBranchDialog(); };
   $('branch-name').onkeydown = (e) => { if (e.key === 'Enter') createBranchFromDialog(); };
+  // git forbids spaces in a ref name, so typing one can only ever be a mistake on the way
+  // to a separator. Refusing it afterwards makes the person go back and retype; turning it
+  // into an underscore as they type is the same answer, given at the moment it is useful.
+  $('branch-name').oninput = (e) => {
+    const el = e.target;
+    if (!/s/.test(el.value)) return;
+    const at = el.selectionStart;
+    el.value = el.value.replace(/s/g, '_');
+    el.setSelectionRange(at, at);
+  };
   $('branch-name').oninput = () => { $('branch-hint').textContent = ''; };
   wireTerminal();
   $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);

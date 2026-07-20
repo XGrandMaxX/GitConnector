@@ -94,6 +94,8 @@ const LockService = {
   enqueue: (repo, files, note) => localThenPush('enqueue', repo, files, note),
   dequeue: (repo, files) => localThenPush('dequeue', repo, files),
   handoff: (repo, files, toOwner, note) => localThenPush('handoff', repo, files, toOwner, note),
+  incoming: (repo) => read('incoming', repo),
+  receive: (repo, path, blob, opts) => read('receive', repo, path, blob, opts),
 
   // --- may fetch/push ---
   init: (repo, opts) => net('init', repo, opts),
@@ -105,6 +107,7 @@ const LockService = {
   sync: (repo, timeout) => net('sync', repo, timeout),
   rulesSet: (repo, text) => net('rulesSet', repo, text),
   setConfig: (repo, key, value) => net('setConfig', repo, key, value),
+  handoffSend: (repo, files, toOwner, note) => net('handoffSend', repo, files, toOwner, note),
 };
 
 // Which lane each op uses, exported so a test can assert the table stays in sync with

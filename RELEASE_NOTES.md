@@ -4,6 +4,24 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.10.2
+
+<!-- en
+- **Fixes the crash on opening Coordination** in 0.10.0.
+- **Spaces in a branch name become underscores as you type.**
+-->
+
+- **Чинит падение при входе в Coordination** («LockService[...] is not a function»).
+  Добавляя передачу файлов, я вписал операции в таблицу маршрутов и забыл вписать их в сам
+  объект, который вызывает приложение. Проверка на это существовала - но смотрела на
+  движок, где методы были с самого начала, а не на прокси, где их не было. Теперь
+  проверяются оба.
+
+- **Пробел в имени ветки сразу становится подчёркиванием.** git пробелы в ссылках
+  запрещает, поэтому набранный пробел может быть только опиской на пути к разделителю.
+  Ругаться постфактум - значит заставить вернуться и перепечатать; замена по ходу набора
+  даёт тот же ответ в момент, когда он полезен.
+
 ## 0.10.1
 
 <!-- en

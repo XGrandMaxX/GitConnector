@@ -739,6 +739,10 @@ async function main() {
   check('every read op is on the read lane',
     READ_ONLY_OPS.every((op) => LANE_OF[op] === 'read'),
     JSON.stringify(READ_ONLY_OPS.map((op) => `${op}:${LANE_OF[op]}`)));
+
+  // The routing table and the object callers actually use are two lists that must agree.
+  // Adding an operation to one and not the other throws at the call site, in production,
+  // as "LockService[...] is not a function" - which is what shipped in 0.10.0.
   check('sync is on the net lane', LANE_OF.sync === 'net');
   // Interactive writes are local-first: the click must not wait for a push.
   check('interactive writes are on the local lane',
@@ -754,6 +758,14 @@ async function main() {
   const routed = Object.keys(LANE_OF);
   const missing = routed.filter((op) => typeof LockService[op] !== 'function');
   check('every routed op exists on the engine', missing.length === 0, JSON.stringify(missing));
+  // And on the PROXY, which is the object the app actually calls. Checking only the engine
+  // passed happily while the proxy was missing incoming/receive/handoffSend, and the app
+  // threw "LockService[...] is not a function" the moment Coordination was opened.
+  const proxy = require('../src/main/lock-service').LockService;
+  const proxyMissing = routed.filter((op) => typeof proxy[op] !== 'function');
+  check('every routed op exists on the proxy the app calls', proxyMissing.length === 0, JSON.stringify(proxyMissing));
+  const unrouted = Object.keys(proxy).filter((op) => !LANE_OF[op]);
+  check('every proxy op is routed to a lane', unrouted.length === 0, JSON.stringify(unrouted));
   check('no op is routed to an unknown lane', routed.every((op) => LANE_OF[op] === 'read' || LANE_OF[op] === 'net'));
 
   // ---- index.lock contention + auto-claim convergence --------------------
