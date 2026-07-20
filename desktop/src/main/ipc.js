@@ -69,14 +69,19 @@ function registerIpc(ipcMain, { repoManager }) {
 
   // ---- one-shot overview for the Changes view ----------------------------
   handle('repo:overview', async ({ repo }) => {
-    const [branch, status, locks, coordination, commitCount] = await Promise.all([
+    const [branch, status, locks, coordination, commitCount, refsSig] = await Promise.all([
       gitSvc.branchInfo(repo),
       gitSvc.status(repo),
       LockService.lockMap(repo),
       LockService.summary(repo),
       gitSvc.commitCount(repo),
+      // One line naming every branch and its tip. The sidebar only needs redrawing when
+      // this changes; the poll can compare it and skip the multi-command branches() read
+      // otherwise - which is why a deleted branch lingered in the list until the next
+      // manual action instead of vanishing on the next tick.
+      gitSvc.refsSignature(repo),
     ]);
-    return { branch, status, locks, coordination, commitCount };
+    return { branch, status, locks, coordination, commitCount, refsSig };
   });
 
   // ---- git reads ---------------------------------------------------------

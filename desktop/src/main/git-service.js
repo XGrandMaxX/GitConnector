@@ -230,6 +230,11 @@ async function log(repo, limit = 200) {
     });
 }
 
+/** A cheap fingerprint of every branch ref and its tip - one git call, no per-branch work. */
+async function refsSignature(repo) {
+  return (await out(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes'])) || '';
+}
+
 async function branches(repo) {
   const parse = (raw) =>
     (raw || '')
@@ -748,6 +753,7 @@ module.exports = {
   status,
   log,
   branches,
+  refsSignature,
   diff,
   commitFileDiff,
   commitFiles,

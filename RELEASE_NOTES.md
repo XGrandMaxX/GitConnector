@@ -4,6 +4,21 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.6
+
+<!-- en
+- **A deleted or pushed branch leaves the sidebar on the next tick**, not on your next click.
+-->
+
+- **Удалённая ветка пропадает из списка на ближайшем опросе.** Раньше боковой список ветвей
+  перерисовывался только при твоём действии - нажал что-нибудь, тогда и обновился. Ветка,
+  которую слили и удалили на сервере, висела в списке до следующего клика (те самые
+  ~20 секунд).
+
+  Теперь в сводку добавлен дешёвый отпечаток всех ссылок - одна git-команда, - и список
+  ветвей перерисовывается ровно тогда, когда ссылки действительно сдвинулись: пуш, fetch,
+  удаление ветки. В остальное время лишней работы нет.
+
 ## 0.12.5
 
 <!-- en

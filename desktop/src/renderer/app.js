@@ -290,6 +290,7 @@ async function selectRepo(r) {
   // which looked like "the tab did not respond".
   const seq = ++switchSeq;
   state.repo = r.path;
+  lastRefsSig = null; // a different repo's refs are always "changed"
   state.repoName = r.name;
   state.selected = null;
   state.selectedCommit = null;
@@ -365,9 +366,19 @@ async function refreshActive(opts) {
   }
 }
 
+let lastRefsSig = null;
 async function refreshActiveInner({ claim = true } = {}) {
   if (!state.repo) return;
   state.overview = await invoke('repo:overview', { repo: state.repo });
+  // Redraw the branch/remote sidebar when the refs actually moved - a push, a fetch, a
+  // deleted branch. Keyed off the cheap fingerprint in the overview, so the poll pays one
+  // git call for "did anything change" instead of the several branches() costs every tick,
+  // and a branch that disappeared on the server leaves the list on the next tick rather
+  // than lingering until you click something.
+  if (state.overview.refsSig !== lastRefsSig) {
+    lastRefsSig = state.overview.refsSig;
+    renderSidebarBranches().catch(() => {});
+  }
   const { status, coordination } = state.overview;
   const changeCount = status.staged.length + status.unstaged.length + status.untracked.length + status.conflicted.length;
   setPill('n-changes', changeCount, false);
