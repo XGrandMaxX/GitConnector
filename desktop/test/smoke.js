@@ -86,6 +86,29 @@ const ERR_HOOK = `(() => {
   return true;
 })()`;
 
+/**
+ * Opening a dialog must leave the caret in its field, or you type and nothing happens.
+ * Separate from DRIVE because focusField retries across animation frames, so this has to
+ * await them rather than read the answer synchronously.
+ */
+const DRIVE_FOCUS = `(async () => {
+  const frames = (n) => new Promise((r) => {
+    const step = () => (--n <= 0 ? r() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  });
+  const seen = {};
+  document.getElementById('branch-modal').classList.add('hidden');
+  openBranchDialog();
+  await frames(12);
+  seen.branch = document.activeElement ? document.activeElement.id : '';
+  closeBranchDialog();
+  openRemoteDialog();
+  await frames(12);
+  seen.remote = document.activeElement ? document.activeElement.id : '';
+  document.getElementById('remote-modal').classList.add('hidden');
+  return seen;
+})()`;
+
 /** Drives the UI the way a person doing the smoke test is supposed to. */
 const DRIVE = `(() => {
   const out = {};
@@ -119,7 +142,19 @@ const DRIVE = `(() => {
   // The row shows the NAME; the full path lives on the row and in its tooltip.
   out.unstagedTexts = rows.map(function (li) { var e = li.querySelector('.fname'); return e ? e.textContent : ''; });
   out.unstagedPaths = rows.map(function (li) { return li.dataset.path || ''; });
+  // The status letter each row shows. A new file must read as an addition, not as git's
+  // plumbing "?" - which also rendered uncoloured, since only M/A/D/R/U are styled.
+  out.unstagedCodes = rows.map(function (li) { var e = li.querySelector('.code'); return e ? e.textContent : ''; });
   out.unstagedDirs = document.querySelectorAll('#list-unstaged li.dirrow').length;
+  // Nesting has to be visible: a file must sit further right than the folder holding it,
+  // and the deepest folder row is the one directly above the first file row.
+  var allRows = Array.from(document.querySelectorAll('#list-unstaged li'));
+  out.nesting = allRows.map(function (li) {
+    return { dir: li.classList.contains('dirrow'), pad: parseInt(li.style.paddingLeft, 10) || 0 };
+  });
+  // A folder must be actionable by double-click, not only through the context menu.
+  var firstDir = document.querySelector('#list-unstaged li.dirrow');
+  out.dirHasDblClick = !!(firstDir && typeof firstDir.ondblclick === 'function');
   out.stagedRows = document.querySelectorAll('#list-staged li[data-path]').length;
 
   // ---- All Commits ----
@@ -245,6 +280,12 @@ app.whenReady().then(async () => {
     return;
   }
 
+  const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  check('the New branch dialog opens with the caret in its field',
+    focusSeen && focusSeen.branch === 'branch-name', JSON.stringify(focusSeen));
+  check('...and so does the Add remote dialog',
+    focusSeen && focusSeen.remote === 'rm-name', JSON.stringify(focusSeen));
+
   const texts = out.unstagedTexts || [];
   check('Local Changes lists every changed file', out.unstagedRows === 3, out.unstagedRows + ' rows');
   // The 0.4.8 regression in one assertion: rows must show paths, not some stray value.
@@ -254,6 +295,22 @@ app.whenReady().then(async () => {
     JSON.stringify(texts));
   check('rows carry the path that actions use',
     (out.unstagedPaths || []).every((p) => p && p.includes('/')), JSON.stringify(out.unstagedPaths));
+  {
+    // Walk the rendered rows: every file must be indented past the nearest folder above it.
+    const rowsN = out.nesting || [];
+    let lastDirPad = null;
+    let flat = null;
+    for (const r of rowsN) {
+      if (r.dir) lastDirPad = r.pad;
+      else if (lastDirPad !== null && r.pad <= lastDirPad) { flat = `file at ${r.pad} <= folder at ${lastDirPad}`; break; }
+    }
+    check('files sit inside the folder that holds them', rowsN.length > 0 && !flat, flat || `${rowsN.length} rows`);
+  }
+  check('a folder can be staged by double-click', out.dirHasDblClick === true);
+  check('every row shows a status letter, never "?"',
+    (out.unstagedCodes || []).length === 3 &&
+    (out.unstagedCodes || []).every((c) => /^[MADRU]$/.test(c)),
+    JSON.stringify(out.unstagedCodes));
   check('a path with a space and a non-ASCII name survives',
     texts.some((t) => t.includes('notes')), JSON.stringify(texts));
   check('folders are drawn, so the tree really is a tree', (out.unstagedDirs || 0) > 0, String(out.unstagedDirs));

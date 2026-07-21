@@ -156,14 +156,20 @@ async function status(repo) {
     const x = entry[0];
     const y = entry[1];
     const file = entry.slice(3);
-    if (x === 'R' || y === 'R') i++; // rename: consume "from" path chunk
+    // A rename or copy is ONE status row but TWO index entries: the new path added and
+    // the old path deleted. -z carries the old path as the next field. It is kept, not
+    // just skipped, because anything acting on the row has to act on both halves -
+    // resetting only the new path leaves the deletion of the old one staged, which is
+    // how "Unstage all" used to leave rows behind that nothing could clear.
+    const renamed = x === 'R' || y === 'R' || x === 'C' || y === 'C';
+    const from = renamed ? parts[++i] : null;
     if (x === '?' && y === '?') { res.untracked.push(file); continue; }
     if (x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) {
       res.conflicted.push(file);
       continue;
     }
-    if (x !== ' ' && x !== '?') res.staged.push({ path: file, code: x });
-    if (y !== ' ' && y !== '?') res.unstaged.push({ path: file, code: y });
+    if (x !== ' ' && x !== '?') res.staged.push(from ? { path: file, code: x, from } : { path: file, code: x });
+    if (y !== ' ' && y !== '?') res.unstaged.push(from ? { path: file, code: y, from } : { path: file, code: y });
   }
   return res;
 }
@@ -440,7 +446,27 @@ async function fileAtCommit(repo, sha, file) {
 
 // ---- mutations -----------------------------------------------------------
 const stage = (repo, files) => runGitMut(repo, ['add', '--', ...files]);
-const unstage = (repo, files) => runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files]);
+
+/**
+ * Take paths out of the index - including the half of a rename that has no row of its own.
+ *
+ * A staged rename shows as one row naming the NEW path, while the index holds two entries:
+ * the new path added and the old path deleted. Resetting only the named path left the
+ * deletion staged, and since no row named the old path, "Unstage all" appeared to ignore
+ * those files and nothing in the UI could reach them. A Unity rename moves the .meta file
+ * too, so they always turned up in pairs.
+ */
+async function unstage(repo, files) {
+  const wanted = new Set(files);
+  const extra = [];
+  const st = await status(repo).catch(() => null);
+  if (st) {
+    for (const f of st.staged) {
+      if (f.from && wanted.has(f.path) && !wanted.has(f.from)) extra.push(f.from);
+    }
+  }
+  return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra]);
+}
 async function discard(repo, files) {
   const st = await status(repo);
   const untracked = files.filter((f) => st.untracked.includes(f));

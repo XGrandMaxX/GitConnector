@@ -457,9 +457,17 @@ app.whenReady().then(() => {
       // teammate discards a change and you stare at a stale row long enough to wonder
       // whether the app is working at all. Waiting is a state the app knows it is in, so
       // it should pay attention during it and go back to idle afterwards.
+      // Idle in the background costs more than it looks. A poll is a dozen git processes,
+      // and on Windows every process creation is inspected by Defender's real-time
+      // protection - so a hidden window quietly asking "anything new?" every eight
+      // seconds shows up as an antivirus service burning CPU while you work in Unity.
+      // Nobody is reading the window, so slow down; focus polls immediately anyway, and
+      // anything actually being waited on keeps the fast cadence regardless.
+      const awake = !win || win.isDestroyed() || (win.isFocused() && !win.isMinimized());
+      const idleMs = awake ? secs * 1000 : Math.max(secs * 1000, 60000);
       const wait = waitingOnSomething
         ? Math.max(500, 2000 - (Date.now() - started))
-        : Math.max(500, secs * 1000 - (Date.now() - started));
+        : Math.max(500, idleMs - (Date.now() - started));
       pollTimer = setTimeout(loop, wait);
     })();
   };

@@ -82,6 +82,28 @@ async function withBusy(fn) {
   try { return await fn(); } finally { setBusy(false); }
 }
 
+/**
+ * Put the caret in a field that has just been revealed, and make sure it landed.
+ *
+ * `focus()` is a request, not a guarantee. It does nothing at all while the element is
+ * still display:none, and anything running afterwards can take focus back. The dialogs
+ * fired a single attempt - one of them on a 30ms timer - and never checked the result, so
+ * now and then a dialog opened with the caret nowhere and typing went into the void.
+ * Because clicking the field is the natural thing to try next, and that works, it looked
+ * random rather than broken. This keeps asking across a few frames until the field
+ * actually holds focus, then stops.
+ */
+function focusField(el, tries = 8) {
+  if (!el) return;
+  const attempt = (left) => {
+    if (el.isConnected && el.getClientRects().length) {
+      try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+    }
+    if (document.activeElement !== el && left > 0) requestAnimationFrame(() => attempt(left - 1));
+  };
+  attempt(tries);
+}
+
 // Client-side glob ignore matching (mirrors lock-core; keeps auto-claim network-quiet).
 function globToRe(g) {
   let re = '';
@@ -575,7 +597,7 @@ function toggleTerminal(show) {
   $('btn-term').classList.toggle('active', on);
   if (on) {
     $('term-cwd').textContent = state.repo || '';
-    setTimeout(() => $('term-cmd').focus(), 30);
+    focusField($('term-cmd'));
   }
   appCfg.termOpen = on;
   invoke('app:setSettings', { termOpen: on }).catch(() => {});
@@ -700,7 +722,7 @@ function openRemoteDialog() {
   $('rm-hint').textContent = '';
   $('rm-test-result').textContent = '';
   $('remote-modal').classList.remove('hidden');
-  $('rm-name').focus();
+  focusField($('rm-name'));
 }
 
 async function testRemoteUrl() {
@@ -773,7 +795,7 @@ function openBranchDialog() {
   $('branch-checkout').checked = true;
   $('branch-hint').textContent = '';
   $('branch-modal').classList.remove('hidden');
-  setTimeout(() => $('branch-name').focus(), 30);
+  focusField($('branch-name'));
 }
 function closeBranchDialog() { $('branch-modal').classList.add('hidden'); }
 
@@ -1566,6 +1588,19 @@ function foldersOf(node, prefix) {
 /** Folders the user has collapsed, per pane. Open by default - this is a list of changes. */
 const closedDirs = { staged: new Set(), unstaged: new Set() };
 
+/** Pending folder-collapse, held briefly so a double-click can cancel it. */
+let dirClickTimer = null;
+/** One nesting level, in pixels. */
+const TREE_STEP = 16;
+/**
+ * Extra indent for a file that sits inside a folder.
+ *
+ * Without it a file lined up under its folder's twisty rather than under its NAME, so a
+ * folder and its contents read as siblings and the tree looked flat. Only files at depth
+ * are inset - a file at the repository root has no folder to sit inside.
+ */
+const TREE_FILE_INSET = 14;
+
 function renderChangeTree(ul, items, staged) {
   const closed = closedDirs[staged ? 'staged' : 'unstaged'];
   const walk = (node, prefix, depth) => {
@@ -1574,16 +1609,28 @@ function renderChangeTree(ul, items, staged) {
       li.className = 'dirrow';
       li.dataset.dir = d.path;
       li.dataset.staged = staged ? '1' : '';
-      li.style.paddingLeft = (6 + depth * 14) + 'px';
+      li.style.paddingLeft = (6 + depth * TREE_STEP) + 'px';
       const shut = closed.has(d.path);
       li.innerHTML =
         '<span class="tw">' + (shut ? '▸' : '▾') + '</span>' +
         '<span class="fico dir">' + FICONS.folder + '</span>' +
         '<span class="dname">' + esc(d.label) + '</span>';
+      // Collapsing waits a moment to see whether a second click is coming. A double-click
+      // stages or unstages the whole folder, and toggling the tree on the first of those
+      // two clicks would rebuild the list out from under the second one.
       li.onclick = () => {
-        if (shut) closed.delete(d.path); else closed.add(d.path);
-        renderChanges();
+        clearTimeout(dirClickTimer);
+        dirClickTimer = setTimeout(() => {
+          if (closed.has(d.path)) closed.delete(d.path); else closed.add(d.path);
+          renderChanges();
+        }, 200);
       };
+      li.ondblclick = () => {
+        clearTimeout(dirClickTimer);
+        const files = filesUnder(d.path, staged);
+        if (files.length) rowAction(staged ? 'unstage' : 'stage', files);
+      };
+      li.title = d.path + (staged ? '  (double-click to unstage the folder)' : '  (double-click to stage the folder)');
       ul.appendChild(li);
       if (!shut) walk(d.node, d.path, depth + 1);
     }
@@ -1600,7 +1647,7 @@ function fileRow(f, staged, depth = 0) {
   const p = typeof f === 'string' ? f : f.path;
   const name = (typeof f === 'object' && f.name) || p.split('/').pop();
   const li = document.createElement('li');
-  li.style.paddingLeft = (6 + depth * 14) + 'px';
+  li.style.paddingLeft = (6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0)) + 'px';
   const lock = lockFor(p);
   let lockHtml = '';
   if (lock && lock.state) {
@@ -1622,11 +1669,17 @@ function fileRow(f, staged, depth = 0) {
     }
   }
   const kind = fileKind(name);
+  // An untracked file borrows A's letter and colour, so say which kind of "added" it is;
+  // a rename's row names only where the file landed, so say where it came from.
+  const means = f && f.untracked
+    ? 'new, not tracked yet'
+    : (f && f.from ? 'renamed from ' + f.from : CODE_MEANS[code] || code);
   li.innerHTML =
-    '<span class="code ' + codeClass(code) + '" title="' + esc(CODE_MEANS[code] || code) + '">' + esc(code) + '</span>' +
+    '<span class="code ' + codeClass(code) + '" title="' + esc(means) + '">' + esc(code) + '</span>' +
     '<span class="fico ' + kind + '">' + FICONS[kind] + '</span>' +
     '<span class="fname">' + esc(name) + '</span>' + lockHtml;
-  li.title = p + (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
+  li.title = p + (f && f.from ? '\nrenamed from ' + f.from : '') +
+    (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
   li.onclick = (e) => pickFile(p, staged, e);
   li.dataset.path = p;
   li.dataset.staged = staged ? '1' : '';
@@ -1651,7 +1704,10 @@ function renderChanges() {
   const changed = [
     ...status.unstaged,
     ...status.conflicted.map((p) => ({ path: p, code: 'U' })),
-    ...status.untracked.map((p) => ({ path: p, code: '?' })),
+    // "A", not "?". A file you just created is an addition waiting to be staged, and that
+    // is what every other client calls it; "?" is git's plumbing word for the same thing
+    // and it rendered as an unstyled grey glyph next to properly coloured M and D rows.
+    ...status.untracked.map((p) => ({ path: p, code: 'A', untracked: true })),
   ];
   renderChangeTree(unstaged, changed.map(asItem), false);
   // Both sections always visible, with live counts.
@@ -2134,7 +2190,10 @@ async function loadHistoryInner() {
   // Two loads can interleave (setView does not await). Whoever started last owns the
   // table - and a load started before a repo switch must never paint into the new one.
   if (seq !== historySeq || state.repo !== forRepo) return;
-  state.commits = commits;
+  // A repository git cannot read yet - mid-clone, a bad path, no commits at all - answers
+  // with something that is not a list. Storing it turned the next step into "commits is
+  // not iterable" and left History showing the previous repository's rows.
+  state.commits = Array.isArray(commits) ? commits : [];
   state.graph = computeGraph(state.commits);
   renderCommitRows(true);
 }

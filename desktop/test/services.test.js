@@ -1537,12 +1537,30 @@ async function main() {
 
     // A batched diff that ERRORS must read as "differs" (claim held), never as
     // "nothing changed" - the per-path predicate it replaced failed that way too.
+    //
+    // The failure is injected rather than provoked, and deliberately so: the natural way
+    // to break the diff is to point at a missing baseline, but then the path is not on
+    // the baseline either, divergesFromShared answers from THAT branch and never reaches
+    // the fallback - so the test would pass without touching what it claims to guard.
+    // Here the baseline is real and only the batched diff is broken.
     const bpCfg = require('../../scripts/config').loadConfig(bp);
-    const brokenPre = locksMod.gcPrecomp(bp, { ...bpCfg, integrationBranch: 'no-such-branch' },
-      ['Assets/Real.asset'], { intTip: 'pretend-it-exists' });
-    check('a failed batch diff is reported as failed', brokenPre.diff.ok === false);
-    check('...and the claim is held, not released',
+    const goodPre = locksMod.gcPrecomp(bp, bpCfg, ['Assets/Real.asset']);
+    check('the file IS on the shared branch, so the fallback is the only way out',
+      goodPre.blobAt(goodPre.baselineRev, 'Assets/Real.asset') !== null);
+    const brokenPre = {
+      intRef: goodPre.intRef, intExists: goodPre.intExists, baselineRev: goodPre.baselineRev,
+      working: goodPre.working, remoteRefs: goodPre.remoteRefs, blobAt: goodPre.blobAt,
+      localRefs: goodPre.localRefs, branch: goodPre.branch,
+      diff: { ok: false, set: new Set() },
+    };
+    check('trusting the errored set would call it unchanged',
+      brokenPre.diff.set.has('Assets/Real.asset') === false);
+    check('...but the claim is held, not released',
       locksMod.divergesFromShared(bp, bpCfg, 'Assets/Real.asset', brokenPre) === true);
+    // And the healthy batch must still agree with the per-path answer.
+    check('a working batch says the same as asking file by file',
+      locksMod.divergesFromShared(bp, bpCfg, 'Assets/Real.asset', goodPre) ===
+      locksMod.divergesFromShared(bp, bpCfg, 'Assets/Real.asset'));
   }
 
   console.log('\n[the verdict cache settles]');
@@ -1574,6 +1592,65 @@ async function main() {
     check('...while the claim is still held',
       LockService.summary(st).mine.some((m) => m.path === 'Assets/Held.asset'),
       JSON.stringify(LockService.summary(st).mine.map((m) => m.path)));
+    // A quiet registry alone does not prove the cache settled - a cache that was never
+    // written would also leave the tip alone, while re-deciding everything each tick. The
+    // stamps have to be ON the stored record.
+    {
+      const locksMod = require('../../scripts/locks');
+      const stCfg = require('../../scripts/config').loadConfig(st);
+      const stStore = locksMod.attachIndex(new (require('../../scripts/gitstore').GitStore)(st, stCfg));
+      stStore.ensureBranch();
+      const rec = JSON.parse(stStore.read(locksMod.lockStorePath('Assets/Held.asset')) || '{}');
+      check('the verdict stamps are actually persisted',
+        rec.checkedHeld === true && typeof rec.checkedRemotes === 'string' &&
+        rec.checkedDiverging !== undefined && rec.unmergedOn !== undefined,
+        JSON.stringify({ held: rec.checkedHeld, diverging: rec.checkedDiverging, unmergedOn: rec.unmergedOn }));
+    }
+  }
+
+  console.log('\n[a rename is two index entries, not one]');
+  {
+    const rn = P.join(tmp, 'renames');
+    git(tmp, ['clone', '-q', remote, rn]);
+    git(rn, ['config', 'user.email', 'rn@x']);
+    git(rn, ['config', 'user.name', 'rn']);
+    // Big enough that git's similarity detection reports a rename rather than add+delete.
+    write(P.join(rn, 'Stonewall 3.mat'), 'shader\n'.repeat(80));
+    write(P.join(rn, 'Stonewall 3.mat.meta'), 'guid: 1234\n'.repeat(40));
+    write(P.join(rn, 'Keep.mat'), 'keep\n');
+    git(rn, ['add', '-A']); git(rn, ['commit', '-qm', 'base']);
+
+    // What Unity does when an asset is renamed: the file and its .meta move together.
+    fs.renameSync(P.join(rn, 'Stonewall 3.mat'), P.join(rn, 'Stonewall 1.mat'));
+    fs.renameSync(P.join(rn, 'Stonewall 3.mat.meta'), P.join(rn, 'Stonewall 1.mat.meta'));
+    write(P.join(rn, 'Keep.mat'), 'keep, edited\n');
+    git(rn, ['add', '-A']);
+
+    const st1 = await gitSvc.status(rn);
+    const ren = st1.staged.filter((f) => f.code === 'R');
+    check('a staged rename is reported once', ren.length === 2, JSON.stringify(st1.staged));
+    check('...and it remembers where the file came from',
+      ren.every((f) => f.from && f.from.startsWith('Stonewall 3.mat')),
+      JSON.stringify(ren.map((f) => f.from)));
+
+    // "Unstage all" passes the rows it can see - which never name the old path.
+    await gitSvc.unstage(rn, st1.staged.map((f) => f.path));
+    const st2 = await gitSvc.status(rn);
+    check('unstaging the rows clears the whole index',
+      st2.staged.length === 0, JSON.stringify(st2.staged));
+    check('...and the work is still there, just unstaged',
+      st2.untracked.includes('Stonewall 1.mat') && st2.unstaged.some((f) => f.path === 'Keep.mat'),
+      JSON.stringify({ untracked: st2.untracked, unstaged: st2.unstaged }));
+
+    // One file at a time must behave the same - the context menu and double-click use it.
+    git(rn, ['add', '-A']);
+    const st3 = await gitSvc.status(rn);
+    const one = st3.staged.filter((f) => f.code === 'R')[0];
+    await gitSvc.unstage(rn, [one.path]);
+    const st4 = await gitSvc.status(rn);
+    check('unstaging one rename does not strand its other half',
+      !st4.staged.some((f) => f.path === one.from),
+      JSON.stringify(st4.staged));
   }
 
   console.log('\n[a claim that stopped diverging can still age out]');
