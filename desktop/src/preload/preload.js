@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // Pick a folder via the native dialog.
   pickFolder: () => ipcRenderer.invoke('app:pickFolder'),
+  pollNow: () => ipcRenderer.send('app:pollNow'),
 
   // Tell main which repo is active (drives background polling).
   setActiveRepo: (repo) => ipcRenderer.send('app:setActiveRepo', repo),

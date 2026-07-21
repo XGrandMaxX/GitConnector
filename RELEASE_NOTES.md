@@ -4,6 +4,24 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.9
+
+<!-- en
+- **Opening a repo or a view syncs immediately** instead of waiting out the poll interval.
+-->
+
+- **Открытие репозитория и переход на вкладку теперь сразу синхронизируются.** Раньше при
+  переключении менялась только переменная - «какой репозиторий активен», - а первая
+  синхронизация ждала таймер: до 8 секунд, плюс 1.5 секунды задержки на холодном старте.
+
+  Всё это время счётчики Pull и Push стояли пустыми, а Coordination показывала то, что
+  осталось от прошлого тика. Со стороны это выглядит как «приложение не заметило» - и
+  нажатие на All Commits «чинило» ровно потому, что дёргало git вручную.
+
+  Теперь смена репозитория и вход в Coordination или список коммитов запускают
+  синхронизацию немедленно. Интерфейс при этом не блокируется: работа идёт на сетевом
+  воркере, а экран перерисовывается, когда она доложит.
+
 ## 0.12.8
 
 <!-- en

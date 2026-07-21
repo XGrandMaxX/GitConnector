@@ -556,7 +556,14 @@ function setView(view) {
   $('view-' + view).classList.remove('hidden');
   if (view === 'changes') renderChanges();
   if (view === 'history') loadHistory(true);
-  if (view === 'coord') { renderCoord(); refreshCoordSettings(); }
+  if (view === 'coord') {
+    renderCoord();
+    refreshCoordSettings();
+    // Opening this view is a request for current shared state, not a request to wait out
+    // the interval - so it syncs now instead of showing whatever the last tick left.
+    if (window.api.pollNow) window.api.pollNow();
+  }
+  if (view === 'history' && window.api.pollNow) window.api.pollNow();
 }
 
 /** Show/hide the bottom console panel. */

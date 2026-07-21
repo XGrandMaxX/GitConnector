@@ -399,8 +399,21 @@ app.whenReady().then(() => {
 
   // Renderer tells us which repo is in focus (drives the background poller).
   ipcMain.on('app:setActiveRepo', (_e, repo) => {
+    const changed = repo !== activeRepo;
     activeRepo = repo;
+    // Sync THIS repo now rather than at the next tick.
+    //
+    // Opening or switching to a repo only moved this variable, so the first fetch of its
+    // branches waited for the poll - up to 8 seconds, plus the 1.5 s start delay on a cold
+    // launch. Until then Pull and Push showed no counts and Coordination showed whatever
+    // was last written locally, which reads as the app not noticing. Nothing here blocks
+    // the UI: the poll runs on the net worker and the renderer repaints when it reports.
+    if (changed && repo) pollActiveRepo();
   });
+  // Opening a view that shows shared state - Coordination, the commit list - is a direct
+  // request for current information, so it syncs rather than waiting out the interval.
+  ipcMain.on('app:pollNow', () => { pollActiveRepo(); });
+
   ipcMain.handle('app:pickFolder', async () => {
     const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
     return { ok: true, data: res.canceled ? null : res.filePaths[0] };
