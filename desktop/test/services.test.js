@@ -1252,6 +1252,53 @@ async function main() {
   check('an ordinary push offers no link',
     gitSvc.mergeRequestUrl('To https://gitlab.com/x/y.git\n   abc..def  dev -> dev') === '');
 
+  // ---- a claim must let go after commit + push ----
+  // The complaint: "I commit or push and YOUR CLAIMS is still full." Two causes, both here.
+  console.log('\n[claims let go]');
+  const lg = P.join(tmp, 'letgo');
+  git(tmp, ['clone', '-q', remote, lg]);
+  git(lg, ['config', 'user.email', 'lg@x']);
+  git(lg, ['config', 'user.name', 'lg']);
+  LockService.init(lg);
+  LockService.setConfig(lg, 'integrationBranch', 'main');
+  const lgRel = 'ProjectSettings/GraphicsSettings.asset';
+  write(P.join(lg, lgRel), 'v1\n');
+  git(lg, ['add', '-A']); git(lg, ['commit', '-qm', 'add settings']); git(lg, ['push', '-q', 'origin', 'main']);
+  git(lg, ['fetch', '-q', 'origin']);
+  const lgHeld = () => LockService.summary(lg).mine.map((m) => m.path);
+
+  write(P.join(lg, lgRel), 'v2 - unity rewrote it\n');
+  LockService.autoClaimChanges(lg, [lgRel]);
+  check('an edited file is claimed', lgHeld().includes(lgRel), JSON.stringify(lgHeld()));
+
+  // A commit alone must NOT free it - the work is still on this machine only. But it must
+  // be RE-EXAMINED: the cache keyed only on the working file and the refs skipped commits
+  // entirely, because committing changes neither.
+  git(lg, ['add', '-A']); git(lg, ['commit', '-qm', 'graphics tweak']);
+  LockService.sync(lg);
+  check('a commit alone keeps the claim', lgHeld().includes(lgRel), JSON.stringify(lgHeld()));
+
+  git(lg, ['push', '-q', 'origin', 'main']);
+  git(lg, ['fetch', '-q', 'origin']);
+  LockService.sync(lg);
+  check('pushing lets it go', !lgHeld().includes(lgRel), JSON.stringify(lgHeld()));
+
+  // The permanently stuck shape: an automatic claim that never registered as diverged.
+  // It used to be held until the 72h TTL, because the "intent claim" rule applied to it.
+  const lgRel2 = 'ProjectSettings/UniversalRP.asset';
+  write(P.join(lg, lgRel2), 'urp\n');
+  git(lg, ['add', '-A']); git(lg, ['commit', '-qm', 'add urp']); git(lg, ['push', '-q', 'origin', 'main']);
+  git(lg, ['fetch', '-q', 'origin']);
+  LockService.autoClaimChanges(lg, [lgRel2]);
+  LockService.sync(lg);
+  check('an automatic claim on an unchanged file does not stick',
+    !lgHeld().includes(lgRel2), JSON.stringify(lgHeld()));
+
+  // ...while a deliberate Lock on the same file is a reservation and stays.
+  LockService.claim(lg, [lgRel2], 'reserving this');
+  LockService.sync(lg);
+  check('a deliberate Lock is still a reservation', lgHeld().includes(lgRel2), JSON.stringify(lgHeld()));
+
   // ---- the config memo must never hide a write ----
   // loadConfig shells out to git and is called four or more times per refresh, so the
   // assembled result is memoised briefly. That is only safe if every write clears it: a

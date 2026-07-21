@@ -581,6 +581,7 @@ function runGc(root, cfg, store) {
   // One line summarising every remote-tracking ref: name and object id. One git call for
   // the whole pass, and it changes exactly when somebody pushes - which is the event the
   // cache above has to notice.
+  const headTip = util.gitOut(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root }) || '';
   const remoteFingerprint = util.gitOut(
     ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
   ) || '';
@@ -615,7 +616,7 @@ function runGc(root, cfg, store) {
     // not changed, and the cache said there was nothing to reconsider. Claims outlived
     // the branch they were made on because of a shortcut that never looked at the server.
     const wh0 = util.workingBlobHash(root, rec.path);
-    if (rec.checkedWorking === wh0 && rec.checkedInt === intTip
+    if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHead === headTip
         && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true) {
       if (heartbeatStale(rec)) {
         rec.updatedAt = util.nowIso();
@@ -638,10 +639,11 @@ function runGc(root, cfg, store) {
       // neither input has moved. Only stamped on a claim that stays held - a released one
       // is gone, and a claim we did not evaluate must never look evaluated.
       const wh = wh0;
-      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true) {
+      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHead !== headTip || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true) {
         rec.checkedWorking = wh0;
         rec.checkedInt = intTip;
         rec.checkedRemotes = remoteFingerprint;
+        rec.checkedHead = headTip;
         rec.checkedHeld = true;
       }
       let changed = false;

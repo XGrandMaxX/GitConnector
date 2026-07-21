@@ -572,9 +572,17 @@ function unmergedRefFor(root, cfg, rec) {
  *   the answer costs a git spawn or three, and gc needs it for its own reasons anyway.
  */
 function isResolved(root, cfg, rec, diverging) {
-  // An intent-only claim (never actually diverged) is kept until explicit release
-  // or TTL - it is protecting a file the owner is about to edit.
-  if (!rec.everDiverged) return false;
+  // An intent-only claim - one on a file that never actually changed - is held until it is
+  // released by hand or ages out. That is right for a RESERVATION: a deliberate Lock, or a
+  // file the queue just handed you, both of which mean "this is mine to edit next" before
+  // any editing has happened.
+  //
+  // It is wrong for an AUTOMATIC claim. Those exist only because a file was modified, so
+  // if the file never registered as modified the reason was never true - and the claim
+  // then outlives every commit and push, which is the bug behind "I pushed and YOUR CLAIMS
+  // is still full". Automatic ones are judged on the ordinary rule below instead.
+  const automatic = String(rec.origin || '').startsWith('auto');
+  if (!rec.everDiverged && !automatic) return false;
 
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   if (refExists(root, intRef)) {
