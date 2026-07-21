@@ -269,14 +269,14 @@ const core = {
       // identical to the shared branch, so "still locked" reads as broken rather than as
       // "your work is on a branch nobody has merged". Naming the branch turns a bug report
       // into a decision.
-      mine: mineLocks.map((l) => {
-        if (l.mode === 'lite' || !l.everDiverged) return l;
-        if (locks.divergesFromShared(repo, cfg, l.path)) return l;
-        if (locks.workIsShared(repo, cfg, l)) return l;
-        // Name the ref actually holding the work, not the branch we happened to be on when
-        // the claim was made - after a rename or a switch those are different answers.
-        return { ...l, unmergedOn: locks.unmergedRefFor(repo, cfg, l) || l.workBranch || l.branch || '' };
-      }),
+      // Read straight off the records. This used to re-derive "why is this still held"
+      // with two or three git invocations PER CLAIM, on every summary - and a summary runs
+      // after every stage, commit, push and checkout. At 130 changed files that was
+      // hundreds of processes per action, which is precisely the "ten seconds to stage,
+      // thirty to commit" report. gc now stamps unmergedOn onto the record when it
+      // evaluates the claim (under its own change-detection cache), so the UI's question
+      // costs a registry read and nothing else.
+      mine: mineLocks,
       others: all
         .filter((l) => l.owner !== cfg.owner)
         .map((l) => ({
@@ -312,6 +312,10 @@ const core = {
     const { store } = ctx(repo);
     const ignore = cfg.lockIgnore || [];
     const exceptions = readExceptions(repo);
+    // One batch of git answers for the whole change set. Minting a claim costs about
+    // ten git processes on its own; at 130 modified files that was over a thousand,
+    // all of it behind the busy spinner after a discard or a branch switch.
+    const pre = locks.gcPrecomp(repo, cfg, changedPaths);
     const changes = [];
     const claimed = [];
     // Paths we will never claim. Reported back so the caller can stop offering them:
@@ -364,7 +368,7 @@ const core = {
       }
       const cl = locks.classify(store, cfg, rel);
       if (cl.state === 'self' || cl.state === 'busy') continue; // already ours / someone else's
-      const rec = locks.makeClaimRecord(repo, cfg, rel, { note: 'local change', origin: 'auto-desktop' });
+      const rec = locks.makeClaimRecord(repo, cfg, rel, { note: 'local change', origin: 'auto-desktop' }, pre);
       changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });
       claimed.push(rel);
     }

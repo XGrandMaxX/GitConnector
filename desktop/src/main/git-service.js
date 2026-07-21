@@ -130,6 +130,17 @@ async function branchInfo(repo) {
       info.behind = behind;
       info.ahead = ahead;
     }
+  } else if (head !== 'HEAD') {
+    // No upstream yet - a fresh branch, or a repo before the first push. The commits are
+    // still unpushed, and "Push 1" must say so; counting against every remote-tracking
+    // ref finds what has not reached the server anywhere, without naming a remote.
+    // Gated on a remote existing at all: in a repo with none, every commit ever made is
+    // technically unpushed and the badge would just show the length of history.
+    const remotes = await out(repo, ['remote']);
+    if (remotes) {
+      const n = await out(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes']);
+      info.ahead = parseInt(n, 10) || 0;
+    }
   }
   return info;
 }

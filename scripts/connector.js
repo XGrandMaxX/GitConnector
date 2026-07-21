@@ -585,6 +585,18 @@ function runGc(root, cfg, store) {
   const remoteFingerprint = util.gitOut(
     ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
   ) || '';
+  // Every working hash in ONE spawn. The fast-path needs a hash per record just to ask
+  // "did this file move", and paying a process per file made a pass over 130 held claims
+  // cost seconds before it had decided anything.
+  const whAll = util.workingBlobHashBatch(root, mine.map((r) => r.path));
+  // Batch answers for the full evaluation too. The fast-path only helps while nothing
+  // moves - a commit moves HEAD, HEAD keys the cache, so one commit re-evaluates every
+  // claim, and per-claim git spawns made that 36 seconds at 130 files.
+  const pre = locks.gcPrecomp(root, cfg, mine.map((r) => r.path), {
+    intTip, remoteFingerprint, working: whAll,
+  });
+  // One branch for the whole pass - asking per record was 130 identical spawns.
+  const curBranch = util.currentBranch(root);
   for (const rec of mine) {
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
@@ -615,9 +627,13 @@ function runGc(root, cfg, store) {
     // be released by a push: the file on disk had not changed, the integration branch had
     // not changed, and the cache said there was nothing to reconsider. Claims outlived
     // the branch they were made on because of a shortcut that never looked at the server.
-    const wh0 = util.workingBlobHash(root, rec.path);
+    const wh0 = whAll.get(rec.path) != null ? whAll.get(rec.path) : null;
+    // `unmergedOn !== undefined` forces one full pass for records stamped by an older
+    // build - the UI now reads that field instead of deriving it, so a record that
+    // predates it must be evaluated once even though nothing has moved.
     if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHead === headTip
-        && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true) {
+        && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true
+        && rec.unmergedOn !== undefined) {
       if (heartbeatStale(rec)) {
         rec.updatedAt = util.nowIso();
         changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
@@ -626,8 +642,8 @@ function runGc(root, cfg, store) {
     }
 
     // Worked out once and handed to both users of it.
-    const diverging = locks.divergesFromShared(root, cfg, rec.path);
-    if (locks.isResolved(root, cfg, rec, diverging)) {
+    const diverging = locks.divergesFromShared(root, cfg, rec.path, pre);
+    if (locks.isResolved(root, cfg, rec, diverging, pre)) {
       const tomb = locks.tombstoneRecord(rec);
       changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n' });
       freed.push(rec.path);
@@ -639,12 +655,14 @@ function runGc(root, cfg, store) {
       // neither input has moved. Only stamped on a claim that stays held - a released one
       // is gone, and a claim we did not evaluate must never look evaluated.
       const wh = wh0;
+      let restamped = false;
       if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHead !== headTip || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true) {
         rec.checkedWorking = wh0;
         rec.checkedInt = intTip;
         rec.checkedRemotes = remoteFingerprint;
         rec.checkedHead = headTip;
         rec.checkedHeld = true;
+        restamped = true;
       }
       let changed = false;
       if (wh !== rec.workingHash) {
@@ -660,8 +678,17 @@ function runGc(root, cfg, store) {
       // branch again, why it matches is exactly what the working tree can no longer say.
       // DETACHED is never written: a rebase or a bisect passes through it, and one tick
       // landing there would erase the only pointer to the work.
+      // Why this claim is still held, written onto the record so the UI can read it
+      // without running git. Meaningful only when the working tree matches the shared
+      // branch but the work has not landed anywhere shared. A reservation that never
+      // diverged is held because its owner asked, not because work is parked somewhere -
+      // naming a branch on it would be an invention.
+      const unmerged = !diverging && rec.everDiverged
+        ? (locks.unmergedRefFor(root, cfg, rec, pre) || rec.workBranch || rec.branch || '')
+        : '';
+      if (rec.unmergedOn !== unmerged) { rec.unmergedOn = unmerged; changed = true; }
       if (diverging) {
-        const br = util.currentBranch(root);
+        const br = curBranch;
         if (br && br !== 'DETACHED' && br !== rec.workBranch) { rec.workBranch = br; changed = true; }
         // The content itself, while it still exists to be recorded. Once the working tree
         // matches the shared branch again there is nothing left to take a copy of.
@@ -673,6 +700,13 @@ function runGc(root, cfg, store) {
       // out - it just blocked the file until somebody went and asked.
       if (changed || (heartbeatStale(rec) && diverging)) {
         rec.updatedAt = util.nowIso();
+        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
+      } else if (restamped) {
+        // The verdict cache moved but the claim itself did not. Persist WITHOUT touching
+        // updatedAt - these stamps are what lets the next pass skip this claim, and losing
+        // them meant every pass after a commit re-evaluated all 130 records from scratch.
+        // updatedAt stays put because nothing about the claim's life happened: bumping it
+        // here would reset the 72-hour expiry on every commit anyone makes.
         changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
       }
     }

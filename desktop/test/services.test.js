@@ -73,6 +73,11 @@ async function main() {
   await gitSvc.createBranch(repo, 'feature-x');
   check('createBranch switches branch', (await gitSvc.branchInfo(repo)).branch === 'feature-x');
 
+  // The "Push 1" badge: a branch with no upstream still counts commits that are on no
+  // remote ref anywhere. feature-x carries "update a", which origin never saw.
+  const noUp = await gitSvc.branchInfo(repo);
+  check('no upstream: ahead counts unpushed commits', noUp.upstream === null && noUp.ahead === 1, JSON.stringify({ upstream: noUp.upstream, ahead: noUp.ahead }));
+
   // remote list must NOT contain the bare remote-HEAD symref ("origin")
   const brs = await gitSvc.branches(repo);
   check('remote list excludes bare "origin"', !brs.remote.some((b) => b.name === 'origin'), JSON.stringify(brs.remote.map((b) => b.name)));

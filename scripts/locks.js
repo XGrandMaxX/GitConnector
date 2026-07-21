@@ -16,6 +16,7 @@ const {
   pathKey,
   nowIso,
   workingBlobHash,
+  workingBlobHashBatch,
   blobAtRev,
   currentBranch,
   refExists,
@@ -27,6 +28,105 @@ const {
 function unchangedVsRev(root, rev, relPath) {
   const r = runGit(['diff', '--quiet', rev, '--', relPath], { cwd: root });
   return r.code === 0; // 0 = no difference, 1 = differs, other = error
+}
+
+/**
+ * Everything a gc pass asks git about, asked ONCE for the whole set of paths.
+ *
+ * Evaluating one claim costs five or six git processes. That is invisible at five
+ * claims and it is the whole story at 130: a commit moves HEAD, HEAD is part of every
+ * claim's cache key, so one commit re-evaluates every claim - which measured 36 seconds
+ * of process spawning on a real Unity checkout. Every question those processes answer
+ * is per-path data from a handful of shared sources, so the pass now reads each source
+ * once and the per-claim evaluation becomes map lookups.
+ *
+ * The evaluation functions take this as an optional trailing argument and fall back to
+ * the live one-path lookups without it, so single-file callers (classify, the hook) are
+ * unchanged.
+ */
+function gcPrecomp(root, cfg, paths, opts = {}) {
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  const intExists = opts.intTip != null ? !!opts.intTip : refExists(root, intRef);
+  const baselineRev = intExists ? intRef : 'HEAD';
+  const working = opts.working || workingBlobHashBatch(root, paths);
+
+  // Names only - the fingerprint the caller already read for its cache key carries them.
+  const remoteRefs =
+    opts.remoteFingerprint != null
+      ? String(opts.remoteFingerprint).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(' ')[0])
+      : (runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root }).stdout || '')
+          .split('\n').map((s) => s.trim()).filter(Boolean);
+  // Lazy: a pass where every claim hits its verdict cache never asks these questions,
+  // so the processes only run when some claim actually needs re-evaluating.
+  let _localRefs = null;
+  const localRefsFn = () => {
+    if (!_localRefs) {
+      _localRefs = (runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: root }).stdout || '')
+        .split('\n').map((s) => s.trim()).filter(Boolean);
+    }
+    return _localRefs;
+  };
+
+  // Every path that differs from the baseline, in one diff; membership is checked in
+  // JS. Not a pathspec per claimed file - `git diff` never learned --pathspec-from-file,
+  // and 130 paths on the command line flirt with the Windows argument limit. The same
+  // comparison as unchangedVsRev (working tree vs rev). --no-renames because a claimed
+  // path renamed away IS a divergence and rename detection would list only the new name.
+  let _diffSet = null;
+  const diffSetFn = () => {
+    if (!_diffSet) {
+      _diffSet = new Set();
+      if (paths.length) {
+        const r = runGit(['diff', '--name-only', '--no-renames', '-z', baselineRev], { cwd: root });
+        if (r.ok) for (const p of r.stdout.split('\0')) if (p) _diffSet.add(p);
+      }
+    }
+    return _diffSet;
+  };
+
+  // Blob ids for every path at a given ref, one process per REF instead of one per
+  // (ref, path) pair. cat-file answers one line per input line in order, so lines map
+  // back to paths by index; anything that is not an object id (missing file, missing
+  // ref) reads as null, same as blobAtRev.
+  const blobCache = new Map();
+  const blobAt = (ref, relPath) => {
+    let m = blobCache.get(ref);
+    if (!m) {
+      m = new Map();
+      if (paths.length) {
+        const r = runGit(['cat-file', '--batch-check=%(objectname)'], {
+          cwd: root,
+          input: paths.map((p) => `${ref}:${p}`).join('\n') + '\n',
+        });
+        const lines = r.ok ? r.stdout.split('\n') : [];
+        for (let i = 0; i < paths.length; i++) {
+          const ln = (lines[i] || '').trim();
+          m.set(paths[i], /^[0-9a-f]{40,64}$/.test(ln) ? ln : null);
+        }
+      }
+      blobCache.set(ref, m);
+    }
+    if (m.has(relPath)) return m.get(relPath);
+    const v = blobAtRev(root, ref, relPath); // a path outside the precomputed set
+    m.set(relPath, v);
+    return v;
+  };
+
+  let _branch = null;
+  return {
+    intRef,
+    intExists,
+    baselineRev,
+    working,
+    remoteRefs,
+    blobAt,
+    get localRefs() { return localRefsFn(); },
+    get diffSet() { return diffSetFn(); },
+    get branch() {
+      if (_branch === null) _branch = currentBranch(root);
+      return _branch;
+    },
+  };
 }
 
 const WHOLE_RANGE = { s: 1, e: 1e9 };
@@ -246,7 +346,13 @@ function classifyRegionEdit(store, cfg, relPath, targetRange) {
  *     divergence; an absent file means both sides agree it's gone.
  * Falls back to HEAD when no remote/integration branch is available (offline mode).
  */
-function divergesFromShared(root, cfg, relPath) {
+function divergesFromShared(root, cfg, relPath, pre) {
+  if (pre) {
+    const baselineBlob = pre.blobAt(pre.baselineRev, relPath);
+    const wh = pre.working.has(relPath) ? pre.working.get(relPath) : workingBlobHash(root, relPath);
+    if (baselineBlob === null) return wh !== null;
+    return pre.diffSet.has(relPath);
+  }
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   const baselineRev = refExists(root, intRef) ? intRef : 'HEAD';
   const baselineBlob = blobAtRev(root, baselineRev, relPath); // null if not present there
@@ -391,18 +497,22 @@ function getLock(store, repoRelPath) {
  * Create or refresh a claim for `repoRelPath` owned by `cfg.owner`.
  * Captures the baseline blobs so we can later detect "reverted" vs "merged".
  */
-function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
-  const everDiverged = !!opts.everDiverged || divergesFromShared(root, cfg, repoRelPath);
-  const headBlob = blobAtRev(root, 'HEAD', repoRelPath);
+function makeClaimRecord(root, cfg, repoRelPath, opts = {}, pre) {
+  // Roughly ten git processes without `pre`, which is fine for one file from a hook and
+  // was 20+ seconds of busy spinner when the desktop auto-claimed a 130-file change set.
+  const everDiverged = !!opts.everDiverged || divergesFromShared(root, cfg, repoRelPath, pre);
+  const headBlob = pre ? pre.blobAt('HEAD', repoRelPath) : blobAtRev(root, 'HEAD', repoRelPath);
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
-  const baseBlob = refExists(root, intRef) ? blobAtRev(root, intRef, repoRelPath) : headBlob;
-  const wh = workingBlobHash(root, repoRelPath);
+  const intExists = pre ? pre.intExists : refExists(root, intRef);
+  const baseBlob = intExists ? (pre ? pre.blobAt(intRef, repoRelPath) : blobAtRev(root, intRef, repoRelPath)) : headBlob;
+  const wh = pre && pre.working.has(repoRelPath) ? pre.working.get(repoRelPath) : workingBlobHash(root, repoRelPath);
+  const branchNow = pre ? pre.branch : currentBranch(root);
   const now = nowIso();
   return {
     path: repoRelPath,
     owner: cfg.owner,
     sessionId: opts.sessionId || null,
-    branch: currentBranch(root),
+    branch: branchNow,
     // Which branch THIS machine resolves claims against. Published so a teammate whose
     // copy disagrees is visible: they hold every lock forever, and until now the only
     // symptom was somebody else asking why a file never freed.
@@ -424,9 +534,9 @@ function makeClaimRecord(root, cfg, repoRelPath, opts = {}) {
     // path the edit has ALREADY happened by the time the hook runs, so this has to be
     // filled in here too - leaving it for the gc repair pass never fired, because that
     // pass is gated on everDiverged going false -> true and it is already true.
-    workBranch: opts.workBranch || (everDiverged ? currentBranch(root) : null),
+    workBranch: opts.workBranch || (everDiverged ? branchNow : null),
     // The bytes this claim's work produced. See workIsShared for why this and not a sha.
-    divergedBlob: opts.divergedBlob || (everDiverged ? workingBlobHash(root, repoRelPath) : null),
+    divergedBlob: opts.divergedBlob || (everDiverged ? wh : null),
     note: opts.note || '',
     origin: opts.origin || 'manual', // manual | auto-edit | override | takeover
     // A whole-file record on a MERGEABLE file only blocks other people when someone
@@ -477,9 +587,10 @@ function isSelfOwned(p) {
  * Records written before this field existed fall back to the branch captured at claim
  * time, which is the same answer whenever the work stayed where it started.
  */
-function workIsShared(root, cfg, rec) {
+function workIsShared(root, cfg, rec, pre) {
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
-  if (!refExists(root, intRef)) return true; // the offline branch of isResolved handles this
+  const intExists = pre ? pre.intExists : refExists(root, intRef);
+  if (!intExists) return true; // the offline branch of isResolved handles this
 
   // What the work produced, captured while the file still differed from the shared branch.
   //
@@ -494,7 +605,7 @@ function workIsShared(root, cfg, rec) {
   // Merged, by any route. A merge commit, a fast-forward, a squash and a rebase all end
   // with the same bytes at this path on the shared branch - which is the question actually
   // being asked. Commit ancestry is only a proxy for it, and squash breaks the proxy.
-  if (blobAtRev(root, intRef, rec.path) === mine) return true;
+  if ((pre ? pre.blobAt(intRef, rec.path) : blobAtRev(root, intRef, rec.path)) === mine) return true;
 
   // Pushed anywhere counts as shared.
   //
@@ -504,12 +615,13 @@ function workIsShared(root, cfg, rec) {
   // work reached the integration branch was stricter than the problem, and it produced the
   // opposite failure - three claims still held on a branch that had been merged and
   // deleted days earlier, with no local changes on either machine.
-  const remotes = runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root });
-  if (remotes.ok) {
-    for (const ref of remotes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
-      if (ref.endsWith('/HEAD') || ref.endsWith('/' + cfg.syncBranch)) continue;
-      if (blobAtRev(root, ref, rec.path) === mine) return true;
-    }
+  const remoteRefs = pre
+    ? pre.remoteRefs
+    : (runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root }).stdout || '')
+        .split('\n').map((s) => s.trim()).filter(Boolean);
+  for (const ref of remoteRefs) {
+    if (ref.endsWith('/HEAD') || ref.endsWith('/' + cfg.syncBranch)) continue;
+    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) === mine) return true;
   }
 
   // Not on the server. Either it is still only here, or it was thrown away - opposite
@@ -523,8 +635,8 @@ function workIsShared(root, cfg, rec) {
   // Bounded by the number of refs, and reached only when the working tree ALREADY matches
   // the shared branch - a claim that looks finished. It never runs on the ordinary tick of
   // a claim whose file is still being edited.
-  for (const ref of candidateRefs(root, cfg, rec)) {
-    if (blobAtRev(root, ref, rec.path) === mine) return false;
+  for (const ref of candidateRefs(root, cfg, rec, pre)) {
+    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) === mine) return false;
   }
   return true;
 }
@@ -540,29 +652,31 @@ function workIsShared(root, cfg, rec) {
  * happens to carry the same bytes pinned the claim open, citing their branch by name -
  * their work is not our unshared work.
  */
-function candidateRefs(root, cfg, rec) {
+function candidateRefs(root, cfg, rec, pre) {
   const out = [];
-  const r = runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: root });
-  if (r.ok) {
-    for (const ref of r.stdout.split('\n').map((x) => x.trim()).filter(Boolean)) {
-      if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
-      out.push(ref);
-    }
+  const heads = pre
+    ? pre.localRefs
+    : (runGit(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: root }).stdout || '')
+        .split('\n').map((x) => x.trim()).filter(Boolean);
+  for (const ref of heads) {
+    if (ref.endsWith('/HEAD') || ref === cfg.syncBranch) continue;
+    out.push(ref);
   }
   const wb = rec.workBranch;
   if (wb && wb !== 'DETACHED' && wb !== cfg.integrationBranch) {
     const remoteCopy = `${cfg.remote}/${wb}`;
-    if (refExists(root, remoteCopy)) out.push(remoteCopy);
+    const exists = pre ? pre.remoteRefs.includes(remoteCopy) : refExists(root, remoteCopy);
+    if (exists) out.push(remoteCopy);
   }
   return out;
 }
 
 /** Which ref is still holding the work behind this claim, for the UI to name. */
-function unmergedRefFor(root, cfg, rec) {
+function unmergedRefFor(root, cfg, rec, pre) {
   const mine = rec.divergedBlob;
   if (!mine) return '';
-  for (const ref of candidateRefs(root, cfg, rec)) {
-    if (blobAtRev(root, ref, rec.path) === mine) return ref;
+  for (const ref of candidateRefs(root, cfg, rec, pre)) {
+    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) === mine) return ref;
   }
   return '';
 }
@@ -571,7 +685,7 @@ function unmergedRefFor(root, cfg, rec) {
  * @param {boolean} [diverging] pass it in when the caller has already worked it out -
  *   the answer costs a git spawn or three, and gc needs it for its own reasons anyway.
  */
-function isResolved(root, cfg, rec, diverging) {
+function isResolved(root, cfg, rec, diverging, pre) {
   // An intent-only claim - one on a file that never actually changed - is held until it is
   // released by hand or ages out. That is right for a RESERVATION: a deliberate Lock, or a
   // file the queue just handed you, both of which mean "this is mine to edit next" before
@@ -585,16 +699,16 @@ function isResolved(root, cfg, rec, diverging) {
   if (!rec.everDiverged && !automatic) return false;
 
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
-  if (refExists(root, intRef)) {
-    const diff = diverging === undefined ? divergesFromShared(root, cfg, rec.path) : diverging;
+  if (pre ? pre.intExists : refExists(root, intRef)) {
+    const diff = diverging === undefined ? divergesFromShared(root, cfg, rec.path, pre) : diverging;
     // Online: the working copy has to match the shared branch AND the work has to have
     // got there. Without the second half, switching branches releases the lock.
-    return !diff && workIsShared(root, cfg, rec);
+    return !diff && workIsShared(root, cfg, rec, pre);
   }
 
   // Offline / no integration branch: a local COMMIT must NOT free the lock (the work
   // is still unshared). Only a revert back to the claim-time baseline frees it.
-  const working = workingBlobHash(root, rec.path);
+  const working = pre && pre.working.has(rec.path) ? pre.working.get(rec.path) : workingBlobHash(root, rec.path);
   if (working === null) return rec.baseBlob == null; // deleted & never had a baseline
   return rec.baseBlob != null && working === rec.baseBlob;
 }
@@ -631,6 +745,7 @@ module.exports = {
   unmergedRefFor,
   divergesFromShared,
   unchangedVsRev,
+  gcPrecomp,
   classify,
   // line-level ("lite") locking
   matchesIgnore,

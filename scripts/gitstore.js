@@ -429,19 +429,50 @@ class GitStore {
         if (tip) runGit(['read-tree', tip], { cwd: this.root, env, mustSucceed: true });
         else runGit(['read-tree', '--empty'], { cwd: this.root, env, mustSucceed: true });
 
-        for (const ch of changes) {
-          if (ch.remove) {
-            runGit(['update-index', '--force-remove', ch.path], { cwd: this.root, env });
-          } else {
-            const blob = gitOut(['hash-object', '-w', '--stdin'], {
-              cwd: this.root,
-              input: ch.content,
+        // Two processes for the whole batch, not two per entry. A gc pass that restamps
+        // 130 records, or the auto-claim burst when 130 modified files get claimed at
+        // once, used to pay hash-object + update-index per record - 260 spawns, most of
+        // the multi-second "everything to do with locks is slow at 130 files" complaint.
+        // hash-object reads paths from stdin (contents go through temp files, --no-filters
+        // so the bytes stay exactly what --stdin used to hash), and --index-info applies
+        // every add and removal in one process. Removing an absent path is a no-op, same
+        // as --force-remove was.
+        const writes = changes.filter((ch) => !ch.remove);
+        let shas = [];
+        if (writes.length) {
+          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gcstore-'));
+          try {
+            const files = writes.map((ch, i) => {
+              const f = path.join(tmpDir, String(i));
+              fs.writeFileSync(f, ch.content);
+              return f;
             });
-            runGit(
-              ['update-index', '--add', '--cacheinfo', `100644,${blob},${ch.path}`],
-              { cwd: this.root, env, mustSucceed: true }
-            );
+            const r = runGit(['hash-object', '-w', '--no-filters', '--stdin-paths'], {
+              cwd: this.root,
+              input: files.join('\n') + '\n',
+              mustSucceed: true,
+            });
+            shas = r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          } finally {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
           }
+          if (shas.length !== writes.length) {
+            throw new Error(`GitStore.write: hashed ${shas.length} of ${writes.length} blobs`);
+          }
+        }
+        if (changes.length) {
+          const lines = [];
+          let w = 0;
+          for (const ch of changes) {
+            if (ch.remove) lines.push(`0 0000000000000000000000000000000000000000\t${ch.path}`);
+            else lines.push(`100644 ${shas[w++]} 0\t${ch.path}`);
+          }
+          runGit(['update-index', '--index-info'], {
+            cwd: this.root,
+            env,
+            input: lines.join('\n') + '\n',
+            mustSucceed: true,
+          });
         }
 
         const tree = gitOut(['write-tree'], { cwd: this.root, env });

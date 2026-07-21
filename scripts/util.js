@@ -144,6 +144,30 @@ function workingBlobHash(root, relPath) {
   return gitOut(['hash-object', abs], { cwd: root });
 }
 
+/**
+ * Working-tree blob hashes for MANY paths in one git invocation.
+ *
+ * One spawn per file is what made a gc pass over 130 held claims cost seconds before it
+ * had decided anything: the fast-path itself needed a hash per record just to ask "did
+ * this file move". hash-object reads paths from stdin one per line, so the whole set
+ * costs a single process. Missing files map to null, same as the singular form.
+ */
+function workingBlobHashBatch(root, relPaths) {
+  const map = new Map();
+  const existing = [];
+  for (const rel of relPaths) {
+    const abs = path.resolve(root, rel);
+    if (fs.existsSync(abs)) existing.push(rel);
+    else map.set(rel, null);
+  }
+  if (existing.length) {
+    const r = runGit(['hash-object', '--stdin-paths'], { cwd: root, input: existing.join('\n') + '\n' });
+    const lines = r.ok ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+    for (let i = 0; i < existing.length; i++) map.set(existing[i], lines[i] || null);
+  }
+  return map;
+}
+
 /** Blob sha of `relPath` at a given revision (e.g. HEAD or origin/main); null if absent. */
 function blobAtRev(root, rev, relPath) {
   return gitOut(['rev-parse', `${rev}:${relPath}`], { cwd: root });
@@ -218,6 +242,7 @@ module.exports = {
   pathKey,
   toRepoRel,
   workingBlobHash,
+  workingBlobHashBatch,
   blobAtRev,
   refExists,
   isAncestor,
