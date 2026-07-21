@@ -582,9 +582,26 @@ function runGc(root, cfg, store) {
   // the whole pass, and it changes exactly when somebody pushes - which is the event the
   // cache above has to notice.
   const headTip = util.gitOut(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root }) || '';
-  const remoteFingerprint = util.gitOut(
+  // The registry's own remote ref is EXCLUDED, and that exclusion is load-bearing.
+  //
+  // The registry lives at refs/remotes/<remote>/<syncBranch>, inside the very namespace
+  // this fingerprint scans. Persisting a verdict stamp writes the registry and pushes it,
+  // which moves that ref, which changes the fingerprint, which invalidates the stamp that
+  // was just written - a cache falsified by the act of saving it. Every tick would
+  // re-evaluate every claim, rewrite every record and push again, forever, on every
+  // machine. The same refs workIsShared refuses to count as "shared" are the ones that
+  // must not key the cache either: they say nothing about whether anyone's code arrived.
+  const remoteFingerprint = (util.gitOut(
     ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
-  ) || '';
+  ) || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((l) => {
+      const ref = l.split(' ')[0];
+      return !ref.endsWith('/HEAD') && !ref.endsWith('/' + cfg.syncBranch);
+    })
+    .join('\n');
   // Every working hash in ONE spawn. The fast-path needs a hash per record just to ask
   // "did this file move", and paying a process per file made a pass over 130 held claims
   // cost seconds before it had decided anything.

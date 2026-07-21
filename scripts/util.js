@@ -151,19 +151,45 @@ function workingBlobHash(root, relPath) {
  * had decided anything: the fast-path itself needed a hash per record just to ask "did
  * this file move". hash-object reads paths from stdin one per line, so the whole set
  * costs a single process. Missing files map to null, same as the singular form.
+ *
+ * THE FAILURE THAT MATTERS: `hash-object --stdin-paths` does not skip a path it cannot
+ * read - it prints `fatal: Unable to hash X` and exits 128, abandoning every path after
+ * it. Treating that as "the batch produced nothing" mapped EVERY file to null, and null
+ * means "not on disk" to the callers, so a whole change set reads as reverted and its
+ * claims are released while the work exists only on that machine. One directory in the
+ * list is enough: `git status -uall` reports an embedded repo or a dirty submodule as a
+ * single directory entry, and Windows hands out the same error for a file another
+ * process (Unity, Rider) holds open.
+ *
+ * So: only regular files are offered to git, and a failure is resumed rather than
+ * discarded. git emits the hashes it managed before dying, so the path it stopped on is
+ * the one after those - that one is null, and the rest continue in the next call. The
+ * happy path is still a single process; a poisoned one degrades toward one process per
+ * bad path and NEVER lets a bad path speak for a good one.
  */
 function workingBlobHashBatch(root, relPaths) {
   const map = new Map();
-  const existing = [];
+  let pending = [];
   for (const rel of relPaths) {
     const abs = path.resolve(root, rel);
-    if (fs.existsSync(abs)) existing.push(rel);
+    let hashable = false;
+    try {
+      hashable = fs.statSync(abs).isFile(); // follows symlinks, like hash-object itself
+    } catch {
+      hashable = false; // absent, or unreadable - null either way
+    }
+    if (hashable) pending.push(rel);
     else map.set(rel, null);
   }
-  if (existing.length) {
-    const r = runGit(['hash-object', '--stdin-paths'], { cwd: root, input: existing.join('\n') + '\n' });
-    const lines = r.ok ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : [];
-    for (let i = 0; i < existing.length; i++) map.set(existing[i], lines[i] || null);
+  while (pending.length) {
+    const r = runGit(['hash-object', '--stdin-paths'], { cwd: root, input: pending.join('\n') + '\n' });
+    const lines = (r.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const done = Math.min(lines.length, pending.length);
+    for (let i = 0; i < done; i++) map.set(pending[i], lines[i]);
+    if (r.ok && done === pending.length) break;
+    // git stopped here. Record the offender as unhashable and resume after it.
+    if (done < pending.length) map.set(pending[done], null);
+    pending = pending.slice(done + 1);
   }
   return map;
 }

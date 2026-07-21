@@ -72,16 +72,23 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
   // and 130 paths on the command line flirt with the Windows argument limit. The same
   // comparison as unchangedVsRev (working tree vs rev). --no-renames because a claimed
   // path renamed away IS a divergence and rename detection would list only the new name.
-  let _diffSet = null;
-  const diffSetFn = () => {
-    if (!_diffSet) {
-      _diffSet = new Set();
-      if (paths.length) {
-        const r = runGit(['diff', '--name-only', '--no-renames', '-z', baselineRev], { cwd: root });
-        if (r.ok) for (const p of r.stdout.split('\0')) if (p) _diffSet.add(p);
-      }
+  //
+  // `ok` is carried because the direction of failure is not a detail here. The per-path
+  // predicate this replaced returned r.code === 0, so a git error read as "differs" and
+  // the claim stayed HELD. An empty set on error would read as "nothing differs" and
+  // release every claim in the pass - and one file is enough to cause it: a required
+  // clean filter that fails (a broken git-lfs on a Unity checkout) aborts the whole
+  // diff. Callers must fall back per path rather than trust an errored set.
+  let _diff = null;
+  const diffFn = () => {
+    if (!_diff) {
+      if (!paths.length) return (_diff = { ok: true, set: new Set() });
+      const r = runGit(['diff', '--name-only', '--no-renames', '-z', baselineRev], { cwd: root });
+      const set = new Set();
+      if (r.ok) for (const p of r.stdout.split('\0')) if (p) set.add(p);
+      _diff = { ok: r.ok, set };
     }
-    return _diffSet;
+    return _diff;
   };
 
   // Blob ids for every path at a given ref, one process per REF instead of one per
@@ -121,7 +128,7 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
     remoteRefs,
     blobAt,
     get localRefs() { return localRefsFn(); },
-    get diffSet() { return diffSetFn(); },
+    get diff() { return diffFn(); },
     get branch() {
       if (_branch === null) _branch = currentBranch(root);
       return _branch;
@@ -351,7 +358,11 @@ function divergesFromShared(root, cfg, relPath, pre) {
     const baselineBlob = pre.blobAt(pre.baselineRev, relPath);
     const wh = pre.working.has(relPath) ? pre.working.get(relPath) : workingBlobHash(root, relPath);
     if (baselineBlob === null) return wh !== null;
-    return pre.diffSet.has(relPath);
+    const d = pre.diff;
+    // The batched diff failed, so it knows nothing about this path. Ask about this path
+    // alone - failing back to the safe answer (held) rather than the cheap one (free).
+    if (!d.ok) return !unchangedVsRev(root, pre.baselineRev, relPath);
+    return d.set.has(relPath);
   }
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   const baselineRev = refExists(root, intRef) ? intRef : 'HEAD';

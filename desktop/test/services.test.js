@@ -1482,6 +1482,100 @@ async function main() {
   const mateCfg = JSON.parse(fs.readFileSync(require('path').join(sib, '.claude-connector', 'config.json'), 'utf8'));
   check('mate local config untouched', mateCfg.integrationBranch === 'main', mateCfg.integrationBranch);
 
+  // ------------------------------------------------------------------------
+  // 0.13.2 shipped three ways for a BATCH to speak for files it knows nothing about.
+  // Each one released claims on work that existed only on one machine.
+  // ------------------------------------------------------------------------
+  console.log('\n[one bad path cannot speak for the others]');
+  {
+    const util = require('../../scripts/util');
+    const locksMod = require('../../scripts/locks');
+    const bp = P.join(tmp, 'badpath');
+    git(tmp, ['clone', '-q', remote, bp]);
+    git(bp, ['config', 'user.email', 'bp@x']);
+    git(bp, ['config', 'user.name', 'bp']);
+    LockService.init(bp);
+    LockService.setConfig(bp, 'integrationBranch', 'main');
+
+    write(P.join(bp, 'Assets', 'Real.asset'), 'committed\n');
+    git(bp, ['add', '-A']); git(bp, ['commit', '-qm', 'add real']); git(bp, ['push', '-q', 'origin', 'main']);
+    git(bp, ['fetch', '-q', 'origin']);
+
+    // What `git status --untracked-files=all` reports for an embedded repo: one entry,
+    // and it is a DIRECTORY. hash-object cannot hash it and abandons the rest of the run.
+    fs.mkdirSync(P.join(bp, 'Nested'), { recursive: true });
+    write(P.join(bp, 'Nested', 'inner.txt'), 'x\n');
+    git(P.join(bp, 'Nested'), ['init', '-q']);
+    write(P.join(bp, 'Assets', 'Real.asset'), 'edited, never pushed\n');
+    write(P.join(bp, 'Assets', 'Brand.asset'), 'brand new, never committed\n');
+
+    const batch = util.workingBlobHashBatch(bp, ['Assets/Real.asset', 'Nested', 'Assets/Brand.asset']);
+    check('a directory in the batch hashes as null',
+      batch.get('Nested') === null, String(batch.get('Nested')));
+    check('...and the file BEFORE it still hashes',
+      batch.get('Assets/Real.asset') === util.workingBlobHash(bp, 'Assets/Real.asset'),
+      String(batch.get('Assets/Real.asset')));
+    // This is the one that was broken: git abandons everything after the bad path.
+    check('...and the file AFTER it still hashes',
+      batch.get('Assets/Brand.asset') === util.workingBlobHash(bp, 'Assets/Brand.asset'),
+      String(batch.get('Assets/Brand.asset')));
+
+    // End to end: the claims must survive a gc pass that saw the bad path.
+    const changed = ['Assets/Real.asset', 'Nested', 'Assets/Brand.asset'];
+    LockService.autoClaimChanges(bp, changed);
+    const bpHeld = () => LockService.summary(bp).mine.map((m) => m.path);
+    check('unshared work is claimed despite the bad path',
+      bpHeld().includes('Assets/Real.asset') && bpHeld().includes('Assets/Brand.asset'),
+      JSON.stringify(bpHeld()));
+    const bpMine = LockService.summary(bp).mine.filter((m) => m.path === 'Assets/Real.asset')[0];
+    check('...and the claim records the bytes it is anchored to',
+      !!(bpMine && bpMine.divergedBlob), JSON.stringify(bpMine && bpMine.divergedBlob));
+    LockService.sync(bp);
+    check('...and a gc pass does not release them',
+      bpHeld().includes('Assets/Real.asset') && bpHeld().includes('Assets/Brand.asset'),
+      JSON.stringify(bpHeld()));
+
+    // A batched diff that ERRORS must read as "differs" (claim held), never as
+    // "nothing changed" - the per-path predicate it replaced failed that way too.
+    const bpCfg = require('../../scripts/config').loadConfig(bp);
+    const brokenPre = locksMod.gcPrecomp(bp, { ...bpCfg, integrationBranch: 'no-such-branch' },
+      ['Assets/Real.asset'], { intTip: 'pretend-it-exists' });
+    check('a failed batch diff is reported as failed', brokenPre.diff.ok === false);
+    check('...and the claim is held, not released',
+      locksMod.divergesFromShared(bp, bpCfg, 'Assets/Real.asset', brokenPre) === true);
+  }
+
+  console.log('\n[the verdict cache settles]');
+  {
+    const st = P.join(tmp, 'settle');
+    git(tmp, ['clone', '-q', remote, st]);
+    git(st, ['config', 'user.email', 'st@x']);
+    git(st, ['config', 'user.name', 'st']);
+    LockService.init(st);
+    LockService.setConfig(st, 'integrationBranch', 'main');
+    write(P.join(st, 'Assets', 'Held.asset'), 'v1\n');
+    git(st, ['add', '-A']); git(st, ['commit', '-qm', 'add held']); git(st, ['push', '-q', 'origin', 'main']);
+    git(st, ['fetch', '-q', 'origin']);
+    write(P.join(st, 'Assets', 'Held.asset'), 'v2 unshared\n');
+    LockService.autoClaimChanges(st, ['Assets/Held.asset']);
+    LockService.sync(st);
+    LockService.sync(st);
+    // The registry lives under refs/remotes/<remote>/<syncBranch>. If that ref keys the
+    // verdict cache, publishing a stamp invalidates it, and every tick rewrites and
+    // re-pushes every record forever. Nothing changed here, so nothing may be written.
+    const tipOf = () => git(st, ['rev-parse', 'refs/claude-connector/registry']);
+    const before = tipOf();
+    LockService.sync(st);
+    check('an idle sync writes nothing to the registry', tipOf() === before,
+      `${before.slice(0, 8)} -> ${tipOf().slice(0, 8)}`);
+    LockService.sync(st);
+    check('...and still nothing on the next one', tipOf() === before,
+      `${before.slice(0, 8)} -> ${tipOf().slice(0, 8)}`);
+    check('...while the claim is still held',
+      LockService.summary(st).mine.some((m) => m.path === 'Assets/Held.asset'),
+      JSON.stringify(LockService.summary(st).mine.map((m) => m.path)));
+  }
+
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
   else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }
