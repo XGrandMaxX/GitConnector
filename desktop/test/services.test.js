@@ -1576,6 +1576,62 @@ async function main() {
       JSON.stringify(LockService.summary(st).mine.map((m) => m.path)));
   }
 
+  console.log('\n[a claim that stopped diverging can still age out]');
+  {
+    // The 72h expiry is the valve for a claim nobody will ever release by hand. It only
+    // works if the heartbeat is withheld from a claim whose file already matches the
+    // shared branch - otherwise updatedAt is pushed forward every few minutes forever.
+    const locksMod = require('../../scripts/locks');
+    const { GitStore } = require('../../scripts/gitstore');
+    const hb = P.join(tmp, 'heartbeat');
+    git(tmp, ['clone', '-q', remote, hb]);
+    git(hb, ['config', 'user.email', 'hb@x']);
+    git(hb, ['config', 'user.name', 'hb']);
+    LockService.init(hb);
+    LockService.setConfig(hb, 'integrationBranch', 'main');
+    write(P.join(hb, 'Assets', 'Away.asset'), 'v1\n');
+    git(hb, ['add', '-A']); git(hb, ['commit', '-qm', 'add away']); git(hb, ['push', '-q', 'origin', 'main']);
+    git(hb, ['fetch', '-q', 'origin']);
+
+    write(P.join(hb, 'Assets', 'Away.asset'), 'v2 unshared\n');
+    LockService.autoClaimChanges(hb, ['Assets/Away.asset']);
+    // Commit on a side branch and step off it: the work is real and unshared, so the claim
+    // is rightly held, but the working tree matches the shared branch again.
+    git(hb, ['checkout', '-q', '-b', 'side']);
+    git(hb, ['add', '-A']); git(hb, ['commit', '-qm', 'work']);
+    git(hb, ['checkout', '-q', 'main']);
+    LockService.sync(hb);
+
+    const hbCfg = require('../../scripts/config').loadConfig(hb);
+    const hbStore = locksMod.attachIndex(new GitStore(hb, hbCfg));
+    hbStore.ensureBranch();
+    const sp = locksMod.lockStorePath('Assets/Away.asset');
+    const readAt = () => JSON.parse(hbStore.read(sp)).updatedAt;
+    check('the claim is held after stepping off the branch',
+      LockService.summary(hb).mine.some((m) => m.path === 'Assets/Away.asset'));
+
+    // The backdate has to reach the server too. The registry union-merges
+    // newest-updatedAt-wins, and the copy already pushed is the un-backdated one - without
+    // this the next reconcile just restores it and the check measures nothing.
+    const backdate = (when) => {
+      const r = JSON.parse(hbStore.read(sp));
+      r.updatedAt = when;
+      hbStore.write([{ path: sp, content: JSON.stringify(r, null, 2) + '\n' }], 'test: backdate');
+      hbStore.push(0);
+    };
+    const backdated = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    backdate(backdated);
+    LockService.sync(hb);
+    check('a non-diverging claim is NOT heartbeated', readAt() === backdated, readAt());
+
+    // ...and the heartbeat still works where it is meant to: bring the divergence back.
+    write(P.join(hb, 'Assets', 'Away.asset'), 'v3 diverging again\n');
+    LockService.sync(hb);
+    backdate(backdated);
+    LockService.sync(hb);
+    check('...but a diverging one still is', readAt() !== backdated, readAt());
+  }
+
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
   else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }

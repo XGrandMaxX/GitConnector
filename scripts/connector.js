@@ -650,8 +650,14 @@ function runGc(root, cfg, store) {
     // predates it must be evaluated once even though nothing has moved.
     if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHead === headTip
         && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true
-        && rec.unmergedOn !== undefined) {
-      if (heartbeatStale(rec)) {
+        && rec.unmergedOn !== undefined && rec.checkedDiverging !== undefined) {
+      // Same gate as the slow path below, and for the same reason: a heartbeat on a claim
+      // whose file already matches the shared branch pushes updatedAt forward every few
+      // minutes against a 72-hour expiry, so a claim stuck for any other reason can never
+      // age out. The slow path has always refused to do that; this path had no gate, and
+      // it went unnoticed while the verdict stamps were not persisted and it was rarely
+      // reached. Persisting them made it the common path.
+      if (heartbeatStale(rec) && rec.checkedDiverging === true) {
         rec.updatedAt = util.nowIso();
         changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
       }
@@ -673,12 +679,16 @@ function runGc(root, cfg, store) {
       // is gone, and a claim we did not evaluate must never look evaluated.
       const wh = wh0;
       let restamped = false;
-      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHead !== headTip || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true) {
+      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHead !== headTip
+          || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true
+          || rec.checkedDiverging !== diverging) {
         rec.checkedWorking = wh0;
         rec.checkedInt = intTip;
         rec.checkedRemotes = remoteFingerprint;
         rec.checkedHead = headTip;
         rec.checkedHeld = true;
+        // Carried so the fast path can apply the heartbeat rule without recomputing it.
+        rec.checkedDiverging = diverging;
         restamped = true;
       }
       let changed = false;
