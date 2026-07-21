@@ -1252,6 +1252,24 @@ async function main() {
   check('an ordinary push offers no link',
     gitSvc.mergeRequestUrl('To https://gitlab.com/x/y.git\n   abc..def  dev -> dev') === '');
 
+  // ---- the config memo must never hide a write ----
+  // loadConfig shells out to git and is called four or more times per refresh, so the
+  // assembled result is memoised briefly. That is only safe if every write clears it: a
+  // saved setting the next read cannot see would be far worse than the work it saves.
+  console.log('\n[config memo]');
+  const cm = P.join(tmp, 'cfgmemo');
+  git(tmp, ['init', '-q', '-b', 'main', cm]);
+  git(cm, ['config', 'user.email', 'cm@x']);
+  git(cm, ['config', 'user.name', 'cm']);
+  git(cm, ['commit', '-q', '--allow-empty', '-m', 'init']);
+  LockService.init(cm);
+  LockService.setConfig(cm, 'policy', 'overwrite');
+  check('a written setting is visible immediately',
+    LockService.getConfig(cm).policy === 'overwrite', LockService.getConfig(cm).policy);
+  LockService.setConfig(cm, 'policy', 'ask');
+  check('and so is the one right after it',
+    LockService.getConfig(cm).policy === 'ask', LockService.getConfig(cm).policy);
+
   // ---- the read path never blocks on the network ----
   // Opening a repo whose registry ref does not exist yet used to fetch from origin on the
   // READ worker, blocking first paint for up to the network timeout. A summary read must

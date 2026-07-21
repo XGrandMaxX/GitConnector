@@ -60,12 +60,18 @@ function defaultOwner(root) {
   return `${short}@${machineId()}`;
 }
 
-function defaults(root) {
+/**
+ * @param {object} [opts]
+ * @param {boolean} [opts.lazy] leave the two git-backed fields empty for the caller to fill
+ *   in only if nothing overrides them. They cost most of a loadConfig and are nearly
+ *   always overridden by the stored config a moment later.
+ */
+function defaults(root, opts = {}) {
   return {
     // Identity shown to other machines as the lock owner. `init` appends a stable
     // per-install random id (#xxxxxxxx) so two clones on the same host with the same
     // git identity can never share an owner id (which would let them GC each other's locks).
-    owner: defaultOwner(root),
+    owner: opts.lazy ? '' : defaultOwner(root),
     // Random id minted once at init; part of `owner`. See config comment above.
     installId: null,
     // What to do when a file we want to edit is locked by someone else:
@@ -80,7 +86,7 @@ function defaults(root) {
     // "main", then nothing ever stops differing from main and locks are held forever,
     // including on files nobody has touched in weeks. Detected from the repository
     // rather than assumed, and changeable in the app.
-    integrationBranch: detectIntegrationBranch(root),
+    integrationBranch: opts.lazy ? '' : detectIntegrationBranch(root),
     // Git remote used to share the lock registry.
     remote: 'origin',
     // Dedicated branch that stores the shared lock registry + project rules.
@@ -165,21 +171,59 @@ function sharedSettings(root) {
  * differing from a branch the work was never going to. So whatever the team published
  * wins over whatever this machine detected or was set to by hand.
  */
+/**
+ * Very short-lived memo of the assembled config.
+ *
+ * One refresh calls loadConfig four or more times - lockMap, summary, ctx, gc - and each
+ * of those shells out to git. They all want the same answer about the same instant, so the
+ * repeats are pure waste. Half a second is long enough to collapse one burst and far too
+ * short to hold a stale value: every writer clears it explicitly anyway.
+ */
+const CFG_TTL_MS = 500;
+const cfgCache = new Map();
+function invalidateConfig(root) {
+  if (root) cfgCache.delete(root);
+  else cfgCache.clear();
+}
+
 function loadConfig(root) {
+  const hit = cfgCache.get(root);
+  // A copy per caller: several of them mutate the object they get back.
+  if (hit && Date.now() - hit.at < CFG_TTL_MS) return { ...hit.cfg };
+  const cfg = buildConfig(root);
+  cfgCache.set(root, { at: Date.now(), cfg });
+  return { ...cfg };
+}
+
+function buildConfig(root) {
   const stored = readJson(configPath(root), {}) || {};
-  const cfg = { ...defaults(root), ...stored };
   const shared = sharedSettings(root);
+
+  // Work the defaults out WITHOUT the two expensive ones, then fill those in only if
+  // nothing else supplies them.
+  //
+  // `owner` and `integrationBranch` are the only fields here that shell out to git, and
+  // between them they cost most of a loadConfig - measured at ~200 ms on a small
+  // repository. Both are almost always overridden a line later: owner is written at init,
+  // and the integration branch comes from the stored config or from the team's shared
+  // setting. So the app was paying to detect them four or more times per refresh and
+  // discarding the answer every time.
+  const cfg = { ...defaults(root, { lazy: true }), ...stored };
   if (shared && shared.integrationBranch) {
     cfg.integrationBranchLocal = cfg.integrationBranch;
     cfg.integrationBranch = shared.integrationBranch;
     cfg.integrationBranchSetBy = shared.setBy || '';
     cfg.integrationBranchShared = true;
+  } else if (!cfg.integrationBranch) {
+    cfg.integrationBranch = detectIntegrationBranch(root);
   }
+  if (!cfg.owner) cfg.owner = defaultOwner(root);
   return cfg;
 }
 
 function saveConfig(root, cfg) {
   writeJson(configPath(root), cfg);
+  invalidateConfig(root); // a write must be visible to the very next read
   return cfg;
 }
 
@@ -188,6 +232,7 @@ function isInitialized(root) {
 }
 
 module.exports = {
+  invalidateConfig,
   DATA_DIR,
   SETTINGS_STORE_PATH,
   sharedSettings,
