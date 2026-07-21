@@ -3699,7 +3699,14 @@ async function doPush() {
     // to match only "merge_requests/<number>", which is the link to an EXISTING one;
     // GitLab answers a fresh push with ".../merge_requests/new?..." instead, so the one
     // case that mattered most was the one that never matched.
-    const url = r.mrUrl || '';
+    // Only when a merge request was actually asked for.
+    //
+    // GitLab prints "To create a merge request, visit ..." after EVERY push of a branch -
+    // it is standing advice, not a report that one was made. Treating any such link as
+    // "open this" hijacked the browser on an ordinary push, onto a New-merge-request page
+    // GitLab had prefilled from the branch's last commit, which is why the title and
+    // description looked like somebody else's work.
+    const url = (mergeRequest && r.mrUrl) || '';
     if (url) {
       termWrite(`merge request: ${url}`, 'ok');
       toast('Pushed - opening the merge request', 'ok');
@@ -3707,6 +3714,8 @@ async function doPush() {
         toast(`Pushed. Merge request: ${url}`, 'ok');
       });
     } else {
+      // The link is still worth keeping where it can be found, just not acted on.
+      if (r.mrUrl) termWrite(`merge request (if you want one): ${r.mrUrl}`, '');
       toast('Pushed', 'ok');
     }
     await refreshActive();

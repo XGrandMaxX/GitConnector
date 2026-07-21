@@ -4,6 +4,24 @@ The top section must be headed by the version being shipped, or `ship.bat` refus
 release. These notes are shown to users in the update prompt, so write them for the
 person deciding whether to restart now.
 
+## 0.12.10
+
+<!-- en
+- **An ordinary push no longer opens a merge request page** you did not ask for.
+-->
+
+- **Обычный пуш больше не открывает страницу мержреквеста.** GitLab печатает «To create a
+  merge request, visit ...» **после каждого** пуша ветки - это его постоянный совет, а не
+  сообщение о том, что мержреквест создан. В 0.12.5 я стал открывать любую такую ссылку, и
+  браузер перехватывал обычный пуш.
+
+  Отсюда же и «странное описание»: GitLab заранее заполняет форму заголовком и текстом
+  последнего коммита ветки - ты видел чужую старую работу, потому что страницу вообще не
+  должны были открывать.
+
+  Теперь браузер открывается только когда галочка мержреквеста стоит. В остальных случаях
+  ссылка просто пишется в консоль - найти её можно, но она ничего не перехватывает.
+
 ## 0.12.9
 
 <!-- en

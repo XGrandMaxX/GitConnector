@@ -109,6 +109,13 @@ const light = varsOf(lightBlock);
 const onlyDark = [...dark].filter(([n, v]) => isColour(v) && !light.has(n)).map(([n]) => n);
 check('the light theme overrides every colour the dark theme defines', onlyDark.length === 0, onlyDark.join(', '));
 
+// ---- the browser only opens when a merge request was asked for ----
+// GitLab prints "To create a merge request, visit ..." after every push of a branch, so
+// opening any such link hijacked the browser on an ordinary push - onto a page GitLab had
+// prefilled from the branch's last commit, which read as a stray description.
+check('a merge request link is only opened when one was requested',
+  /const url = \(mergeRequest && r\.mrUrl\) \|\| ''/.test(APP));
+
 // ---- a merge request never pushes onto the target branch ----
 // Both dropdowns list dev - "push to" and "merge request into" - so picking it in the
 // wrong one asked git to put the branch straight onto dev, which is the thing a merge
