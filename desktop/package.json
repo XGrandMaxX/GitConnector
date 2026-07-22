@@ -82,7 +82,13 @@
       "target": [
         "AppImage"
       ]
-    }
+    },
+    "extraFiles": [
+      {
+        "from": "THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      }
+    ]
   },
   "dependencies": {
     "electron-updater": "^6.8.9"

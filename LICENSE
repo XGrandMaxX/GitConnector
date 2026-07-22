@@ -1,19 +1,30 @@
 GitConnector - Proprietary Software License
-Copyright (c) 2026 <YOUR NAME OR COMPANY>. All rights reserved.
+Copyright (c) 2026 <COPYRIGHT HOLDER>. All rights reserved.
 
 This software, including its source code, binaries, assets, and documentation
-(the "Software"), is proprietary and confidential.
+(the "Software"), is proprietary.
+
+The source code is published for inspection: so that the people running the
+Software can read what executes on their machines and check the statements made
+about it. Publication grants no other right, and does not place the Software in
+the public domain.
+
+You may:
+  - read the source code;
+  - run the Software as permitted by a separate written agreement with the
+    copyright holder, or by the terms under which a build was supplied to you;
+  - keep a backup copy of a build you were supplied with.
 
 You may NOT, without the prior written permission of the copyright holder:
   - copy, reproduce, or republish the Software or its source code;
-  - modify, adapt, translate, or create derivative works;
+  - fork the repository, or modify, adapt, translate, or create derivative works;
   - distribute, sublicense, sell, rent, lease, or lend the Software;
+  - remove or alter any copyright, licence, or attribution notice;
   - reverse engineer, decompile, or disassemble any part of the Software,
     except to the extent such restriction is prohibited by applicable law.
 
-No license or right is granted except as expressly stated in a separate
-written agreement (e.g. an End User License Agreement) provided by the
-copyright holder.
+Contributions are not accepted. Submitting code neither transfers rights to the
+copyright holder nor obliges anyone to use it; see CONTRIBUTING.md.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -21,6 +32,15 @@ FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
 LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
 
-Third-party components (e.g. Electron, Chromium, and npm dependencies) are
-distributed under their own licenses; their notices are included with the
-packaged application and remain the property of their respective owners.
+THIRD-PARTY COMPONENTS
+
+The Software bundles components that are NOT covered by this licence. Each is
+distributed under its own terms and remains the property of its owners:
+
+  - Electron and Chromium - notices supplied beside the executable as
+    LICENSE.electron.txt and LICENSES.chromium.html;
+  - npm packages bundled into the application - reproduced in full in
+    THIRD-PARTY-NOTICES.txt, regenerated from the shipped dependency tree on
+    every build.
+
+Nothing in this licence restricts any right granted to you by those licences.

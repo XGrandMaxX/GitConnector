@@ -142,6 +142,18 @@ function writeWhatsNew() {
   }
 }
 
+/**
+ * Regenerated on every build. A notice file that lists yesterday's dependencies is
+ * worse than none: it makes a false statement about what is inside the installer.
+ */
+function writeThirdPartyNotices() {
+  const { build } = require('./third-party-notices');
+  const { text, entries, missing } = build();
+  fs.writeFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), text);
+  console.log(`  third-party notices: ${entries.length} package(s)` +
+    (missing.length ? `, no licence text for ${missing.map((m) => m.name).join(', ')}` : ''));
+}
+
 function main() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(STAGE, { recursive: true });
@@ -151,6 +163,7 @@ function main() {
   copyTree(path.join(DESKTOP, '..', 'scripts'), path.join(STAGE, 'scripts'), { obfuscate: OBFUSCATE });
   writeUpdateConfig();
   writeWhatsNew();
+  writeThirdPartyNotices();
 
   console.log(
     `stage: ${OBFUSCATE ? 'obfuscated ' + obfuscated + ' file(s), ' : ''}copied ${copied} file(s) -> build/stage`
