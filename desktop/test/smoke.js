@@ -95,16 +95,20 @@ CANNED['app:whatsNew'].versions = [{
 }].concat(CANNED['app:whatsNew'].versions || []);
 let syncCalls = 0;
 let fullFileCalls = 0;
+let unstageCalls = 0;
 contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
   fullFileCalls: () => fullFileCalls,
+  unstageCalls: () => unstageCalls,
+  resetUnstageCalls: () => { unstageCalls = 0; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
 });
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch) => {
     if (ch === 'lock:sync') syncCalls++;
     if (ch === 'git:fullFile') fullFileCalls++;
+    if (ch === 'git:unstage') unstageCalls++;
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
   },
   on: () => () => {},
@@ -212,6 +216,41 @@ const DRIVE_FOCUS = `(async () => {
   await frames(12);
   seen.remote = document.activeElement ? document.activeElement.id : '';
   document.getElementById('remote-modal').classList.add('hidden');
+
+  setView('changes');
+  // ---- Del is an unstage key ----
+  // It used to open a dialog whose other button threw the work away for good, one key
+  // over from Backspace. Last in this driver: unstaging refreshes from the canned
+  // (empty) overview, so the file rows are gone afterwards.
+  var pressDel = function () {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  };
+  window.probe.resetUnstageCalls();
+  clearPicked();
+  picked.unstaged.add('Assets/Scenes/UI/MainMenu.unity');
+  pressDel();
+  await frames(4);
+  seen.delFromUnstaged = window.probe.unstageCalls();
+
+  window.probe.resetUnstageCalls();
+  clearPicked();
+  picked.staged.add('Assets/Scripts/Player.cs');
+  pressDel();
+  await frames(4);
+  seen.delFromStaged = window.probe.unstageCalls();
+
+  window.probe.resetUnstageCalls();
+  clearPicked();
+  pressDel();
+  await frames(4);
+  seen.delFromNothing = window.probe.unstageCalls();
+
+  // And no menu anywhere still offers to throw a change away.
+  var fm = folderMenuItems('Assets/Scenes', false).filter(function (i) { return i !== 'sep'; });
+  var fi = fileMenuItems('Assets/Scenes/UI/MainMenu.unity', false, null).filter(function (i) { return i !== 'sep'; });
+  seen.menuLabels = fm.concat(fi).map(function (i) { return String(i.label || ''); }).join(' | ');
+  seen.dangerRows = fm.concat(fi).filter(function (i) { return i.danger === true; }).length;
+
   return seen;
 })()`;
 
@@ -355,40 +394,6 @@ const DRIVE = `(() => {
 
   // ---- every dialog opens, and fits inside the window ----
   out.dialogs = [];
-  // ---- Del on a selection ----
-  // What Del offers depends on which list the files are in, and Discard is the one
-  // action that cannot be undone - so it must never be the default focus.
-  // The handler is deliberately scoped to Local Changes, so go there first.
-  setView('changes');
-  var pressDel = function () {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
-  };
-  clearPicked();
-  picked.unstaged.add('Assets/Scenes/UI/MainMenu.unity');
-  pressDel();
-  out.delUnstagedOpen = !document.getElementById('delkey-modal').classList.contains('hidden');
-  out.delUnstagedHasUnstage = !document.getElementById('delkey-unstage').classList.contains('hidden');
-  out.delListed = document.querySelectorAll('#delkey-list li').length;
-  closeDelKey();
-
-  clearPicked();
-  picked.staged.add('Assets/Scripts/Player.cs');
-  pressDel();
-  out.delStagedOpen = !document.getElementById('delkey-modal').classList.contains('hidden');
-  out.delStagedHasUnstage = !document.getElementById('delkey-unstage').classList.contains('hidden');
-  closeDelKey();
-
-  // Nothing selected: Del must do nothing at all.
-  clearPicked();
-  pressDel();
-  out.delWithNoSelection = !document.getElementById('delkey-modal').classList.contains('hidden');
-  closeDelKey();
-
-  // The folder menu marks its destructive row the same way the file menu does.
-  var fm = folderMenuItems('Assets/Scenes', false).filter(function (i) { return i !== 'sep'; });
-  out.folderDanger = fm.filter(function (i) { return i.danger === true; }).length;
-  out.folderDiscardLabel = (fm.filter(function (i) { return i.danger === true; })[0] || {}).label || '';
-
   // ---- update channel ----
   // Two channels, and the stored one is reflected when Settings opens. Beta must never
   // be the default: a fresh install following prereleases would be a surprise.
@@ -474,6 +479,7 @@ const DRIVE = `(() => {
   });
 
   setView('changes');
+
   out.errors = (window.__errors || []).slice(0, 5);
   return out;
 })()`;
@@ -545,17 +551,13 @@ app.whenReady().then(async () => {
   check('New branch from the + button starts from the current branch',
     out.branchFromButton === 'dev' && out.branchFromDataset === '',
     JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
-  check('Del on unstaged files offers only Discard',
-    out.delUnstagedOpen === true && out.delUnstagedHasUnstage === false,
-    JSON.stringify({ open: out.delUnstagedOpen, unstageShown: out.delUnstagedHasUnstage }));
-  check('...and lists the files it would act on', out.delListed === 1, JSON.stringify(out.delListed));
-  check('Del on staged files offers Unstage as well',
-    out.delStagedOpen === true && out.delStagedHasUnstage === true,
-    JSON.stringify({ open: out.delStagedOpen, unstageShown: out.delStagedHasUnstage }));
-  check('Del with nothing selected does nothing', out.delWithNoSelection === false);
-  check('Discard folder is marked destructive, like the file action',
-    out.folderDanger === 1 && /Discard/i.test(out.folderDiscardLabel),
-    JSON.stringify({ danger: out.folderDanger, label: out.folderDiscardLabel }));
+  check('Del unstages a staged selection', focusSeen.delFromStaged === 1, JSON.stringify(focusSeen.delFromStaged));
+  check('Del on an unstaged selection does nothing - there is nothing to take back',
+    focusSeen.delFromUnstaged === 0, JSON.stringify(focusSeen.delFromUnstaged));
+  check('Del with nothing selected does nothing', focusSeen.delFromNothing === 0, JSON.stringify(focusSeen.delFromNothing));
+  check('no menu anywhere offers to throw changes away',
+    !/discard/i.test(focusSeen.menuLabels) && focusSeen.dangerRows === 0,
+    JSON.stringify({ danger: focusSeen.dangerRows, labels: focusSeen.menuLabels }));
 
   check('Settings offers a way to see other builds',
     out.hasBuildsButton === true);

@@ -499,31 +499,6 @@ async function unstage(repo, files) {
   }
   return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra]);
 }
-async function discard(repo, files) {
-  const st = await status(repo);
-  const untracked = files.filter((f) => st.untracked.includes(f));
-  const tracked = files.filter((f) => !st.untracked.includes(f));
-  // Both halves used to report success unconditionally - the git result was dropped and
-  // the unlink error was swallowed - so a discard that git refused, or a file Unity was
-  // holding open, toasted "Discarded" and left the change exactly where it was. Nothing
-  // to see, nothing to read, and no reason for it: git says why every time.
-  const failed = [];
-  if (tracked.length) {
-    const r = await runGitMut(repo, ['checkout', '--', ...tracked]);
-    if (!r.ok) return { ok: false, stderr: r.stderr || 'git checkout failed' };
-  }
-  for (const f of untracked) {
-    try {
-      fs.rmSync(path.join(repo, f), { force: true, recursive: true });
-    } catch (e) {
-      failed.push(`${f}: ${e.code === 'EPERM' || e.code === 'EBUSY'
-        ? 'in use or read-only - close the program holding it'
-        : String(e.message || e)}`);
-    }
-  }
-  if (failed.length) return { ok: false, stderr: failed.join('\n') };
-  return { ok: true };
-}
 function commit(repo, message, { amend = false } = {}) {
   const args = ['commit', '-m', message];
   if (amend) args.push('--amend');
@@ -860,7 +835,6 @@ module.exports = {
   blobBase64,
   stage,
   unstage,
-  discard,
   commit,
   fetch,
   pull,

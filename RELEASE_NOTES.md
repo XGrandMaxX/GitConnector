@@ -24,6 +24,41 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.4
+
+<!-- short
+- **Nothing in the interface can throw a change away any more.** Discard is gone from every menu.
+- **Del unstages** instead of opening a dialog with an irreversible button in it.
+- The **"!"** beside Amend sits next to the checkbox it explains.
+-->
+
+<!-- ru
+- **Из интерфейса убран Discard.** Ни в меню файла, ни в меню папки, ни по кнопке -
+  выбросить изменения больше нечем. Убрана и сама возможность: канал, которым это
+  делалось, снят вместе с кнопками, так что случайно вызвать нечего.
+
+- **Del теперь анстейджит.** Раньше он открывал окно, где рядом с «Unstage» стояла
+  кнопка, отменить которую невозможно, - в одной клавише от Backspace. Теперь Del просто
+  убирает выбранные файлы из индекса, а если в индексе ничего не выбрано, не делает
+  ничего.
+
+- **Значок «!» рядом с Amend встал на место.** Строка растягивала три элемента по ширине,
+  и подсказка оказывалась ровно посередине - не у чекбокса и не у кнопки. Теперь она
+  вплотную к Amend, а Commit по-прежнему у правого края.
+-->
+
+- **Nothing in the interface can throw a change away any more.** Discard is gone from the
+  file menu, the folder menu and the keyboard. The capability went with the buttons - the
+  channel behind them was removed too, so there is nothing left to reach by accident.
+
+- **Del unstages.** It used to open a dialog with an irreversible button sitting next to
+  the reversible one, one key away from Backspace. Del now takes the selected files out
+  of the index, and does nothing at all when nothing is staged.
+
+- **The "!" beside Amend sits where it belongs.** The row spread its three items across
+  the full width, parking the hint exactly halfway between the checkbox and the button -
+  beside neither. It now sits against Amend, with Commit still at the far end.
+
 ## 0.16.3
 
 <!-- short

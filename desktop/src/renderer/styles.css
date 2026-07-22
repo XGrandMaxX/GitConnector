@@ -353,7 +353,11 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .commit-box { border-top: 1px solid var(--line); padding: 8px; background: var(--sidebar); flex: none; display: flex; flex-direction: column; min-height: 126px; overflow: hidden; }
 .commit-box #commit-subject { width: 100%; margin-bottom: 6px; flex: none; }
 .commit-box textarea { width: 100%; height: auto; flex: 1; min-height: 34px; resize: none; }
-.commit-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; flex: none; }
+/* space-between spread three children across the row, which parked the "!" halfway
+   between Amend and Commit - beside neither, explaining nothing. It belongs against
+   the checkbox it annotates; only the button goes to the far end. */
+.commit-actions { display: flex; align-items: center; gap: 5px; margin-top: 6px; flex: none; }
+.commit-actions #btn-commit { margin-left: auto; }
 .amend { font-size: calc(12px * var(--fs)); color: var(--text-dim); }
 
 .diff-head, .commit-meta { padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar); color: var(--text-dim); font-size: calc(12px * var(--fs)); }

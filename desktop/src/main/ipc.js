@@ -103,7 +103,6 @@ function registerIpc(ipcMain, { repoManager }) {
   // ---- git mutations -----------------------------------------------------
   handleMut('git:stage', ({ repo, files }) => gitSvc.stage(repo, files));
   handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
-  handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   handle('git:fetch', ({ repo, remote, all }) => gitSvc.fetch(repo, { remote, all }));
   handle('git:pull', ({ repo, remote, branch, rebase, stash }) =>

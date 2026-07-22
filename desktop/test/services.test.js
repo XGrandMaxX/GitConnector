@@ -1763,46 +1763,6 @@ async function main() {
       back.mergeable !== false && back.escalated !== true, JSON.stringify(back));
   }
 
-  console.log('\n[a discard that fails says so]');
-  {
-    const dz = P.join(tmp, 'discardfail');
-    git(tmp, ['clone', '-q', remote, dz]);
-    git(dz, ['config', 'user.email', 'd@x']);
-    git(dz, ['config', 'user.name', 'd']);
-
-    // A tracked path git cannot check out - the failure used to be dropped on the floor.
-    const bad = await gitSvc.discard(dz, ['no/such/file.cs']);
-    check('git refusing a discard is reported, not swallowed',
-      bad.ok === false && /did not match|pathspec|error/i.test(String(bad.stderr || '')),
-      JSON.stringify(bad));
-
-    // An untracked file something else is holding open - Unity does this all day, and
-    // the unlink error used to be swallowed by a bare catch. Forced, because no
-    // portable trick makes a delete fail the same way on Windows and POSIX.
-    const stuck = P.join(dz, 'stuck.txt');
-    fs.writeFileSync(stuck, 'held');
-    const realRm = fs.rmSync;
-    fs.rmSync = (p, o) => {
-      if (String(p).endsWith('stuck.txt')) { const e = new Error('EBUSY'); e.code = 'EBUSY'; throw e; }
-      return realRm(p, o);
-    };
-    let r2;
-    try { r2 = await gitSvc.discard(dz, ['stuck.txt']); } finally { fs.rmSync = realRm; }
-    check('a file that cannot be deleted is not reported as discarded',
-      r2.ok === false && /stuck.txt/.test(String(r2.stderr)) && /in use or read-only/.test(String(r2.stderr)),
-      JSON.stringify(r2));
-    check('...and the file is still there, as the message says',
-      fs.existsSync(stuck), 'it should not have been removed');
-
-    // And the ordinary case still works: edit a tracked file, discard, get it back.
-    const target = P.join(dz, 'README.md');
-    const before = fs.readFileSync(target, 'utf8');
-    fs.writeFileSync(target, 'changed by the test\n');
-    const ok = await gitSvc.discard(dz, ['README.md']);
-    check('a discard that works still reports success',
-      ok.ok === true && fs.readFileSync(target, 'utf8') === before, JSON.stringify(ok));
-  }
-
   console.log('\n[the file list hears a save without being asked]');
   {
     const { watchRepo, ignored } = require('../src/main/fs-watch');
