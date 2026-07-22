@@ -2486,7 +2486,27 @@ const SYNC_BRANCH = 'claude-connector';
  * the lane arrays entering (top) and leaving (bottom) its row, so we can draw the lines.
  */
 function computeGraph(commits) {
-  let lanes = []; // lanes[i] = sha the lane is waiting for
+  const lanes = []; // lanes[i] = sha the lane is waiting for
+  // Colour belongs to the LINE, not to the column it happens to occupy.
+  //
+  // Colouring by index meant a lane that emptied and was refilled by an unrelated branch
+  // came back in the same colour, in the same place - so one red line appeared to stop and
+  // then start again a few rows lower with nothing between. A colour is taken when a line
+  // opens and given back when it closes, and a colour another line is currently wearing is
+  // skipped, so two lines side by side are never the same.
+  const laneCol = [];
+  let nextCol = 0;
+  const takeColor = () => {
+    const used = new Set();
+    for (let i = 0; i < lanes.length; i++) if (lanes[i] && laneCol[i] != null) used.add(laneCol[i]);
+    for (let i = 0; i < LANE_COLORS.length; i++) {
+      const c = (nextCol + i) % LANE_COLORS.length;
+      if (!used.has(c)) { nextCol = (c + 1) % LANE_COLORS.length; return c; }
+    }
+    const c = nextCol;
+    nextCol = (nextCol + 1) % LANE_COLORS.length;
+    return c;
+  };
   const rows = [];
   let maxLanes = 1;
   const firstFree = () => {
@@ -2497,10 +2517,17 @@ function computeGraph(commits) {
     const cols = [];
     lanes.forEach((s, j) => s === c.sha && cols.push(j));
     const node = cols.length ? cols[0] : firstFree();
-    if (node >= lanes.length) lanes.push(null);
+    if (node >= lanes.length) { lanes.push(null); laneCol.push(null); }
+    // Nobody was waiting for this commit, so a line starts here: a branch tip.
+    if (!cols.length || laneCol[node] == null) laneCol[node] = takeColor();
+    const nodeColor = laneCol[node];
     const top = lanes.slice();
+    const topColor = laneCol.slice();
     // this commit consumes every lane waiting for it (they merge into `node`)
-    for (const col of cols) lanes[col] = null;
+    for (const col of cols) {
+      lanes[col] = null;
+      if (col !== node) laneCol[col] = null; // those lines end here
+    }
     lanes[node] = null;
     // route parents: first parent stays in `node`, others open/rejoin lanes
     c.parents.forEach((p, pi) => {
@@ -2509,13 +2536,18 @@ function computeGraph(commits) {
       if (pi === 0) target = node;
       else {
         target = firstFree();
-        if (target >= lanes.length) lanes.push(null);
+        if (target >= lanes.length) { lanes.push(null); laneCol.push(null); }
+        laneCol[target] = takeColor();
       }
       lanes[target] = p;
     });
+    // No first parent to carry it on - a root commit, or one whose parent already had a
+    // lane. Either way this line is done and its colour goes back.
+    if (!lanes[node]) laneCol[node] = null;
     const bottom = lanes.slice();
+    const bottomColor = laneCol.slice();
     maxLanes = Math.max(maxLanes, top.length, bottom.length);
-    rows.push({ node, top, bottom, sha: c.sha, parents: c.parents });
+    rows.push({ node, nodeColor, top, bottom, topColor, bottomColor, sha: c.sha, parents: c.parents });
   }
   return { rows, maxLanes };
 }
@@ -2524,7 +2556,9 @@ function rowGraphSVG(g, width) {
   const w = width * LANE_W;
   const mid = ROW_H / 2;
   const x = (k) => k * LANE_W + LANE_W / 2;
-  const color = (k) => LANE_COLORS[k % LANE_COLORS.length];
+  const pick = (i) => LANE_COLORS[(i == null ? 0 : i) % LANE_COLORS.length];
+  const topCol = (k) => pick(g.topColor ? g.topColor[k] : k);
+  const botCol = (k) => pick(g.bottomColor ? g.bottomColor[k] : k);
   const seg = (x1, y1, x2, y2, col) =>
     `<path d="M${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}" stroke="${col}" fill="none" stroke-width="1.6"/>`;
   let paths = '';
@@ -2533,19 +2567,22 @@ function rowGraphSVG(g, width) {
     const t = g.top[k];
     const b = g.bottom[k];
     // straight passthrough lane
-    if (t && k !== g.node && b === t) paths += seg(x(k), 0, x(k), ROW_H, color(k));
+    if (t && k !== g.node && b === t) paths += seg(x(k), 0, x(k), ROW_H, topCol(k));
   }
   // incoming lines: lanes at top that were waiting for this commit -> node
   g.top.forEach((s, k) => {
-    if (s === g.sha) paths += seg(x(k), 0, x(g.node), mid, color(k));
+    if (s === g.sha) paths += seg(x(k), 0, x(g.node), mid, topCol(k));
   });
   // node's own continuation downward (first parent) + branch-outs
   g.bottom.forEach((s, k) => {
-    if (s && g.parents.includes(s) && !(g.top[k] === s && k !== g.node)) {
-      paths += seg(x(g.node), mid, x(k), ROW_H, color(k));
-    }
+    if (!s || !g.parents.includes(s)) return;
+    // A parent already carried by ANOTHER lane is where this line was cut from, and the
+    // fork used to be left undrawn: the branch's oldest commit had a line above it and
+    // nothing below, which reads as a line starting out of nowhere. Ten of them in the
+    // last forty commits of a two-person repository.
+    paths += seg(x(g.node), mid, x(k), ROW_H, botCol(k));
   });
-  const node = `<circle cx="${x(g.node)}" cy="${mid}" r="4" fill="${color(g.node)}" stroke="#fff" stroke-width="1"/>`;
+  const node = `<circle cx="${x(g.node)}" cy="${mid}" r="4" fill="${pick(g.nodeColor == null ? g.node : g.nodeColor)}" stroke="#fff" stroke-width="1"/>`;
   return `<svg width="${w}" height="${ROW_H}" viewBox="0 0 ${w} ${ROW_H}">${paths}${node}</svg>`;
 }
 

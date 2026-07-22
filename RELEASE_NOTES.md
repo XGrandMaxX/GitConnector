@@ -24,6 +24,37 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.6
+
+<!-- short
+- **Branch lines in the history now show where they were cut from.** Ten fork points in the last forty commits were simply not drawn.
+- **A line keeps one colour for its whole length**, and two lines side by side never share one.
+-->
+
+<!-- ru
+- **Линии веток в истории показывают, откуда они начались.** Самый старый коммит ветки
+  соединяется с той веткой, от которой она отрезана, - раньше эта линия просто не
+  рисовалась: линия шла сверху и обрывалась, из-за чего ветка выглядела появившейся из
+  пустоты. На последних сорока коммитах проекта таких неотрисованных развилок было десять.
+
+- **Цвет принадлежит линии, а не колонке.** Раньше цвет брался по номеру колонки: колонка
+  освобождалась, её занимала другая, ничем не связанная ветка - и та же красная линия
+  будто обрывалась и через несколько строк начиналась заново на том же месте. Теперь цвет
+  выдаётся линии, когда она открывается, и возвращается, когда закрывается; цвет, который
+  сейчас носит соседняя линия, не выдаётся - две линии рядом никогда не совпадут.
+-->
+
+- **Branch lines in the history show where they were cut from.** A branch's oldest commit
+  now connects to the line it was branched off; that segment was simply never drawn, so
+  the line arrived from above and stopped, which reads as a branch appearing out of
+  nowhere. Ten such fork points went undrawn in the last forty commits of this project.
+
+- **Colour belongs to the line, not to the column.** It was taken from the column index,
+  so a column freed by one branch and refilled by an unrelated one came back in the same
+  colour in the same place - one line appearing to stop and restart a few rows lower. A
+  colour is now taken when a line opens and given back when it closes, and one another
+  live line is already wearing is skipped, so two lines side by side never match.
+
 ## 0.16.5
 
 <!-- short

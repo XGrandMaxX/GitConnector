@@ -186,6 +186,98 @@ check('a merge request forces the push onto the branch\'s own name',
   check('no attribute is cut short by a quote inside it', bad.length === 0, bad.join(' | '));
 }
 
+
+// ---- the commit graph draws what the history actually is ------------------
+//
+// Both functions are lifted out of the renderer source and run on their own: they are
+// pure (commits in, lanes and SVG out) and need no DOM, so the drawing can be checked
+// against a history whose shape is known exactly.
+(() => {
+  const src = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
+  const grab = (name, endMark) => {
+    const start = src.indexOf('function ' + name + '(');
+    if (start < 0) throw new Error('missing ' + name);
+    return src.slice(start, src.indexOf(endMark, start));
+  };
+  const api = new Function(
+    'const LANE_COLORS = ' + (src.match(/const LANE_COLORS = (\[[^\]]*\]);/) || [])[1] + ';' +
+    'const ROW_H = 26, LANE_W = 14;' +
+    grab('computeGraph', '\nfunction rowGraphSVG') +
+    grab('rowGraphSVG', '\nconst isHeadRef') +
+    'return { computeGraph, rowGraphSVG };'
+  )();
+
+  // dev, with one feature branch cut from it and merged back:
+  //   M   merge (dev)      parents: D2, F1
+  //   D2  dev commit       parents: D1
+  //   F1  feature tip      parents: D1     <- forked here
+  //   D1  dev commit       parents: D0
+  const commits = [
+    { sha: 'M', parents: ['D2', 'F1'] },
+    { sha: 'D2', parents: ['D1'] },
+    { sha: 'F1', parents: ['D1'] },
+    { sha: 'D1', parents: ['D0'] },
+    { sha: 'D0', parents: [] },
+  ];
+  const { rows, maxLanes } = api.computeGraph(commits);
+
+  check('the graph keeps one row per commit', rows.length === 5, String(rows.length));
+  check('a merge opens a second lane and no more', maxLanes === 2, String(maxLanes));
+
+  // Where each line ends up on the page.
+  const svgOf = (i) => api.rowGraphSVG(rows[i], maxLanes);
+  const endsAt = (svg, lane) => svg.indexOf(' ' + (lane * 14 + 7) + ' 26') >= 0;
+
+  // The fork: F1 hangs off D1, which by then lives in the main lane. Before this the
+  // line simply stopped at F1 - a branch that appeared out of nowhere and ran into dev.
+  const f1 = rows[2];
+  check('the branch point is drawn, not left hanging',
+    endsAt(svgOf(2), f1.bottom.indexOf('D1')) && f1.bottom.indexOf('D1') !== f1.node,
+    JSON.stringify({ node: f1.node, bottom: f1.bottom }));
+
+  check('the merge draws a line into the lane it merges from',
+    svgOf(0).split('<path').length - 1 >= 2, svgOf(0));
+
+  // Colour belongs to the line. Two lines alive at once must never share one, and a
+  // line must not change colour between the row it opens and the row it closes.
+  let clash = 0;
+  let flips = 0;
+  const colourOf = new Map();
+  for (const g of rows) {
+    const seen = new Map();
+    g.bottom.forEach((sha, k) => {
+      if (!sha) return;
+      const c = g.bottomColor[k];
+      if (seen.has(c) && seen.get(c) !== sha) clash++;
+      seen.set(c, sha);
+      const prev = colourOf.get(sha);
+      if (prev != null && prev !== c) flips++;
+      colourOf.set(sha, c);
+    });
+  }
+  check('two lines alive at the same time never share a colour', clash === 0, String(clash));
+  check('a line keeps its colour from end to end', flips === 0, String(flips));
+
+  // A column freed by one branch and refilled by another must not come back wearing
+  // the same colour - that is what made a line look like it stopped and restarted.
+  const reuse = [
+    { sha: 'A', parents: ['B'] },
+    { sha: 'B', parents: [] },
+    { sha: 'C', parents: ['D'] },   // unrelated line, takes the freed column
+    { sha: 'D', parents: [] },
+  ];
+  const r2 = api.computeGraph(reuse).rows;
+  const firstLine = r2[0].nodeColor;
+  const secondLine = r2[2].nodeColor;
+  check('a reused column starts a new colour, not the old one',
+    firstLine !== secondLine, JSON.stringify({ first: firstLine, second: secondLine }));
+
+  // A commit whose parents are outside the loaded window must still draw.
+  const cut = api.computeGraph([{ sha: 'X', parents: ['gone'] }]).rows[0];
+  check('a parent outside the window does not break the row',
+    cut && cut.node === 0 && typeof api.rowGraphSVG(cut, 1) === 'string',
+    JSON.stringify(cut));
+})();
 console.log(`\n${FAIL ? 'FAILURES:\n  ' + fails.join('\n  ') + '\n' : ''}` +
   `${FAIL ? 'FAILED' : 'ALL PASS'}: ${PASS} passed, ${FAIL} failed`);
 process.exit(FAIL ? 1 : 0);
