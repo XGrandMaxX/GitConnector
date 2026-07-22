@@ -149,10 +149,27 @@ async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
   applyTheme(appCfg.theme);
   applyTextScale(appCfg.textScale);
-  // Static labels carry their English in the markup, so this only has to run once the
-  // stored language is known - and it is a no-op while English is the only bundle.
-  window.i18n.setLanguage(appCfg.language || 'en');
+  applyLanguage(appCfg.language);
+}
+
+/**
+ * Switch the interface language.
+ *
+ * Static labels come from the markup, so applyI18n() is enough for them. Everything drawn
+ * by the renderer - the file lists, the status bar, an open context menu - keeps whatever
+ * language it was drawn in, so those are redrawn too. Without that, switching looked like
+ * it half-worked: the dialog around you changed and the lists behind it did not.
+ */
+function applyLanguage(lang) {
+  window.i18n.setLanguage(lang || 'en');
   window.i18n.applyI18n();
+  closeContextMenu();
+  if (state.overview) {
+    renderStatus(state.overview);
+    if (state.view === 'changes') renderChanges();
+    if (state.view === 'coord') renderCoord();
+  }
+  renderSidebarBranchesFrom(state.branches);
 }
 function openSettings() {
   for (const b of document.querySelectorAll('#theme-seg button')) {
@@ -160,6 +177,9 @@ function openSettings() {
   }
   for (const b of document.querySelectorAll('#textsize-seg button')) {
     b.classList.toggle('active', Number(b.dataset.scale) === Number(appCfg.textScale || 90));
+  }
+  for (const b of document.querySelectorAll('#lang-seg button')) {
+    b.classList.toggle('active', b.dataset.lang === (appCfg.language || 'en'));
   }
   $('set-username').value = appCfg.username || '';
   $('set-notif').checked = appCfg.notifications !== false;
@@ -174,6 +194,7 @@ function openSettings() {
 function closeSettings() {
   applyTheme(appCfg.theme); // revert any unsaved live-preview
   applyTextScale(appCfg.textScale);
+  applyLanguage(appCfg.language);
   $('settings-modal').classList.add('hidden');
 }
 async function saveSettings() {
@@ -181,6 +202,8 @@ async function saveSettings() {
   const theme = themeBtn ? themeBtn.dataset.theme : 'dark';
   const scaleBtn = document.querySelector('#textsize-seg button.active');
   const textScale = scaleBtn ? Number(scaleBtn.dataset.scale) : 90;
+  const langBtn = document.querySelector('#lang-seg button.active');
+  const language = langBtn ? langBtn.dataset.lang : 'en';
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
@@ -192,10 +215,11 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, textScale });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, textScale, language });
     if (state.repo) await saveIgnore({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
+    applyLanguage(language);
     const changed = await applyIdentity();
     closeSettings();
     toast('Settings saved', 'ok');
@@ -267,8 +291,8 @@ function renderTabs() {
       e.preventDefault();
       const others = state.repos.filter((x) => x.path !== r.path).length;
       openContextMenu(e.clientX, e.clientY, [
-        { label: 'Open in File Explorer', hint: r.path, action: () => invoke('app:reveal', { path: r.path, folder: true }) },
-        { label: 'Copy path', action: () => navigator.clipboard.writeText(r.path).catch(() => {}) },
+        { label: t('menu.openInExplorer'), hint: r.path, action: () => invoke('app:reveal', { path: r.path, folder: true }) },
+        { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(r.path).catch(() => {}) },
         'sep',
         { label: 'Close', hint: 'removes the tab, never the folder', action: () => closeRepoTab(r) },
         ...(others ? [{ label: `Close others (${others})`, action: () => closeRepoTabs(state.repos.filter((x) => x.path !== r.path)) }] : []),
@@ -1524,8 +1548,8 @@ function folderMenuItems(dir, staged) {
       ? { label: `Unstage folder (${n})`, action: () => rowAction('unstage', files) }
       : { label: `Stage folder (${n})`, action: () => rowAction('stage', files) },
     'sep',
-    { label: 'Show in File Explorer', action: () => invoke('app:reveal', { path: absPath(dir), folder: true }) },
-    { label: 'Copy path', action: () => navigator.clipboard.writeText(dir).catch(() => {}) },
+    { label: t('menu.showInExplorer'), action: () => invoke('app:reveal', { path: absPath(dir), folder: true }) },
+    { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(dir).catch(() => {}) },
   ];
   if (!staged) {
     items.push('sep');
@@ -1541,18 +1565,18 @@ function fileMenuItems(p, staged, lock) {
   const targets = actionTargets(p, staged);
   const n = targets.length > 1 ? ` (${targets.length})` : '';
   if (staged) {
-    items.push({ label: 'Unstage' + n, action: () => rowAction('unstage', targets) });
+    items.push({ label: t('menu.unstage') + n, action: () => rowAction('unstage', targets) });
   } else {
-    items.push({ label: 'Stage' + n, action: () => rowAction('stage', targets) });
+    items.push({ label: t('menu.stage') + n, action: () => rowAction('stage', targets) });
   }
   // Where the file actually is. Coordination talks about paths all day and there was no
   // way to go and look at one.
   items.push({
-    label: 'Show in File Explorer',
+    label: t('menu.showInExplorer'),
     hint: 'open the folder and select it',
     action: () => invoke('app:reveal', { path: absPath(p) }),
   });
-  items.push({ label: 'Copy path', action: () => navigator.clipboard.writeText(p).catch(() => {}) });
+  items.push({ label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(p).catch(() => {}) });
   items.push('sep');
 
   const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
@@ -1562,23 +1586,23 @@ function fileMenuItems(p, staged, lock) {
     // make the other one click away.
     if (lock.mergeable) {
       items.push(lock.escalated
-        ? { label: 'Back to Lite Lock', hint: 'let others edit other lines', action: () => rowAction('lite', p) }
-        : { label: 'Full Lock', hint: 'nobody else may edit this file at all', action: () => rowAction('full', p) });
+        ? { label: t('menu.liteLock'), hint: 'let others edit other lines', action: () => rowAction('lite', p) }
+        : { label: t('menu.fullLock'), hint: 'nobody else may edit this file at all', action: () => rowAction('full', p) });
     }
-    items.push({ label: 'Hand off to teammate…', hint: 'give the lock away', action: () => rowAction('handoff', p) });
-    items.push({ label: 'Unlock' + n, hint: 'release your lock', action: () => rowAction('release', targets) });
+    items.push({ label: t('menu.handOff'), hint: 'give the lock away', action: () => rowAction('handoff', p) });
+    items.push({ label: t('menu.unlock') + n, hint: 'release your lock', action: () => rowAction('release', targets) });
   } else if (busy && lock.queued) {
-    items.push({ label: 'Leave queue', hint: `#${lock.queuePos}`, action: () => rowAction('leave', targets) });
+    items.push({ label: t('menu.leaveQueue'), hint: `#${lock.queuePos}`, action: () => rowAction('leave', targets) });
   } else if (busy) {
-    items.push({ label: 'Wait for it' + n, hint: 'claimed for you when free', action: () => rowAction('wait', targets) });
+    items.push({ label: t('menu.wait') + n, hint: 'claimed for you when free', action: () => rowAction('wait', targets) });
   } else {
-    items.push({ label: 'Lock' + n, hint: 'mark it as yours', action: () => rowAction('claim', targets) });
-    items.push({ label: 'Full Lock' + n, hint: 'nobody else may edit it at all', action: () => rowAction('full', targets) });
+    items.push({ label: t('menu.lock') + n, hint: 'mark it as yours', action: () => rowAction('claim', targets) });
+    items.push({ label: t('menu.fullLock') + n, hint: 'nobody else may edit it at all', action: () => rowAction('full', targets) });
   }
 
   if (!staged) {
     items.push('sep');
-    items.push({ label: 'Discard changes' + n, danger: true, action: () => rowAction('discard', targets) });
+    items.push({ label: t('menu.discard') + n, danger: true, action: () => rowAction('discard', targets) });
   }
   return items;
 }
@@ -1858,13 +1882,13 @@ function renderChanges() {
   ];
   renderChangeTree(unstaged, changed.map(asItem), false);
   // Both sections always visible, with live counts.
-  $('h-staged').textContent = `Staged (${status.staged.length})`;
-  $('h-unstaged').textContent = `Unstaged (${changed.length})`;
+  $('h-staged').textContent = `${t('ui.staged')} (${status.staged.length})`;
+  $('h-unstaged').textContent = `${t('ui.unstaged')} (${changed.length})`;
   // Header buttons act on the selection, or on everything when nothing is selected.
   const nUn = picked.unstaged.size;
   const nSt = picked.staged.size;
-  $('btn-stage').textContent = nUn ? `Stage ${nUn > 1 ? nUn : ''}`.trim() : 'Stage all';
-  $('btn-unstage').textContent = nSt ? `Unstage ${nSt > 1 ? nSt : ''}`.trim() : 'Unstage all';
+  $('btn-stage').textContent = nUn > 1 ? t('ui.stageN', { n: nUn }) : nUn ? t('ui.stage') : t('ui.stageAll');
+  $('btn-unstage').textContent = nSt > 1 ? t('ui.unstageN', { n: nSt }) : nSt ? t('ui.unstage') : t('ui.unstageAll');
   $('btn-stage').disabled = changed.length === 0;
   $('btn-unstage').disabled = status.staged.length === 0;
   // Commit needs something staged - except when amending, where the point can be to fix
@@ -2296,7 +2320,7 @@ function headCommit() {
 
 function clearCommitDetail() {
   $('commit-meta').textContent = '';
-  $('commit-files-head').textContent = 'Changed files';
+  $('commit-files-head').textContent = t('ui.changedFiles');
   $('commit-info').innerHTML = '';
   $('commit-files-info').innerHTML = '';
   $('commit-files').innerHTML = '';
@@ -2966,8 +2990,8 @@ async function renderCoord() {
     force: true,
     forcePath: l.path,
     actions: [queued.has(l.path)
-      ? { label: 'Leave queue', title: 'Give up your place in line for this file.', onClick: () => queueAction('lock:dequeue', l.path) }
-      : { label: 'Wait for it', title: 'Join the line. The file is claimed for you automatically when it frees.', onClick: () => queueAction('lock:enqueue', l.path) }],
+      ? { label: t('menu.leaveQueue'), title: 'Give up your place in line for this file.', onClick: () => queueAction('lock:dequeue', l.path) }
+      : { label: t('menu.wait'), title: 'Join the line. The file is claimed for you automatically when it frees.', onClick: () => queueAction('lock:enqueue', l.path) }],
   })), 'Nobody else holds locks.');
 
   // The shared queue, from your side.
@@ -3029,7 +3053,7 @@ async function refreshClaudeStatus() {
     if (el) {
       el.textContent = st.installed ? '· enabled' : '· not enabled';
       el.className = 'muted ' + (st.installed ? 'on' : 'off');
-      $('btn-claude-toggle').textContent = st.installed ? 'Disable' : 'Enable';
+      $('btn-claude-toggle').textContent = st.installed ? t('ui.disable') : t('ui.enable');
       $('btn-claude-toggle').dataset.installed = st.installed ? '1' : '';
     }
     return st.installed;
@@ -3400,7 +3424,7 @@ function openHandoff(file, waiters) {
   $('ho-hint').textContent = dirty
     ? 'You still have uncommitted changes here, so the lock stays yours for now - it transfers automatically as soon as your change is merged or reverted.'
     : 'They pick this up automatically within a few seconds. This releases your lock, so re-lock the file if you keep working on it.';
-  $('ho-go').textContent = dirty ? 'Hand off when done' : 'Hand off';
+  $('ho-go').textContent = dirty ? t('ui.handOffWhenDone') : t('ui.handOff');
   $('handoff-modal').classList.remove('hidden');
 }
 function closeHandoff() { $('handoff-modal').classList.add('hidden'); }
@@ -4149,6 +4173,13 @@ function wire() {
       for (const x of document.querySelectorAll('#textsize-seg button')) x.classList.remove('active');
       b.classList.add('active');
       applyTextScale(b.dataset.scale); // live preview - the dialog resizes with it
+    };
+  }
+  for (const b of document.querySelectorAll('#lang-seg button')) {
+    b.onclick = () => {
+      for (const x of document.querySelectorAll('#lang-seg button')) x.classList.remove('active');
+      b.classList.add('active');
+      applyLanguage(b.dataset.lang); // live preview
     };
   }
   $('setup-enable').onclick = async () => {

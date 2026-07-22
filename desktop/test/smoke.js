@@ -263,6 +263,23 @@ const DRIVE = `(() => {
 
   // ---- every dialog opens, and fits inside the window ----
   out.dialogs = [];
+  // ---- interface language ----
+  var label = function () {
+    var el = document.querySelector('[data-i18n="ui.branches"]');
+    return el ? el.textContent : '';
+  };
+  var ph = function () {
+    var el = document.getElementById('commit-subject');
+    return el ? el.placeholder : '';
+  };
+  applyLanguage('ru');
+  out.lang = { ruLabel: label(), ruPlaceholder: ph(), ruMenu: '' };
+  // A menu label comes from t() rather than from the markup, so it proves the code path.
+  out.lang.ruMenu = (localBranchMenu({ name: 'dev', current: false })[0] || {}).label || '';
+  applyLanguage('en');
+  out.lang.enLabel = label();
+  out.lang.enPlaceholder = ph();
+
   // ---- right-click on a local branch ----
   renderSidebarBranchesFrom({
     local: [
@@ -355,6 +372,16 @@ app.whenReady().then(async () => {
   }
 
   const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  {
+    const L = out.lang || {};
+    const cyr = (s) => /[А-Яа-яЁё]/.test(s || '');
+    check('switching to Russian translates the markup', cyr(L.ruLabel), JSON.stringify(L.ruLabel));
+    check('...placeholders too', cyr(L.ruPlaceholder), JSON.stringify(L.ruPlaceholder));
+    check('...and strings built in code', cyr(L.ruMenu), JSON.stringify(L.ruMenu));
+    check('switching back restores English',
+      L.enLabel === 'Branches' && L.enPlaceholder === 'Commit subject',
+      JSON.stringify([L.enLabel, L.enPlaceholder]));
+  }
   {
     const m = (out.branchMenu || []).map((i) => i.label);
     const want = ['Checkout', 'New branch…', 'Rename…', 'Copy branch name', 'Delete'];

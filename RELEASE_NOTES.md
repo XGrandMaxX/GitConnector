@@ -24,6 +24,34 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.13.9
+
+<!-- short
+- **The interface is available in Russian.** Settings > Language, previewed live.
+- **174 strings translated**, with anything untranslated falling back to English rather than to a blank.
+-->
+
+- **The interface is available in Russian.** Settings > Language, next to Theme. The
+  preview is live and Cancel puts it back, the same as the other two.
+
+- **174 strings, across the whole window.** Menus, dialogs, the sidebar, the status bar,
+  the file lists, the context menus and the input placeholders. Sample values are left as
+  they are - a glob pattern, a URL, `origin` and a branch name are examples rather than
+  English.
+
+- **Untranslated text falls back to English, never to a blank or an identifier.** That
+  keeps a partial translation readable as mixed language rather than as damage, which
+  matters because release notes and git's own output stay English.
+
+- Switching language redraws the lists and the status bar, not only the static labels.
+  Without that it looked half-applied: the dialog in front of you changed and everything
+  behind it did not.
+
+- Four checks on the built application cover a label from the markup, a placeholder, a
+  string built in code, and switching back to English. A separate pass over the running
+  window lists anything still showing Latin text, so the gaps were found by looking rather
+  than by guessing.
+
 ## 0.13.8
 
 <!-- short

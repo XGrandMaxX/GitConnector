@@ -26,8 +26,9 @@ function defaults() {
     // sizes. 90 by default: the app's own sizes were noticeably larger than the git
     // clients it sits next to, which reads as clumsy when both are open at once.
     textScale: 90,
-    // Interface language. English is the only bundle so far; Russian is planned, and the
-    // setting exists now so the stored value does not have to be invented later.
+    // Interface language: 'en' or 'ru'. Anything the chosen bundle does not carry falls
+    // back to English rather than to the key, so a partial translation reads as mixed
+    // rather than as damage.
     language: 'en',
     // How often (seconds) the app fetches the shared lock registry - i.e. the max delay
     // before you see a teammate's lock. Git-native has no push, so this is the floor;

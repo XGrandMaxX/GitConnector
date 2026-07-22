@@ -30,54 +30,54 @@
           <div id="toolbar" class="repo-actions hidden">
             <button data-act="fetch" title="Fetch: download commits and refs from the remote (no local changes)">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v7"/><path d="M5 6l3 3 3-3"/><path d="M3 12.5h10"/></svg>
-              <span class="tl">Fetch</span>
+              <span class="tl" data-i18n="ui.fetch">Fetch</span>
             </button>
             <button data-act="pull" title="Pull: fetch and merge the remote into your current branch">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v9"/><path d="M4.5 7.5L8 11l3.5-3.5"/></svg>
-              <span class="tl">Pull</span><span id="behind" class="act-count"></span>
+              <span class="tl" data-i18n="ui.pull">Pull</span><span id="behind" class="act-count"></span>
             </button>
             <button data-act="push" title="Push: upload your commits to the remote">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V5"/><path d="M4.5 8.5L8 5l3.5 3.5"/></svg>
-              <span class="tl">Push</span><span id="ahead" class="act-count"></span>
+              <span class="tl" data-i18n="ui.push">Push</span><span id="ahead" class="act-count"></span>
             </button>
             <button data-act="sync" class="wide" title="Sync file locks: publish your claims and pick up teammates'. Advisory only - does NOT touch your code or branches.">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M12.9 3v2.6h-2.6"/></svg>
-              <span class="tl">Sync locks</span>
+              <span class="tl" data-i18n="ui.syncLocks">Sync locks</span>
             </button>
           </div>
 
           <ul class="nav">
-            <li class="nav-group">Repository</li>
+            <li class="nav-group" data-i18n="ui.repository">Repository</li>
             <li class="nav-item active" data-view="changes">
-              <span class="ic">◔</span> Local Changes <span id="n-changes" class="pill"></span>
+              <span class="ic">◔</span> <span data-i18n="ui.localChanges">Local Changes</span> <span id="n-changes" class="pill"></span>
             </li>
             <li class="nav-item" data-view="history" title="Every commit in this repository, across all branches">
-              <span class="ic">⎇</span> All Commits <span id="n-history" class="pill"></span>
+              <span class="ic">⎇</span> <span data-i18n="ui.allCommits">All Commits</span> <span id="n-history" class="pill"></span>
             </li>
             <li class="nav-item" data-view="coord" title="Which files are being edited elsewhere, and the rules this team agreed on">
-              <span class="ic">🔒</span> Coordination <span id="n-coord" class="pill warn"></span>
+              <span class="ic">🔒</span> <span data-i18n="ui.coordination">Coordination</span> <span id="n-coord" class="pill warn"></span>
             </li>
           </ul>
           <div class="side-section">
             <div class="side-title">
-              <span class="tri">▾</span> Branches
-              <button id="btn-new-branch" class="side-btn" title="Create a new branch">+ New</button>
+              <span class="tri">▾</span> <span data-i18n="ui.branches">Branches</span>
+              <button id="btn-new-branch" class="side-btn" title="Create a new branch" data-i18n="ui.new">+ New</button>
             </div>
             <ul id="side-branches" class="tree"></ul>
           </div>
           <div class="side-section">
             <div class="side-title">
-              <span class="tri">▾</span> Remotes
-              <button id="btn-new-remote" class="side-btn" title="Add another remote repository (git remote add)">+ New</button>
+              <span class="tri">▾</span> <span data-i18n="ui.remotes">Remotes</span>
+              <button id="btn-new-remote" class="side-btn" title="Add another remote repository (git remote add)" data-i18n="ui.new">+ New</button>
             </div>
             <ul id="side-remotes" class="tree"></ul>
           </div>
           <div class="side-section hidden" id="sec-tags">
-            <div class="side-title"><span class="tri">▾</span> Tags</div>
+            <div class="side-title"><span class="tri">▾</span> <span data-i18n="ui.tags">Tags</span></div>
             <ul id="side-tags" class="tree"></ul>
           </div>
           <div class="side-section hidden" id="sec-stashes">
-            <div class="side-title"><span class="tri">▾</span> Stashes</div>
+            <div class="side-title"><span class="tri">▾</span> <span data-i18n="ui.stashes">Stashes</span></div>
             <ul id="side-stashes" class="tree"></ul>
           </div>
         </aside>
@@ -87,12 +87,12 @@
         <main id="main">
           <div id="main-loading" class="main-loading hidden">
             <div class="spinner"></div>
-            <div class="ml-text">Loading…</div>
+            <div class="ml-text" data-i18n="ui.loading">Loading…</div>
           </div>
           <section id="empty" class="empty">
             <div class="empty-inner">
               <h1>GitConnector Desktop</h1>
-              <p>A git client with built-in cross-machine file coordination.</p>
+              <p data-i18n="ui.tagline">A git client with built-in cross-machine file coordination.</p>
               <p class="muted">Add a repository with <b>＋</b> to begin.</p>
             </div>
           </section>
@@ -104,22 +104,22 @@
                 <div class="stage-panes">
                   <div class="group" id="grp-unstaged">
                     <div class="group-head"><span id="h-unstaged">Unstaged</span><button id="btn-stage" class="hbtn">Stage</button></div>
-                    <div id="empty-unstaged" class="list-empty hidden">No local changes.</div>
+                    <div id="empty-unstaged" class="list-empty hidden" data-i18n="ui.noLocalChanges">No local changes.</div>
                     <ul class="filelist" id="list-unstaged"></ul>
                   </div>
                   <div class="group" id="grp-staged">
                     <div class="group-head"><span id="h-staged">Staged</span><button id="btn-unstage" class="hbtn">Unstage</button></div>
-                    <div id="empty-staged" class="list-empty hidden">Nothing staged.</div>
+                    <div id="empty-staged" class="list-empty hidden" data-i18n="ui.nothingStaged">Nothing staged.</div>
                     <ul class="filelist" id="list-staged"></ul>
                   </div>
                 </div>
                 <div class="splitter splitter-h" id="split-commit" title="Drag to resize"></div>
                 <div class="commit-box">
-                  <input id="commit-subject" type="text" placeholder="Commit subject" />
-                  <textarea id="commit-msg" placeholder="Description"></textarea>
+                  <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" />
+                  <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>
                   <div class="commit-actions">
-                    <label class="amend"><input type="checkbox" id="amend" /> Amend</label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled.">!</span>
-                    <button id="btn-commit" class="accent">Commit</button>
+                    <label class="amend"><input type="checkbox" id="amend" /> <span data-i18n="ui.amend">Amend</span></label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled.">!</span>
+                    <button id="btn-commit" class="accent" data-i18n="ui.commit">Commit</button>
                   </div>
                 </div>
               </div>
@@ -148,9 +148,9 @@
             <div class="splitter splitter-h" id="split-history" title="Drag to resize · double-click to reset"></div>
             <div class="history-detail" id="history-detail">
               <div class="ctabs" id="commit-tabs" role="tablist">
-                <button class="ctab active" data-ctab="commit" role="tab">Commit</button>
-                <button class="ctab" data-ctab="changes" role="tab">Changes</button>
-                <button class="ctab" data-ctab="tree" role="tab" title="The whole project as it looked at this commit, not just what changed. Files this commit touched are marked and their folders carry a dot. Click a changed file to see its diff, any other file to read it as it was then.">File Tree</button>
+                <button class="ctab active" data-ctab="commit" role="tab" data-i18n="ui.commit">Commit</button>
+                <button class="ctab" data-ctab="changes" role="tab" data-i18n="ui.changes">Changes</button>
+                <button class="ctab" data-ctab="tree" role="tab" title="The whole project as it looked at this commit, not just what changed. Files this commit touched are marked and their folders carry a dot. Click a changed file to see its diff, any other file to read it as it was then." data-i18n="ui.fileTree">File Tree</button>
                 <span class="spacer"></span>
                 <span id="commit-meta" class="commit-meta"></span>
               </div>
@@ -172,7 +172,7 @@
                 <div class="ctab-pane detail-split hidden" id="cpane-tree">
                   <div class="ftree-side">
                     <div class="ftree-head">
-                      <input id="ftree-filter" type="text" spellcheck="false" placeholder="Filter files…" />
+                      <input id="ftree-filter" data-i18n-placeholder="ui.phFilterFiles" type="text" spellcheck="false" placeholder="Filter files…" />
                       <label class="ftree-only" title="Show only the files this commit changed."><input type="checkbox" id="ftree-changed-only" /> Changed</label>
                     </div>
                     <div id="commit-tree" class="ftree" role="tree"></div>
@@ -191,16 +191,16 @@
           <section id="view-coord" class="view hidden">
             <div class="coord-wrap">
               <div class="coord-intro">
-                <b>Coordination</b> shows which files are being edited on other machines (by
+                <b data-i18n="ui.coordination">Coordination</b> shows which files are being edited on other machines (by
                 teammates or by Claude) but not yet pushed/merged, so you don't collide.
-                Everything in <b>Local Changes</b> is claimed automatically (except the ignore
+                Everything in <b data-i18n="ui.localChanges">Local Changes</b> is claimed automatically (except the ignore
                 patterns set in Settings); a lock frees itself once your change is reverted or merged, or
-                you can release it by hand. <b>Sync locks</b> publishes your claims and picks up
+                you can release it by hand. <b data-i18n="ui.syncLocks">Sync locks</b> publishes your claims and picks up
                 others' - it never touches your code or branches.
               </div>
               <div class="claude-row">
                 <div>
-                  <b>Claude Code integration</b> <span id="claude-status" class="muted"></span><br />
+                  <b data-i18n="ui.claudeIntegration">Claude Code integration</b> <span id="claude-status" class="muted"></span><br />
                   <span class="muted">Required. Installs the coordination hooks into Claude Code on this machine - the app stays locked until it is enabled. Disabling re-locks the app.</span>
                 </div>
                 <button id="btn-claude-toggle">Enable</button>
@@ -216,7 +216,7 @@
                   <span class="muted">Adds a git hook so a commit over someone else's claim is caught
                   even in Fork or the terminal. Per machine - it is not pushed to anyone.</span>
                 </div>
-                <button id="btn-hook-toggle">Install</button>
+                <button id="btn-hook-toggle" data-i18n="ui.install">Install</button>
               </div>
               <div class="coord-bar">
                 <span id="coord-meta" class="coord-meta"></span>
@@ -228,11 +228,11 @@
                   <span id="integ-by" class="integ-by"></span>
                   <label>When a file is busy:</label>
                   <select id="policy-select">
-                    <option value="defer">defer - queue it</option>
-                    <option value="overwrite">overwrite - edit anyway</option>
-                    <option value="ask">ask me</option>
+                    <option value="defer" data-i18n="ui.deferQueue">defer - queue it</option>
+                    <option value="overwrite" data-i18n="ui.overwriteAnyway">overwrite - edit anyway</option>
+                    <option value="ask" data-i18n="ui.askMe">ask me</option>
                   </select>
-                  <button data-act="sync" class="accent">⟳ Sync now</button>
+                  <button data-act="sync" class="accent" data-i18n="ui.syncNow">⟳ Sync now</button>
                 </span>
               </div>
               <!-- Full width, stacked. Three side-by-side columns left a third of the
@@ -241,7 +241,7 @@
               <!-- Files being handed to you. Hidden until there are some: an empty box
                    here would sit above the two lists that matter every day. -->
               <section id="transfers-section" class="lock-col hidden" style="margin-bottom:12px">
-                <h3>Incoming files <span id="cnt-transfers" class="sec-count"></span>
+                <h3><span data-i18n="ui.incomingFiles">Incoming files</span> <span id="cnt-transfers" class="sec-count"></span>
                   <span class="info" tabindex="0" title="A teammate handed you these files along with the claim. They travel on a ref of their own - nothing is committed to any branch and there is nothing to pull. Taking one writes it into your working tree, where it appears in Local Changes as an ordinary uncommitted change.">!</span>
                 </h3>
                 <ul id="transfers-list" class="lock-items"></ul>
@@ -249,18 +249,18 @@
 
               <div class="lock-sections">
                 <section class="lock-col">
-                  <h3>Locked by others <span id="cnt-others" class="sec-count"></span></h3>
+                  <h3><span data-i18n="ui.lockedByOthers">Locked by others</span> <span id="cnt-others" class="sec-count"></span></h3>
                   <ul id="locks-others" class="lock-items"></ul>
                 </section>
                 <section class="lock-col">
-                  <h3>Your claims <span id="cnt-mine" class="sec-count"></span>
+                  <h3><span data-i18n="ui.yourClaims">Your claims</span> <span id="cnt-mine" class="sec-count"></span>
                     <button id="btn-unlock-all" class="sec-action hidden"
-                            title="Release every claim you hold, in one go.">Unlock all</button>
+                            title="Release every claim you hold, in one go." data-i18n="ui.unlockAll">Unlock all</button>
                   </h3>
                   <ul id="locks-mine" class="lock-items"></ul>
                 </section>
                 <section class="lock-col">
-                  <h3>Queue <span id="cnt-queue" class="sec-count"></span></h3>
+                  <h3><span data-i18n="ui.queue">Queue</span> <span id="cnt-queue" class="sec-count"></span></h3>
                   <ul id="locks-deferred" class="lock-items"></ul>
                 </section>
               </div>
@@ -275,13 +275,13 @@
               </div>
               <div class="rules-block">
                 <div class="rules-head">
-                  <h3>Project rules (shared)
+                  <h3><span data-i18n="ui.projectRules">Project rules (shared)</span>
                     <span class="info" tabindex="0" title="A shared note that syncs to everyone on this project and is given to Claude Code as project context. Use it for conventions a teammate (or Claude) cannot infer from the code: which folders are owned by whom, what must never be edited directly, which scenes to keep locked while working. Plain text, one rule per line.">!</span>
                   </h3>
-                  <button id="btn-rules-save" class="accent">Save rules</button>
+                  <button id="btn-rules-save" class="accent" data-i18n="ui.saveRules">Save rules</button>
                 </div>
-                <div class="rules-note">Synced to everyone on this project and handed to Claude Code as context.</div>
-                <textarea id="rules-text" spellcheck="false" placeholder="Conventions everyone (and Claude) should follow, one per line. For example:&#10;&#10;Scenes in Assets/Scenes/Levels are owned by level-design - ask before editing.&#10;Never edit generated files under Assets/Plugins/Generated.&#10;Lock the whole .unity file while working, merges there are unreliable."></textarea>
+                <div class="rules-note" data-i18n="ui.rulesHint">Synced to everyone on this project and handed to Claude Code as context.</div>
+                <textarea id="rules-text" data-i18n-placeholder="ui.phRules" spellcheck="false" placeholder="Conventions everyone (and Claude) should follow, one per line. For example:&#10;&#10;Scenes in Assets/Scenes/Levels are owned by level-design - ask before editing.&#10;Never edit generated files under Assets/Plugins/Generated.&#10;Lock the whole .unity file while working, merges there are unreliable."></textarea>
               </div>
             </div>
           </section>
@@ -297,15 +297,15 @@
       <div class="splitter splitter-h hidden" id="split-term" title="Drag to resize"></div>
       <div id="term-panel" class="term-wrap hidden">
         <div class="term-head">
-          <span>Git console</span>
+          <span data-i18n="ui.gitConsole">Git console</span>
           <span class="term-cwd" id="term-cwd"></span>
-          <button id="term-clear" class="link">Clear</button>
-          <button id="term-hide" class="link">Hide</button>
+          <button id="term-clear" class="link" data-i18n="ui.clear">Clear</button>
+          <button id="term-hide" class="link" data-i18n="ui.hide">Hide</button>
         </div>
         <pre id="term-out" class="term-out"></pre>
         <div class="term-input">
           <span class="term-prompt">git</span>
-          <input id="term-cmd" type="text" spellcheck="false" autocomplete="off"
+          <input id="term-cmd" data-i18n-placeholder="ui.phTerm" type="text" spellcheck="false" autocomplete="off"
                  placeholder="status -sb    (Enter to run, ↑/↓ for history)" />
         </div>
       </div>
@@ -318,10 +318,10 @@
         <span class="spacer"></span>
         <span id="sb-updated" class="sb-item sb-quiet"></span>
         <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)">
-          <span class="ti">▸_</span> Console
+          <span class="ti">▸_</span> <span data-i18n="ui.console">Console</span>
         </button>
         <button id="btn-settings" class="sb-btn" title="Settings (theme, your name, notifications)">
-          <span class="ti">⚙</span> Settings
+          <span class="ti">⚙</span> <span data-i18n="ui.settings">Settings</span>
         </button>
       </footer>
 
@@ -329,7 +329,7 @@
            stand between you and your work. -->
       <div id="update-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span id="update-title">Update available</span><span class="x" id="update-close">✕</span></div>
+          <div class="modal-head"><span id="update-title" data-i18n="ui.updateAvailable">Update available</span><span class="x" id="update-close">✕</span></div>
           <div class="modal-body">
             <div class="update-version"><span id="update-version"></span></div>
             <div id="update-text" class="update-sub"></div>
@@ -337,8 +337,8 @@
             <div id="update-bar-wrap" class="update-progress hidden"><div id="update-bar-fill"></div></div>
           </div>
           <div class="modal-foot">
-            <button id="update-later">Later</button>
-            <button id="update-go" class="accent">Download and install</button>
+            <button id="update-later" data-i18n="ui.later">Later</button>
+            <button id="update-go" class="accent" data-i18n="ui.downloadInstall">Download and install</button>
           </div>
         </div>
       </div>
@@ -346,23 +346,23 @@
       <!-- Fetch. Only shown when there is more than one remote to choose between. -->
       <div id="fetch-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Fetch</span><span class="x" id="fetch-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.fetch">Fetch</span><span class="x" id="fetch-close">✕</span></div>
           <div class="modal-body">
-            <div class="modal-lede">Fetch latest changes from the remote repository.</div>
+            <div class="modal-lede" data-i18n="ui.fetchDesc">Fetch latest changes from the remote repository.</div>
             <div class="set-row">
-              <label>Remote</label>
+              <label data-i18n="ui.remote">Remote</label>
               <select id="fetch-remote"></select>
             </div>
             <div class="opt-row-group">
               <label class="set-check" title="Fetch from every remote instead of just the one above (git fetch --all).">
-                <input type="checkbox" id="fetch-all" /><span class="opt-title">Fetch all remotes</span>
+                <input type="checkbox" id="fetch-all" /><span class="opt-title" data-i18n="ui.fetchAllRemotes">Fetch all remotes</span>
                 <span class="info" tabindex="0" title="Fetch from every remote instead of just the one above (git fetch --all).">!</span>
               </label>
             </div>
           </div>
           <div class="modal-foot">
-            <button id="fetch-cancel">Cancel</button>
-            <button id="fetch-go" class="accent">Fetch</button>
+            <button id="fetch-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="fetch-go" class="accent" data-i18n="ui.fetch">Fetch</button>
           </div>
         </div>
       </div>
@@ -370,38 +370,38 @@
       <!-- Checkout: what happens to uncommitted work when the branch changes -->
       <div id="checkout-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Checkout Branch</span><span class="x" id="co-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.checkoutBranch">Checkout Branch</span><span class="x" id="co-close">✕</span></div>
           <div class="modal-body">
-            <div class="modal-lede">Switch to another branch.</div>
+            <div class="modal-lede" data-i18n="ui.checkoutDesc">Switch to another branch.</div>
             <div class="set-row">
-              <label>Switch to</label>
+              <label data-i18n="ui.switchTo">Switch to</label>
               <div id="co-target" class="static-value"></div>
             </div>
             <div class="set-row">
-              <label>Local changes</label>
+              <label data-i18n="ui.localChangesLabel">Local changes</label>
               <div class="opt-row-group" id="co-choices">
                 <label class="set-check" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first.">
-                  <input type="radio" name="co-mode" value="keep" checked /><span class="opt-title">Don't change</span>
+                  <input type="radio" name="co-mode" value="keep" checked /><span class="opt-title" data-i18n="ui.dontChange">Don't change</span>
                   <span class="info" tabindex="0" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first.">!</span>
-                  <span class="check-note">take them with you; git refuses if they would be overwritten</span>
+                  <span class="check-note" data-i18n="ui.dontChangeHint">take them with you; git refuses if they would be overwritten</span>
                 </label>
                 <label class="set-check" title="Put your changes aside (git stash), switch, then put them back. Use this when &quot;Don't change&quot; refuses because the branches touch the same files.">
-                  <input type="radio" name="co-mode" value="stash" /><span class="opt-title">Stash and reapply</span>
+                  <input type="radio" name="co-mode" value="stash" /><span class="opt-title" data-i18n="ui.stashReapply">Stash and reapply</span>
                   <span class="info" tabindex="0" title="Put your changes aside (git stash), switch, then put them back. Use this when &quot;Don't change&quot; refuses because the branches touch the same files.">!</span>
-                  <span class="check-note">set aside, switch, put back</span>
+                  <span class="check-note" data-i18n="ui.stashReapplyShort">set aside, switch, put back</span>
                 </label>
                 <label class="set-check danger-check" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone.">
-                  <input type="radio" name="co-mode" value="discard" /><span class="opt-title">Discard</span>
+                  <input type="radio" name="co-mode" value="discard" /><span class="opt-title" data-i18n="ui.discard">Discard</span>
                   <span class="info" tabindex="0" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone.">!</span>
-                  <span class="check-note">discard local changes (--force) - not recoverable</span>
+                  <span class="check-note" data-i18n="ui.discardHint">discard local changes (--force) - not recoverable</span>
                 </label>
               </div>
             </div>
             <div id="co-hint" class="set-hint"></div>
           </div>
           <div class="modal-foot">
-            <button id="co-cancel">Cancel</button>
-            <button id="co-go" class="accent">Checkout</button>
+            <button id="co-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="co-go" class="accent" data-i18n="branch.checkout">Checkout</button>
           </div>
         </div>
       </div>
@@ -409,26 +409,26 @@
       <!-- Add remote -->
       <div id="remote-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Add Remote</span><span class="x" id="rm-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.addRemote">Add Remote</span><span class="x" id="rm-close">✕</span></div>
           <div class="modal-body">
-            <div class="modal-lede">Add a new remote repository reference.</div>
+            <div class="modal-lede" data-i18n="ui.addRemoteDesc">Add a new remote repository reference.</div>
             <div class="set-row">
-              <label>Remote</label>
+              <label data-i18n="ui.remote">Remote</label>
               <input id="rm-name" type="text" spellcheck="false" placeholder="origin" />
             </div>
             <div class="set-row">
-              <label>Repository URL</label>
+              <label data-i18n="ui.repoUrl">Repository URL</label>
               <input id="rm-url" type="text" spellcheck="false" placeholder="https://gitlab.com/team/project.git" />
             </div>
             <div class="row-inline">
-              <button id="rm-test">Test connection</button>
+              <button id="rm-test" data-i18n="ui.testConnection">Test connection</button>
               <span id="rm-test-result" class="set-hint"></span>
             </div>
             <div id="rm-hint" class="set-hint"></div>
           </div>
           <div class="modal-foot">
-            <button id="rm-cancel">Cancel</button>
-            <button id="rm-go" class="accent">Add remote</button>
+            <button id="rm-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="rm-go" class="accent" data-i18n="ui.addRemoteAction">Add remote</button>
           </div>
         </div>
       </div>
@@ -436,19 +436,19 @@
       <!-- New branch -->
       <div id="branch-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>New branch</span><span class="x" id="branch-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.newBranch">New branch</span><span class="x" id="branch-close">✕</span></div>
           <div class="modal-body">
             <div class="set-row">
-              <label>Branch name</label>
+              <label data-i18n="ui.branchName">Branch name</label>
               <input id="branch-name" type="text" placeholder="feature/my-change" spellcheck="false" />
               <div id="branch-hint" class="set-hint"></div>
             </div>
-            <div class="set-row"><label>Starting from</label><span id="branch-from" class="set-readonly"></span></div>
-            <label class="set-check"><input type="checkbox" id="branch-checkout" checked /> Switch to it after creating</label>
+            <div class="set-row"><label data-i18n="ui.startingFrom">Starting from</label><span id="branch-from" class="set-readonly"></span></div>
+            <label class="set-check"><input type="checkbox" id="branch-checkout" checked /> <span data-i18n="ui.switchAfterCreate">Switch to it after creating</span></label>
           </div>
           <div class="modal-foot">
-            <button id="branch-cancel">Cancel</button>
-            <button id="branch-go" class="accent">Create</button>
+            <button id="branch-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="branch-go" class="accent" data-i18n="ui.create">Create</button>
           </div>
         </div>
       </div>
@@ -476,11 +476,11 @@
 
       <div id="whatsnew-modal" class="modal-backdrop hidden">
         <div class="modal wide">
-          <div class="modal-head"><span>What's new</span><span class="x" id="whatsnew-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.whatsNew">What's new</span><span class="x" id="whatsnew-close">✕</span></div>
           <div class="modal-body" id="whatsnew-body"></div>
           <div class="modal-foot">
             <span id="whatsnew-note" class="set-hint"></span>
-            <button id="whatsnew-ok" class="accent">Close</button>
+            <button id="whatsnew-ok" class="accent" data-i18n="ui.close">Close</button>
           </div>
         </div>
       </div>
@@ -493,51 +493,59 @@
       <!-- Settings (GitConnector-only; never touches git config or Fork) -->
       <div id="settings-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Settings</span><span class="x" id="set-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.settings">Settings</span><span class="x" id="set-close">✕</span></div>
           <div class="modal-body">
             <div class="set-row">
-              <label>Theme</label>
+              <label data-i18n="ui.theme">Theme</label>
               <div class="seg" id="theme-seg">
-                <button data-theme="dark">Dark</button>
-                <button data-theme="light">Light</button>
+                <button data-theme="dark" data-i18n="ui.dark">Dark</button>
+                <button data-theme="light" data-i18n="ui.light">Light</button>
               </div>
-              <div class="set-hint">Applies to GitConnector only - Fork and other apps are not affected.</div>
+              <div class="set-hint" data-i18n="ui.themeHint">Applies to GitConnector only - Fork and other apps are not affected.</div>
             </div>
             <div class="set-row">
-              <label>Interface text</label>
+              <label data-i18n="ui.language">Language</label>
+              <div class="seg" id="lang-seg">
+                <button data-lang="en">English</button>
+                <button data-lang="ru">Русский</button>
+              </div>
+              <div class="set-hint" data-i18n="ui.languageHint">Preview is live; Cancel puts it back. Untranslated text stays in English.</div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="ui.interfaceText">Interface text</label>
               <div class="seg" id="textsize-seg">
-                <button data-scale="100">Normal</button>
-                <button data-scale="90">Compact</button>
-                <button data-scale="82">Small</button>
+                <button data-scale="100" data-i18n="ui.sizeNormal">Normal</button>
+                <button data-scale="90" data-i18n="ui.sizeCompact">Compact</button>
+                <button data-scale="82" data-i18n="ui.sizeSmall">Small</button>
               </div>
-              <div class="set-hint">Changes every label and list in the app. Preview is live; Cancel puts it back.</div>
+              <div class="set-hint" data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</div>
             </div>
             <div class="set-row">
-              <label>Your name (shown to teammates)</label>
-              <input id="set-username" type="text" placeholder="e.g. Toolomini" />
-              <div class="set-hint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
+              <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
+              <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />
+              <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
             </div>
             <div class="set-row">
-              <label class="set-check"><input type="checkbox" id="set-notif" /> Desktop notifications</label>
-              <div class="set-hint">Batched Windows notifications when teammates lock files.</div>
+              <label class="set-check"><input type="checkbox" id="set-notif" /> <span data-i18n="ui.notifications">Desktop notifications</span></label>
+              <div class="set-hint" data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</div>
             </div>
             <div class="set-row">
-              <label>Auto-lock ignore <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project.">!</span></label>
+              <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project.">!</span></label>
               <textarea id="ignore-text" class="set-area" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
-              <div class="set-hint">One glob per line. Applies to the current project only; saved with Save.</div>
+              <div class="set-hint" data-i18n="ui.autolockHint">One glob per line. Applies to the current project only; saved with Save.</div>
             </div>
             <div class="set-row">
-              <label>Version</label>
+              <label data-i18n="ui.version">Version</label>
               <div class="row-inline">
                 <span id="set-version" class="set-readonly"></span>
-                <button id="set-check-update">Check for updates</button>
+                <button id="set-check-update" data-i18n="ui.checkUpdates">Check for updates</button>
               </div>
               <div id="set-update-hint" class="set-hint"></div>
             </div>
           </div>
           <div class="modal-foot">
-            <button id="set-cancel">Cancel</button>
-            <button id="set-save" class="accent">Save</button>
+            <button id="set-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="set-save" class="accent" data-i18n="ui.save">Save</button>
           </div>
         </div>
       </div>
@@ -545,35 +553,35 @@
       <!-- Pull dialog. Same shape as Push: pick where from, see where it lands. -->
       <div id="pull-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Pull</span><span class="x" id="pull-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.pull">Pull</span><span class="x" id="pull-close">✕</span></div>
           <div class="modal-body">
-            <div class="modal-lede">Download remote commits and bring them into your current branch.</div>
+            <div class="modal-lede" data-i18n="ui.pullDesc">Download remote commits and bring them into your current branch.</div>
             <div class="set-row">
-              <label>Remote</label>
+              <label data-i18n="ui.remote">Remote</label>
               <select id="pull-remote"></select>
             </div>
             <div class="set-row">
-              <label>Branch</label>
+              <label data-i18n="ui.branch">Branch</label>
               <select id="pull-branch"></select>
             </div>
             <div class="set-row">
-              <label>Into</label>
+              <label data-i18n="ui.into">Into</label>
               <div id="pull-into" class="static-value"></div>
             </div>
             <div id="pull-hint" class="push-summary"></div>
             <div class="opt-row-group">
               <label class="set-check" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">
-                <input type="checkbox" id="pull-rebase" /><span class="opt-title">Rebase instead of merge</span><span class="info" tabindex="0" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">!</span><span class="check-note">keeps history linear, but rewrites your commits</span>
+                <input type="checkbox" id="pull-rebase" /><span class="opt-title" data-i18n="ui.rebaseInstead">Rebase instead of merge</span><span class="info" tabindex="0" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">!</span><span class="check-note" data-i18n="ui.rebaseHint">keeps history linear, but rewrites your commits</span>
               </label>
               <label class="set-check" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">
-                <input type="checkbox" id="pull-stash" /><span class="opt-title">Stash and reapply local changes</span><span class="info" tabindex="0" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">!</span>
-                <span class="check-note">lets you pull without committing first</span>
+                <input type="checkbox" id="pull-stash" /><span class="opt-title" data-i18n="ui.stashReapplyPull">Stash and reapply local changes</span><span class="info" tabindex="0" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">!</span>
+                <span class="check-note" data-i18n="ui.stashReapplyHint">lets you pull without committing first</span>
               </label>
             </div>
           </div>
           <div class="modal-foot">
-            <button id="pull-cancel">Cancel</button>
-            <button id="pull-go" class="accent">Pull</button>
+            <button id="pull-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="pull-go" class="accent" data-i18n="ui.pull">Pull</button>
           </div>
         </div>
       </div>
@@ -581,23 +589,23 @@
       <!-- Push dialog -->
       <div id="push-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Push</span><span class="x" id="push-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.push">Push</span><span class="x" id="push-close">✕</span></div>
           <div class="modal-body">
             <!-- Source and destination side by side: the arrow between them says what
                  this dialog does, so the layout carries the meaning instead of a label. -->
             <div class="push-route">
               <div class="set-row">
-                <label>From</label>
+                <label data-i18n="ui.from">From</label>
                 <select id="push-branch"></select>
               </div>
               <div class="route-arrow" aria-hidden="true">→</div>
               <div class="set-row">
-                <label>To</label>
+                <label data-i18n="ui.to">To</label>
                 <select id="push-to"></select>
               </div>
             </div>
             <div class="set-row hidden" id="push-custom-row">
-              <label>Custom target</label>
+              <label data-i18n="ui.customTarget">Custom target</label>
               <div class="row-inline">
                 <select id="push-remote"></select>
                 <input id="push-remote-branch" type="text" placeholder="new-branch-name" />
@@ -609,33 +617,33 @@
             <div class="opt-card">
               <label class="set-check opt-card-head" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
                 <input type="checkbox" id="push-mr" />
-                <span class="opt-title">Create merge request</span>
+                <span class="opt-title" data-i18n="ui.createMR">Create merge request</span>
                 <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">!</span>
               </label>
               <div id="push-mr-opts" class="opt-card-body hidden">
-                <div class="set-row"><label>Merge into</label><select id="push-mr-target"></select></div>
+                <div class="set-row"><label data-i18n="ui.mergeInto">Merge into</label><select id="push-mr-target"></select></div>
                 <div class="set-row">
-                  <label>Title</label>
-                  <input id="push-mr-title" type="text" placeholder="Last commit subject" />
+                  <label data-i18n="ui.title">Title</label>
+                  <input id="push-mr-title" data-i18n-placeholder="ui.phMrTitle" type="text" placeholder="Last commit subject" />
                 </div>
-                <label class="set-check"><input type="checkbox" id="push-mr-remove" /> Delete branch after merge</label>
+                <label class="set-check"><input type="checkbox" id="push-mr-remove" /> <span data-i18n="ui.deleteAfterMerge">Delete branch after merge</span></label>
               </div>
             </div>
 
             <div class="opt-row-group">
               <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
-                <input type="checkbox" id="push-tags" /><span class="opt-title">Push all tags</span>
+                <input type="checkbox" id="push-tags" /><span class="opt-title" data-i18n="ui.pushAllTags">Push all tags</span>
                 <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
               </label>
               <label class="set-check danger-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
-                <input type="checkbox" id="push-force" /><span class="opt-title">Force push</span><span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
-                <span class="check-note">replaces the server's version of the branch</span>
+                <input type="checkbox" id="push-force" /><span class="opt-title" data-i18n="ui.forcePush">Force push</span><span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
+                <span class="check-note" data-i18n="ui.forcePushHint">replaces the server's version of the branch</span>
               </label>
             </div>
           </div>
           <div class="modal-foot">
-            <button id="push-cancel">Cancel</button>
-            <button id="push-go" class="accent">Push</button>
+            <button id="push-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="push-go" class="accent" data-i18n="ui.push">Push</button>
           </div>
         </div>
       </div>
@@ -643,26 +651,26 @@
       <!-- Hand-off: give a lock you hold to a named teammate (the polite Force Unlock) -->
       <div id="handoff-modal" class="modal-backdrop hidden">
         <div class="modal">
-          <div class="modal-head"><span>Hand off</span><span class="x" id="ho-close">✕</span></div>
+          <div class="modal-head"><span data-i18n="ui.handOff">Hand off</span><span class="x" id="ho-close">✕</span></div>
           <div class="modal-body">
-            <div class="set-row"><label>File</label><input id="ho-file" type="text" readonly /></div>
+            <div class="set-row"><label data-i18n="ui.file">File</label><input id="ho-file" type="text" readonly /></div>
             <div class="set-row">
-              <label>Give it to</label>
+              <label data-i18n="ui.giveItTo">Give it to</label>
               <ul id="ho-owner" class="picker"></ul>
             </div>
-            <div class="set-row"><label>Note (optional)</label><input id="ho-note" type="text" placeholder="what still needs doing" /></div>
+            <div class="set-row"><label data-i18n="ui.noteOptional">Note (optional)</label><input id="ho-note" data-i18n-placeholder="ui.phHandoffNote" type="text" placeholder="what still needs doing" /></div>
             <!-- Only shown when the file has uncommitted changes, because only then is
                  there anything to send. Handing over the claim without them leaves the
                  recipient looking at the shared version and wondering where the work is. -->
             <label id="ho-deliver-row" class="set-check hidden" title="Commits this one file on your current branch and pushes it, so the person taking over actually receives your work. Without this they get the right to edit the file, but not your changes - those exist only on this machine until they are pushed.">
-              <input type="checkbox" id="ho-deliver" checked /><span class="opt-title">Send my changes too</span>
+              <input type="checkbox" id="ho-deliver" checked /><span class="opt-title" data-i18n="ui.sendChangesToo">Send my changes too</span>
               <span class="info" tabindex="0" title="A claim is permission, not content. Uncommitted changes live on this machine only, so unless they are committed and pushed the person taking over starts from the shared version of the file.">!</span>
             </label>
             <div id="ho-hint" class="set-hint"></div>
           </div>
           <div class="modal-foot">
-            <button id="ho-cancel">Cancel</button>
-            <button id="ho-go" class="accent">Hand off</button>
+            <button id="ho-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="ho-go" class="accent" data-i18n="ui.handOff">Hand off</button>
           </div>
         </div>
       </div>
@@ -672,20 +680,20 @@
       <div id="setup-gate" class="setup-gate hidden">
         <div class="setup-card">
           <div class="setup-logo">Git<span>Connector</span></div>
-          <h1>Enable coordination to continue</h1>
+          <h1 data-i18n="ui.enableToContinue">Enable coordination to continue</h1>
           <p>
             GitConnector's job is to keep multiple developers and Claude Code sessions from
             editing the same files at the same time. While Claude works a task, it skips files
             that are already taken - and waits for them instead of burning tokens on conflicts.
           </p>
-          <p>To do that it must hook into Claude Code on this machine:</p>
+          <p data-i18n="ui.setupIntro">To do that it must hook into Claude Code on this machine:</p>
           <ul class="setup-list">
-            <li>Before each edit, Claude checks the shared lock registry.</li>
-            <li>Busy file -> Claude defers it and moves on (no wasted work).</li>
-            <li>Your edits are auto-claimed so teammates' Claude defers too.</li>
-            <li>Locks free themselves once your change is reverted or merged.</li>
+            <li data-i18n="ui.setupPoint1">Before each edit, Claude checks the shared lock registry.</li>
+            <li>Busy file -> <span data-i18n="ui.setupPoint2">Claude defers it and moves on (no wasted work).</span></li>
+            <li data-i18n="ui.setupPoint3">Your edits are auto-claimed so teammates' Claude defers too.</li>
+            <li data-i18n="ui.setupPoint4">Locks free themselves once your change is reverted or merged.</li>
           </ul>
-          <button id="setup-enable" class="accent big">Enable Claude Code coordination</button>
+          <button id="setup-enable" class="accent big" data-i18n="ui.enableCoordination">Enable Claude Code coordination</button>
           <p class="setup-note">
             Adds hooks to <code>~/.claude/settings.json</code> (reversible, backed up). Nothing is
             sent anywhere - the only network traffic is your normal git remote.
