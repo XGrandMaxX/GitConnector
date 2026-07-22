@@ -1997,17 +1997,28 @@ function fileRow(f, staged, depth = 0) {
   if (lock && lock.state) {
     const tip = esc(lock.owner || '') + ' · ' + esc(lock.branch || '') +
       (lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegionsFull(lock.regions) : '');
+    // Two kinds of claim, and they must not wear the same face. A Lite Lock covers
+    // LINES - others can edit the rest of the file - so it shows a pencil and the
+    // ranges. A Full Lock covers the file, so it keeps the padlock. Before this, both
+    // rendered "🔒 you", and the only way to know which one you held was the tooltip.
+    const lite = lock.mode === 'lite';
     if (lock.state === 'self') {
-      const label = lock.granted ? '🟢 yours (your turn)' : '🔒 you';
-      const wait = lock.waiters ? ' · ' + lock.waiters + ' waiting' : '';
-      lockHtml = '<span class="lockbadge ' + (lock.granted ? 'granted' : 'self') + '" title="' + tip + '">' + label + wait + '</span>';
+      const where = lite && lock.regions ? ' · ' + fmtRegions(lock.regions) : '';
+      const label = lock.granted
+        ? '🟢 ' + t('lock.yourTurn')
+        : (lite ? '✎ ' + t('lock.you') : '🔒 ' + t('lock.you'));
+      const wait = lock.waiters ? ' · ' + lock.waiters + ' ' + t('lock.waiting') : '';
+      const cls = lock.granted ? 'granted' : lite ? 'self lite' : 'self';
+      const kindTip = lite ? t('lock.liteTipSelf') : t('lock.fullTipSelf');
+      lockHtml = '<span class="lockbadge ' + cls + '" title="' + tip + ' - ' + esc(kindTip) + '">' +
+        label + where + wait + '</span>';
     } else if (lock.state === 'lines') {
       const where = lock.regions ? fmtRegions(lock.regions) : '';
-      lockHtml = '<span class="lockbadge lines" title="' + tip + ' - you can edit other lines of this file">✎ ' +
+      lockHtml = '<span class="lockbadge lines" title="' + tip + ' - ' + esc(t('lock.liteTipOther')) + '">✎ ' +
         esc(lock.owner) + (where ? ' · ' + where : '') + '</span>';
     } else if (lock.state === 'busy') {
       const pos = lock.queued ? ' · #' + lock.queuePos : '';
-      lockHtml = '<span class="lockbadge busy' + (lock.queued ? ' queued' : '') + '" title="' + tip + '">🔒 ' + esc(lock.owner) + pos + '</span>';
+      lockHtml = '<span class="lockbadge busy' + (lock.queued ? ' queued' : '') + '" title="' + tip + ' - ' + esc(t('lock.fullTipOther')) + '">🔒 ' + esc(lock.owner) + pos + '</span>';
     } else if (lock.state === 'stale') {
       lockHtml = '<span class="lockbadge stale" title="' + tip + '">⚠ stale</span>';
     }
@@ -2234,6 +2245,52 @@ function diffSigFor(file, staged) {
   return cur ? `${staged}|${(typeof cur === 'string' ? '?' : cur.code) || '?'}` : `${staged}|`;
 }
 
+// Whether the right pane shows only the changed hunks or the whole file with the
+// changes highlighted. Session-wide rather than per file: reading mode is a way of
+// working, not a property of one path.
+let diffFullMode = false;
+
+function updateDiffModeBtn() {
+  const b = $('diff-mode');
+  if (!b) return;
+  b.classList.toggle('hidden', !state.selected);
+  b.classList.toggle('active', diffFullMode);
+}
+
+/**
+ * The whole file with its changes highlighted.
+ *
+ * Reading past three thousand lines in a diff pane is not reading - past that the
+ * honest offer is the real editor, so the pane says how long the file is and opens
+ * the folder instead. Below it, the wait is a moment, and the placeholder covers it.
+ */
+async function renderFullFile(file, staged) {
+  const pane = $('diff');
+  pane.innerHTML = '<div class="bin-note centred"><div class="bd-title">' +
+    esc(t('diff.loadingFull')) + '</div></div>';
+  const d = await invoke('git:fullFile', { repo: state.repo, file, staged }).catch(() => null);
+  // A slow answer must not paint over whatever the user selected meanwhile.
+  if (!state.selected || state.selected.file !== file || state.selected.staged !== staged) return;
+  if (!d) { pane.textContent = ''; return; }
+  if (d.refused) {
+    pane.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'bin-note centred';
+    box.innerHTML =
+      '<div class="bd-title">' + esc(t('diff.tooLong', { n: d.lines })) + '</div>' +
+      '<div class="bd-name">' + esc(file.split('/').pop()) + '</div>' +
+      '<div class="muted">' + esc(t('diff.tooLongHint')) + '</div>';
+    const btn = document.createElement('button');
+    btn.textContent = t('menu.showInExplorer');
+    btn.onclick = () => invoke('app:reveal', { path: absPath(file) }).catch(() => {});
+    box.appendChild(btn);
+    pane.appendChild(box);
+    return;
+  }
+  // No hunk buttons here: a hunk whose context is the entire file IS the entire file,
+  // and a button that quietly stages everything is not a hunk button.
+  renderDiff(pane, d.text, null);
+}
 async function selectFile(file, staged, keep) {
   state.selected = { file, staged };
   // Record what is now on screen, so the poll's renderChanges leaves it alone until this
@@ -2242,7 +2299,11 @@ async function selectFile(file, staged, keep) {
   shownDiffSig = diffSigFor(file, staged);
   if (!keep) renderChanges();
   $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
+  updateDiffModeBtn();
   if (await previewBinary(file)) return;
+  // Untracked files aside: their ordinary view is already the whole file.
+  const isUntrackedRow = !staged && (state.overview && state.overview.status.untracked || []).includes(file);
+  if (diffFullMode && !isUntrackedRow) return renderFullFile(file, staged);
   const d = await invoke('git:diff', { repo: state.repo, file, staged });
   // Too big to be worth drawing unasked. A Unity .asset with a texture inside it is
   // megabytes of "0000000..." - not an answer to "what changed here", just a slower way
@@ -4130,6 +4191,14 @@ async function doPush() {
       if (r.mrUrl) termWrite(`merge request (if you want one): ${r.mrUrl}`, '');
       toast('Pushed', 'ok');
     }
+    // A push is the event that releases claims - pushed means shared. Sync right now,
+    // in the background, so the locks let go within seconds of the work going up rather
+    // than whenever the next poll or tab visit happens to run. Not awaited: the push
+    // already succeeded, and holding the spinner for a lock round-trip would make the
+    // push feel slower than it was.
+    invoke('lock:sync', { repo: state.repo })
+      .then(() => refreshActive({ claim: false }))
+      .catch(() => {});
     await refreshActive();
   });
 }
@@ -4244,6 +4313,11 @@ function wire() {
   $('rename-go').onclick = () => { renameBranchFromDialog().catch(() => {}); };
   $('rename-modal').onclick = (e) => { if (e.target === $('rename-modal')) closeRenameBranch(); };
   $('rename-name').onkeydown = (e) => { if (e.key === 'Enter') renameBranchFromDialog().catch(() => {}); };
+  $('diff-mode').onclick = () => {
+    diffFullMode = !diffFullMode;
+    updateDiffModeBtn();
+    if (state.selected) selectFile(state.selected.file, state.selected.staged, true);
+  };
   $('brand').onclick = () => { openWhatsNew().catch(() => {}); };
   // The brand is a div, so the keyboard needs telling it is a button.
   $('brand').onkeydown = (e) => {

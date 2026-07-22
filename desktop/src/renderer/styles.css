@@ -915,3 +915,14 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   font-family: var(--mono); font-size: calc(12px * var(--fs)); color: var(--text-dim);
   max-width: 90%; overflow-wrap: anywhere;
 }
+
+/* The diff header carries the path and the reading-mode toggle on one line. */
+.diff-headrow { display: flex; align-items: center; gap: 8px; }
+.diff-headrow .diff-head { flex: 1; min-width: 0; }
+#diff-mode { flex: none; }
+#diff-mode.active { color: var(--accent); border-color: var(--accent); }
+
+/* A Lite Lock is advisory - only lines are claimed - so its badge is the outline of
+   the Full Lock one: dashed, unfilled, the pencil instead of the padlock. The
+   difference must be readable at a glance, not something the tooltip confesses. */
+.lockbadge.self.lite { border-style: dashed; background: none; }

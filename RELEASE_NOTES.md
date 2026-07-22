@@ -24,6 +24,80 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.1
+
+<!-- short
+- **Sync locks is 25-40x faster.** Merging the shared registry cost one git process per record; the whole merge is one process now, and a repeat pass costs nothing.
+- **A "Full file" toggle on the diff** shows the whole script with changes highlighted; past 3000 lines it opens File Explorer instead.
+- **A push is followed by a lock sync automatically**, so claims let go seconds after the work goes up.
+- **Installing a chosen build closes the app itself** instead of asking you to close it.
+- **Lite and Full Locks look different now**: a pencil with line numbers versus the padlock.
+-->
+
+<!-- ru
+- **«Синхронизировать замки» быстрее в 25-40 раз.** Слияние общего реестра стоило по
+  git-процессу на каждую запись - при пятистах записях это 25 секунд на каждый проход,
+  а неудачная гонка за пуш доводила до трёх минут. Теперь всё слияние - один процесс,
+  а повторный проход по тем же данным не делает ничего: ответ уже известен. Замер на
+  живом репозитории: слияние 25 с → 0,15 с, пуш в худшем случае 166 с → 3,7 с.
+  Остаток - это дорога до gitlab.com (~2-3 с), её локально не убрать.
+
+- **Кнопка «Весь файл» над диффом.** Показывает весь скрипт с подсветкой изменённых
+  строк, а не только изменённые места с окрестностями. Дальше 3000 строк панель честно
+  отказывается - читать столько в диффе никто не будет - и предлагает открыть файл через
+  проводник, назвав его длину.
+
+- **После пуша замки синхронизируются сами.** Запушено - значит доехало до всех, и claim
+  отпускается через секунды, а не когда случится следующий опрос или заход во вкладку.
+
+- Fetch реестра больше не дотягивает теги репозитория - на проекте, который тегирует
+  релизы, это лишние объекты при каждом опросе.
+
+- **Установка выбранной сборки закрывает приложение сама.** Установщик пытался закрыть
+  работающую копию, но приложение живёт в трее и не закрывается по крестику - поэтому
+  просило закрыть вручную. Теперь установщик запускается, а приложение выходит следом.
+
+- **Построчный и полный замок выглядят по-разному.** Раньше оба показывали «🔒 вы», и
+  какой именно у вас - выдавала только подсказка. Построчный теперь - карандаш с номерами
+  строк и пунктирной рамкой; полный - прежний сплошной замок.
+
+- Ускорение слияния прошло состязательное ревью до выпуска: три находки, все закрыты.
+  Главная - пакетная запись могла молча выбросить запись с недопустимым для Windows
+  путём там, где старый код громко останавливался; теперь построенное дерево пересчитывается,
+  и недостача - это отказ от слияния, а не тихая потеря чьего-то замка.
+-->
+
+- **Sync locks is 25-40x faster.** Merging the shared registry cost one git process per
+  record - at five hundred records that was 25 seconds per pass, and a lost race against
+  another push compounded it to three minutes. The whole merge is one process now, and a
+  repeat pass over the same tips does nothing at all: the answer is already known.
+  Measured on the live repository: merge 25s to 0.15s, worst-case push 166s to 3.7s. What
+  remains is the round trip to gitlab.com (~2-3s), which no local change can remove.
+
+- **A "Full file" toggle above the diff.** Shows the whole script with the changed lines
+  highlighted instead of only the hunks and their surroundings. Past 3000 lines the pane
+  declines - nobody reads that much in a diff view - and offers to open the file in File
+  Explorer, stating its length.
+
+- **A push is followed by a lock sync automatically.** Pushed means shared, so the claims
+  let go seconds after the work goes up rather than whenever the next poll happens.
+
+- The registry fetch no longer follows the repository's tags - on a project that tags its
+  releases, that was extra negotiation and objects on every poll.
+
+- **Installing a chosen build closes the app itself.** The installer tried to close the
+  running copy, but this app lives in the tray and ignores the window close - so it gave
+  up and asked. The installer now starts and the app quits behind it.
+
+- **Lite and Full Locks no longer wear the same badge.** Both used to show "🔒 you", with
+  only the tooltip telling which one you held. A Lite Lock is now a pencil with its line
+  numbers and a dashed outline; a Full Lock keeps the solid padlock.
+
+- The merge speed-up went through an adversarial review before shipping: three findings,
+  all closed. The main one - the batched write could silently drop a record whose path
+  Windows cannot verify, where the old code stopped loudly; the built tree is now counted,
+  and a shortfall aborts the merge instead of quietly deleting somebody's lock.
+
 ## 0.16.0
 
 <!-- short

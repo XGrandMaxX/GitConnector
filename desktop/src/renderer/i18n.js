@@ -20,6 +20,18 @@
 
 const BUNDLES = {
   en: {
+    'lock.you': 'you',
+    'lock.yourTurn': 'yours (your turn)',
+    'lock.waiting': 'waiting',
+    'lock.liteTipSelf': 'Lite Lock: only your edited lines are claimed; teammates can edit other lines',
+    'lock.fullTipSelf': 'Full Lock: the whole file is yours until it is released',
+    'lock.liteTipOther': 'these lines are being edited; you can edit other lines of this file',
+    'lock.fullTipOther': 'the whole file is claimed',
+    'diff.fullBtn': 'Full file',
+    'diff.fullTip': 'Show the whole file with the changes highlighted, not just the changed parts. Files longer than 3000 lines open in File Explorer instead.',
+    'diff.loadingFull': 'Loading the whole file…',
+    'diff.tooLong': '{n} lines - too long to read here',
+    'diff.tooLongHint': 'Past a few thousand lines this pane stops being a place to read code. Open the file in your editor instead.',
     'ui.otherBuilds': 'Other builds…',
     'ui.installBuild': 'Install',
     'ui.downloading': 'Downloading…',
@@ -289,6 +301,18 @@ const BUNDLES = {
   },
 
   ru: {
+    'lock.you': 'вы',
+    'lock.yourTurn': 'ваш (ваша очередь)',
+    'lock.waiting': 'в очереди',
+    'lock.liteTipSelf': 'Построчный замок: заняты только ваши строки, коллеги могут править остальные',
+    'lock.fullTipSelf': 'Полный замок: весь файл ваш, пока не освободите',
+    'lock.liteTipOther': 'эти строки уже правят; остальные строки файла можно править',
+    'lock.fullTipOther': 'файл занят целиком',
+    'diff.fullBtn': 'Весь файл',
+    'diff.fullTip': 'Показать весь файл с подсветкой изменений, а не только изменённые места. Файлы длиннее 3000 строк открываются через проводник.',
+    'diff.loadingFull': 'Загрузка всего файла…',
+    'diff.tooLong': '{n} строк - слишком длинно, чтобы читать здесь',
+    'diff.tooLongHint': 'После пары тысяч строк эта панель перестаёт быть местом для чтения кода. Откройте файл в своём редакторе.',
     'ui.otherBuilds': 'Другие сборки…',
     'ui.installBuild': 'Установить',
     'ui.downloading': 'Скачивание…',

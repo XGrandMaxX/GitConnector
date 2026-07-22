@@ -1608,6 +1608,49 @@ async function main() {
     }
   }
 
+  console.log('\n[the whole file, with limits]');
+  {
+    const ff = P.join(tmp, 'fullfile');
+    git(tmp, ['clone', '-q', remote, ff]);
+    git(ff, ['config', 'user.email', 'ff@x']);
+    git(ff, ['config', 'user.name', 'ff']);
+
+    const mk = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+    write(P.join(ff, 'Small.cs'), mk(1500));
+    write(P.join(ff, 'Huge.cs'), mk(3500));
+    git(ff, ['add', '-A']); git(ff, ['commit', '-qm', 'base']);
+
+    // One line changed in each; the full view must carry the WHOLE file around it.
+    write(P.join(ff, 'Small.cs'), mk(1500).replace('line 700', 'line 700 CHANGED'));
+    write(P.join(ff, 'Huge.cs'), mk(3500).replace('line 700', 'line 700 CHANGED'));
+
+    const small = await gitSvc.fullFile(ff, 'Small.cs');
+    check('a 1500-line file is served in full',
+      !small.refused && small.lines > 1400 && small.text.includes(' line 1') && small.text.includes(' line 1500'),
+      JSON.stringify({ refused: small.refused, lines: small.lines }));
+    check('...with the change still marked',
+      small.text.includes('+line 700 CHANGED') && small.text.includes('-line 700'),
+      small.text.slice(0, 120));
+
+    const huge = await gitSvc.fullFile(ff, 'Huge.cs');
+    check('a 3500-line file is refused, with its length',
+      huge.refused === true && huge.lines > 3400 && !huge.text,
+      JSON.stringify({ refused: huge.refused, lines: huge.lines }));
+
+    // The staged side reads the index, not the working tree.
+    git(ff, ['add', 'Small.cs']);
+    write(P.join(ff, 'Small.cs'), mk(1500).replace('line 700', 'line 700 EDITED AGAIN'));
+    const stagedView = await gitSvc.fullFile(ff, 'Small.cs', { staged: true });
+    check('the staged view shows the staged change, not the newer edit',
+      stagedView.text.includes('+line 700 CHANGED') && !stagedView.text.includes('EDITED AGAIN'),
+      JSON.stringify({ lines: stagedView.lines }));
+
+    const clean = await gitSvc.fullFile(ff, 'Huge.cs', { staged: true });
+    check('a file with no changes on that side answers empty, not refused',
+      !clean.refused && clean.lines === 0 && clean.text === '',
+      JSON.stringify(clean));
+  }
+
   console.log('\n[renaming a local branch]');
   {
     const rb = P.join(tmp, 'renamebranch');
@@ -1690,6 +1733,47 @@ async function main() {
     check('unstaging one rename does not strand its other half',
       !st4.staged.some((f) => f.path === one.from),
       JSON.stringify(st4.staged));
+  }
+
+  console.log('\n[a merge refuses to drop what it cannot write]');
+  {
+    // update-index --index-info IGNORES a path Windows cannot verify (a reserved device
+    // name, a trailing dot) and still exits 0 - so a union containing one would silently
+    // delete that record from the registry for the whole team. The store must stop loudly
+    // instead, exactly as the old per-entry form did.
+    const locksMod = require('../../scripts/locks');
+    const { GitStore } = require('../../scripts/gitstore');
+    const md = P.join(tmp, 'mergedrop');
+    git(tmp, ['clone', '-q', remote, md]);
+    git(md, ['config', 'user.email', 'md@x']);
+    git(md, ['config', 'user.name', 'md']);
+    LockService.init(md);
+    const cfg = require('../../scripts/config').loadConfig(md);
+    const store = locksMod.attachIndex(new GitStore(md, cfg));
+    store.ensureBranch();
+    store.write([{ path: 'locks/aaaa.json', content: '{"updatedAt":"2026-07-22T10:00:00Z"}\n' }], 'seed');
+
+    // A remote side minted elsewhere, carrying a path only mktree would accept.
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: md, input: '{"x":1}\n', encoding: 'utf8' }).stdout.trim();
+    // mktree builds one level at a time, so the locks/ subtree first, then the root.
+    const inner = spawnSync('git', ['mktree'], {
+      cwd: md, encoding: 'utf8',
+      input: `100644 blob ${blob}\tbbbb.json\n100644 blob ${blob}\tcon.json\n`,
+    }).stdout.trim();
+    const tree = spawnSync('git', ['mktree'], {
+      cwd: md, encoding: 'utf8',
+      input: `040000 tree ${inner}\tlocks\n`,
+    }).stdout.trim();
+    const commit = git(md, ['commit-tree', tree, '-m', 'foreign registry']);
+    git(md, ['update-ref', 'refs/remotes/origin/claude-connector', commit]);
+
+    let threw = null;
+    try { store.reconcile(); } catch (e) { threw = e; }
+    check('a union holding an unwritable path stops loudly',
+      !!threw && /drop/i.test(String(threw && threw.message)), String(threw && threw.message));
+    check('...and the local registry did not move',
+      (store.read('locks/aaaa.json') || '').includes('updatedAt'),
+      'local record must survive an aborted merge');
   }
 
   console.log('\n[a claim that stopped diverging can still age out]');

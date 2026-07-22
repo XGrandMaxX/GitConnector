@@ -70,6 +70,9 @@ const CANNED = {
   'claude:status': { installed: true },
   'app:version': '0.0.0-test',
   'update:state': { enabled: false, log: [] },
+  'git:diff': { text: '', staged: false },
+  'git:push': { ok: true, mrUrl: '' },
+  'repo:overview': { refsSig: 'x', status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, locks: {}, branch: { branch: 'dev', ahead: 0, behind: 0, upstream: null }, coordination: { initialized: false, mine: [], others: [], queue: [] } },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
 // produced renders, so a hand-written stub would test nothing.
@@ -91,13 +94,17 @@ CANNED['app:whatsNew'].versions = [{
   ],
 }].concat(CANNED['app:whatsNew'].versions || []);
 let syncCalls = 0;
+let fullFileCalls = 0;
 contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
+  fullFileCalls: () => fullFileCalls,
+  setFullFile: (d) => { CANNED['git:fullFile'] = d; },
 });
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch) => {
     if (ch === 'lock:sync') syncCalls++;
+    if (ch === 'git:fullFile') fullFileCalls++;
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
   },
   on: () => () => {},
@@ -167,6 +174,35 @@ const DRIVE_FOCUS = `(async () => {
   seen.coordTimerWhileOpen = !!coordTimer;
   setView('changes');
   seen.coordTimerAfterLeaving = !!coordTimer;
+  // Full-file reading mode: the toggle appears with a selection, requests the whole
+  // file when on, and a refusal offers the file manager instead of text.
+  setView('changes');
+  window.probe.setFullFile({ text: ['diff --git a/x b/x', '@@ -1,3 +1,3 @@', ' line1', '-line2', '+line2 CHANGED', ' line3'].join(String.fromCharCode(10)), lines: 3 });
+  await selectFile('Assets/Scenes/UI/MainMenu.unity', false, true);
+  seen.modeBtnVisible = !document.getElementById('diff-mode').classList.contains('hidden');
+  const callsBefore = window.probe.fullFileCalls();
+  document.getElementById('diff-mode').click();
+  await frames(6);
+  seen.fullRequested = window.probe.fullFileCalls() > callsBefore;
+  seen.modeBtnActive = document.getElementById('diff-mode').classList.contains('active');
+  seen.fullDrawn = (document.getElementById('diff').textContent || '').includes('line2 CHANGED');
+
+  window.probe.setFullFile({ refused: true, lines: 4200 });
+  await selectFile('Assets/Scenes/UI/MainMenu.unity', false, true);
+  await frames(4);
+  seen.refusalShown = (document.getElementById('diff').textContent || '').includes('4200');
+  seen.refusalOffersExplorer = !!Array.from(document.querySelectorAll('#diff button'))
+    .find((b) => (b.textContent || '').length > 0);
+  document.getElementById('diff-mode').click(); // back to hunks for the rest of the run
+  await frames(3);
+
+  // A successful push fires a lock sync behind it - pushed means shared, and the
+  // claims should let go without waiting for a poll.
+  window.probe.resetSyncCalls();
+  await doPush();
+  await frames(6);
+  seen.syncAfterPush = window.probe.syncCalls();
+
   document.getElementById('branch-modal').classList.add('hidden');
   openBranchDialog();
   await frames(12);
@@ -197,7 +233,10 @@ const DRIVE = `(() => {
       conflicted: [],
       untracked: ['Assets/New Folder/notes \\u00fc.txt'],
     },
-    locks: {},
+    locks: {
+      'Assets/Scenes/UI/MainMenu.unity': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'file' },
+      'Assets/Art/Sprites/HUD-32x32.png': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'lite', regions: [{ s: 4, e: 9 }] },
+    },
     branch: { branch: 'dev', ahead: 2, behind: 1, upstream: 'origin/dev' },
     coordination: { initialized: true, owner: 'dev#1', integrationBranch: 'dev',
       policy: 'defer', mine: [], others: [], queue: [] },
@@ -216,6 +255,13 @@ const DRIVE = `(() => {
   // plumbing "?" - which also rendered uncoloured, since only M/A/D/R/U are styled.
   out.unstagedCodes = rows.map(function (li) { var e = li.querySelector('.code'); return e ? e.textContent : ''; });
   out.unstagedDirs = document.querySelectorAll('#list-unstaged li.dirrow').length;
+  var badgeOf = function (path) {
+    var li = document.querySelector('#list-unstaged li[data-path="' + path + '"]');
+    var b = li && li.querySelector('.lockbadge');
+    return b ? { text: b.textContent, lite: b.classList.contains('lite') } : null;
+  };
+  out.fullBadge = badgeOf('Assets/Scenes/UI/MainMenu.unity');
+  out.liteBadge = badgeOf('Assets/Art/Sprites/HUD-32x32.png');
   // Nesting has to be visible: a file must sit further right than the folder holding it,
   // and the deepest folder row is the one directly above the first file row.
   var allRows = Array.from(document.querySelectorAll('#list-unstaged li'));
@@ -502,6 +548,18 @@ app.whenReady().then(async () => {
 
   check('Settings offers a way to see other builds',
     out.hasBuildsButton === true);
+  check('the reading-mode toggle appears once a file is selected',
+    focusSeen && focusSeen.modeBtnVisible === true);
+  check('turning it on requests the whole file and marks the button',
+    focusSeen && focusSeen.fullRequested === true && focusSeen.modeBtnActive === true,
+    JSON.stringify({ requested: focusSeen && focusSeen.fullRequested, active: focusSeen && focusSeen.modeBtnActive }));
+  check('...and the full text is drawn', focusSeen && focusSeen.fullDrawn === true);
+  check('a file past the limit is refused with its length and a way to open it',
+    focusSeen && focusSeen.refusalShown === true && focusSeen.refusalOffersExplorer === true,
+    JSON.stringify({ shown: focusSeen && focusSeen.refusalShown, offer: focusSeen && focusSeen.refusalOffersExplorer }));
+  check('a push is followed by a lock sync',
+    focusSeen && focusSeen.syncAfterPush >= 1, JSON.stringify(focusSeen && focusSeen.syncAfterPush));
+
   check('opening Coordination syncs immediately',
     focusSeen && focusSeen.syncOnOpen >= 1, JSON.stringify(focusSeen && focusSeen.syncOnOpen));
   check('...and keeps a timer while the tab is open',
@@ -547,6 +605,14 @@ app.whenReady().then(async () => {
     check('files sit inside the folder that holds them', rowsN.length > 0 && !flat, flat || `${rowsN.length} rows`);
   }
   check('a folder can be staged by double-click', out.dirHasDblClick === true);
+  check('a Full Lock wears the padlock',
+    out.fullBadge && out.fullBadge.text.includes('\u{1F512}') && !out.fullBadge.lite,
+    JSON.stringify(out.fullBadge));
+  check('a Lite Lock wears the pencil and its lines, not the padlock',
+    out.liteBadge && out.liteBadge.lite && out.liteBadge.text.includes('\u270E') &&
+    !out.liteBadge.text.includes('\u{1F512}') && /4/.test(out.liteBadge.text),
+    JSON.stringify(out.liteBadge));
+
   check('every row shows a status letter, never "?"',
     (out.unstagedCodes || []).length === 3 &&
     (out.unstagedCodes || []).every((c) => /^[MADRU]$/.test(c)),

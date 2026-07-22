@@ -99,15 +99,18 @@ class GitStore {
     // One connection instead of two. Measured on this project's real remote, two
     // sequential fetches cost ~5s and a single combined one ~2.5s - and this runs on
     // every poll, so it is half the delay before you see a teammate's lock.
+    // --no-tags: with explicit refspecs git still auto-follows any tag pointing into the
+    // fetched history, and on a repository that tags releases that is real extra
+    // negotiation and objects on every poll. The registry has no tags to miss.
     if (integ) {
-      const both = runGit(['fetch', '--quiet', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      const both = runGit(['fetch', '--quiet', '--no-tags', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
       if (both.ok) return true;
       // A branch that does not exist on the remote yet fails the whole combined fetch,
       // so fall back to fetching each independently (the original behaviour).
     }
     let any = false;
     const one = (refspec) => {
-      const r = runGit(['fetch', '--quiet', this.remote, refspec], { cwd: this.root, timeoutMs: t });
+      const r = runGit(['fetch', '--quiet', '--no-tags', this.remote, refspec], { cwd: this.root, timeoutMs: t });
       if (r.ok) any = true;
       return r.ok;
     };
@@ -175,14 +178,32 @@ class GitStore {
       this._invalidate();
       return { changed: true };
     }
+    // The same two commits produce the same union, so having answered once is having
+    // answered. Without this every poll re-ran the whole merge just to conclude that
+    // nothing had happened since the previous poll concluded the same thing. Keyed on
+    // both tips - a write() moves the local one, a fetch moves the remote one, and
+    // either changes the key.
+    const pair = `${local}|${remote}`;
+    if (this._reconciled === pair) return { changed: false };
     const localTree = this._treeOf(local);
     const remoteTree = this._treeOf(remote);
-    if (localTree === remoteTree) return { changed: false };
+    if (localTree === remoteTree) { this._reconciled = pair; return { changed: false }; }
+    this._timeResolved = false;
     const unionTree = this._unionTrees(local, remote);
-    if (unionTree === localTree) return { changed: false }; // remote adds nothing new
+    // A union that leaned on commit time is not a settled answer - clocks move, and the
+    // next look at the same pair may legitimately pick the other side. Lock records all
+    // carry updatedAt and never take that path; this only leaves rules/settings conflicts
+    // re-examined, which is what the pre-memo code always did.
+    const settled = !this._timeResolved;
+    if (unionTree === localTree) {
+      if (settled) this._reconciled = pair;
+      return { changed: false };
+    }
     const commit = this._commitTree(unionTree, [], 'connector: registry');
     runGit(['update-ref', this.localRef, commit, local], { cwd: this.root });
     this._invalidate();
+    // The new local tip already contains the union with THIS remote tip.
+    if (settled) this._reconciled = `${commit}|${remote}`;
     return { changed: true };
   }
 
@@ -230,6 +251,15 @@ class GitStore {
       else if (ea.sha === eb.sha) entries.set(p, ea);
       else entries.set(p, this._resolveConflict(p, ea, eb, aNewer));
     }
+    // The union that IS one side needs no new tree at all - and this is the common case:
+    // the other machine has nothing we lack. Decided here in JS, where it costs nothing,
+    // rather than by building the tree and comparing shas afterwards.
+    const sameAs = (t) => entries.size === t.size && [...entries].every(([p, e]) => {
+      const o = t.get(p);
+      return o && o.sha === e.sha && o.mode === e.mode;
+    });
+    if (sameAs(ta)) return this._treeOf(a);
+    if (sameAs(tb)) return this._treeOf(b);
     return this._buildTree(entries);
   }
 
@@ -252,6 +282,10 @@ class GitStore {
         return ea.sha < eb.sha ? ea : eb;
       }
     }
+    // Commit-time resolution is not stable across time: the union commit is minted NOW,
+    // so re-running the same merge later can pick the other side when clocks disagree.
+    // Marked so reconcile() knows this answer must not be memoized as final.
+    this._timeResolved = true;
     return aNewer ? ea : eb;
   }
 
@@ -271,13 +305,39 @@ class GitStore {
     const env = { GIT_INDEX_FILE: idx };
     try {
       runGit(['read-tree', '--empty'], { cwd: this.root, env });
-      for (const [p, e] of entries) {
-        runGit(
-          ['update-index', '--add', '--cacheinfo', `${e.mode || '100644'},${e.sha},${p}`],
-          { cwd: this.root, env, mustSucceed: true }
+      // One process for the whole tree, not one per entry. The per-entry form cost a
+      // spawn per registry file - measured at 553 processes and ~25 seconds per
+      // reconcile on a 500-record registry, which was most of what "Sync locks is slow"
+      // meant. --index-info reads every entry from stdin.
+      //
+      // Sorted, so both machines feed identical input and cannot build different trees
+      // from the same two commits when entries collide.
+      const paths = [...entries.keys()].sort();
+      const lines = paths.map((p) => {
+        const e = entries.get(p);
+        return `${e.mode || '100644'} ${e.sha} 0\t${p}`;
+      });
+      if (lines.length) {
+        runGit(['update-index', '--index-info'], {
+          cwd: this.root, env, input: lines.join('\n') + '\n', mustSucceed: true,
+        });
+      }
+      const tree = gitOut(['write-tree'], { cwd: this.root, env });
+      // --index-info DROPS what it cannot take and still exits 0 - a path Windows cannot
+      // verify ("con", a trailing dot), or a file/directory collision - where the old
+      // per-entry form exited 128 and mustSucceed threw. A registry merge that silently
+      // omits a record is this system's stated worst failure: the pushed union would
+      // delete somebody's lock for the whole team. So the tree is counted, and any
+      // shortfall reproduces the old behaviour: a loud stop with the ref unmoved.
+      const written = (gitOut(['ls-tree', '-r', '-z', '--name-only', tree], { cwd: this.root }) || '')
+        .split('\0').filter(Boolean).length;
+      if (written !== entries.size) {
+        throw new Error(
+          `GitStore._buildTree: ${entries.size} entries in, ${written} written - ` +
+          'refusing a merge that would silently drop records'
         );
       }
-      return gitOut(['write-tree'], { cwd: this.root, env });
+      return tree;
     } finally {
       try { fs.unlinkSync(idx); } catch { /* ignore */ }
     }

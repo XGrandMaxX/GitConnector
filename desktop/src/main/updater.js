@@ -167,7 +167,13 @@ async function installBuild(file) {
     const dest = path.join(app.getPath('temp'), file);
     fs.writeFileSync(dest, buf);
     log('installing chosen build: ' + file);
-    await shell.openPath(dest);
+    // Detached, then quit OURSELVES. The installer tries to close the running copy, but
+    // this app lives in the tray and swallows the window-close message - so the installer
+    // gave up and asked the person to do it by hand. Quitting here is what electron-updater
+    // does for the same reason; the installer's retry then finds nothing running.
+    const { spawn } = require('child_process');
+    spawn(dest, [], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => { try { app.quit(); } catch { /* already going down */ } }, 400);
     return { ok: true, path: dest };
   } catch (e) {
     log('installBuild: ' + e.message);

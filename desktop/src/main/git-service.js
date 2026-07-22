@@ -445,6 +445,38 @@ async function fileAtCommit(repo, sha, file) {
 }
 
 // ---- mutations -----------------------------------------------------------
+/**
+ * The whole file with its changes highlighted - a diff whose context is the entire file.
+ *
+ * Reading a change in isolation is often not enough: what the hunk touches only makes
+ * sense next to the code around it. -U with an enormous number turns the diff into the
+ * full file, so the renderer draws it with the same +/- colouring it already has.
+ *
+ * Two limits, both about the reader rather than the machine:
+ *   - past REFUSE_LINES the pane is no longer a place anyone reads a file; the answer is
+ *     "open it in a real editor", so that is what gets offered instead of text.
+ *   - a byte cap catches the binary-ish assets whose "lines" are megabytes of data.
+ */
+const FULL_REFUSE_LINES = 3000;
+async function fullFile(repo, file, { staged = false } = {}) {
+  const args = ['diff', '-U999999', '--no-renames'];
+  if (staged) args.push('--cached');
+  args.push('--', file);
+  const r = await runGit(repo, args, { readOnly: true });
+  const text = r.ok ? r.stdout : '';
+  if (!text) return { text: '', lines: 0, staged };
+  if (text.length > 3 * 1024 * 1024) {
+    return { refused: true, lines: text.split('\n').length, bytes: text.length, staged };
+  }
+  // Count what would be drawn: the body, not the git header.
+  const body = text.split('\n');
+  let start = 0;
+  while (start < body.length && !body[start].startsWith('@@')) start++;
+  const lines = Math.max(0, body.length - start - 1);
+  if (lines > FULL_REFUSE_LINES) return { refused: true, lines, staged };
+  return { text, lines, staged };
+}
+
 const stage = (repo, files) => runGitMut(repo, ['add', '--', ...files]);
 
 /**
@@ -803,6 +835,7 @@ module.exports = {
   branches,
   refsSignature,
   diff,
+  fullFile,
   commitFileDiff,
   commitFiles,
   commitCount,

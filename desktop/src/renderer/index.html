@@ -125,7 +125,10 @@
               </div>
               <div class="splitter splitter-v" id="split-diff" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
               <div class="pane pane-right">
-                <div id="diff-head" class="diff-head"></div>
+                <div class="diff-headrow">
+                  <div id="diff-head" class="diff-head"></div>
+                  <button id="diff-mode" class="hbtn hidden" data-i18n="diff.fullBtn" data-i18n-title="diff.fullTip" title="Show the whole file with the changes highlighted, not just the changed parts">Full file</button>
+                </div>
                 <pre id="diff" class="diff"></pre>
               </div>
             </div>
