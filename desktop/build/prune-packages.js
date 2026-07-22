@@ -1,0 +1,206 @@
+'use strict';
+
+/**
+ * Keep the package registry from growing without end.
+ *
+ * Every release adds ~75 MB and nothing ever removed it, so the dist project had grown
+ * to 7.3 GB across 99 installers - of which exactly one is ever installed by anybody.
+ * This keeps the newest N of each channel and deletes the rest, together with the
+ * .blockmap that belongs to each.
+ *
+ * Channels are counted separately. Betas are published far more often than stable
+ * builds, so a single combined limit would push every stable version out of the registry
+ * within a week and leave nothing to roll back to.
+ *
+ * latest.yml and beta.yml are never touched: they are the feed itself, re-uploaded on
+ * every release, and deleting one takes the whole channel offline.
+ */
+
+const https = require('https');
+
+/** 0.14.4 -> [0,14,4,''] ; 0.15.0-beta.2 -> [0,15,0,'beta.2'] */
+function parseVersion(name) {
+  const m = /GitConnector-Setup-(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?\.exe$/.exec(name);
+  if (!m) return null;
+  return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] || '' };
+}
+
+/** Newest last. A prerelease sorts BEFORE the release of the same numbers, as semver says. */
+function compareVersions(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  if (!a.pre && b.pre) return 1;   // 1.0.0 > 1.0.0-beta
+  if (a.pre && !b.pre) return -1;
+  if (a.pre === b.pre) return 0;
+  // Same numbers, both prereleases: compare dot-separated parts, numbers numerically.
+  const pa = a.pre.split('.');
+  const pb = b.pre.split('.');
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i];
+    const y = pb[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) { if (+x !== +y) return +x - +y; }
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * Decide what to delete.
+ *
+ * @param {Array<{id:number,file_name:string,created_at:string}>} files  every file in the package
+ * @param {number} keep  how many installers to keep per channel
+ * @returns {{keep:Array, remove:Array, byChannel:Object}}
+ */
+function plan(files, keep = 10) {
+  const installers = [];
+  for (const f of files) {
+    const v = parseVersion(f.file_name);
+    if (v) installers.push({ ...f, v, channel: v.pre ? 'beta' : 'stable' });
+  }
+
+  // A name uploaded twice leaves two stored copies; only the newest upload is reachable,
+  // so the older ones are deleted regardless of where the version sorts.
+  const newestByName = new Map();
+  for (const f of installers) {
+    const prev = newestByName.get(f.file_name);
+    if (!prev || Date.parse(f.created_at) > Date.parse(prev.created_at)) newestByName.set(f.file_name, f);
+  }
+  const superseded = installers.filter((f) => newestByName.get(f.file_name) !== f);
+
+  const kept = [];
+  const dropped = [...superseded];
+  const byChannel = {};
+  for (const channel of ['stable', 'beta']) {
+    const list = [...newestByName.values()]
+      .filter((f) => f.channel === channel)
+      .sort((a, b) => compareVersions(a.v, b.v));
+    const keepThese = list.slice(-keep);
+    const dropThese = list.slice(0, Math.max(0, list.length - keep));
+    byChannel[channel] = { total: list.length, keeping: keepThese.length, dropping: dropThese.length };
+    kept.push(...keepThese);
+    dropped.push(...dropThese);
+  }
+
+  // A .blockmap is only usable next to its installer, so it goes when that installer
+  // goes - and also when the installer is not there at all, which is what an interrupted
+  // run leaves behind.
+  const liveInstallers = new Set(kept.map((f) => f.file_name));
+  const blockmaps = files.filter((f) => f.file_name.endsWith('.blockmap') &&
+    !liveInstallers.has(f.file_name.replace(/\.blockmap$/, '')));
+
+  // The feed files are re-uploaded on every release and every upload is STORED, so a
+  // hundred releases leave a hundred copies of latest.yml. Only the newest is ever
+  // served; the rest are dead weight. The newest of each name is never touched, because
+  // that one IS the channel.
+  const feeds = files.filter((f) => /^(latest|beta)\.yml$/.test(f.file_name));
+  const newestFeed = new Map();
+  for (const f of feeds) {
+    const prev = newestFeed.get(f.file_name);
+    if (!prev || Date.parse(f.created_at) > Date.parse(prev.created_at)) newestFeed.set(f.file_name, f);
+  }
+  const staleFeeds = feeds.filter((f) => newestFeed.get(f.file_name) !== f);
+
+  return { keep: kept, remove: [...dropped, ...blockmaps, ...staleFeeds], byChannel };
+}
+
+// --------------------------------------------------------------------------
+// GitLab side
+// --------------------------------------------------------------------------
+
+function once(method, path, token) {
+  return new Promise((resolve) => {
+    const req = https.request(
+      { method, hostname: 'gitlab.com', path, headers: { 'PRIVATE-TOKEN': token } },
+      (r) => {
+        let b = '';
+        r.on('data', (c) => (b += c));
+        r.on('end', () => {
+          let json = null;
+          try { json = JSON.parse(b); } catch { /* not all responses have a body */ }
+          resolve({ status: r.statusCode, json, retryAfter: Number(r.headers['retry-after']) || 0 });
+        });
+      }
+    );
+    req.on('error', (e) => resolve({ status: 0, error: e.message }));
+    req.end();
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * One call, with patience for a rate limit.
+ *
+ * Deleting a hundred files in a row is enough to hit GitLab's per-minute cap, and the
+ * first run of this left 46 files behind with nothing but an HTTP 429 to show for it.
+ * The server says how long to wait; when it does not, back off and try again.
+ */
+async function api(method, path, token) {
+  let wait = 2000;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const r = await once(method, path, token);
+    if (r.status !== 429) return r;
+    await sleep(r.retryAfter ? r.retryAfter * 1000 : wait);
+    wait = Math.min(30000, wait * 2);
+  }
+  return { status: 429 };
+}
+
+async function allFiles(projectId, packageId, token) {
+  let out = [];
+  for (let page = 1; page <= 50; page++) {
+    const r = await api('GET', `/api/v4/projects/${projectId}/packages/${packageId}/package_files?per_page=100&page=${page}`, token);
+    if (r.status !== 200 || !Array.isArray(r.json) || !r.json.length) break;
+    out = out.concat(r.json);
+    if (r.json.length < 100) break;
+  }
+  return out;
+}
+
+/**
+ * @param {object} o
+ * @param {string} o.projectId
+ * @param {string} o.token      needs api scope
+ * @param {number} [o.keep]     installers per channel
+ * @param {boolean} [o.dryRun]  list what would go, delete nothing
+ */
+async function prune({ projectId, token, keep = 10, dryRun = false, log = console.log }) {
+  const pkgs = await api('GET', `/api/v4/projects/${projectId}/packages?per_page=100`, token);
+  if (pkgs.status !== 200 || !Array.isArray(pkgs.json) || !pkgs.json.length) {
+    log(`  registry cleanup skipped: could not list packages (HTTP ${pkgs.status})`);
+    return { ok: false, removed: 0 };
+  }
+
+  let removed = 0;
+  let freed = 0;
+  for (const pkg of pkgs.json) {
+    const files = await allFiles(projectId, pkg.id, token);
+    const p = plan(files, keep);
+    for (const ch of ['stable', 'beta']) {
+      const c = p.byChannel[ch];
+      if (c && c.total) log(`  ${ch}: ${c.total} found, keeping ${c.keeping}, removing ${c.dropping}`);
+    }
+    if (!p.remove.length) { log('  nothing to remove'); continue; }
+    if (dryRun) {
+      for (const f of p.remove) log('    would remove ' + f.file_name);
+      removed += p.remove.length;
+      continue;
+    }
+    for (const f of p.remove) {
+      const r = await api('DELETE', `/api/v4/projects/${projectId}/packages/${pkg.id}/package_files/${f.id}`, token);
+      // 404 means somebody already removed it - not a failure worth stopping a release for.
+      if (r.status === 204 || r.status === 200 || r.status === 404) { removed++; freed += f.size || 0; }
+      else log(`    could not remove ${f.file_name} (HTTP ${r.status})`);
+    }
+  }
+  const mb = (freed / 1024 / 1024).toFixed(0);
+  log(`  removed ${removed} file(s)${freed ? `, freed ~${mb} MB` : ''}`);
+  return { ok: true, removed, freed };
+}
+
+module.exports = { parseVersion, compareVersions, plan, prune };

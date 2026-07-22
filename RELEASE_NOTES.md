@@ -24,6 +24,51 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.15.0
+
+<!-- short
+- **Two update channels: Stable and Beta.** Settings > Updates. Stable releases reach both.
+- **The registry keeps the newest 10 builds per channel** instead of every build ever made.
+-->
+
+<!-- ru
+- **Два канала обновлений: «Стабильные» и «Beta».** Настройки → Обновления. Beta получает
+  сборки раньше; стабильные версии приходят в оба канала, поэтому beta означает «раньше»,
+  а не «старее». По умолчанию — стабильный.
+
+- **В реестре теперь хранятся последние 10 сборок каждого канала**, а не все, что когда-либо
+  выпускались. Каналы считаются отдельно: beta выходят чаще, и общий лимит вытеснил бы все
+  стабильные версии за неделю, не оставив куда откатываться.
+
+- Разовая чистка уже сделана: было 99 установщиков и 7,3 ГБ, стало 10 и 0,74 ГБ. Заодно
+  убрались 56 блокмапов без установщиков и 98 копий latest.yml — оказалось, каждая загрузка
+  файла канала сохраняется отдельно.
+
+- Чистка идёт после публикации, а не до: если бы она шла первой и загрузка потом упала,
+  самой новой из оставшихся оказалась бы версия, которую никто не может поставить.
+-->
+
+- **Two update channels: Stable and Beta**, chosen in Settings > Updates. Beta receives
+  builds sooner; a stable release is published to both feeds, so beta always means
+  "earlier" rather than "older". Stable is the default - a fresh install following
+  prereleases would be a surprise.
+
+- **The registry keeps the newest 10 builds of each channel** instead of every build ever
+  made. Channels are counted separately: betas are published far more often, and a single
+  combined limit would push every stable version out within a week and leave nothing to
+  roll back to.
+
+- The backlog is already cleared: 99 installers and 7.3 GB became 10 and 0.74 GB. That also
+  removed 56 blockmaps whose installers were gone and 98 stale copies of latest.yml - every
+  upload of a channel file is stored separately, which nobody had noticed.
+
+- Cleanup runs after the upload, never before. The other order means a failed upload leaves
+  the newest surviving version as one nobody can install.
+
+- The rule that decides what to delete is a pure function with 24 tests of its own, checked
+  against a fabricated listing rather than the live registry. Deleting release artifacts is
+  not something to find out about afterwards.
+
 ## 0.14.4
 
 <!-- short

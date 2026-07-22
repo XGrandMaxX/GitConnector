@@ -440,7 +440,7 @@ app.whenReady().then(() => {
   // holding a half-written coordination registry.
   // Busy means "a git command that writes the index is running", not "a background
   // sync is in progress" - the latter is safe to interrupt and happens constantly.
-  updater.init({ window: win, isBusy: () => mutationsInFlight() > 0 });
+  updater.init({ window: win, isBusy: () => mutationsInFlight() > 0, channel: appSettings.get().updateChannel });
   ipcMain.handle('update:state', () => ({ ok: true, data: updater.publicState() }));
   ipcMain.handle('update:check', () => updater.check({ silent: false }).then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));

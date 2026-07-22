@@ -30,6 +30,9 @@ function defaults() {
     // back to English rather than to the key, so a partial translation reads as mixed
     // rather than as damage.
     language: 'en',
+    // Which update feed to follow: 'stable' or 'beta'. A stable release is published
+    // to both feeds, so beta means "sooner", never "older".
+    updateChannel: 'stable',
     // How often (seconds) the app fetches the shared lock registry - i.e. the max delay
     // before you see a teammate's lock. Git-native has no push, so this is the floor;
     // sub-second "instant red" would need the optional SaaS backend.

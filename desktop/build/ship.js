@@ -211,8 +211,18 @@ async function main() {
   run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
 
   step(6, 'Verify the feed manifest against the artifact on disk');
-  const ymlPath = path.join(OUT, 'latest.yml');
-  if (!fs.existsSync(ymlPath)) die('latest.yml was not produced - the publish config is probably missing.');
+  // A version carrying a prerelease tag (0.15.0-beta.1) is a beta: electron-builder
+  // names the manifest after the channel it derives from that tag, and electron-updater
+  // on the client asks for the channel the user chose. Nothing else distinguishes them -
+  // same pipeline, same checks, same registry.
+  const isBeta = /-/.test(version);
+  const channel = isBeta ? 'beta' : 'latest';
+  const ymlPath = path.join(OUT, `${channel}.yml`);
+  if (!fs.existsSync(ymlPath)) {
+    die(`${channel}.yml was not produced. Expected it for version ${version}` +
+      (isBeta ? ' (a prerelease tag selects the beta channel).' : '.'));
+  }
+  console.log(`  channel: ${isBeta ? 'beta' : 'stable'}`);
   const yml = fs.readFileSync(ymlPath, 'utf8');
   const mVer = /^version:\s*(.+)$/m.exec(yml);
   const mFile = /^\s*-\s*url:\s*(.+)$/m.exec(yml) || /^path:\s*(.+)$/m.exec(yml);
@@ -293,6 +303,15 @@ async function main() {
   // anywhere to tell you why.
   if (!fs.existsSync(blockmap)) die('the .blockmap was not produced - differential updates would be dead.');
   const files = [exePath, blockmap, ymlPath];
+  // A stable release is also the newest thing a beta tester should be offered. Without
+  // this, someone on the beta channel sits on the last beta forever while stable moves
+  // past it - the channel would mean "older", which is not what anyone signed up for.
+  if (!isBeta) {
+    const betaCopy = path.join(OUT, 'beta.yml');
+    fs.copyFileSync(ymlPath, betaCopy);
+    files.push(betaCopy);
+    console.log('  stable release: beta.yml points at it too');
+  }
   await uploadAll({ baseUrl: url, token, files });
 
   step(9, 'Prove a client can actually download this');
@@ -307,7 +326,20 @@ async function main() {
     console.log("  ok: the app's read token can download the installer");
   }
 
-  step(10, 'Tag');
+  step(10, 'Trim the registry');
+  // After the upload, never before: if the cleanup ran first and the upload then failed,
+  // the newest kept version would be one nobody can install.
+  {
+    const projectId = /\/projects\/(\d+)\//.exec(url);
+    if (!projectId) console.log('  skipped: no project id in the publish URL');
+    else {
+      const { prune } = require('./prune-packages');
+      await prune({ projectId: projectId[1], token, keep: 10 })
+        .catch((e) => console.log('  cleanup failed (the release is published): ' + e.message));
+    }
+  }
+
+  step(11, 'Tag');
   // The artifacts are already published by this point, so nothing here may abort the
   // run. A clean tree simply means the version bump was committed by hand earlier -
   // that is normal, not a failure.

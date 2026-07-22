@@ -20,6 +20,10 @@
 
 const BUNDLES = {
   en: {
+    'ui.updateChannel': 'Updates',
+    'ui.channelStable': 'Stable',
+    'ui.channelBeta': 'Beta',
+    'ui.updateChannelHint': 'Beta gets new builds first, before they have been used for a while. Stable releases reach both channels.',
     'wn.installed': 'installed',
     'wn.installedVersion': 'Installed: {v}',
     'branch.alreadyOn': 'you are on it',
@@ -269,6 +273,10 @@ const BUNDLES = {
   },
 
   ru: {
+    'ui.updateChannel': 'Обновления',
+    'ui.channelStable': 'Стабильные',
+    'ui.channelBeta': 'Beta',
+    'ui.updateChannelHint': 'Beta получает сборки первым, ещё до того как их обкатали. Стабильные версии приходят в оба канала.',
     'wn.installed': 'установлена',
     'wn.installedVersion': 'Установлена: {v}',
     'branch.alreadyOn': 'вы уже на ней',

@@ -181,6 +181,9 @@ function openSettings() {
   for (const b of document.querySelectorAll('#lang-seg button')) {
     b.classList.toggle('active', b.dataset.lang === (appCfg.language || 'en'));
   }
+  for (const b of document.querySelectorAll('#channel-seg button')) {
+    b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
+  }
   $('set-username').value = appCfg.username || '';
   $('set-notif').checked = appCfg.notifications !== false;
   // Per-project, so it is only meaningful with a repo open.
@@ -204,6 +207,8 @@ async function saveSettings() {
   const textScale = scaleBtn ? Number(scaleBtn.dataset.scale) : 85;
   const langBtn = document.querySelector('#lang-seg button.active');
   const language = langBtn ? langBtn.dataset.lang : 'en';
+  const chanBtn = document.querySelector('#channel-seg button.active');
+  const updateChannel = chanBtn ? chanBtn.dataset.channel : 'stable';
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
@@ -215,7 +220,7 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, textScale, language });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, textScale, language, updateChannel });
     if (state.repo) await saveIgnore({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
@@ -4248,6 +4253,12 @@ function wire() {
       for (const x of document.querySelectorAll('#textsize-seg button')) x.classList.remove('active');
       b.classList.add('active');
       applyTextScale(b.dataset.scale); // live preview - the dialog resizes with it
+    };
+  }
+  for (const b of document.querySelectorAll('#channel-seg button')) {
+    b.onclick = () => {
+      for (const x of document.querySelectorAll('#channel-seg button')) x.classList.remove('active');
+      b.classList.add('active');
     };
   }
   for (const b of document.querySelectorAll('#lang-seg button')) {

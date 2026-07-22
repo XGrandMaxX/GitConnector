@@ -298,6 +298,15 @@ const DRIVE = `(() => {
 
   // ---- every dialog opens, and fits inside the window ----
   out.dialogs = [];
+  // ---- update channel ----
+  // Two channels, and the stored one is reflected when Settings opens. Beta must never
+  // be the default: a fresh install following prereleases would be a surprise.
+  openSettings();
+  out.channelButtons = Array.from(document.querySelectorAll('#channel-seg button'))
+    .map(function (b) { return b.dataset.channel; });
+  out.channelActive = (document.querySelector('#channel-seg button.active') || {}).dataset;
+  out.channelActive = out.channelActive ? out.channelActive.channel : '';
+  closeSettings();
   // ---- interface language ----
   var label = function () {
     var el = document.querySelector('[data-i18n="ui.coordination"]');
@@ -448,6 +457,11 @@ app.whenReady().then(async () => {
   check('New branch from the + button starts from the current branch',
     out.branchFromButton === 'dev' && out.branchFromDataset === '',
     JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
+  check('Settings offers a stable and a beta channel',
+    JSON.stringify(out.channelButtons) === JSON.stringify(['stable', 'beta']),
+    JSON.stringify(out.channelButtons));
+  check('...with stable selected by default',
+    out.channelActive === 'stable', JSON.stringify(out.channelActive));
   check('opening Coordination syncs immediately',
     focusSeen && focusSeen.syncOnOpen >= 1, JSON.stringify(focusSeen && focusSeen.syncOnOpen));
   check('...and keeps a timer while the tab is open',

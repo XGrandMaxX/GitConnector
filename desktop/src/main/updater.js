@@ -139,6 +139,16 @@ function init(opts = {}) {
     : { 'PRIVATE-TOKEN': token };
   autoUpdater.autoDownload = false;
 
+  // Which feed to read: latest.yml or beta.yml. A stable release is published to both,
+  // so choosing beta means "sooner", never "older" - the beta channel always points at
+  // the newest build of either kind.
+  const channel = opts.channel === 'beta' ? 'beta' : 'latest';
+  autoUpdater.channel = channel;
+  // Without this, electron-updater refuses a version carrying a prerelease tag no matter
+  // which feed it came from - so the beta channel would offer nothing at all.
+  autoUpdater.allowPrerelease = channel === 'beta';
+  log('channel: ' + channel);
+
   // Block-level differential download is OFF, and this is not a tuning choice.
   // GitLab redirects a package download to a SINGLE-USE signed storage URL. The
   // differential downloader resolves that redirect once and then replays the same
