@@ -24,6 +24,28 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.14.2
+
+<!-- short
+- **Right-clicking a branch actually opens its menu now** - it was being closed inside the same click.
+- **Right-clicking a repository tab works again** for the same reason.
+-->
+
+- **Right-clicking a local branch opens the menu.** It was opening and closing inside the
+  same click, which is indistinguishable from nothing happening.
+
+  A right-click on a branch row is handled twice: once by the row, which opens the menu,
+  and then again by a handler on the document that closes the menu whenever the click
+  landed outside the file lists - which a branch row does. The row's handler now claims the
+  event so it stops there.
+
+- **Right-clicking a repository tab works again**, for exactly the same reason. Close,
+  Close all, Open in File Explorer and Copy path had all been unreachable.
+
+- The check that covered this menu was reading its contents while it was hidden - closing
+  the menu leaves the items in place - so it passed against a menu nobody could see. It now
+  requires the menu to be visible, and was confirmed to fail against the shipped build.
+
 ## 0.14.1
 
 <!-- short

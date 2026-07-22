@@ -289,6 +289,7 @@ function renderTabs() {
     // Everything you might want to do to a project, where the project is.
     li.oncontextmenu = (e) => {
       e.preventDefault();
+      e.stopPropagation();
       const others = state.repos.filter((x) => x.path !== r.path).length;
       openContextMenu(e.clientX, e.clientY, [
         { label: t('menu.openInExplorer'), hint: r.path, action: () => invoke('app:reveal', { path: r.path, folder: true }) },
@@ -684,6 +685,9 @@ function renderSidebarBranchesFrom(b) {
     if (!x.current) li.onclick = () => checkout(x.name);
     li.oncontextmenu = (e) => {
       e.preventDefault();
+      // This right-click is ours. Without it the document-level handler sees the event
+      // bubble past, finds no file row, and closes the menu inside the same event.
+      e.stopPropagation();
       openContextMenu(e.clientX, e.clientY, localBranchMenu(x));
     };
     bl.appendChild(li);
@@ -4104,7 +4108,13 @@ function wire() {
     // against the live working copy of that path.
     const li = e.target.closest ? e.target.closest('#list-unstaged li, #list-staged li') : null;
     if (!li) {
-      closeContextMenu();
+      // Somewhere else may have just opened its OWN menu for this right-click: the branch
+      // rows and the repo tabs both do. Their handlers run first, on the element; this one
+      // runs afterwards as the event bubbles, and closing here shut the menu inside the
+      // same event - which looks precisely like right-click doing nothing at all.
+      // preventDefault is the mark of "handled", since every such handler suppresses the
+      // system menu anyway.
+      if (!e.defaultPrevented) closeContextMenu();
       return;
     }
     e.preventDefault();

@@ -292,8 +292,9 @@ const DRIVE = `(() => {
   var devRow = Array.from(document.querySelectorAll('#side-branches li'))
     .filter(function (li) { return (li.textContent || '').indexOf('dev') >= 0; })[0];
   if (devRow) {
-    devRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }));
+    devRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 120 }));
   }
+  out.branchMenuVisible = !document.getElementById('ctx-menu').classList.contains('hidden');
   out.branchMenu = Array.from(document.querySelectorAll('#ctx-menu .ctx-item'))
     .map(function (r) {
       var l = r.querySelector('.ctx-label');
@@ -304,7 +305,8 @@ const DRIVE = `(() => {
   // rest must still work - a menu that vanishes on the current branch is a menu you cannot
   // use to rename or copy the thing you are looking at.
   var curRow = document.querySelector('#side-branches li.current');
-  if (curRow) curRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 90 }));
+  if (curRow) curRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 90 }));
+  out.currentMenuVisible = !document.getElementById('ctx-menu').classList.contains('hidden');
   out.currentBranchMenu = Array.from(document.querySelectorAll('#ctx-menu .ctx-item'))
     .map(function (r) {
       var l = r.querySelector('.ctx-label');
@@ -393,6 +395,9 @@ app.whenReady().then(async () => {
   {
     const m = (out.branchMenu || []).map((i) => i.label);
     const want = ['Checkout', 'New branch…', 'Rename…', 'Copy branch name', 'Delete'];
+    check('right-clicking a local branch actually opens the menu',
+      out.branchMenuVisible === true && out.currentMenuVisible === true,
+      JSON.stringify({ onOther: out.branchMenuVisible, onCurrent: out.currentMenuVisible }));
     check('right-clicking a local branch offers all five actions',
       want.every((w) => m.includes(w)), JSON.stringify(m));
     const cur = out.currentBranchMenu || [];
