@@ -20,6 +20,10 @@
 
 const BUNDLES = {
   en: {
+    'ref.headTip': 'You are here: {name} is checked out, and this is its latest commit',
+    'ref.localTip': 'Local branch {name} points at this commit. Double-click it in Branches to switch',
+    'ref.remoteTip': 'On the server: {remote} had {name} at this commit when it was last fetched',
+    'ref.tagTip': 'Tag {name} marks this commit',
     'lock.you': 'you',
     'lock.yourTurn': 'yours (your turn)',
     'lock.waiting': 'waiting',
@@ -301,6 +305,10 @@ const BUNDLES = {
   },
 
   ru: {
+    'ref.headTip': 'Вы здесь: {name} - текущая ветка, и это её последний коммит',
+    'ref.localTip': 'Локальная ветка {name} указывает на этот коммит. Переключиться - в списке Branches',
+    'ref.remoteTip': 'На сервере: у {remote} ветка {name} стояла здесь на момент последнего fetch',
+    'ref.tagTip': 'Тег {name} отмечает этот коммит',
     'lock.you': 'вы',
     'lock.yourTurn': 'ваш (ваша очередь)',
     'lock.waiting': 'в очереди',

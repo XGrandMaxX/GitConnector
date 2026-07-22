@@ -229,13 +229,18 @@ const DRIVE = `(() => {
       unstaged: [
         { path: 'Assets/Scenes/UI/MainMenu.unity', code: 'M' },
         { path: 'Assets/Art/Sprites/HUD-32x32.png', code: 'M' },
+        { path: 'Assets/Scripts/Boot.cs', code: 'M' },
       ],
       conflicted: [],
       untracked: ['Assets/New Folder/notes \\u00fc.txt'],
     },
     locks: {
-      'Assets/Scenes/UI/MainMenu.unity': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'file' },
-      'Assets/Art/Sprites/HUD-32x32.png': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'lite', regions: [{ s: 4, e: 9 }] },
+      // A scene: git cannot merge it, so any claim is a wall - mergeable false.
+      'Assets/Scenes/UI/MainMenu.unity': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'file', mergeable: false },
+      // Code someone escalated on purpose: mergeable, but shut to everyone.
+      'Assets/Scripts/Boot.cs': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'file', mergeable: true, escalated: true, regions: [{ s: 12, e: 14 }] },
+      // The same file kind left as a Lite Lock: only these lines are claimed.
+      'Assets/Art/Sprites/HUD-32x32.png': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'lite', mergeable: true, escalated: false, regions: [{ s: 4, e: 9 }] },
     },
     branch: { branch: 'dev', ahead: 2, behind: 1, upstream: 'origin/dev' },
     coordination: { initialized: true, owner: 'dev#1', integrationBranch: 'dev',
@@ -255,6 +260,11 @@ const DRIVE = `(() => {
   // plumbing "?" - which also rendered uncoloured, since only M/A/D/R/U are styled.
   out.unstagedCodes = rows.map(function (li) { var e = li.querySelector('.code'); return e ? e.textContent : ''; });
   out.unstagedDirs = document.querySelectorAll('#list-unstaged li.dirrow').length;
+  var chips = document.createElement("div");
+  chips.innerHTML = reflabelHTML(['HEAD -> UI_Update_#6', 'origin/dev', 'dev', 'tag: v1.4.0']);
+  out.refChips = [].map.call(chips.querySelectorAll(".reflabel"), function (el) {
+    return { cls: el.className, text: el.textContent.trim(), title: el.getAttribute("title") || "" };
+  });
   var badgeOf = function (path) {
     var li = document.querySelector('#list-unstaged li[data-path="' + path + '"]');
     var b = li && li.querySelector('.lockbadge');
@@ -262,6 +272,7 @@ const DRIVE = `(() => {
   };
   out.fullBadge = badgeOf('Assets/Scenes/UI/MainMenu.unity');
   out.liteBadge = badgeOf('Assets/Art/Sprites/HUD-32x32.png');
+  out.escBadge = badgeOf('Assets/Scripts/Boot.cs');
   // Nesting has to be visible: a file must sit further right than the folder holding it,
   // and the deepest folder row is the one directly above the first file row.
   var allRows = Array.from(document.querySelectorAll('#list-unstaged li'));
@@ -585,7 +596,7 @@ app.whenReady().then(async () => {
     focusSeen && focusSeen.remote === 'rm-name', JSON.stringify(focusSeen));
 
   const texts = out.unstagedTexts || [];
-  check('Local Changes lists every changed file', out.unstagedRows === 3, out.unstagedRows + ' rows');
+  check('Local Changes lists every changed file', out.unstagedRows === 4, out.unstagedRows + ' rows');
   // The 0.4.8 regression in one assertion: rows must show paths, not some stray value.
   check('rows show a real file name, not a stray value',
     texts.length > 0 && texts.every((t) => t && t.length > 0) &&
@@ -605,16 +616,36 @@ app.whenReady().then(async () => {
     check('files sit inside the folder that holds them', rowsN.length > 0 && !flat, flat || `${rowsN.length} rows`);
   }
   check('a folder can be staged by double-click', out.dirHasDblClick === true);
+  check('each commit chip says which kind of ref it is',
+    out.refChips && out.refChips.length === 4 &&
+    out.refChips.every(function (c) { return c.title.length > 10; }),
+    JSON.stringify(out.refChips));
+  check('the current branch is marked apart from a plain local one',
+    out.refChips && out.refChips[0].cls.indexOf("head") >= 0 &&
+    out.refChips[0].text.indexOf("\u2713") === 0 &&
+    out.refChips[2].cls.indexOf("local") >= 0 &&
+    out.refChips[2].text.indexOf("\u2713") !== 0,
+    JSON.stringify(out.refChips));
+  check('a remote chip names its remote and reads as one word',
+    out.refChips && out.refChips[1].cls.indexOf("remote") >= 0 &&
+    out.refChips[1].text.indexOf("origin/dev") >= 0 &&
+    out.refChips[1].title.indexOf("origin") >= 0,
+    JSON.stringify(out.refChips));
+
   check('a Full Lock wears the padlock',
     out.fullBadge && out.fullBadge.text.includes('\u{1F512}') && !out.fullBadge.lite,
     JSON.stringify(out.fullBadge));
+  check('code escalated on purpose reads as a Full Lock, not as its line ranges',
+    out.escBadge && !out.escBadge.lite && out.escBadge.text.indexOf("\u{1F512}") >= 0,
+    JSON.stringify(out.escBadge));
+
   check('a Lite Lock wears the pencil and its lines, not the padlock',
     out.liteBadge && out.liteBadge.lite && out.liteBadge.text.includes('\u270E') &&
     !out.liteBadge.text.includes('\u{1F512}') && /4/.test(out.liteBadge.text),
     JSON.stringify(out.liteBadge));
 
   check('every row shows a status letter, never "?"',
-    (out.unstagedCodes || []).length === 3 &&
+    (out.unstagedCodes || []).length === 4 &&
     (out.unstagedCodes || []).every((c) => /^[MADRU]$/.test(c)),
     JSON.stringify(out.unstagedCodes));
   check('a path with a space and a non-ASCII name survives',

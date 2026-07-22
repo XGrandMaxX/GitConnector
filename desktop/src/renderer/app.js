@@ -1996,12 +1996,18 @@ function fileRow(f, staged, depth = 0) {
   let lockHtml = '';
   if (lock && lock.state) {
     const tip = esc(lock.owner || '') + ' · ' + esc(lock.branch || '') +
-      (lock.mode === 'lite' && lock.regions ? ' · lines ' + fmtRegionsFull(lock.regions) : '');
+      (lock.regions ? ' · lines ' + fmtRegionsFull(lock.regions) : '');
     // Two kinds of claim, and they must not wear the same face. A Lite Lock covers
     // LINES - others can edit the rest of the file - so it shows a pencil and the
     // ranges. A Full Lock covers the file, so it keeps the padlock. Before this, both
     // rendered "🔒 you", and the only way to know which one you held was the tooltip.
-    const lite = lock.mode === 'lite';
+    //
+    // The question is whether this claim SHUTS the file to everyone, which is exactly
+    // what `escalated` says. `mode` answers something else - which record the line came
+    // from - and a manual claim always writes a whole-file record, so reading it here
+    // meant the badge kept the padlock after a switch back to Lite Lock and the switch
+    // looked like it had not worked.
+    const lite = lock.mergeable !== false && lock.escalated !== true;
     if (lock.state === 'self') {
       const where = lite && lock.regions ? ' · ' + fmtRegions(lock.regions) : '';
       const label = lock.granted
@@ -2466,14 +2472,37 @@ function avatarHTML(author) {
   const color = AVATAR_COLORS[hashHue(author || '?') % AVATAR_COLORS.length];
   return `<span class="avatar" style="background:${color}">${esc((author || '?').trim()[0] || '?')}</span>`;
 }
+/**
+ * The chips on a commit row: which branches and tags point at it.
+ *
+ * Three chips in a row all saying a branch name told you nothing about how they differ -
+ * that one is where you are standing, one is a local branch you could switch to, and one
+ * is where the server had it last. Each kind now carries its own mark and says what it is
+ * on hover; the remote's name is dimmed so the eye reads "dev, on origin" rather than a
+ * single long word.
+ */
 function reflabelHTML(refs) {
   return refs
     .map((r) => {
-      if (r.startsWith('tag:')) return `<span class="reflabel tag">🏷 ${esc(r.slice(4).trim())}</span>`;
-      if (r.startsWith('HEAD -> ')) return `<span class="reflabel head">${BRANCH_SVG}${esc(r.slice(8))}</span>`;
+      if (r.startsWith('tag:')) {
+        const name = r.slice(4).trim();
+        return `<span class="reflabel tag" title="${esc(t('ref.tagTip', { name }))}">🏷 ${esc(name)}</span>`;
+      }
+      if (r.startsWith('HEAD -> ')) {
+        const name = r.slice(8);
+        return `<span class="reflabel head" title="${esc(t('ref.headTip', { name }))}">✓ ${esc(name)}</span>`;
+      }
       if (r === 'HEAD') return '';
-      if (r.includes('/')) return `<span class="reflabel remote">⬡ ${esc(r)}</span>`;
-      return `<span class="reflabel local">${BRANCH_SVG}${esc(r)}</span>`;
+      if (r.includes('/')) {
+        const at = r.indexOf('/');
+        const remote = r.slice(0, at);
+        const name = r.slice(at + 1);
+        // One flex item, or the chip's 3px gap opens between "origin/" and the name and
+        // reads as two separate words.
+        return `<span class="reflabel remote" title="${esc(t('ref.remoteTip', { name, remote }))}">` +
+          `⬡ <span><span class="rl-dim">${esc(remote)}/</span>${esc(name)}</span></span>`;
+      }
+      return `<span class="reflabel local" title="${esc(t('ref.localTip', { name: r }))}">${BRANCH_SVG}${esc(r)}</span>`;
     })
     .join('');
 }
@@ -3424,7 +3453,16 @@ function runRelease(channel, files) {
 function runClaim(files, full) {
   if (state.overview && state.overview.locks) {
     for (const f of files) {
-      state.overview.locks[f] = { state: 'self', owner: 'you', branch: '', escalated: full === true, mergeable: true };
+      // Keep what is already known about this file - the line ranges above all, and
+      // whether it is mergeable at all. Replacing the whole entry with a bare one made
+      // the badge drop its line numbers and call a scene mergeable until the refresh
+      // landed, so the row changed twice for one click.
+      const prev = state.overview.locks[f] || {};
+      state.overview.locks[f] = {
+        ...prev, state: 'self', owner: 'you', branch: prev.branch || '',
+        escalated: full === true,
+        mergeable: prev.mergeable !== undefined ? prev.mergeable : true,
+      };
     }
   }
   if (state.view === 'changes') renderChanges();

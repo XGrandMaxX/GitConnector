@@ -24,6 +24,54 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.3
+
+<!-- short
+- **Lite Lock can be taken back after a Full Lock.** The badge read the wrong field and kept the padlock, so the switch looked like it had failed.
+- **A discard that fails now says why** instead of reporting success and changing nothing.
+- **Branch chips on a commit** carry their own mark and explain themselves on hover.
+-->
+
+<!-- ru
+- **После Full Lock можно вернуться к Lite Lock.** Сам замок переключался правильно, а
+  вот значок в списке читал не то поле: он смотрел, откуда взялась запись, а не на то,
+  закрыт ли файл для остальных. Поэтому после Full Lock значок оставался замком навсегда,
+  и переключение выглядело сломанным. Заодно исправлено место, где из двух записей о
+  вашем файле - построчной и на файл целиком - в интерфейс попадала только одна, так что
+  номера строк или признак Full Lock терялись, смотря какую git отдал первой.
+
+- **Discard больше не отчитывается об успехе молча.** Обе половины операции глотали
+  ошибку: результат git не проверялся, а неудаление файла ловилось пустым catch. Файл,
+  который держит открытым Unity или редактор, оставался на месте, а всплывашка говорила
+  «Discarded». Теперь показывается причина - в том числе понятная подсказка, что файл
+  занят другой программой.
+
+- **Метки веток на коммите стало видно, что означают.** Текущая ветка помечена галочкой -
+  той же, что и в списке Branches; у remote-ветки приглушено имя сервера, чтобы читалось
+  «dev на origin», а не одно длинное слово. У каждой метки есть подсказка при наведении:
+  где вы стоите, куда можно переключиться и что было на сервере на момент последнего fetch.
+-->
+
+- **Lite Lock can be taken back after a Full Lock.** The lock itself switched correctly;
+  the badge in the file list read the wrong field - which record the entry came from,
+  rather than whether the file is shut to everyone else. So the padlock stayed on after a
+  Full Lock and the switch back looked broken. The same fix closes the place where a file
+  you hold has two records - one for the lines, one for the whole file - and only one
+  reached the interface, dropping either the line numbers or the Full Lock flag depending
+  on which git listed first.
+
+- **A discard that fails now says why.** Both halves of the operation swallowed their
+  errors: the git result was dropped and a failed delete was caught and ignored. A file
+  held open by Unity or an editor stayed exactly where it was while the toast said
+  "Discarded". The reason is shown now, including a plain hint when another program is
+  holding the file.
+
+- **Branch chips on a commit explain themselves.** The current branch carries the same
+  check mark the Branches list uses; a remote chip dims the server's name so it reads as
+  "dev, on origin" rather than one long word. Each chip says on hover what it is: where
+  you are standing, what you could switch to, and where the server had it at the last
+  fetch.
+
 ## 0.16.2
 
 <!-- short

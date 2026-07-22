@@ -926,3 +926,8 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
    the Full Lock one: dashed, unfilled, the pencil instead of the padlock. The
    difference must be readable at a glance, not something the tooltip confesses. */
 .lockbadge.self.lite { border-style: dashed; background: none; }
+
+/* "origin/" is which server, "dev" is which branch - dimming the first makes a remote
+   chip readable as a place plus a name instead of one long word. */
+.reflabel .rl-dim { opacity: 0.6; }
+.reflabel.head { letter-spacing: 0.2px; }

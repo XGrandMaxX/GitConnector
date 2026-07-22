@@ -177,6 +177,21 @@ const core = {
       const cur = map[l.path];
       // A real block outranks an advisory line range, which outranks our own record.
       const rank = { self: 0, lines: 1, stale: 1, busy: 2 };
+      // Our own file has TWO records - the whole-file claim and the line-level one - and
+      // both rank 'self', so whichever git listed first won and the other was discarded.
+      // The whole-file record carries `escalated`, the line-level one carries the lines,
+      // so a first-wins pick threw away half the answer: Full Lock could report itself as
+      // not escalated, which is why switching back to Lite Lock looked like it did
+      // nothing. Merge them the way the Coordination summary already does.
+      if (cur && mine && cur.state === 'self') {
+        map[l.path] = {
+          ...cur,
+          mode: l.mode === 'lite' || cur.mode === 'lite' ? 'lite' : cur.mode,
+          regions: cur.regions || l.regions || null,
+          escalated: cur.escalated === true || l.escalated === true,
+        };
+        continue;
+      }
       if (!cur || rank[state] > rank[cur.state]) {
         map[l.path] = {
           state,
