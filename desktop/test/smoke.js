@@ -317,6 +317,14 @@ const DRIVE = `(() => {
   out.branchFromField = (document.getElementById('branch-from').textContent || '').trim();
   closeBranchDialog();
 
+  // ...and from the "+ New" button it must start from HEAD. Driven by a real click,
+  // because the bug was the click event arriving where a branch name was expected -
+  // calling openBranchDialog() directly would never have caught it.
+  document.getElementById('btn-new-branch').click();
+  out.branchFromButton = (document.getElementById('branch-from').textContent || '').trim();
+  out.branchFromDataset = document.getElementById('branch-modal').dataset.from || '';
+  closeBranchDialog();
+
   ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'rename-modal', 'handoff-modal'].forEach(function (id) {
     const el = document.getElementById(id);
     if (!el) { out.dialogs.push({ id: id, ok: false, why: 'missing' }); return; }
@@ -397,6 +405,9 @@ app.whenReady().then(async () => {
   }
   check('New branch from the menu starts from that branch',
     out.branchFromField === 'dev', JSON.stringify(out.branchFromField));
+  check('New branch from the + button starts from the current branch',
+    out.branchFromButton === 'dev' && out.branchFromDataset === '',
+    JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
   check('one setting scales the text of the whole interface',
     focusSeen && focusSeen.fsNormal > 0 &&
     Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.85) < 0.02 &&

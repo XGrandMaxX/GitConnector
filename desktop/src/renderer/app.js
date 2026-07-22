@@ -956,8 +956,13 @@ function closeWhatsNew() { $('whatsnew-modal').classList.add('hidden'); }
  */
 function openBranchDialog(from) {
   if (!state.repo) return;
-  const cur = from || (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
-  $('branch-modal').dataset.from = from || '';
+  // Only a string is a branch. Wiring this straight onto a button hands it the click
+  // event instead, and "Starting from" then read "[object PointerEvent]" - which git was
+  // duly asked to branch from. Guarded here rather than only at the call site, because
+  // the next onclick assignment would make the same mistake in the same silent way.
+  const base = typeof from === 'string' ? from : '';
+  const cur = base || (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
+  $('branch-modal').dataset.from = base;
   $('branch-from').textContent = cur;
   $('branch-name').value = '';
   $('branch-checkout').checked = true;
@@ -4010,7 +4015,7 @@ function wire() {
   $('btn-commit').onclick = doCommit;
   // Ticking Amend makes an empty stage committable, so the button has to be told.
   $("amend").onchange = () => renderChanges();
-  $('btn-new-branch').onclick = openBranchDialog;
+  $('btn-new-branch').onclick = () => openBranchDialog();
   $('btn-new-remote').onclick = openRemoteDialog;
   $('btn-hook-toggle').onclick = toggleHook;
   $('rm-close').onclick = $('rm-cancel').onclick = () => $('remote-modal').classList.add('hidden');

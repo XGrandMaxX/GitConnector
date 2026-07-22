@@ -24,6 +24,25 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.14.1
+
+<!-- short
+- **Fixes New branch from the "+" button**, which since 0.13.8 read "[object PointerEvent]" as its starting point and could not create a branch.
+-->
+
+- **Fixes "New branch" from the "+" button. Update promptly if you create branches that
+  way.** Since 0.13.8 "Starting from" showed `[object PointerEvent]` and creating the
+  branch failed, because that string was handed to git as the commit to branch from.
+
+  The dialog gained a starting-branch argument in 0.13.8, for the branch context menu. The
+  "+" button calls the same function, but a button hands its click event to whatever is
+  wired to it - so the event arrived where a branch name was expected. The menu path was
+  unaffected, which is why it went unnoticed.
+
+  The value is now ignored unless it is a string, so the mistake cannot be made again by
+  wiring the function to another button, and the check drives the button by clicking it -
+  calling the function directly is exactly what failed to catch this.
+
 ## 0.14.0
 
 <!-- short
