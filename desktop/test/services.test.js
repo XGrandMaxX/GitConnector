@@ -1735,6 +1735,47 @@ async function main() {
       JSON.stringify(st4.staged));
   }
 
+  console.log('\n[the file list hears a save without being asked]');
+  {
+    const { watchRepo, ignored } = require('../src/main/fs-watch');
+    check('noise is ignored: Unity Library, Temp, obj, .git',
+      ignored('Library/x') && ignored('Temp/a/b') && ignored('obj/Debug/x.dll') &&
+      ignored('.git/index') && ignored('.claude-connector/state.json'),
+      'these churn constantly and are nobody\'s news');
+    check('real work is not ignored',
+      !ignored('Assets/Scripts/Player.cs') && !ignored('Assets/Library/Shim.cs') &&
+      !ignored('Library2/keep.cs'),
+      'a nested Library or a Library2 is content, not the Unity cache');
+
+    const w = P.join(tmp, 'watched');
+    fs.mkdirSync(P.join(w, 'Assets'), { recursive: true });
+    fs.mkdirSync(P.join(w, 'Library'), { recursive: true });
+    const seen = [];
+    const stop = watchRepo(w, (r) => seen.push(r), { debounceMs: 60 });
+    // A save in the editor, then cache churn that must not wake anything.
+    fs.writeFileSync(P.join(w, 'Assets', 'Player.cs'), 'class Player {}');
+    await new Promise((r) => setTimeout(r, 350));
+    const afterEdit = seen.length;
+    seen.length = 0;
+    for (let i = 0; i < 20; i++) fs.writeFileSync(P.join(w, 'Library', 'a' + i + '.dat'), String(i));
+    await new Promise((r) => setTimeout(r, 350));
+    const afterNoise = seen.length;
+    seen.length = 0;
+    // A burst of saves is one refresh, not one per file.
+    for (let i = 0; i < 15; i++) fs.writeFileSync(P.join(w, 'Assets', 'S' + i + '.cs'), 'x');
+    await new Promise((r) => setTimeout(r, 350));
+    const afterBurst = seen.length;
+    stop();
+    fs.writeFileSync(P.join(w, 'Assets', 'After.cs'), 'x');
+    await new Promise((r) => setTimeout(r, 250));
+    const afterStop = seen.length - afterBurst;
+
+    check('a saved file wakes the list', afterEdit >= 1, 'edits: ' + afterEdit);
+    check('Unity cache churn does not', afterNoise === 0, 'noise woke it ' + afterNoise + ' time(s)');
+    check('a burst of saves is one refresh, not fifteen', afterBurst === 1, 'refreshes: ' + afterBurst);
+    check('and it stops when told to', afterStop === 0, 'fired after stop: ' + afterStop);
+  }
+
   console.log('\n[a merge refuses to drop what it cannot write]');
   {
     // update-index --index-info IGNORES a path Windows cannot verify (a reserved device

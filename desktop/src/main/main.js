@@ -14,6 +14,7 @@ const { registerIpc, mutationsInFlight } = require('./ipc');
 const { LockService, dispose: disposeLockWorkers } = require('./lock-service');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
+const { watchRepo } = require('./fs-watch');
 
 // This is a lightweight local git UI - it needs no GPU acceleration or HTTP disk
 // cache. Disabling them avoids the noisy Chromium "Unable to create/move cache"
@@ -37,6 +38,7 @@ let tray = null;
 let repoManager = null;
 let activeRepo = null;
 let pollTimer = null;
+let unwatch = null;
 // True while somebody is waiting on a file - us, or a teammate on us. The poll runs much
 // faster during that, and only during that.
 let waitingOnSomething = false;
@@ -273,6 +275,23 @@ function noteNetResult(repo, r) {
 
 let polling = false;
 let pollAgain = false;
+// Watch the working tree of whichever repo is on screen, so a save in Rider or Unity
+// reaches Local Changes when it happens rather than at the next tick of the poll. The
+// poll is paced for SHARED state, which has to come over the network; the file list is
+// on this disk, and had no reason to wait for it.
+function watchActiveRepo() {
+  if (unwatch) { unwatch(); unwatch = null; }
+  if (!activeRepo) return;
+  unwatch = watchRepo(activeRepo, (repo) => {
+    // Same message the poll sends: the renderer re-reads local state (status, locks) on
+    // the read worker and repaints. No network, so this stays cheap enough to fire on
+    // every burst of saves.
+    if (repo === activeRepo && win && !win.isDestroyed()) {
+      win.webContents.send('repo:changed', { repo });
+    }
+  });
+}
+
 async function pollActiveRepo() {
   if (!activeRepo) return;
   // A poll asked for while one is running is remembered, not dropped. Opening the
@@ -422,6 +441,7 @@ app.whenReady().then(() => {
     // was last written locally, which reads as the app not noticing. Nothing here blocks
     // the UI: the poll runs on the net worker and the renderer repaints when it reports.
     if (changed && repo) pollActiveRepo();
+    if (changed) watchActiveRepo();
   });
   // Opening a view that shows shared state - Coordination, the commit list - is a direct
   // request for current information, so it syncs rather than waiting out the interval.
@@ -511,6 +531,13 @@ app.whenReady().then(() => {
   // coming back to the app is a strong signal that you want current information.
   app.on('browser-window-focus', () => {
     if (activeRepo) netHealth.delete(activeRepo);
+    // Repaint from local state FIRST. The poll sends its "changed" only after the network
+    // sync it starts with, so coming back from Rider with a saved file meant the list sat
+    // on the old contents for as long as the fetch took - the app looking like it had not
+    // noticed an edit that was already on disk.
+    if (activeRepo && win && !win.isDestroyed()) {
+      win.webContents.send('repo:changed', { repo: activeRepo });
+    }
     pollActiveRepo();
   });
 
@@ -547,6 +574,7 @@ function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
+  if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
   try { updater.stop(); } catch { /* ignore */ }
   try { disposeLockWorkers(); } catch { /* ignore */ }
   if (tray) {

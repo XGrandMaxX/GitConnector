@@ -24,6 +24,44 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.2
+
+<!-- short
+- **Local Changes notices a save as it happens** instead of waiting up to eight seconds for the next poll.
+- **Returning to the window repaints the file list immediately**, ahead of the network sync.
+-->
+
+<!-- ru
+- **Local Changes замечает сохранение сразу.** Правишь скрипт в Rider или Unity,
+  возвращаешься - а список ещё старый, пока не подойдёт очередной опрос: до восьми
+  секунд вида, будто приложение не заметило. Теперь рабочая копия под наблюдением, и
+  список обновляется, как только файл лёг на диск - замер на живом проекте: 405 мс от
+  сохранения до обновления. Мусор Unity (Library, Temp, obj, .git) отфильтрован, а пачка
+  сохранений - это одно обновление, а не по одному на файл.
+
+- **Возврат в окно перерисовывает список сразу.** Опрос начинается с сетевой
+  синхронизации и сообщал об изменениях только после неё - поэтому список локальных
+  файлов, который лежит на этом же диске, ждал ответа от сервера. Теперь перерисовка
+  идёт первой, синхронизация - следом.
+
+- Кнопка «обновить» не понадобилась: обновляться по просьбе - это то же ожидание, только
+  теперь ещё и вручную.
+-->
+
+- **Local Changes notices a save as it happens.** Editing a script in Rider or Unity and
+  switching back showed the old list until the next poll came round - up to eight seconds
+  of the app looking like it had not noticed. The working tree is watched now, so the list
+  updates when the file lands on disk: measured at 405 ms from save to refresh on a live
+  project. Unity's Library, Temp, obj and .git churn is filtered out, and a burst of saves
+  is one refresh rather than one per file.
+
+- **Returning to the window repaints the file list immediately.** The poll opens with a
+  network sync and only reported changes after it, so the local file list - sitting on
+  this same disk - waited on the server. The repaint goes first now, the sync follows.
+
+- A refresh button was not the answer: asking for current information is the same wait,
+  only performed by hand.
+
 ## 0.16.1
 
 <!-- short
