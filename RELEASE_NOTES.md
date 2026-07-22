@@ -24,6 +24,38 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.7
+
+<!-- short
+- **The diff pane carries line numbers** on both sides - the old file and the new one.
+- **Nothing is clipped off the front of a line any more.** Every line was losing its first character.
+-->
+
+<!-- ru
+- **В панели диффа появились номера строк** - с обеих сторон: слева номер в старом файле,
+  справа в новом. У удалённой строки только левый номер, у добавленной только правый, у
+  неизменённой оба. Номера не выделяются мышью, так что скопировать кусок кода можно, не
+  захватив нумерацию. В режиме «Весь файл» пронумерован весь скрипт.
+
+- **Первый символ строки больше не срезается.** Висячий отступ был задан на всей строке,
+  а отступа слева не хватало, чтобы его вместить, - и первая видимая буква каждой строки
+  уходила за край панели: «diff --git» читалось как «iff --git», «index» как «ndex», а
+  «@@ -232,6» как «@ -232,6». Отступ перенесён на сам код, за номера, где ему и место:
+  перенесённые длинные строки по-прежнему выравниваются под текстом.
+-->
+
+- **The diff pane carries line numbers**, both sides: the old file on the left, the new
+  one beside it. A removed line is numbered on the left only, an added line on the right
+  only, an unchanged line on both. The numbers are not selectable, so a block of code can
+  be copied out without the numbering coming with it. In "Full file" the whole script is
+  numbered.
+
+- **Nothing is clipped off the front of a line any more.** A hanging indent was set on the
+  whole row while the row had less left padding than the indent pulled back, so the first
+  visible character of every line fell outside the pane: "diff --git" read as "iff --git",
+  "index" as "ndex", "@@ -232,6" as "@ -232,6". The indent now sits on the code itself,
+  past the numbers, where it was meant to be - long lines still wrap aligned under the text.
+
 ## 0.16.6
 
 <!-- short

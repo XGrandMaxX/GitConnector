@@ -367,8 +367,20 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
    with a hanging indent keeps the continuation visually subordinate to the line it belongs
    to, so a wrapped line still reads as one line. */
 .diff { flex: 1; margin: 0; overflow: auto; padding: 6px 0; font-family: var(--mono); font-size: calc(12px * var(--fs)); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: var(--panel); }
-.diff > * { padding-left: 2.5ch; text-indent: -2.5ch; }
-.diff .ln { display: block; padding: 0 12px; }
+.diff .lc { flex: 1; min-width: 0; padding-left: 2.5ch; text-indent: -2.5ch; }
+.diff .ln { display: flex; align-items: baseline; padding: 0 12px 0 0; }
+/* Both sides of the numbering, old then new, the way git writes a hunk header. Not
+   selectable: copying a block of code out of the pane must not bring the numbers. */
+/* Width of one line-number column. renderDiff overrides it per diff from the largest
+   number it will have to show; this is the fallback and the value the check-every-var
+   test looks for. */
+.diff { --gut: 4ch; }
+.diff .lno, .diff .lnn { flex: none; width: var(--gut, 4ch); padding: 0 6px 0 4px;
+  text-align: right; font-style: normal; color: var(--text-faint); opacity: 0.6;
+  white-space: nowrap; overflow-wrap: normal;
+  user-select: none; -webkit-user-select: none; }
+.diff .lno { border-right: 1px solid var(--line); }
+.diff .add .lnn, .diff .del .lno { opacity: 1; }
 .diff .add { background: var(--diff-add-bg); color: var(--diff-add-fg); }
 .diff .del { background: var(--diff-del-bg); color: var(--diff-del-fg); }
 .diff .hunk { color: var(--accent); background: var(--hunk-bg); }

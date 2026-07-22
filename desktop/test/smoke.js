@@ -246,6 +246,30 @@ const DRIVE_FOCUS = `(async () => {
   var warn = document.querySelector('#push-hint .push-warn');
   seen.pushWarn = warn ? warn.textContent : '';
 
+  // ---- the diff pane numbers both sides ----
+  var dtext = [
+    'diff --git a/x.cs b/x.cs',
+    'index 1111111..2222222 100644',
+    '--- a/x.cs',
+    '+++ b/x.cs',
+    '@@ -232,4 +232,5 @@ void TakeDamage()',
+    ' keep one',
+    '-gone',
+    '+added one',
+    '+added two',
+    ' keep two',
+  ].join(String.fromCharCode(10));
+  renderDiff(document.getElementById('diff'), dtext, null);
+  var rows = [].slice.call(document.querySelectorAll('#diff .ln')).map(function (el) {
+    return {
+      o: (el.querySelector('.lno') || {}).textContent || '',
+      n: (el.querySelector('.lnn') || {}).textContent || '',
+      code: (el.querySelector('.lc') || {}).textContent || '',
+      cls: el.className,
+    };
+  });
+  seen.diffRows = rows;
+
   // ---- Del is an unstage key ----
   // It used to open a dialog whose other button threw the work away for good, one key
   // over from Backspace. Last in this driver: unstaging refreshes from the canned
@@ -591,6 +615,28 @@ app.whenReady().then(async () => {
   check('the push dialog says the target is ahead before the push is attempted',
     /origin\/dev/.test(focusSeen.pushWarn) && /3/.test(focusSeen.pushWarn),
     JSON.stringify(focusSeen.pushWarn));
+
+  {
+    var dr = focusSeen.diffRows || [];
+    var find = function (t) { return dr.filter(function (r) { return r.code.indexOf(t) >= 0; })[0]; };
+    check('a diff line is not clipped at its first character',
+      dr.length > 0 && dr[0].code.indexOf('diff --git') === 0,
+      JSON.stringify(dr[0] && dr[0].code));
+    check('a context line is numbered on both sides',
+      find('keep one') && find('keep one').o === '232' && find('keep one').n === '232',
+      JSON.stringify(find('keep one')));
+    check('a removed line is numbered on the old side only',
+      find('-gone') && find('-gone').o === '233' && find('-gone').n === '',
+      JSON.stringify(find('-gone')));
+    check('an added line is numbered on the new side only',
+      find('+added one') && find('+added one').n === '233' && find('+added one').o === '',
+      JSON.stringify(find('+added one')));
+    check('numbering carries on past the change',
+      find('keep two') && find('keep two').o === '234' && find('keep two').n === '235',
+      JSON.stringify(find('keep two')));
+    check('the file header carries no line numbers',
+      dr[0].o === '' && dr[0].n === '', JSON.stringify(dr[0]));
+  }
 
   check('Del unstages a staged selection', focusSeen.delFromStaged === 1, JSON.stringify(focusSeen.delFromStaged));
   check('Del on an unstaged selection does nothing - there is nothing to take back',

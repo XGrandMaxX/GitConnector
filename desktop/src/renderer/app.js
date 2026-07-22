@@ -2376,29 +2376,71 @@ function renderDiff(container, text, hunkAction) {
   // is tens of thousands of lines, and building that synchronously locks the window.
   const all = text.split('\n');
   const lines = all.length > DIFF_LINE_CAP ? all.slice(0, DIFF_LINE_CAP) : all;
+  // Line numbers, both sides, the way every other git client shows them: the old file on
+  // the left, the new one beside it. A hunk header carries where it starts, so the
+  // counters are read from it and stepped per line - deletions advance only the old
+  // side, additions only the new, context both.
+  let oldNo = 0;
+  let newNo = 0;
+  let widest = 0;
+  for (const l of lines) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?/.exec(l);
+    if (m) {
+      widest = Math.max(widest,
+        Number(m[1]) + Number(m[2] || 1), Number(m[3]) + Number(m[4] || 1));
+    }
+  }
+  const gutter = Math.max(2, String(Math.max(1, widest)).length);
+  container.style.setProperty('--gut', gutter + 'ch');
+  const num = (cls, v) => {
+    const i = document.createElement('i');
+    i.className = cls;
+    // Not selectable: copying a block of code out of the pane must not bring the
+    // numbering with it.
+    i.textContent = v == null ? '' : String(v);
+    return i;
+  };
   for (const line of lines) {
     const span = document.createElement('span');
     let cls = 'ln';
-    if (line.startsWith('@@')) {
+    let o = null;
+    let n = null;
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/.exec(line);
+    if (hunk) {
       cls += ' hunk';
       hunkIdx++;
+      oldNo = Number(hunk[1]);
+      newNo = Number(hunk[2]);
+      span.className = cls;
+      span.appendChild(num('lno', null));
+      span.appendChild(num('lnn', null));
+      const body = document.createElement('span');
+      body.className = 'lc';
+      body.textContent = line + (hunkAction ? '  ' : '');
+      span.appendChild(body);
       if (hunkAction) {
-        span.className = cls;
-        span.appendChild(document.createTextNode(line + '  '));
         const btn = document.createElement('button');
         btn.className = 'hunk-btn';
         btn.textContent = hunkAction.label;
         const idx = hunkIdx;
         btn.onclick = (e) => { e.stopPropagation(); hunkAction.fn(idx); };
-        span.appendChild(btn);
-        frag.appendChild(span);
-        continue;
+        body.appendChild(btn);
       }
-    } else if (line.startsWith('+') && !line.startsWith('+++')) cls += ' add';
-    else if (line.startsWith('-') && !line.startsWith('---')) cls += ' del';
-    else if (/^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename )/.test(line)) cls += ' meta';
+      frag.appendChild(span);
+      continue;
+    }
+    const meta = /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(line);
+    if (!meta && line.startsWith('+')) { cls += ' add'; n = newNo++; }
+    else if (!meta && line.startsWith('-')) { cls += ' del'; o = oldNo++; }
+    else if (meta) cls += ' meta';
+    else if (oldNo || newNo) { o = oldNo++; n = newNo++; } // context, once a hunk has begun
     span.className = cls;
-    span.textContent = line || ' ';
+    span.appendChild(num('lno', o));
+    span.appendChild(num('lnn', n));
+    const body = document.createElement('span');
+    body.className = 'lc';
+    body.textContent = line || ' ';
+    span.appendChild(body);
     frag.appendChild(span);
   }
   if (all.length > lines.length) {
