@@ -24,6 +24,50 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.0
+
+<!-- short
+- **Saving Settings is instant again.** A local setting was queued behind the network, so saving waited out whatever sync was running.
+- **The Stable/Beta switch is replaced by a list of builds** you can install by name.
+- **Settings fits on one screen**, and long dashes are gone from the interface.
+-->
+
+<!-- ru
+- **Сохранение настроек больше не подвисает.** Запись настройки - это один локальный файл,
+  но она стояла в сетевой очереди и ждала, пока закончится текущий fetch или push. Причина
+  была в одной настройке из семи: общая ветка команды действительно публикуется и уходит на
+  сервер, и ради неё на сетевую очередь посадили все остальные. Теперь у общей ветки своя
+  операция, а остальное пишется сразу.
+
+- **Переключателя «Стабильные / Beta» больше нет — вместо него список сборок.** Настройки →
+  Версия → «Другие сборки…»: последние десять с пометкой stable или beta, текущая отмечена,
+  любую можно поставить. Канал требовал держать абстракцию в голове и верить ей; список
+  показывает то же самое и позволяет ткнуть пальцем.
+
+- **Настройки помещаются на один экран.** Компактные переключатели встали в две колонки,
+  поля во всю ширину остались во всю ширину.
+
+- **Из интерфейса убраны длинные тире** - они по-разному рисуются в разных шрифтах и плохо
+  смотрятся в плотном интерфейсе.
+-->
+
+- **Saving Settings is instant again.** Writing a setting is one local file, but it was
+  queued on the network lane and waited out whatever fetch or push was in flight. One
+  setting of seven caused it: the team's integration branch really does publish and push,
+  and every other setting had been put behind the network for its sake. It now has its own
+  operation, and the rest are written immediately.
+
+- **The Stable/Beta switch is gone, replaced by a list of builds.** Settings > Version >
+  "Other builds…" lists the last ten with a stable or beta tag, marks the one running, and
+  installs any of them. A channel asks somebody to hold an abstraction in their head and
+  trust it; a list shows the same thing and lets them point at one.
+
+- **Settings fits on one screen.** The compact controls sit in two columns; the fields that
+  need the width keep it.
+
+- **Long dashes are gone from the interface** - they render differently across fonts and
+  read poorly in a dense layout.
+
 ## 0.15.2
 
 <!-- short

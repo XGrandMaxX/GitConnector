@@ -181,6 +181,8 @@ function openSettings() {
   for (const b of document.querySelectorAll('#lang-seg button')) {
     b.classList.toggle('active', b.dataset.lang === (appCfg.language || 'en'));
   }
+  $('build-list').classList.add('hidden');
+  $('build-hint').classList.add('hidden');
   for (const b of document.querySelectorAll('#channel-seg button')) {
     b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
   }
@@ -193,6 +195,58 @@ function openSettings() {
   ign.disabled = !state.repo;
   $('settings-modal').classList.remove('hidden');
   refreshVersionRow();
+}
+/**
+ * The builds available to install, newest first.
+ *
+ * This replaces a Stable/Beta switch. A channel asks somebody to hold an abstraction
+ * in their head and trust it; a list of versions shows the same thing and lets them
+ * point at one. Beta builds are the ones carrying a suffix, and they say so.
+ */
+async function showBuilds() {
+  const ul = $('build-list');
+  const hint = $('build-hint');
+  const btn = $('set-show-builds');
+  ul.classList.remove('hidden');
+  hint.classList.remove('hidden');
+  ul.innerHTML = '<li class="build-row">' + esc(t('ui.loadingBuilds')) + '</li>';
+  btn.disabled = true;
+  try {
+    const r = await invoke('update:builds');
+    if (!r || !r.ok) {
+      ul.innerHTML = '<li class="build-row">' + esc((r && r.error) || t('ui.buildsFailed')) + '</li>';
+      return;
+    }
+    ul.innerHTML = '';
+    for (const b of r.builds) {
+      const li = document.createElement('li');
+      li.className = 'build-row';
+      const isNow = b.version === r.current;
+      li.innerHTML =
+        '<span class="build-ver">' + esc(b.version) + '</span>' +
+        (b.channel === 'beta' ? '<span class="build-tag beta">beta</span>' : '<span class="build-tag">stable</span>') +
+        '<span class="spacer"></span>' +
+        (isNow ? '<span class="now">' + esc(t('wn.installed')) + '</span>' : '');
+      if (!isNow) {
+        const go = document.createElement('button');
+        go.textContent = t('ui.installBuild');
+        go.onclick = async () => {
+          go.disabled = true;
+          go.textContent = t('ui.downloading');
+          const res = await invoke('update:installBuild', { file: b.file }).catch(() => null);
+          if (!res || !res.ok) {
+            toast((res && res.error) || t('ui.buildsFailed'), 'err');
+            go.disabled = false;
+            go.textContent = t('ui.installBuild');
+          }
+        };
+        li.appendChild(go);
+      }
+      ul.appendChild(li);
+    }
+  } finally {
+    btn.disabled = false;
+  }
 }
 function closeSettings() {
   applyTheme(appCfg.theme); // revert any unsaved live-preview
@@ -252,7 +306,8 @@ async function applyIdentity() {
   await invoke('lock:setConfig', { repo: state.repo, key: 'owner', value: owner });
   // Move old/auto-derived locks onto the chosen name ("my old name is still shown").
   const r = await invoke('lock:renameOwner', { repo: state.repo, newOwner: owner });
-  return true || (r && r.migrated > 0);
+  // Reaching here means the owner changed, so the views showing it are stale.
+  return true;
 }
 
 // ---- Repositories (tabs) -------------------------------------------------
@@ -3034,7 +3089,7 @@ function warnIntegrationMismatch(current, shared) {
 
 async function setIntegrationBranch(name) {
   if (!name || !state.repo) return;
-  const res = await invoke('lock:setConfig', { repo: state.repo, key: 'integrationBranch', value: name });
+  const res = await invoke('lock:setIntegrationBranch', { repo: state.repo, value: name });
   // Either the whole project moved, or nothing did. There is no third outcome worth
   // offering: a branch set on one machine only is the bug this setting exists to prevent.
   if (res && res.ok === false) toast(res.error || 'could not change the integration branch', 'err');
@@ -4275,6 +4330,7 @@ function wire() {
   });
 
   wireUpdates();
+  $('set-show-builds').onclick = () => { showBuilds().catch(() => {}); };
   $('set-check-update').onclick = async (e) => {
     const btn = e.target;
     btn.disabled = true;

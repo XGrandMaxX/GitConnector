@@ -848,8 +848,18 @@ const core = {
     return { ok: true, pushed };
   },
 
+  /**
+   * A machine-local setting: one JSON file, no network.
+   *
+   * integrationBranch is deliberately NOT accepted here. It belongs to the whole team,
+   * so writing it publishes to the shared registry and pushes - and routing that
+   * through this operation is what put every ordinary setting on the network lane,
+   * where saving Settings waited out whatever sync was already running.
+   */
   setConfig(repo, key, value) {
-    if (key === 'integrationBranch') return core.setIntegrationBranch(repo, value);
+    if (key === 'integrationBranch') {
+      return { ok: false, error: 'use setIntegrationBranch: this setting is shared with the team' };
+    }
     if (!isInitialized(repo)) core.init(repo);
     const cfg = loadConfig(repo);
     cfg[key] = value;

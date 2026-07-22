@@ -336,10 +336,7 @@ const DRIVE = `(() => {
   // Two channels, and the stored one is reflected when Settings opens. Beta must never
   // be the default: a fresh install following prereleases would be a surprise.
   openSettings();
-  out.channelButtons = Array.from(document.querySelectorAll('#channel-seg button'))
-    .map(function (b) { return b.dataset.channel; });
-  out.channelActive = (document.querySelector('#channel-seg button.active') || {}).dataset;
-  out.channelActive = out.channelActive ? out.channelActive.channel : '';
+  out.hasBuildsButton = !!document.getElementById('set-show-builds');
   closeSettings();
   // ---- interface language ----
   var label = function () {
@@ -503,11 +500,8 @@ app.whenReady().then(async () => {
     out.folderDanger === 1 && /Discard/i.test(out.folderDiscardLabel),
     JSON.stringify({ danger: out.folderDanger, label: out.folderDiscardLabel }));
 
-  check('Settings offers a stable and a beta channel',
-    JSON.stringify(out.channelButtons) === JSON.stringify(['stable', 'beta']),
-    JSON.stringify(out.channelButtons));
-  check('...with stable selected by default',
-    out.channelActive === 'stable', JSON.stringify(out.channelActive));
+  check('Settings offers a way to see other builds',
+    out.hasBuildsButton === true);
   check('opening Coordination syncs immediately',
     focusSeen && focusSeen.syncOnOpen >= 1, JSON.stringify(focusSeen && focusSeen.syncOnOpen));
   check('...and keeps a timer while the tab is open',

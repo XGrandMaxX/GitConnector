@@ -505,6 +505,7 @@
         <div class="modal">
           <div class="modal-head"><span data-i18n="ui.settings">Settings</span><span class="x" id="set-close">✕</span></div>
           <div class="modal-body">
+            <div class="set-grid">
             <div class="set-row">
               <label data-i18n="ui.theme">Theme</label>
               <div class="seg" id="theme-seg">
@@ -512,14 +513,6 @@
                 <button data-theme="light" data-i18n="ui.light">Light</button>
               </div>
               <div class="set-hint" data-i18n="ui.themeHint">Applies to GitConnector only - Fork and other apps are not affected.</div>
-            </div>
-            <div class="set-row">
-              <label data-i18n="ui.updateChannel">Updates</label>
-              <div class="seg" id="channel-seg">
-                <button data-channel="stable" data-i18n="ui.channelStable">Stable</button>
-                <button data-channel="beta" data-i18n="ui.channelBeta">Beta</button>
-              </div>
-              <div class="set-hint" data-i18n="ui.updateChannelHint">Beta gets new builds first, before they have been used for a while. Stable releases reach both channels.</div>
             </div>
             <div class="set-row">
               <label data-i18n="ui.language">Language</label>
@@ -539,13 +532,14 @@
               <div class="set-hint" data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</div>
             </div>
             <div class="set-row">
+              <label class="set-check"><input type="checkbox" id="set-notif" /> <span data-i18n="ui.notifications">Desktop notifications</span></label>
+              <div class="set-hint" data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</div>
+            </div>
+            </div>
+            <div class="set-row">
               <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
               <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />
               <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
-            </div>
-            <div class="set-row">
-              <label class="set-check"><input type="checkbox" id="set-notif" /> <span data-i18n="ui.notifications">Desktop notifications</span></label>
-              <div class="set-hint" data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</div>
             </div>
             <div class="set-row">
               <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project." data-i18n-title="tip.autolockIgnore">!</span></label>
@@ -557,8 +551,11 @@
               <div class="row-inline">
                 <span id="set-version" class="set-readonly"></span>
                 <button id="set-check-update" data-i18n="ui.checkUpdates">Check for updates</button>
+                <button id="set-show-builds" data-i18n="ui.otherBuilds">Other builds…</button>
               </div>
               <div id="set-update-hint" class="set-hint"></div>
+              <ul id="build-list" class="build-list hidden"></ul>
+              <div id="build-hint" class="set-hint hidden" data-i18n="ui.buildsHint">Beta builds carry a suffix such as -beta.1 and are published before they have been used for long. Installing one closes the app and runs its installer.</div>
             </div>
           </div>
           <div class="modal-foot">

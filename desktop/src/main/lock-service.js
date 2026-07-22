@@ -106,7 +106,11 @@ const LockService = {
   renameOwner: (repo, newOwner) => net('renameOwner', repo, newOwner),
   sync: (repo, timeout) => net('sync', repo, timeout),
   rulesSet: (repo, text) => net('rulesSet', repo, text),
-  setConfig: (repo, key, value) => net('setConfig', repo, key, value),
+  // A machine-local file write: it must not queue behind an in-flight fetch or push,
+  // which is what made saving Settings sit there for seconds at a time.
+  setConfig: (repo, key, value) => read('setConfig', repo, key, value),
+  // The one setting that belongs to the team: it publishes and pushes.
+  setIntegrationBranch: (repo, value) => net('setIntegrationBranch', repo, value),
   handoffSend: (repo, files, toOwner, note) => net('handoffSend', repo, files, toOwner, note),
 };
 
@@ -120,7 +124,11 @@ const LANE_OF = {
   // handoffSend pushes a ref, so it belongs on the network lane.
   handoffSend: 'net',
   init: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
-  forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net', setConfig: 'net',
+  forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
+  // Shared with the team: it publishes and pushes.
+  setIntegrationBranch: 'net',
+  // Machine-local: one file write, so it must not queue behind the network.
+  setConfig: 'read',
 };
 
 /**

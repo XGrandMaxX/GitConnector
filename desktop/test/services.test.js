@@ -894,7 +894,7 @@ async function main() {
   git(sem, ['config', 'user.email', 'solo@x']);
   git(sem, ['config', 'user.name', 'solo']);
   LockService.init(sem);
-  LockService.setConfig(sem, 'integrationBranch', 'main');
+  LockService.setIntegrationBranch(sem, 'main');
 
   const scene = P.join(sem, 'Assets', 'Main.unity');
   write(scene, 'scene: v1\n');
@@ -1071,7 +1071,7 @@ async function main() {
     git(dir, ['config', 'user.email', who + '@x']);
     git(dir, ['config', 'user.name', who]);
     LockService.init(dir);
-    LockService.setConfig(dir, 'integrationBranch', 'main');
+    LockService.setIntegrationBranch(dir, 'main');
   }
   // A edits and claims a scene, then merges it to main and pushes - but never syncs again.
   const shared = P.join(A, 'Assets', 'Landed.unity');
@@ -1117,7 +1117,7 @@ async function main() {
     git(dir, ['config', 'user.email', who + '@x']);
     git(dir, ['config', 'user.name', who]);
     LockService.init(dir);
-    LockService.setConfig(dir, 'integrationBranch', 'main');
+    LockService.setIntegrationBranch(dir, 'main');
   }
   const scenePath = 'Assets/Handover.unity';
   write(P.join(S, scenePath), 'scene v1\n');
@@ -1265,7 +1265,7 @@ async function main() {
   git(lg, ['config', 'user.email', 'lg@x']);
   git(lg, ['config', 'user.name', 'lg']);
   LockService.init(lg);
-  LockService.setConfig(lg, 'integrationBranch', 'main');
+  LockService.setIntegrationBranch(lg, 'main');
   const lgRel = 'ProjectSettings/GraphicsSettings.asset';
   write(P.join(lg, lgRel), 'v1\n');
   git(lg, ['add', '-A']); git(lg, ['commit', '-qm', 'add settings']); git(lg, ['push', '-q', 'origin', 'main']);
@@ -1447,7 +1447,7 @@ async function main() {
   git(sib, ['config', 'user.email', 'mate@x']);
   git(sib, ['config', 'user.name', 'mate']);
   LockService.init(sib);
-  LockService.setConfig(sib, 'integrationBranch', 'main');
+  LockService.setIntegrationBranch(sib, 'main');
   check('mate starts on its own value', LockService.summary(sib).integrationBranch === 'main');
 
   // A project has one integration branch, so setting it on a machine that cannot tell the
@@ -1461,13 +1461,13 @@ async function main() {
   git(lonely, ['remote', 'add', 'origin', 'https://example.invalid/nope.git']);
   LockService.init(lonely);
   const before = LockService.summary(lonely).integrationBranch;
-  const noTeam = LockService.setConfig(lonely, 'integrationBranch', 'totally-different');
+  const noTeam = LockService.setIntegrationBranch(lonely, 'totally-different');
   check('setting it with no way to tell the team is refused', noTeam.ok === false, JSON.stringify(noTeam));
   check('and nothing changed locally either',
     LockService.summary(lonely).integrationBranch === before,
     `${before} -> ${LockService.summary(lonely).integrationBranch}`);
 
-  const setRes = LockService.setConfig(repo, 'integrationBranch', 'dev');
+  const setRes = LockService.setIntegrationBranch(repo, 'dev');
   check('owner publishes the branch', setRes && setRes.ok, JSON.stringify(setRes));
   check('owner sees dev', LockService.summary(repo).integrationBranch === 'dev');
 
@@ -1495,7 +1495,7 @@ async function main() {
     git(bp, ['config', 'user.email', 'bp@x']);
     git(bp, ['config', 'user.name', 'bp']);
     LockService.init(bp);
-    LockService.setConfig(bp, 'integrationBranch', 'main');
+    LockService.setIntegrationBranch(bp, 'main');
 
     write(P.join(bp, 'Assets', 'Real.asset'), 'committed\n');
     git(bp, ['add', '-A']); git(bp, ['commit', '-qm', 'add real']); git(bp, ['push', '-q', 'origin', 'main']);
@@ -1570,7 +1570,7 @@ async function main() {
     git(st, ['config', 'user.email', 'st@x']);
     git(st, ['config', 'user.name', 'st']);
     LockService.init(st);
-    LockService.setConfig(st, 'integrationBranch', 'main');
+    LockService.setIntegrationBranch(st, 'main');
     write(P.join(st, 'Assets', 'Held.asset'), 'v1\n');
     git(st, ['add', '-A']); git(st, ['commit', '-qm', 'add held']); git(st, ['push', '-q', 'origin', 'main']);
     git(st, ['fetch', '-q', 'origin']);
@@ -1704,7 +1704,7 @@ async function main() {
     git(hb, ['config', 'user.email', 'hb@x']);
     git(hb, ['config', 'user.name', 'hb']);
     LockService.init(hb);
-    LockService.setConfig(hb, 'integrationBranch', 'main');
+    LockService.setIntegrationBranch(hb, 'main');
     write(P.join(hb, 'Assets', 'Away.asset'), 'v1\n');
     git(hb, ['add', '-A']); git(hb, ['commit', '-qm', 'add away']); git(hb, ['push', '-q', 'origin', 'main']);
     git(hb, ['fetch', '-q', 'origin']);

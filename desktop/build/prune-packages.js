@@ -203,4 +203,30 @@ async function prune({ projectId, token, keep = 10, dryRun = false, log = consol
   return { ok: true, removed, freed };
 }
 
-module.exports = { parseVersion, compareVersions, plan, prune };
+/**
+ * The builds a client could install, newest first.
+ *
+ * Published as a file rather than queried by the app: the token inside the application is
+ * a deploy token scoped to downloading package files, and deliberately cannot list a
+ * project or read its API. So the release writes the answer down where that token can
+ * reach it.
+ */
+async function listBuilds({ projectId, token, keep = 10 }) {
+  const pkgs = await api('GET', `/api/v4/projects/${projectId}/packages?per_page=100`, token);
+  if (pkgs.status !== 200 || !Array.isArray(pkgs.json) || !pkgs.json.length) return [];
+  const out = [];
+  for (const pkg of pkgs.json) {
+    const files = await allFiles(projectId, pkg.id, token);
+    for (const f of plan(files, keep).keep) {
+      out.push({ version: `${f.v.major}.${f.v.minor}.${f.v.patch}${f.v.pre ? '-' + f.v.pre : ''}`,
+        channel: f.channel, file: f.file_name, size: f.size || 0 });
+    }
+  }
+  // Newest first: the list is read top-down and the interesting one is at the top.
+  return out.sort((a, b) => compareVersions(
+    parseVersion(`GitConnector-Setup-${b.version}.exe`),
+    parseVersion(`GitConnector-Setup-${a.version}.exe`)
+  ));
+}
+
+module.exports = { parseVersion, compareVersions, plan, prune, listBuilds };

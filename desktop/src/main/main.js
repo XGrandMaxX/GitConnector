@@ -446,6 +446,9 @@ app.whenReady().then(() => {
   ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('app:version', () => ({ ok: true, data: app.getVersion() }));
+  ipcMain.handle('update:builds', () => updater.builds().then((d) => ({ ok: true, data: d })));
+  ipcMain.handle('update:installBuild', (_e, { file } = {}) =>
+    updater.installBuild(file).then((d) => ({ ok: true, data: d })));
 
   // The changelog, baked in at build time (see build/stage.js). Running from source there
   // is no baked copy, so parse RELEASE_NOTES.md directly - otherwise the panel would be

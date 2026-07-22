@@ -20,7 +20,8 @@
 
 const path = require('path');
 const fs = require('fs');
-const { dialog, shell } = require('electron');
+const { app, dialog, shell } = require('electron');
+const https = require('https');
 
 let autoUpdater = null;
 try {
@@ -71,6 +72,106 @@ function readToken() {
     return cfg.readToken || '';
   } catch {
     return '';
+  }
+}
+
+/**
+ * Where the update feed lives. electron-builder writes app-update.yml beside the packaged
+ * app; a dev checkout has none, so the same value is read from package.json.
+ */
+function feedBase() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'app-update.yml'),
+    path.join(__dirname, '..', '..', 'app-update.yml'),
+  ];
+  for (const p of candidates) {
+    try {
+      const m = /^url:\s*(.+)$/m.exec(fs.readFileSync(p, 'utf8'));
+      if (m) return m[1].trim().replace(/\/?$/, '/');
+    } catch { /* try the next one */ }
+  }
+  try {
+    const pkg = require(path.join(__dirname, '..', '..', 'package.json'));
+    const u = pkg.build && pkg.build.publish && pkg.build.publish.url;
+    if (u) return u.replace(/\/?$/, '/');
+  } catch { /* nothing to fall back to */ }
+  return '';
+}
+
+/** One GET with the app token, following the registry's redirect to storage. */
+function fetchUrl(urlStr, token, depth = 0) {
+  return new Promise((resolve, reject) => {
+    if (depth > 5) return reject(new Error('too many redirects'));
+    const u = new URL(urlStr);
+    // Only the FIRST request carries our token. The redirect goes to object storage with
+    // its own signature in the URL, and forwarding a credential there would hand it to a
+    // host that never needed it.
+    const headers = depth === 0
+      ? (token.startsWith('gldt-') ? { 'DEPLOY-TOKEN': token } : { 'PRIVATE-TOKEN': token })
+      : {};
+    https.get({ hostname: u.hostname, path: u.pathname + u.search, headers }, (r) => {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location) {
+        r.resume();
+        return resolve(fetchUrl(new URL(r.headers.location, urlStr).toString(), token, depth + 1));
+      }
+      if (r.statusCode !== 200) { r.resume(); return reject(new Error('HTTP ' + r.statusCode)); }
+      const chunks = [];
+      r.on('data', (c) => chunks.push(c));
+      r.on('end', () => resolve(Buffer.concat(chunks)));
+    }).on('error', reject);
+  });
+}
+
+/**
+ * The builds this installation could switch to.
+ *
+ * Published by the release as versions.json, because the token shipped inside the app can
+ * download package files and nothing else - by design, it cannot ask the registry what
+ * exists. So the release writes the answer down where that token can reach it.
+ */
+async function builds() {
+  const token = readToken();
+  const base = feedBase();
+  if (!token || !base) return { ok: false, error: 'this build has no update feed' };
+  try {
+    const buf = await fetchUrl(base + 'versions.json', token);
+    const list = JSON.parse(buf.toString('utf8')).builds || [];
+    return { ok: true, builds: list, current: app.getVersion() };
+  } catch (e) {
+    log('builds: ' + e.message);
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+
+/**
+ * Download one specific build and hand it to Windows to install.
+ *
+ * Deliberately not routed through electron-updater: that decides for itself which version
+ * is appropriate, and the whole point here is that the person chose. The file is the same
+ * installer the updater would have fetched, run the same way.
+ */
+async function installBuild(file) {
+  const token = readToken();
+  const base = feedBase();
+  if (!token || !base) return { ok: false, error: 'this build has no update feed' };
+  // The name comes from a list this app published, but it is still used to build a URL
+  // and a path on disk - so it has to look like exactly one thing.
+  if (!/^GitConnector-Setup-[0-9A-Za-z.\-]+\.exe$/.test(String(file || ''))) {
+    return { ok: false, error: 'not an installer name' };
+  }
+  if (isBusy && isBusy()) {
+    return { ok: false, error: 'a git operation is still running - try again in a moment' };
+  }
+  try {
+    const buf = await fetchUrl(base + encodeURIComponent(file), token);
+    const dest = path.join(app.getPath('temp'), file);
+    fs.writeFileSync(dest, buf);
+    log('installing chosen build: ' + file);
+    await shell.openPath(dest);
+    return { ok: true, path: dest };
+  } catch (e) {
+    log('installBuild: ' + e.message);
+    return { ok: false, error: String(e.message || e) };
   }
 }
 
@@ -346,4 +447,4 @@ function openReleasesPage(url) {
 module.exports = {
   setWindow,
   checkOnStartup,
-  replay, init, check, download, install, stop, publicState, openReleasesPage };
+  replay, init, check, download, install, stop, publicState, openReleasesPage, builds, installBuild };

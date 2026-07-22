@@ -872,6 +872,30 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .preview-meta { font-size: calc(11.5px * var(--fs)); color: var(--text-dim); }
 .bin-note { padding: 18px; color: var(--text-dim); font-size: calc(12px * var(--fs)); }
 
+/* Settings used to be one column of full-width rows, so four small segmented controls
+   took as much height as everything else put together. They pair up now; the fields that
+   need the width - name, ignore list - stay full width outside the grid. */
+.set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
+@media (max-width: 560px) { .set-grid { grid-template-columns: 1fr; } }
+
+/* Builds available to install, newest first. Shown on request rather than always: most
+   of the time the only interesting version is the one already running. */
+.build-list {
+  margin-top: 8px; max-height: 220px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.build-row { display: flex; align-items: center; gap: 8px; padding: 5px 9px; }
+.build-row + .build-row { border-top: 1px solid var(--line); }
+.build-ver { font-family: var(--mono); font-size: calc(11.5px * var(--fs)); }
+.build-tag {
+  font-size: calc(10px * var(--fs)); border-radius: 999px; padding: 1px 7px;
+  border: 1px solid var(--line-2); color: var(--text-faint);
+}
+.build-tag.beta { color: var(--gold); border-color: var(--gold); }
+.build-row .spacer { flex: 1; }
+.build-row .now { font-size: calc(10px * var(--fs)); color: var(--green); }
+.build-row button { padding: 1px 9px; font-size: calc(11px * var(--fs)); }
+
 /* The stand-in for a diff nobody wants drawn, and for a file that cannot be shown at all.
    Centred and quiet: neither is an error, both are the app declining to spend a second
    rendering a megabyte of zeroes. */

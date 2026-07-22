@@ -171,6 +171,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:rulesSet', ({ repo, text }) => LockService.rulesSet(repo, text));
   handle('lock:getConfig', ({ repo }) => LockService.getConfig(repo));
   handle('lock:setConfig', ({ repo, key, value }) => LockService.setConfig(repo, key, value));
+  handle('lock:setIntegrationBranch', ({ repo, value }) => LockService.setIntegrationBranch(repo, value));
 
   // ---- Claude Code integration ------------------------------------------
   handle('claude:status', () => claudeSetup.status());

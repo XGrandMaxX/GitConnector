@@ -326,7 +326,33 @@ async function main() {
     console.log("  ok: the app's read token can download the installer");
   }
 
-  step(10, 'Trim the registry');
+  step(10, 'Publish the list of builds');
+  // The app cannot ask the registry what exists: the token inside it can download package
+  // files and nothing else, by design. So the list is published AS a package file, next to
+  // the installers it describes, and read with the same token.
+  {
+    const projectId = /\/projects\/(\d+)\//.exec(url);
+    if (!projectId) console.log('  skipped: no project id in the publish URL');
+    else {
+      try {
+        const { listBuilds } = require('./prune-packages');
+        const builds = await listBuilds({ projectId: projectId[1], token, keep: 10 });
+        // The version just uploaded may not be in the listing yet; it is certainly available.
+        if (!builds.some((b) => b.version === version)) {
+          builds.unshift({ version, channel: isBeta ? 'beta' : 'stable', file: exeName, size: fs.statSync(exePath).size });
+        }
+        const listUrl = (url.endsWith('/') ? url : url + '/') + 'versions.json';
+        const r = await putText(listUrl, JSON.stringify({ builds }, null, 2), token);
+        console.log(r.status === 200 || r.status === 201
+          ? `  versions.json: ${builds.length} build(s)`
+          : `  versions.json failed (HTTP ${r.status}) - the app will fall back to the update feed`);
+      } catch (e) {
+        console.log('  versions.json skipped: ' + e.message);
+      }
+    }
+  }
+
+  step(11, 'Trim the registry');
   // After the upload, never before: if the cleanup ran first and the upload then failed,
   // the newest kept version would be one nobody can install.
   {
@@ -339,7 +365,7 @@ async function main() {
     }
   }
 
-  step(11, 'Tag');
+  step(12, 'Tag');
   // The artifacts are already published by this point, so nothing here may abort the
   // run. A clean tree simply means the version bump was committed by hand earlier -
   // that is normal, not a failure.
