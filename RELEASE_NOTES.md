@@ -24,6 +24,34 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.14.0
+
+<!-- short
+- **Git's own vocabulary stays in Latin in the Russian interface** - Fetch, Pull, Push, Stage, Stash, Rebase, Remote, origin.
+- **The Coordination tab is translated**, including the text the app builds as it runs.
+- **Compact is now -15% and Small -25%**, so the three text sizes are actually distinguishable.
+-->
+
+- **Git's own vocabulary is no longer translated.** Fetch, Pull, Push, Stage, Unstage,
+  Stash, Rebase, Amend, Checkout, Remote, Branches, Tags, origin and merge request keep
+  their names, because those are the words developers say out loud and the ones git itself
+  prints. Translating them made the interface harder to read, not easier - a button saying
+  "Влить" next to a terminal saying `pull` is two names for one thing. Sentences, hints and
+  the ideas this app invented - locks, claims, the queue, the roster, project rules - are
+  in real Russian.
+
+- **The Coordination tab is translated.** Everything on it, including the parts the app
+  builds while running: the integration-branch line, hook status, roster, "nothing locked"
+  in the status bar, and the counters. Counted nouns get the right form - 1 замок,
+  2 замка, 5 замков - rather than one form used for every number.
+
+- **The three text sizes are actually different now.** Normal is unchanged, Compact is
+  -15% and Small is -25%. The previous -10% and -18% were too close together to tell apart.
+
+- The intro paragraph keeps its bold text in both languages: a few blocks are filled as
+  markup rather than as plain text, which is safe here because these strings come from the
+  application and never from a repository.
+
 ## 0.13.9
 
 <!-- short

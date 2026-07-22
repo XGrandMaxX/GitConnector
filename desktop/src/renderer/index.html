@@ -190,7 +190,7 @@
           <!-- COORDINATION -->
           <section id="view-coord" class="view hidden">
             <div class="coord-wrap">
-              <div class="coord-intro">
+              <div class="coord-intro" data-i18n-html="coord.intro">
                 <b data-i18n="ui.coordination">Coordination</b> shows which files are being edited on other machines (by
                 teammates or by Claude) but not yet pushed/merged, so you don't collide.
                 Everything in <b data-i18n="ui.localChanges">Local Changes</b> is claimed automatically (except the ignore
@@ -201,7 +201,7 @@
               <div class="claude-row">
                 <div>
                   <b data-i18n="ui.claudeIntegration">Claude Code integration</b> <span id="claude-status" class="muted"></span><br />
-                  <span class="muted">Required. Installs the coordination hooks into Claude Code on this machine - the app stays locked until it is enabled. Disabling re-locks the app.</span>
+                  <span class="muted" data-i18n="coord.claudeRequired">Required. Installs the coordination hooks into Claude Code on this machine - the app stays locked until it is enabled. Disabling re-locks the app.</span>
                 </div>
                 <button id="btn-claude-toggle">Enable</button>
               </div>
@@ -211,22 +211,21 @@
               </div>
               <div class="claude-row">
                 <div>
-                  <b>Warn outside this app</b> <span id="hook-status" class="muted"></span>
+                  <b data-i18n="coord.warnOutside">Warn outside this app</b> <span id="hook-status" class="muted"></span>
                   <span class="info" tabindex="0" title="Installs a pre-commit hook into this repository. It warns before you commit a file somebody else has claimed - including when you are working in Fork or the command line, where this app is not watching. It never blocks on error, and &quot;git commit --no-verify&quot; always skips it, so it guards against mistakes rather than preventing anything outright.">!</span><br />
-                  <span class="muted">Adds a git hook so a commit over someone else's claim is caught
-                  even in Fork or the terminal. Per machine - it is not pushed to anyone.</span>
+                  <span class="muted" data-i18n="coord.warnOutsideDesc">Adds a git hook so a commit over someone else's claim is caught even in Fork or the terminal. Per machine - it is not pushed to anyone.</span>
                 </div>
                 <button id="btn-hook-toggle" data-i18n="ui.install">Install</button>
               </div>
               <div class="coord-bar">
                 <span id="coord-meta" class="coord-meta"></span>
                 <span class="policy-row">
-                  <label>Integration branch:
+                  <label><span data-i18n="coord.integrationBranch">Integration branch:</span>
                     <span class="info" tabindex="0" title="The branch your team merges into, and the one setting here that belongs to the whole team rather than this machine. It decides when a lock frees: a claim is released once the file stops differing from this branch. Changing it changes it for everyone, because if two machines disagree about it they disagree about whether work is finished - and whoever has the wrong one holds every lock forever, including on files nobody has touched in weeks.">!</span>
                   </label>
                   <select id="integration-select"></select>
                   <span id="integ-by" class="integ-by"></span>
-                  <label>When a file is busy:</label>
+                  <label data-i18n="coord.whenBusy">When a file is busy:</label>
                   <select id="policy-select">
                     <option value="defer" data-i18n="ui.deferQueue">defer - queue it</option>
                     <option value="overwrite" data-i18n="ui.overwriteAnyway">overwrite - edit anyway</option>
@@ -265,13 +264,9 @@
                 </section>
               </div>
               <div class="roster-block">
-                <div class="rules-head"><h3>Team roster (admin)</h3></div>
+                <div class="rules-head"><h3 data-i18n="coord.teamRoster">Team roster (admin)</h3></div>
                 <ul id="roster" class="lock-items"></ul>
-                <div class="admin-note">
-                  Force-unlock only clears someone's locks so files aren't blocked (e.g. after a
-                  developer leaves). It does NOT remove their access - real access removal is done
-                  on your git host by removing them as a collaborator.
-                </div>
+                <div class="admin-note" data-i18n="coord.forceUnlockHint">Force-unlock only clears someone's locks so files aren't blocked (e.g. after a developer leaves). It does NOT remove their access - real access removal is done on your git host by removing them as a collaborator.</div>
               </div>
               <div class="rules-block">
                 <div class="rules-head">
@@ -515,8 +510,8 @@
               <label data-i18n="ui.interfaceText">Interface text</label>
               <div class="seg" id="textsize-seg">
                 <button data-scale="100" data-i18n="ui.sizeNormal">Normal</button>
-                <button data-scale="90" data-i18n="ui.sizeCompact">Compact</button>
-                <button data-scale="82" data-i18n="ui.sizeSmall">Small</button>
+                <button data-scale="85" data-i18n="ui.sizeCompact">Compact</button>
+                <button data-scale="75" data-i18n="ui.sizeSmall">Small</button>
               </div>
               <div class="set-hint" data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</div>
             </div>

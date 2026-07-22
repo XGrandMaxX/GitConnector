@@ -25,7 +25,7 @@ function defaults() {
     // Size of every piece of text in the interface, as a percentage of the designed
     // sizes. 90 by default: the app's own sizes were noticeably larger than the git
     // clients it sits next to, which reads as clumsy when both are open at once.
-    textScale: 90,
+    textScale: 85,
     // Interface language: 'en' or 'ru'. Anything the chosen bundle does not carry falls
     // back to English rather than to the key, so a partial translation reads as mixed
     // rather than as damage.
@@ -78,7 +78,7 @@ function set(patch) {
   // back at startup: a bad one written by an older build, a hand edit, or a future caller
   // would otherwise leave a window whose text is too small to reach this setting again.
   const n = Number(cache.textScale);
-  cache.textScale = Number.isFinite(n) ? Math.min(130, Math.max(70, Math.round(n))) : 90;
+  cache.textScale = Number.isFinite(n) ? Math.min(130, Math.max(70, Math.round(n))) : 85;
   save();
   return cache;
 }

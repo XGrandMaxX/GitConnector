@@ -122,12 +122,21 @@ function writeWhatsNew() {
   // to whoever writes the next entry, because the mistake is invisible until a build has
   // already been published - the file is full of older Russian sections that still parse
   // perfectly well, and only the newest five are ever shown.
-  const cyrillic = versions.filter((v) => v.items.some((i) => /[Ѐ-ӿ]/.test(i.title + i.body)));
+  // Judged by proportion, not by presence: an entry about the Russian interface has to be
+  // able to quote it. Prose written in Russian is overwhelmingly Cyrillic; an English
+  // sentence quoting a word or two is not.
+  const written = (s) => {
+    const cyr = (s.match(/[Ѐ-ӿ]/g) || []).length;
+    const lat = (s.match(/[A-Za-z]/g) || []).length;
+    return cyr + lat >= 40 && cyr > (cyr + lat) * 0.3;
+  };
+  const cyrillic = versions.filter((v) => v.items.some((i) => written(i.title + ' ' + i.body)));
   if (cyrillic.length) {
     console.error(
-      'stage: these versions would show non-English text in What\'s new: ' +
+      'stage: these versions read as written in Russian, and What\'s new would show them: ' +
       cyrillic.map((v) => v.version).join(', ') +
-      '\n  Release notes are English-only until the interface itself is translated.'
+      '\n  Release notes are English-only until the interface itself is translated.' +
+      '\n  Quoting a Russian word or two inside an English sentence is fine.'
     );
     process.exit(1);
   }

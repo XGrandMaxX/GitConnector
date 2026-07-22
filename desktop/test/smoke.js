@@ -116,9 +116,9 @@ const DRIVE_FOCUS = `(async () => {
     return probe ? parseFloat(getComputedStyle(probe).fontSize) : 0;
   };
   seen.fsNormal = sizeAt(1);
-  seen.fsCompact = sizeAt(0.9);
-  seen.fsSmall = sizeAt(0.82);
-  applyTextScale(90);
+  seen.fsCompact = sizeAt(0.85);
+  seen.fsSmall = sizeAt(0.75);
+  applyTextScale(85);
 
   // What's new: clicking the brand must actually fill the panel, and the speed items must
   // land in their own band rather than being mixed into the ordinary list.
@@ -265,7 +265,7 @@ const DRIVE = `(() => {
   out.dialogs = [];
   // ---- interface language ----
   var label = function () {
-    var el = document.querySelector('[data-i18n="ui.branches"]');
+    var el = document.querySelector('[data-i18n="ui.coordination"]');
     return el ? el.textContent : '';
   };
   var ph = function () {
@@ -275,7 +275,7 @@ const DRIVE = `(() => {
   applyLanguage('ru');
   out.lang = { ruLabel: label(), ruPlaceholder: ph(), ruMenu: '' };
   // A menu label comes from t() rather than from the markup, so it proves the code path.
-  out.lang.ruMenu = (localBranchMenu({ name: 'dev', current: false })[0] || {}).label || '';
+  out.lang.ruMenu = (localBranchMenu({ name: 'dev', current: false })[1] || {}).label || '';
   applyLanguage('en');
   out.lang.enLabel = label();
   out.lang.enPlaceholder = ph();
@@ -379,7 +379,7 @@ app.whenReady().then(async () => {
     check('...placeholders too', cyr(L.ruPlaceholder), JSON.stringify(L.ruPlaceholder));
     check('...and strings built in code', cyr(L.ruMenu), JSON.stringify(L.ruMenu));
     check('switching back restores English',
-      L.enLabel === 'Branches' && L.enPlaceholder === 'Commit subject',
+      L.enLabel === 'Coordination' && L.enPlaceholder === 'Commit subject',
       JSON.stringify([L.enLabel, L.enPlaceholder]));
   }
   {
@@ -399,8 +399,8 @@ app.whenReady().then(async () => {
     out.branchFromField === 'dev', JSON.stringify(out.branchFromField));
   check('one setting scales the text of the whole interface',
     focusSeen && focusSeen.fsNormal > 0 &&
-    Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.9) < 0.02 &&
-    Math.abs(focusSeen.fsSmall / focusSeen.fsNormal - 0.82) < 0.02,
+    Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.85) < 0.02 &&
+    Math.abs(focusSeen.fsSmall / focusSeen.fsNormal - 0.75) < 0.02,
     JSON.stringify({ normal: focusSeen && focusSeen.fsNormal, compact: focusSeen && focusSeen.fsCompact, small: focusSeen && focusSeen.fsSmall }));
   check('clicking the brand lists recent versions',
     focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 5 && focusSeen.wnItems > 0,

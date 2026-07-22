@@ -142,7 +142,7 @@ function applyTheme(theme) {
  * back out of, including out of this setting.
  */
 function applyTextScale(pct) {
-  const n = Math.min(130, Math.max(70, Number(pct) || 90));
+  const n = Math.min(130, Math.max(70, Number(pct) || 85));
   document.documentElement.style.setProperty('--fs', String(n / 100));
 }
 async function loadAppSettings() {
@@ -176,7 +176,7 @@ function openSettings() {
     b.classList.toggle('active', b.dataset.theme === (appCfg.theme || 'dark'));
   }
   for (const b of document.querySelectorAll('#textsize-seg button')) {
-    b.classList.toggle('active', Number(b.dataset.scale) === Number(appCfg.textScale || 90));
+    b.classList.toggle('active', Number(b.dataset.scale) === Number(appCfg.textScale || 85));
   }
   for (const b of document.querySelectorAll('#lang-seg button')) {
     b.classList.toggle('active', b.dataset.lang === (appCfg.language || 'en'));
@@ -201,7 +201,7 @@ async function saveSettings() {
   const themeBtn = document.querySelector('#theme-seg button.active');
   const theme = themeBtn ? themeBtn.dataset.theme : 'dark';
   const scaleBtn = document.querySelector('#textsize-seg button.active');
-  const textScale = scaleBtn ? Number(scaleBtn.dataset.scale) : 90;
+  const textScale = scaleBtn ? Number(scaleBtn.dataset.scale) : 85;
   const langBtn = document.querySelector('#lang-seg button.active');
   const language = langBtn ? langBtn.dataset.lang : 'en';
   const username = $('set-username').value.trim();
@@ -608,7 +608,7 @@ function renderStatus(ov) {
     if (mine) bits.push(`${mine} yours`);
     if (others) bits.push(`${others} by others`);
     if (waiting) bits.push(`${waiting} queued`);
-    $('sb-sync').textContent = bits.length ? `🔒 ${bits.join(' · ')}` : '🔒 nothing locked';
+    $('sb-sync').textContent = bits.length ? `🔒 ${bits.join(' · ')}` : '🔒 ' + t('status.nothingLocked');
   }
 }
 
@@ -2792,30 +2792,30 @@ async function refreshHookStatus() {
   btn.title = '';
   el.title = '';
   if (st.state === 'installed') {
-    el.textContent = '· installed';
+    el.textContent = '· ' + t('coord.installed');
     el.className = 'muted on';
-    btn.textContent = 'Remove';
+    btn.textContent = t('coord.remove');
     btn.dataset.state = 'installed';
   } else if (st.state === 'foreign') {
-    el.textContent = '· another pre-commit hook is already installed here';
+    el.textContent = '· ' + t('coord.foreignHook');
     el.className = 'muted off';
     // Install would be refused, so offering it produces a guaranteed error toast.
-    btn.textContent = 'Install';
+    btn.textContent = t('ui.install');
     btn.disabled = true;
     btn.title = 'The existing hook is left alone - it might be the thing running your tests.';
     btn.dataset.state = 'foreign';
   } else if (st.state === 'elsewhere') {
-    el.textContent = `· hooks come from ${st.hooksPath} in this repository`;
+    el.textContent = '· ' + t('coord.hooksElsewhere', { path: st.hooksPath });
     el.className = 'muted off';
     el.title = st.error || '';
-    btn.textContent = 'Install';
+    btn.textContent = t('ui.install');
     btn.disabled = true;
     btn.title = st.error || '';
     btn.dataset.state = 'elsewhere';
   } else {
-    el.textContent = '· not installed';
+    el.textContent = '· ' + t('coord.notInstalled');
     el.className = 'muted off';
-    btn.textContent = 'Install';
+    btn.textContent = t('ui.install');
     btn.dataset.state = 'absent';
   }
 }
@@ -2876,8 +2876,8 @@ function fillIntegrationBranch(current, shared_, setBy) {
   // Say where the value came from. Without this the select looks like a personal
   // preference, which is exactly the misreading that let two machines disagree.
   $('integ-by').textContent = shared_
-    ? (setBy ? `team setting · by ${shortOwner(setBy)}` : 'team setting')
-    : 'not shared with the team yet';
+    ? (setBy ? t('coord.teamSettingBy', { name: shortOwner(setBy) }) : t('coord.teamSetting'))
+    : t('coord.notShared');
   $('integ-by').title = shared_
     ? 'Everyone on this project resolves locks against this branch.'
     : 'Only this machine uses this branch. Pick it again to publish it to the team.';
@@ -2938,7 +2938,7 @@ async function renderCoord() {
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
-    $('coord-meta').innerHTML = `Owner <b>${esc(c.owner)}</b>`;
+    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(c.owner)}</b>`;
     $('policy-select').value = c.policy;
     fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
   }
@@ -2975,7 +2975,7 @@ async function renderCoord() {
         onClick: () => openHandoff(l.path, w),
       }]),
     };
-  }), 'You hold no locks.');
+  }), t('coord.noLocksMine'));
 
   // Others' locks: queueing is the first-class action; Force unlock stays available
   // but is no longer the only thing you can do about a busy file.
@@ -2992,7 +2992,7 @@ async function renderCoord() {
     actions: [queued.has(l.path)
       ? { label: t('menu.leaveQueue'), title: 'Give up your place in line for this file.', onClick: () => queueAction('lock:dequeue', l.path) }
       : { label: t('menu.wait'), title: 'Join the line. The file is claimed for you automatically when it frees.', onClick: () => queueAction('lock:enqueue', l.path) }],
-  })), 'Nobody else holds locks.');
+  })), t('coord.noLocksOthers'));
 
   // The shared queue, from your side.
   fillLockCol('locks-deferred', (c.queue || []).map((q) => ({
@@ -3001,7 +3001,7 @@ async function renderCoord() {
     note: q.ready ? 'ready - claiming it for you' : `#${q.position} in line${q.holderAway ? ' · holder is away' : ''}`,
     who: '',
     actions: [{ label: 'Leave', title: 'Leave the line for this file.', onClick: () => queueAction('lock:dequeue', q.path) }],
-  })), 'You are not waiting for anything.');
+  })), t('coord.notWaiting'));
 
   // Counts in the section headings: knowing there are 12 without scrolling matters.
   $('cnt-others').textContent = (c.others || []).length || '';
@@ -3051,7 +3051,7 @@ async function refreshClaudeStatus() {
     const st = await invoke('claude:status');
     const el = $('claude-status');
     if (el) {
-      el.textContent = st.installed ? '· enabled' : '· not enabled';
+      el.textContent = '· ' + (st.installed ? t('coord.enabled') : t('coord.notEnabled'));
       el.className = 'muted ' + (st.installed ? 'on' : 'off');
       $('btn-claude-toggle').textContent = st.installed ? t('ui.disable') : t('ui.enable');
       $('btn-claude-toggle').dataset.installed = st.installed ? '1' : '';
@@ -3334,7 +3334,7 @@ function renderRoster(members, others) {
     o.count++;
     if (l.stale) o.stale = true;
   }
-  if (!byOwner.size) { ul.innerHTML = '<li class="who">(no one else yet)</li>'; return; }
+  if (!byOwner.size) { ul.innerHTML = '<li class="who">' + esc(t('coord.noOneYet')) + '</li>'; return; }
   for (const [owner, o] of byOwner) {
     const li = document.createElement('li');
     // Last seen is the useful signal here: it is what tells you whether waiting for
@@ -3349,7 +3349,7 @@ function renderRoster(members, others) {
       (o.mismatch
         ? `<span class="who"><span class="owner-chip" title="Their machine resolves claims against ${esc(o.integ)}, but this team merges into ${esc(teamIntegration())}. Nothing they touch ever stops differing from ${esc(o.integ)}, so their claims are never released. They need a newer version of the app.">⚠ resolving against ${esc(o.integ)}</span></span>`
         : '') +
-      `<span class="who">${o.count ? o.count + ' lock' + (o.count > 1 ? 's' : '') : 'no locks'}</span>`;
+      `<span class="who">${o.count ? o.count + ' ' + window.i18n.plural(o.count, [t('coord.lockOne'), t('coord.lockFew'), t('coord.lockMany')]) : t('coord.noLocks')}</span>`;
     if (!o.count) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
@@ -3465,9 +3465,9 @@ function changedPaths(status) {
 function relTime(ts) {
   const min = Math.round((Date.now() - ts) / 60000);
   if (min < 1) return 'active now';
-  if (min < 60) return `active ${min} min ago`;
+  if (min < 60) return t('time.activeMin', { n: min });
   const h = Math.round(min / 60);
-  return h < 48 ? `active ${h} h ago` : `active ${Math.round(h / 24)} d ago`;
+  return h < 48 ? t('time.activeHours', { n: h }) : t('time.activeDays', { n: Math.round(h / 24) });
 }
 
 async function saveRules() {
