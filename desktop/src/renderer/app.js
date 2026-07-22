@@ -630,11 +630,64 @@ function setView(view) {
   if (view === 'coord') {
     renderCoord();
     refreshCoordSettings();
-    // Opening this view is a request for current shared state, not a request to wait out
-    // the interval - so it syncs now instead of showing whatever the last tick left.
-    if (window.api.pollNow) window.api.pollNow();
+    startCoordSync();
+  } else {
+    stopCoordSync();
   }
   if (view === 'history' && window.api.pollNow) window.api.pollNow();
+}
+
+/**
+ * Keep the Coordination tab current while it is open.
+ *
+ * Opening the tab is a request for the shared state as it is now, not for whatever the
+ * last background tick happened to find - so it syncs immediately. After that a floor of
+ * two minutes: the ordinary poll is faster than this while the window has focus, but it
+ * backs off after a network failure and slows right down when the window is hidden, and
+ * this view is the one place where stale data reads as a wrong answer rather than as an
+ * old one.
+ *
+ * It publishes claims as well as collecting them, which is why it stops the moment you
+ * leave the tab: a window left on another view has no reason to keep talking to the
+ * server on a timer of its own.
+ */
+const COORD_SYNC_MS = 120000;
+let coordTimer = null;
+let coordSyncing = false;
+
+async function coordSyncNow() {
+  if (coordSyncing || !state.repo) return;
+  coordSyncing = true;
+  try {
+    await invoke('lock:sync', { repo: state.repo });
+    // Only paint if the tab is still the one being looked at.
+    if (state.view === 'coord') await refreshActive({ claim: false });
+  } catch {
+    // A failed sync is the poller's problem to report; this one is in the background and
+    // silence is better than a toast every two minutes on a machine that is offline.
+  } finally {
+    coordSyncing = false;
+  }
+}
+
+/** The repeating half on its own, so a manual sync can restart the countdown. */
+function restartCoordInterval() {
+  if (coordTimer) clearInterval(coordTimer);
+  coordTimer = setInterval(() => {
+    if (state.view !== 'coord') { stopCoordSync(); return; }
+    coordSyncNow();
+  }, COORD_SYNC_MS);
+}
+
+function startCoordSync() {
+  stopCoordSync();
+  coordSyncNow();
+  restartCoordInterval();
+}
+
+function stopCoordSync() {
+  if (coordTimer) clearInterval(coordTimer);
+  coordTimer = null;
 }
 
 /** Show/hide the bottom console panel. */
@@ -3998,6 +4051,9 @@ async function toolbar(act) {
     if (act === 'sync') {
       const r = await invoke('lock:sync', { repo: state.repo });
       toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
+      // Pressing the button is a fresh start for the interval - otherwise the automatic
+      // pass could land seconds later and do the same work twice.
+      if (state.view === 'coord') restartCoordInterval();
     }
     $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     await refreshActive();

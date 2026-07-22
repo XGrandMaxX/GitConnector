@@ -272,8 +272,14 @@ function noteNetResult(repo, r) {
 }
 
 let polling = false;
+let pollAgain = false;
 async function pollActiveRepo() {
-  if (!activeRepo || polling) return;
+  if (!activeRepo) return;
+  // A poll asked for while one is running is remembered, not dropped. Opening the
+  // Coordination tab asks for one, and landing on an in-flight poll meant the tab showed
+  // whatever the previous round had found - occasionally minutes old, with nothing to say
+  // it was stale.
+  if (polling) { pollAgain = true; return; }
   const repo = activeRepo;
   polling = true;
   try {
@@ -320,6 +326,12 @@ async function pollActiveRepo() {
     if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo });
   } catch { /* best effort */ } finally {
     polling = false;
+  }
+  // Serve whoever asked while this one was busy. Once, not once per request: the flag is
+  // cleared before the run, so a burst of requests collapses into a single extra pass.
+  if (pollAgain) {
+    pollAgain = false;
+    pollActiveRepo();
   }
 }
 

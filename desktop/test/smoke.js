@@ -90,8 +90,16 @@ CANNED['app:whatsNew'].versions = [{
     { title: 'Something got fixed', body: 'also measured', highlight: false },
   ],
 }].concat(CANNED['app:whatsNew'].versions || []);
+let syncCalls = 0;
+contextBridge.exposeInMainWorld('probe', {
+  syncCalls: () => syncCalls,
+  resetSyncCalls: () => { syncCalls = 0; },
+});
 contextBridge.exposeInMainWorld('api', {
-  invoke: (ch) => Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null }),
+  invoke: (ch) => {
+    if (ch === 'lock:sync') syncCalls++;
+    return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
+  },
   on: () => () => {},
   setActiveRepo: () => {},
   pickFolder: () => Promise.resolve({ ok: true, data: null }),
@@ -147,6 +155,18 @@ const DRIVE_FOCUS = `(async () => {
   seen.wnBigRendered = document.querySelectorAll('#whatsnew-body .wn-item.big').length;
   closeWhatsNew();
 
+  // Coordination keeps itself current: opening the tab syncs at once rather than
+  // waiting out an interval, and leaving it stops the timer - a window parked on
+  // another view has no reason to keep talking to the server on a schedule.
+  setView('changes');
+  await frames(3);
+  window.probe.resetSyncCalls();
+  setView('coord');
+  await frames(6);
+  seen.syncOnOpen = window.probe.syncCalls();
+  seen.coordTimerWhileOpen = !!coordTimer;
+  setView('changes');
+  seen.coordTimerAfterLeaving = !!coordTimer;
   document.getElementById('branch-modal').classList.add('hidden');
   openBranchDialog();
   await frames(12);
@@ -428,6 +448,12 @@ app.whenReady().then(async () => {
   check('New branch from the + button starts from the current branch',
     out.branchFromButton === 'dev' && out.branchFromDataset === '',
     JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
+  check('opening Coordination syncs immediately',
+    focusSeen && focusSeen.syncOnOpen >= 1, JSON.stringify(focusSeen && focusSeen.syncOnOpen));
+  check('...and keeps a timer while the tab is open',
+    focusSeen && focusSeen.coordTimerWhileOpen === true);
+  check('...which stops when you leave the tab',
+    focusSeen && focusSeen.coordTimerAfterLeaving === false);
   check('one setting scales the text of the whole interface',
     focusSeen && focusSeen.fsNormal > 0 &&
     Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.85) < 0.02 &&

@@ -24,6 +24,44 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.14.4
+
+<!-- short
+- **Opening Coordination syncs locks straight away**, then keeps syncing every two minutes while the tab is open.
+- **A refresh asked for while one is running is no longer dropped.**
+-->
+
+<!-- ru
+- **Открытие вкладки «Координация» сразу синхронизирует замки**, а пока вкладка открыта —
+  повторяет это раз в две минуты. Кнопка «Синхронизировать» по-прежнему срабатывает
+  мгновенно и заодно сбрасывает отсчёт, чтобы автоматический проход не повторял только что
+  сделанную работу.
+
+- **Просьба обновиться больше не теряется.** Открытие вкладки запрашивало обновление, но
+  если в этот момент уже шёл фоновый опрос, запрос молча отбрасывался — и вкладка
+  показывала данные предыдущего круга. Теперь такая просьба запоминается и выполняется
+  сразу после текущего прохода.
+
+- Двухминутный интервал — это нижняя граница, а не замена фоновому опросу: пока окно в
+  фокусе, тот обновляет чаще. Но он замедляется после сетевой ошибки и когда окно свёрнуто,
+  а «Координация» — то место, где устаревшие данные читаются не как старые, а как неверные.
+-->
+
+- **Opening the Coordination tab syncs locks immediately**, and keeps syncing every two
+  minutes while the tab stays open. The Sync locks button still syncs at once, and now
+  also restarts the countdown so the automatic pass does not repeat work just done.
+
+- **A refresh asked for while one is already running is no longer dropped.** Opening the
+  tab asked for one, and if a background poll happened to be in flight the request was
+  discarded - leaving the tab showing what the previous round had found, with nothing to
+  say it was stale. Such a request is now remembered and served as soon as the current
+  pass finishes.
+
+- The two-minute interval is a floor rather than a replacement for the background poll,
+  which is faster than this while the window has focus. It backs off after a network
+  failure and slows down when the window is hidden, and Coordination is the one view where
+  stale data reads as a wrong answer rather than an old one.
+
 ## 0.14.3
 
 <!-- short
