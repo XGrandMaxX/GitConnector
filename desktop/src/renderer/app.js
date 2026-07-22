@@ -2118,9 +2118,18 @@ async function previewBinary(file) {
   }
   if (!r || !r.ok) {
     if (seq !== previewSeq) return true;
-    pane.innerHTML = `<div class="bin-note">${r && r.tooBig
-      ? `Too large to preview (${esc(fmtBytes(r.size))}).`
-      : 'This file could not be read.'}</div>`;
+    // Centred, with the file's own icon and name. A line of grey text in the top-left
+    // corner of an empty pane reads as something having gone wrong; this is the app
+    // saying it chose not to load 65 MB, which is a different message.
+    const name = file.split('/').pop();
+    const kind = fileKind(name);
+    pane.innerHTML =
+      '<div class="bin-note centred">' +
+        `<div class="bd-icon">${FICONS[kind] || FICONS.file}</div>` +
+        `<div class="bd-title">${esc(r && r.tooBig ? t('preview.tooLarge') : t('preview.unreadable'))}</div>` +
+        `<div class="bd-name">${esc(name)}</div>` +
+        (r && r.tooBig && r.size ? `<div class="muted">${esc(fmtBytes(r.size))}</div>` : '') +
+      '</div>';
     return true;
   }
   const src = `data:${mime};base64,${r.base64}`;

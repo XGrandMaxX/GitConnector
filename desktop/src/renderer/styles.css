@@ -872,10 +872,22 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .preview-meta { font-size: calc(11.5px * var(--fs)); color: var(--text-dim); }
 .bin-note { padding: 18px; color: var(--text-dim); font-size: calc(12px * var(--fs)); }
 
-/* The stand-in for a diff nobody wants drawn. Centred and quiet: it is not an error, it
-   is the app declining to spend a second rendering a megabyte of zeroes. */
-.bin-note.big-diff {
+/* The stand-in for a diff nobody wants drawn, and for a file that cannot be shown at all.
+   Centred and quiet: neither is an error, both are the app declining to spend a second
+   rendering a megabyte of zeroes. */
+.bin-note.big-diff,
+.bin-note.centred {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 10px; height: 100%; text-align: center; padding: 24px;
 }
-.bin-note.big-diff .bd-title { font-size: calc(13px * var(--fs)); color: var(--text); }
+.bin-note.big-diff .bd-title,
+.bin-note.centred .bd-title { font-size: calc(13px * var(--fs)); color: var(--text); }
+
+/* The file's own icon, big enough to be the thing you see first. Muted, because it is
+   standing in for content rather than being content. */
+.bin-note.centred .bd-icon { color: var(--text-faint); opacity: .65; }
+.bin-note.centred .bd-icon svg { width: 44px; height: 44px; }
+.bin-note.centred .bd-name {
+  font-family: var(--mono); font-size: calc(12px * var(--fs)); color: var(--text-dim);
+  max-width: 90%; overflow-wrap: anywhere;
+}

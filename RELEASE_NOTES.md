@@ -24,6 +24,30 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.15.2
+
+<!-- short
+- **A file that cannot be previewed now says so in the middle of the pane**, with its icon, name and size.
+-->
+
+<!-- ru
+- **Сообщение о файле, который нельзя показать, встало по центру панели** — с иконкой типа
+  файла, именем и размером.
+
+  Раньше это была строка серого текста в левом верхнем углу пустой области, и читалась она
+  как «что-то сломалось». На самом деле смысл другой: приложение само отказалось грузить
+  65 МБ ради превью. Теперь так и выглядит — тем же спокойным центрированным блоком, что
+  и заглушка слишком большого диффа.
+-->
+
+- **A file that cannot be previewed says so in the middle of the pane**, with the icon for
+  its kind, its name and its size.
+
+  It used to be a line of grey text in the top-left corner of an empty area, which reads as
+  something having gone wrong. The meaning is the opposite: the app declined to load 65 MB
+  to draw a thumbnail. It now looks like that - the same quiet centred block already used
+  for a diff too large to draw.
+
 ## 0.15.1
 
 <!-- short

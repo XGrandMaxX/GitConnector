@@ -20,6 +20,8 @@
 
 const BUNDLES = {
   en: {
+    'preview.tooLarge': 'Too large to preview',
+    'preview.unreadable': 'This file could not be read',
     'del.title': 'Selected files',
     'del.titleStaged': 'Files in the index',
     'del.titleUnstaged': 'Uncommitted changes',
@@ -281,6 +283,8 @@ const BUNDLES = {
   },
 
   ru: {
+    'preview.tooLarge': 'Слишком большой для просмотра',
+    'preview.unreadable': 'Не удалось прочитать файл',
     'del.title': 'Выбранные файлы',
     'del.titleStaged': 'Файлы в индексе',
     'del.titleUnstaged': 'Незакоммиченные изменения',
