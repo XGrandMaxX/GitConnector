@@ -22,6 +22,10 @@ function defaults() {
     theme: 'dark',
     username: '',
     notifications: true,
+    // Size of every piece of text in the interface, as a percentage of the designed
+    // sizes. 90 by default: the app's own sizes were noticeably larger than the git
+    // clients it sits next to, which reads as clumsy when both are open at once.
+    textScale: 90,
     // How often (seconds) the app fetches the shared lock registry - i.e. the max delay
     // before you see a teammate's lock. Git-native has no push, so this is the floor;
     // sub-second "instant red" would need the optional SaaS backend.
@@ -66,6 +70,11 @@ function get() {
 
 function set(patch) {
   cache = { ...get(), ...(patch || {}) };
+  // Clamped here as well as in the renderer, because this value is persisted and read
+  // back at startup: a bad one written by an older build, a hand edit, or a future caller
+  // would otherwise leave a window whose text is too small to reach this setting again.
+  const n = Number(cache.textScale);
+  cache.textScale = Number.isFinite(n) ? Math.min(130, Math.max(70, Math.round(n))) : 90;
   save();
   return cache;
 }

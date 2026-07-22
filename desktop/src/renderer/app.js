@@ -127,19 +127,35 @@ function matchesIgnore(p, patterns) {
 let autoClaiming = false;
 
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
-let appCfg = { theme: 'dark', username: '', notifications: true, installId: '' };
+let appCfg = { theme: 'dark', username: '', notifications: true, installId: '', textScale: 90 };
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
   // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
   invoke('app:titleBarTheme', { theme }).catch(() => {});
 }
+/**
+ * Text size for the whole interface, as a percentage of the designed sizes.
+ *
+ * Every font-size in the stylesheet is calc(Npx * var(--fs)), so this one value moves all
+ * of them together and nothing has to be re-measured rule by rule. Bounded because the
+ * value is persisted: a stored 5 or 500 would leave a window nobody can read their way
+ * back out of, including out of this setting.
+ */
+function applyTextScale(pct) {
+  const n = Math.min(130, Math.max(70, Number(pct) || 90));
+  document.documentElement.style.setProperty('--fs', String(n / 100));
+}
 async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
   applyTheme(appCfg.theme);
+  applyTextScale(appCfg.textScale);
 }
 function openSettings() {
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.classList.toggle('active', b.dataset.theme === (appCfg.theme || 'dark'));
+  }
+  for (const b of document.querySelectorAll('#textsize-seg button')) {
+    b.classList.toggle('active', Number(b.dataset.scale) === Number(appCfg.textScale || 90));
   }
   $('set-username').value = appCfg.username || '';
   $('set-notif').checked = appCfg.notifications !== false;
@@ -153,11 +169,14 @@ function openSettings() {
 }
 function closeSettings() {
   applyTheme(appCfg.theme); // revert any unsaved live-preview
+  applyTextScale(appCfg.textScale);
   $('settings-modal').classList.add('hidden');
 }
 async function saveSettings() {
   const themeBtn = document.querySelector('#theme-seg button.active');
   const theme = themeBtn ? themeBtn.dataset.theme : 'dark';
+  const scaleBtn = document.querySelector('#textsize-seg button.active');
+  const textScale = scaleBtn ? Number(scaleBtn.dataset.scale) : 90;
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
@@ -169,9 +188,10 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, textScale });
     if (state.repo) await saveIgnore({ quiet: true });
     applyTheme(theme);
+    applyTextScale(textScale);
     const changed = await applyIdentity();
     closeSettings();
     toast('Settings saved', 'ok');
@@ -4037,6 +4057,13 @@ function wire() {
       for (const x of document.querySelectorAll('#theme-seg button')) x.classList.remove('active');
       b.classList.add('active');
       applyTheme(b.dataset.theme); // live preview
+    };
+  }
+  for (const b of document.querySelectorAll('#textsize-seg button')) {
+    b.onclick = () => {
+      for (const x of document.querySelectorAll('#textsize-seg button')) x.classList.remove('active');
+      b.classList.add('active');
+      applyTextScale(b.dataset.scale); // live preview - the dialog resizes with it
     };
   }
   $('setup-enable').onclick = async () => {

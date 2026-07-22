@@ -107,6 +107,19 @@ const DRIVE_FOCUS = `(async () => {
     requestAnimationFrame(step);
   });
   const seen = {};
+  // Interface text size: one variable has to move every rule, since each font-size is
+  // written as calc(Npx * var(--fs)). Measure a real row, not the variable.
+  const probe = document.querySelector('#list-unstaged li[data-path] .fname') ||
+    document.querySelector('#list-unstaged li[data-path]');
+  const sizeAt = (v) => {
+    document.documentElement.style.setProperty('--fs', String(v));
+    return probe ? parseFloat(getComputedStyle(probe).fontSize) : 0;
+  };
+  seen.fsNormal = sizeAt(1);
+  seen.fsCompact = sizeAt(0.9);
+  seen.fsSmall = sizeAt(0.82);
+  applyTextScale(90);
+
   // What's new: clicking the brand must actually fill the panel, and the speed items must
   // land in their own band rather than being mixed into the ordinary list.
   document.getElementById('brand').click();
@@ -305,6 +318,11 @@ app.whenReady().then(async () => {
   }
 
   const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  check('one setting scales the text of the whole interface',
+    focusSeen && focusSeen.fsNormal > 0 &&
+    Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.9) < 0.02 &&
+    Math.abs(focusSeen.fsSmall / focusSeen.fsNormal - 0.82) < 0.02,
+    JSON.stringify({ normal: focusSeen && focusSeen.fsNormal, compact: focusSeen && focusSeen.fsCompact, small: focusSeen && focusSeen.fsSmall }));
   check('clicking the brand lists recent versions',
     focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 5 && focusSeen.wnItems > 0,
     JSON.stringify({ versions: focusSeen && focusSeen.wnVersions, items: focusSeen && focusSeen.wnItems, text: focusSeen && focusSeen.wnEmptyText }));
