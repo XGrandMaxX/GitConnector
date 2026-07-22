@@ -72,7 +72,7 @@ const CANNED = {
   'update:state': { enabled: false, log: [] },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
-// produced renders, so a stub of my own devising would test nothing.
+// produced renders, so a hand-written stub would test nothing.
 try {
   CANNED['app:whatsNew'] = {
     current: '0.0.0-test',

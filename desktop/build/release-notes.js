@@ -6,7 +6,7 @@
  * The file is written for whoever decides whether to restart now: full sentences, the
  * reasoning, the measurements. That is the right shape for a changelog and the wrong
  * shape for a dialog, where nobody reads past a few lines. So the dialog gets the lead
- * of each bullet - the part I already write in bold - and nothing else.
+ * of each bullet - the part written in bold - and nothing else.
  *
  * Typographic characters are flattened on the way out. An em-dash, a curly quote or an
  * ellipsis glyph renders differently across fonts and reads as machine-written padding;
@@ -42,7 +42,7 @@ function sectionFor(markdown, version) {
 
 /**
  * The one-line summary of a bullet: its bold lead if it has one, else its first
- * sentence. Everything I write follows "- **What changed.** Why, and how I know."
+ * sentence. Entries follow "- **What changed.** Why, and how it is known."
  */
 function leadOf(bullet) {
   const bold = /\*\*(.+?)\*\*/s.exec(bullet);

@@ -265,7 +265,7 @@ function markClaiming(cfg, rec) {
   return { path: queueStorePath(rec.path, cfg.owner), content: JSON.stringify(next, null, 2) + '\n' };
 }
 
-/** Phase-2 rollback: back in line with my ORIGINAL createdAt, so I lose nothing. */
+/** Phase-2 rollback: back in line with the ORIGINAL createdAt, so no place is lost. */
 function markWaiting(cfg, rec) {
   const next = { ...rec, status: 'waiting', claimAt: null, updatedAt: nowIso() };
   return { path: queueStorePath(rec.path, cfg.owner), content: JSON.stringify(next, null, 2) + '\n' };

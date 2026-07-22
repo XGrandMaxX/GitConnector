@@ -1,200 +1,168 @@
-# git-connector
+# GitConnector
 
-**Кросс-машинная «мягкая» блокировка файлов для Claude Code.**
+**File coordination for teams that share a git repository — including the AI agents working in it.**
 
-Когда над одним git-репозиторием работают двое или больше разработчиков через Claude
-Code (на разных машинах и часто в разных ветках), два разных Claude легко начинают
-править одни и те же файлы одновременно — и вы тонете в merge-конфликтах.
+Two people edit the same Unity scene. Git cannot merge it, so one of them loses an
+afternoon. The usual answer is file locking, and it has existed for years in Perforce and
+in `git lfs lock`.
 
-`git-connector` делится небольшим **реестром блокировок** через отдельную git-ветку
-(`claude-connector`). Каждая машина видит, какие файлы уже редактируются где-то ещё, но
-ещё **не запушены/не смержены**, и координируется вместо коллизий. Реестр синхронизируется
-обычным `git fetch`/`push`, поэтому нормально работает и с GitHub Desktop, Fork и любым
-другим git-клиентом — плагину нужен только общий remote.
+The newer version of the problem has no established answer: two developers each run an AI
+coding agent against the same repository, and the agents do not know about each other.
+They edit the same files, in parallel, quickly.
+
+GitConnector keeps a small **lock registry inside the repository itself** and puts it in
+front of both — the person and the agent.
 
 ---
 
-> **Десктоп-приложение.** В каталоге [`desktop/`](desktop/README.md) есть git-клиент в духе
-> Fork с этой координацией внутри (импорт репозиториев из Fork, вкладки Changes/History/
-> Branches/Locks, бейджи занятости, claim/release/sync, редактор общих правил, трей и
-> уведомления). Запуск: `cd desktop && npm install && npm start`.
+## How it works
 
-## Как это работает
+The registry is an orphan git ref, `refs/claude-connector/registry`, holding one small
+JSON record per claimed file. It travels by ordinary `fetch` and `push`, merged as a union
+so two machines writing at once cannot lose each other's records.
 
 ```
-                 ┌──────────────────────────────────────────┐
-   Машина A  ───►│  remote (origin)                          │◄───  Машина B
-  (ветка X)      │   ├─ main                (рабочий код)    │      (ветка Y)
-                 │   └─ claude-connector    (реестр блоков)  │
-                 └──────────────────────────────────────────┘
-                          ▲ push/fetch реестра ▲
+                  ┌──────────────────────────────────────────────┐
+   Machine A ────►│  origin                                      │◄──── Machine B
+   (branch X)     │   ├─ main / dev                (your code)   │      (branch Y)
+                  │   └─ claude-connector          (the registry)│
+                  └──────────────────────────────────────────────┘
 ```
 
-- Реестр хранится **отдельным файлом на каждую блокировку** (`locks/<hash>.json`) на ветке
-  `claude-connector`. Один-файл-на-запись → две машины, редактирующие *разные* файлы,
-  никогда не конфликтуют при слиянии реестра.
-- Запись/чтение реестра идёт через **git-plumbing** (временный индекс, `write-tree`,
-  `commit-tree`, `update-ref`) — **рабочее дерево и индекс пользователя не трогаются**, и
-  неважно, какая ветка сейчас у вас на checkout.
-- Конкурентные пуши разрешаются **union-merge** с ретраями: claim'ы двух машин не затирают
-  друг друга.
+That design has consequences worth stating plainly:
 
-### Что такое «занят» и «свободен»
+- **No server, no account, no per-seat service.** Any git host works — GitLab, GitHub,
+  Gitea, a bare repo on a NAS. If your team can push, coordination works.
+- **Your working tree is never touched.** The registry is written with git plumbing, on a
+  ref no branch points at. It does not appear in your history or your file list.
+- **Locks are advisory.** They warn; they do not block git. Someone determined to overwrite
+  a teammate still can. Enforcement would need a server-side hook, which this does not have.
+- **A lock frees itself.** It is released once the file stops differing from the shared
+  branch — that is, when the work was reverted or reached everyone. There is no "please
+  remember to unlock".
 
-- Файл **занят (busy)**, пока у владельца есть локальные изменения, отличающиеся от
-  интеграционной ветки (`main` по умолчанию).
-- Файл становится **свободен (free)** только когда рабочая версия владельца снова совпадает
-  с общей/интеграционной версией — то есть изменения **откатили** (вернулись к оригиналу)
-  **или смержили** (общая ветка их получила, и владелец подтянул). Оба случая сводятся к
-  «рабочий blob == blob файла на интеграционной ветке».
-- Claim можно поставить как **намерение** редактировать (файл ещё не менялся). Такой claim
-  держится, пока его не снимут вручную или по TTL — иначе «застолбить до правки» не имело бы
-  смысла. Авто-освобождение срабатывает только после того, как файл реально расходился и
-  вернулся к базе.
+### With AI agents
 
-### Что происходит, когда нужный файл занят другой машиной
+Enabling coordination adds hooks to Claude Code on that machine:
 
-Задаётся политикой (`policy`):
+- **before an edit** — the file is checked against the registry. If a teammate (or their
+  agent) holds it, the agent defers and moves on instead of colliding.
+- **after an edit** — the file is claimed automatically, so the other side defers too.
+- **`.cs` and other mergeable code** is claimed by *line range* rather than whole-file, so
+  two people can work in one file as long as they are not on the same lines.
 
-| policy | Поведение |
-|--------|-----------|
-| `defer` (по умолчанию) | Правка **блокируется**, файл кладётся в очередь to-do; Claude сообщает пользователю и продолжает с другими задачами. Когда файл освободится/смержится — `todo`/`sync` подсветят его как готовый к возобновлению. |
-| `overwrite` | Правка **разрешается** несмотря на блокировку (с предупреждением, что можно затереть чужую незапушенную работу). |
-| `ask` | Claude **спрашивает** пользователя, прежде чем перезаписывать. |
+## What is in this repository
 
-Это обеспечивают хуки Claude Code (`PreToolUse`), так что правило работает автоматически,
-даже если Claude забыл вызвать `check`/`claim` вручную.
+| Path | What it is |
+| --- | --- |
+| `scripts/` | The engine: registry, lock semantics, queue, hand-off, Claude Code hooks. Node, no dependencies beyond git. |
+| `commands/`, `skills/` | Claude Code slash commands and the skill description. |
+| `desktop/` | A desktop git client (Electron) with the coordination built in — changes, history, branches, diffs, plus the lock views. |
+| `desktop/build/` | Release pipeline: staging, obfuscation, publishing to a package registry, registry cleanup. |
 
----
+## Try it
 
-## Работает автоматически — команды не нужны
+**The engine** (coordination only, works alongside any git client):
 
-Главное: **вы просто работаете, а координация происходит сама** через хуки Claude Code.
-Никаких команд руками вводить не надо:
-
-- **Старт сессии** — реестр синхронизируется; репозиторий с общим remote **инициализируется
-  автоматически** (не нужно даже `init`); правила проекта и чужие блокировки попадают в
-  контекст Claude.
-- **Перед каждой правкой** — хук `PreToolUse` проверяет, не занят ли файл, и применяет
-  политику (заблокировать/спросить/разрешить).
-- **После правки** — файл автоматически «застолблён» за вами.
-- **Конец ответа** — реестр запушен, освободившиеся файлы сняты.
-
-Команды `/git-connector:*` нужны **только по желанию** — посмотреть статус, вмешаться
-вручную, поправить правила или политику. Можно и просто сказать Claude словами:
-«что сейчас занято?», «застолби за мной auth.ts и api.ts», «добавь правило: …»,
-«что там в отложенных?» — он вызовет нужное сам.
-
----
-
-## Установка
-
-Плагин — это Node-скрипты (без внешних зависимостей) + манифест Claude Code. Нужны
-установленные `node` (>=18) и `git`.
-
-1. Подключите этот каталог как плагин Claude Code — например, добавьте его как локальный
-   marketplace и установите плагин:
-
-   ```
-   /plugin marketplace add D:\Projects\GitConnector
-   /plugin install git-connector@gitconnector
-   ```
-
-   (Команды `/plugin` открывают интерактивную панель Claude Code — запускать в обычном
-   терминале `claude`. Альтернатива без marketplace — прописать хуки из `hooks/hooks.json`
-   в свой `settings.json`.)
-2. Дальше **ничего делать не нужно**: при первой сессии в репозитории с общим remote всё
-   инициализируется само (создаётся `.claude-connector/config.json` — локальный, в
-   `.gitignore`, ветка `claude-connector` и стартовые правила), а реестр пушится по ходу
-   работы.
-
-Ручная инициализация с параметрами (если нужно задать политику/ветку/owner):
-`/git-connector:init --policy defer --branch main`. Отключить авто-инициализацию для
-конкретного репо: переменная окружения `GIT_CONNECTOR_AUTOINIT=0`.
-
----
-
-## Команды (по желанию)
-
-| Команда | Назначение |
-|---------|-----------|
-| `/git-connector:init` | Инициализация: конфиг, ветка реестра, `.gitignore`, правила. |
-| `/git-connector:check <файлы…>` | Проверить, свободны ли файлы, до начала работы. |
-| `/git-connector:claim <файлы…> [--note …]` | Застолбить файлы, которые собираетесь править. |
-| `/git-connector:release <файлы…> \| --all` | Снять свои блокировки. |
-| `/git-connector:status` | Показать блокировки (свои/чужие) и очередь to-do. |
-| `/git-connector:sync` | Fetch, авто-освобождение свободных/смерженных, push. |
-| `/git-connector:todo [--recheck]` | Отложенные задачи; что уже можно возобновить. |
-| `/git-connector:rules [append <текст>]` | Показать/дополнить общие правила проекта. |
-| `/git-connector:config [get\|set …]` | Настройки (policy, ветка, owner, …). |
-
-Под капотом всё это — единый движок:
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/connector.js" <команда>`.
-
----
-
-## Автоматизация через хуки
-
-| Хук | Что делает |
-|-----|-----------|
-| `SessionStart` | fetch+reconcile реестра, авто-освобождение; вкидывает в контекст Claude: общие правила проекта, файлы, занятые другими, и готовые к возобновлению отложенные задачи. |
-| `PreToolUse` (Edit/Write/MultiEdit/NotebookEdit) | Перед правкой сверяется с реестром и применяет политику (allow / deny+очередь / ask). Свободные файлы авто-застолбливаются. |
-| `PostToolUse` | Обновляет «рабочий хэш» файла в вашей блокировке. |
-| `Stop` | Авто-освобождение и push реестра, чтобы другие машины увидели изменения. |
-
-Все хуки **fail-open**: при любой ошибке/оффлайне они не мешают вам работать.
-
----
-
-## Раздел правил проекта
-
-`rules/RULES.md` на ветке `claude-connector` — общие правила проекта для всех машин. Их
-показывают Claude в начале каждой сессии. Их можно:
-
-- дополнять вручную или командой `/git-connector:rules append "…"`;
-- попросить Claude отредактировать/переструктурировать — он соберёт полный новый документ и
-  применит его через `rules set --file <файл>`;
-- редактировать напрямую на ветке `claude-connector`.
-
----
-
-## Конфигурация (`.claude-connector/config.json`, локальная для машины)
-
-| Ключ | По умолчанию | Смысл |
-|------|--------------|-------|
-| `owner` | `email@host` | Ваша идентичность в реестре. |
-| `policy` | `defer` | `defer` / `overwrite` / `ask`. |
-| `integrationBranch` | `main` | Ветка, в которую все мержат; по ней определяется «смержено». |
-| `remote` | `origin` | Remote для обмена реестром. |
-| `syncBranch` | `claude-connector` | Ветка с реестром. |
-| `enabled` | `true` | `false` отключает все хуки. |
-| `autoClaimOnEdit` | `true` | Авто-claim при первой правке свободного файла. |
-| `ttlHours` | `72` | Локальный порог: блокировки старше считаются «протухшими». |
-
----
-
-## Ограничения (честно)
-
-- Это **мягкая, eventually-consistent координация**, а не жёсткий мьютекс. Она предотвращает
-  *большинство* коллизий, но между `fetch` двух машин есть окно.
-- Требуется **общий remote**. Без него всё работает только локально и синхронизируется
-  позже.
-- Освобождение «по мержу» определяется сравнением с `remote/integrationBranch` — убедитесь,
-  что все мержат в одну ветку и подтягивают её.
-- При включённом `core.autocrlf` blob-хэши одного и того же файла могут отличаться между
-  ОС. Для стабильной работы сравнения версий рекомендуется одинаковая политика окончаний
-  строк в команде (например, `.gitattributes` с `* text=auto eol=lf`).
-
----
-
-## Разработка
-
-```
-node scripts/selftest.js   # e2e-тест: bare-remote + 2 клона, все сценарии
+```bash
+node scripts/connector.js init
 ```
 
-Модули (`scripts/`): `util.js` (git-хелперы), `config.js`, `gitstore.js` (plumbing-стор),
-`locks.js` (модель блокировок), `deferred.js` (очередь to-do), `connector.js` (CLI),
-`hook-*.js` (интеграция с Claude Code).
+Run it inside a git repository. It creates machine-local config, adds the registry ref and
+seeds a shared rules file. `node scripts/connector.js status` shows who holds what.
 
-Лицензия: MIT.
+**The desktop app**:
+
+```bash
+cd desktop && npm install && npm start
+```
+
+## Configuration
+
+Machine-local, in `.claude-connector/config.json` inside each coordinated repository:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `owner` | `email@host` | Identity in the registry. |
+| `policy` | `defer` | What happens on a busy file: `defer` / `overwrite` / `ask`. |
+| `integrationBranch` | `main` | The branch everyone merges into; releasing a lock is judged against it. |
+| `remote` | `origin` | Remote used to exchange the registry. |
+| `syncBranch` | `claude-connector` | Ref holding the registry. |
+| `autoClaimOnEdit` | `true` | Claim a free file on first edit. |
+| `ttlHours` | `72` | Local threshold: a claim older than this is treated as stale. |
+
+`integrationBranch` is the one setting shared by the whole team rather than the machine.
+If two machines disagree about it they disagree about whether work is finished, and
+whichever has the wrong one holds every lock forever.
+
+## How it compares
+
+Being accurate about this matters more than being flattering:
+
+| | Enforced? | Server needed | Works with your git host | Covers AI agents |
+| --- | --- | --- | --- | --- |
+| **Perforce** | yes | yes | no (it replaces git) | no |
+| **Unity Version Control** | yes | yes | no | no |
+| **`git lfs lock`** | partly | host support | GitHub, GitLab | no |
+| **Anchorpoint** | yes | yes | yes | no |
+| **GitConnector** | no, advisory | **no** | any | **yes** |
+
+If you need a lock nobody can ignore, use Perforce. If you need coordination that costs
+nothing to adopt, leaves your workflow alone and covers the agents your team already runs,
+that is what this is for.
+
+## Limits, stated plainly
+
+- **Soft, eventually-consistent coordination, not a mutex.** It prevents most collisions;
+  between two machines' fetches there is a window.
+- **A shared remote is required.** Without one, everything works locally and reconciles later.
+- **Release-by-merge is judged against `remote/integrationBranch`.** Everyone has to merge
+  into the same branch and fetch it.
+- **Line endings matter.** With `core.autocrlf` on, the same file can hash differently
+  across machines. A `.gitattributes` with `* text=auto eol=lf` keeps comparisons stable.
+- **The desktop app is Windows-first.** The engine is platform-independent Node; the
+  installer and the pre-commit hook helper are not yet.
+
+## Development
+
+```bash
+node scripts/selftest.js                                # engine: registry, locks, queue, hooks
+node desktop/test/services.test.js                      # desktop backend against real repositories
+node desktop/test/renderer.test.js                      # renderer markup checks
+node desktop/test/prune.test.js                         # release-registry cleanup rules
+cd desktop && node build/stage.js && node test/smoke.js  # the built renderer, driven
+```
+
+The suites create real git repositories in a temp directory and remove them afterwards.
+Nothing touches the network.
+
+Engine modules under `scripts/`: `util.js` (git helpers), `config.js`, `gitstore.js`
+(plumbing store), `locks.js` (lock model), `queue.js`, `deferred.js`, `connector.js` (CLI),
+`hook-*.js` (Claude Code integration).
+
+The comments in this codebase carry the reasoning behind decisions that are not obvious
+from the code — why differential downloads are disabled, why a rename uses `-m` and never
+`-M`, why the background poll must not prompt for credentials but a push must. They are
+meant to be read before changing the lines around them.
+
+## Security
+
+- **No credentials live in this repository.** The update-feed token is injected from the
+  environment at build time into a file that is git-ignored and never committed.
+- **The renderer runs with `contextIsolation`, without node integration, under a strict
+  CSP** (`default-src 'none'; script-src 'self'`). It loads no remote content.
+- **Git is invoked with `execFile`, never through a shell**, so a path or a branch name
+  cannot turn into a command.
+- **The built-in console runs git and only git.** It is a console for the person using the
+  app on their own machine, with the reach they already have in a terminal.
+- **Hooks are installed on consent and are reversible.** Claude Code hooks are added to
+  `~/.claude/settings.json` when coordination is enabled. The optional pre-commit hook is
+  per-repository, never pushed, never blocks on error, and `git commit --no-verify` always
+  skips it.
+
+If you find something exploitable, please report it privately rather than in an issue.
+
+## License
+
+See [LICENSE](LICENSE). The source is published for review and for the teams using it;
+rights are reserved.
