@@ -99,6 +99,27 @@ function writeUpdateConfig() {
   console.log(token ? '  update token: injected' : '  update token: ABSENT (updater will stay disabled)');
 }
 
+/**
+ * Bake the changelog into the app so "What's new" works offline and after an update.
+ *
+ * RELEASE_NOTES.md itself is not shipped: it is a build input, in Markdown, and parsing
+ * it inside the app would put the parser (and the file) into every installation. The
+ * panel only ever needs the last few versions, already structured.
+ */
+function writeWhatsNew() {
+  const { parseVersions } = require('./release-notes');
+  const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
+  const versions = parseVersions(md, 5);
+  const file = path.join(STAGE, 'src', 'main', 'whatsnew.json');
+  fs.writeFileSync(file, JSON.stringify(versions, null, 2) + '\n');
+  const highlights = versions.reduce((n, v) => n + v.items.filter((i) => i.highlight).length, 0);
+  console.log(`  what's new: ${versions.length} version(s), ${highlights} highlighted`);
+  if (!versions.length) {
+    console.error("stage: RELEASE_NOTES.md produced no versions - What's new would ship empty.");
+    process.exit(1);
+  }
+}
+
 function main() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(STAGE, { recursive: true });
@@ -107,6 +128,7 @@ function main() {
   // The coordination engine ships as extraResources and must be obfuscated too.
   copyTree(path.join(DESKTOP, '..', 'scripts'), path.join(STAGE, 'scripts'), { obfuscate: OBFUSCATE });
   writeUpdateConfig();
+  writeWhatsNew();
 
   console.log(
     `stage: ${OBFUSCATE ? 'obfuscated ' + obfuscated + ' file(s), ' : ''}copied ${copied} file(s) -> build/stage`

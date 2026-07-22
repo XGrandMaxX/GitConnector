@@ -124,7 +124,7 @@ textarea { resize: none; }
   -webkit-app-region: drag;
   padding-right: calc(100vw - env(titlebar-area-width, 100vw));
 }
-#tabbar .repo-tabs, #tabbar .repo-tabs li, #tabbar .tab-add, #tabbar .brand em { -webkit-app-region: no-drag; }
+#tabbar .repo-tabs, #tabbar .repo-tabs li, #tabbar .tab-add, #tabbar .brand { -webkit-app-region: no-drag; }
 .repo-tabs { min-width: 0; }
 .tab-add { flex: none; }
 /* Overlays cover the header, and a covered header is a window that cannot be moved -
@@ -145,7 +145,9 @@ textarea { resize: none; }
 .modal { max-height: calc(100vh - 84px); display: flex; flex-direction: column; }
 .modal-body { overflow: auto; }
 #tabbar { display: flex; align-items: stretch; height: 39px; background: var(--tabbar); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; font-size: 13.5px; white-space: nowrap; display: flex; align-items: center; padding: 0 14px; }
+.brand { font-weight: 700; font-size: 13.5px; white-space: nowrap; display: flex; align-items: center; padding: 0 14px; cursor: pointer; }
+.brand:hover { background: var(--line-2); }
+.brand:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 .brand span { color: var(--accent); }
 /* Version next to the name: makes "did the update actually apply?" answerable at a
    glance, and turns every support question about versions into a screenshot. */
@@ -653,6 +655,25 @@ button.big { width: 100%; padding: 11px; font-size: 14px; border-radius: 8px; }
 .info:hover, .info:focus { border-color: var(--accent); color: var(--accent); outline: none; }
 .info:hover, .info:focus { color: var(--accent); border-color: var(--accent); outline: none; }
 .modal-foot { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+.modal-foot .set-hint { margin-right: auto; align-self: center; }
+
+/* What's new: a changelog is prose, so it gets more width than a form does. */
+.modal.wide { width: 640px; }
+.wn-ver { padding: 12px 0 4px; border-top: 1px solid var(--line); }
+.wn-ver:first-child { border-top: 0; padding-top: 4px; }
+.wn-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.wn-num { font-weight: 700; font-size: 14px; }
+.wn-now { font-size: 10px; font-weight: 600; color: var(--green); border: 1px solid var(--green); border-radius: 999px; padding: 1px 7px; }
+.wn-item { display: flex; gap: 8px; padding: 5px 0; }
+.wn-mark { flex: none; width: 16px; text-align: center; color: var(--text-faint); }
+.wn-item.big .wn-mark { color: var(--gold); }
+.wn-text { min-width: 0; }
+.wn-title { font-weight: 600; }
+.wn-item.big .wn-title { color: var(--gold); }
+.wn-body { color: var(--text-dim); font-size: 12px; line-height: 1.45; margin-top: 2px; }
+/* The speed/optimisation items the user asked to see set apart from the rest. */
+.wn-big-band { margin: 2px 0 8px; padding: 8px 10px; border: 1px solid var(--gold); border-radius: 8px; background: var(--lb-stale-bg); }
+.wn-big-band .wn-band-title { font-size: 11px; font-weight: 700; color: var(--gold); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
 
 /* Coordination: the integration-branch warning and the bulk release button. */
 .coord-warn { margin: 0 0 10px; padding: 9px 12px; border-radius: var(--radius); font-size: 12px; line-height: 1.5;

@@ -7,6 +7,7 @@
 
 const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
 const { RepoManager } = require('./repo-manager');
 const { registerIpc, mutationsInFlight } = require('./ipc');
@@ -433,6 +434,23 @@ app.whenReady().then(() => {
   ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('app:version', () => ({ ok: true, data: app.getVersion() }));
+
+  // The changelog, baked in at build time (see build/stage.js). Running from source there
+  // is no baked copy, so parse RELEASE_NOTES.md directly - otherwise the panel would be
+  // empty for exactly the person most likely to be editing it.
+  ipcMain.handle('app:whatsNew', () => {
+    try {
+      const baked = path.join(__dirname, 'whatsnew.json');
+      if (fs.existsSync(baked)) {
+        return { ok: true, data: { current: app.getVersion(), versions: JSON.parse(fs.readFileSync(baked, 'utf8')) } };
+      }
+      const md = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'RELEASE_NOTES.md'), 'utf8');
+      const { parseVersions } = require('../../build/release-notes');
+      return { ok: true, data: { current: app.getVersion(), versions: parseVersions(md, 5) } };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
 
   // Self-scheduling poll loop so the interval honours the current pollSeconds setting
   // (lower = teammates' locks show up faster). Bounded, non-overlapping.

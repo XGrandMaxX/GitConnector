@@ -76,14 +76,11 @@ function englishBlock(markdown, version) {
  * @param {string} version   e.g. "0.6.2"
  * @returns {string} "Changes:\n-item\n-item", at most MAX_CHARS characters, or ''
  */
-function compactNotes(markdown, version) {
-  const body = englishBlock(markdown, version);
-  if (!body) return '';
-
-  // Top-level bullets only: an indented one is a sub-point of the bullet above it.
+/** Top-level bullets only: an indented line is a sub-point of the bullet above it. */
+function topBullets(body) {
   const bullets = [];
   let current = null;
-  for (const line of body.split('\n')) {
+  for (const line of String(body || '').split('\n')) {
     if (/^- /.test(line)) {
       if (current) bullets.push(current);
       current = line.replace(/^- /, '');
@@ -95,6 +92,14 @@ function compactNotes(markdown, version) {
     }
   }
   if (current) bullets.push(current);
+  return bullets;
+}
+
+function compactNotes(markdown, version) {
+  const body = englishBlock(markdown, version);
+  if (!body) return '';
+
+  const bullets = topBullets(body);
 
   const items = bullets.map(leadOf).filter(Boolean).slice(0, MAX_ITEMS);
   if (!items.length) return '';
@@ -119,4 +124,48 @@ function compactNotes(markdown, version) {
   return [header, ...out].join('\n');
 }
 
-module.exports = { compactNotes, sectionFor, englishBlock, leadOf, plain, MAX_CHARS };
+/** Every "## <version>" heading, in the order the file lists them (newest first). */
+function versionsIn(markdown) {
+  const out = [];
+  const re = /^##[ \t]+(\d+\.\d+\.\d+)[ \t]*$/gm;
+  let m;
+  while ((m = re.exec(String(markdown || '')))) out.push(m[1]);
+  return out;
+}
+
+/**
+ * The changelog as data, for the What's new panel.
+ *
+ * The long Russian prose is what ships here, not the `<!-- en -->` list: that one exists
+ * to fit a 300-character update dialog, while this panel has room for the real thing -
+ * and the real thing is what someone opens a changelog to read.
+ *
+ * A bullet starting with the highlight marker is called out separately. It is authored,
+ * never guessed: "is this a big one" is a judgement about the change, and a keyword
+ * search for "faster" would both miss deliberate work and promote passing mentions.
+ *
+ * @returns {Array<{version:string, items:Array<{title:string, body:string, highlight:boolean}>}>}
+ */
+const HIGHLIGHT = '⚡'; // high voltage sign
+function parseVersions(markdown, limit = 5) {
+  return versionsIn(markdown).slice(0, limit).map((version) => {
+    // HTML comments carry the English list and build notes - not part of the story.
+    const body = sectionFor(markdown, version).replace(/<!--[\s\S]*?-->/g, '');
+    const items = topBullets(body)
+      .map((raw) => {
+        const highlight = raw.trimStart().startsWith(HIGHLIGHT);
+        const text = raw.replace(/^\s*⚡\s*/, '');
+        const bold = /\*\*([\s\S]+?)\*\*/.exec(text);
+        const title = bold ? plain(bold[1].replace(/[`*]/g, '')).replace(/[.\s]+$/, '') : '';
+        const rest = bold ? text.slice(text.indexOf(bold[0]) + bold[0].length) : text;
+        return { title, body: plain(rest.replace(/[`*]/g, '')), highlight };
+      })
+      .filter((i) => i.title || i.body);
+    return { version, items };
+  });
+}
+
+module.exports = {
+  compactNotes, sectionFor, englishBlock, leadOf, plain, topBullets,
+  versionsIn, parseVersions, HIGHLIGHT, MAX_CHARS,
+};

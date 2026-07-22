@@ -13,7 +13,7 @@
     <div id="app">
       <!-- Repo tabs + toolbar -->
       <header id="tabbar">
-        <div class="brand">Git<span>Connector</span><em id="brand-version" title="Installed version"></em></div>
+        <div class="brand" id="brand" role="button" tabindex="0" title="What's new - recent versions and what changed">Git<span>Connector</span><em id="brand-version"></em></div>
         <ul id="repo-tabs" class="repo-tabs"></ul>
         <button id="btn-add" class="tab-add" title="Add repository folder">＋</button>
         <div class="spacer"></div>
@@ -449,6 +449,17 @@
           <div class="modal-foot">
             <button id="branch-cancel">Cancel</button>
             <button id="branch-go" class="accent">Create</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="whatsnew-modal" class="modal-backdrop hidden">
+        <div class="modal wide">
+          <div class="modal-head"><span>What's new</span><span class="x" id="whatsnew-close">✕</span></div>
+          <div class="modal-body" id="whatsnew-body"></div>
+          <div class="modal-foot">
+            <span id="whatsnew-note" class="set-hint"></span>
+            <button id="whatsnew-ok" class="accent">Close</button>
           </div>
         </div>
       </div>

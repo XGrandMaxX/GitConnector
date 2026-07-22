@@ -782,6 +782,53 @@ async function deleteLocalBranch(name) {
   });
 }
 /**
+ * What's new: the last few versions and what changed in each.
+ *
+ * The changelog is shipped as data (build/stage.js bakes it in), so this never touches
+ * the network and works on a machine that has never reached the server. Items marked as
+ * highlights - the speed and optimisation work - are lifted into a band of their own at
+ * the top of their version, because those are the ones worth restarting for; the rest
+ * follow underneath in the order they were written.
+ */
+async function openWhatsNew() {
+  const body = $('whatsnew-body');
+  const note = $('whatsnew-note');
+  $('whatsnew-modal').classList.remove('hidden');
+  body.textContent = 'Loading…';
+  note.textContent = '';
+  const res = await invoke('app:whatsNew').catch(() => null);
+  const versions = (res && res.versions) || [];
+  if (!versions.length) {
+    body.textContent = 'No release notes are available in this build.';
+    return;
+  }
+  const current = (res && res.current) || '';
+  const item = (i) =>
+    '<div class="wn-item' + (i.highlight ? ' big' : '') + '">' +
+      '<span class="wn-mark">' + (i.highlight ? '⚡' : '•') + '</span>' +
+      '<div class="wn-text">' +
+        (i.title ? '<div class="wn-title">' + esc(i.title) + '</div>' : '') +
+        (i.body ? '<div class="wn-body">' + esc(i.body) + '</div>' : '') +
+      '</div>' +
+    '</div>';
+  body.innerHTML = versions.map((v) => {
+    const big = v.items.filter((i) => i.highlight);
+    const rest = v.items.filter((i) => !i.highlight);
+    return '<div class="wn-ver">' +
+      '<div class="wn-head"><span class="wn-num">' + esc(v.version) + '</span>' +
+        (v.version === current ? '<span class="wn-now">installed</span>' : '') + '</div>' +
+      (big.length
+        ? '<div class="wn-big-band"><div class="wn-band-title">Speed and optimisation</div>' +
+            big.map(item).join('') + '</div>'
+        : '') +
+      rest.map(item).join('') +
+    '</div>';
+  }).join('');
+  note.textContent = current ? 'Installed: ' + current : '';
+}
+function closeWhatsNew() { $('whatsnew-modal').classList.add('hidden'); }
+
+/**
  * New-branch dialog.
  *
  * This used to call window.prompt(), which Electron does not implement at all - the
@@ -3861,6 +3908,14 @@ function wire() {
   };
   $('branch-close').onclick = closeBranchDialog;
   $('branch-cancel').onclick = closeBranchDialog;
+  $('brand').onclick = () => { openWhatsNew().catch(() => {}); };
+  // The brand is a div, so the keyboard needs telling it is a button.
+  $('brand').onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openWhatsNew().catch(() => {}); }
+  };
+  $('whatsnew-close').onclick = closeWhatsNew;
+  $('whatsnew-ok').onclick = closeWhatsNew;
+  $('whatsnew-modal').onclick = (e) => { if (e.target === $('whatsnew-modal')) closeWhatsNew(); };
   $('branch-go').onclick = createBranchFromDialog;
   $('branch-modal').onclick = (e) => { if (e.target === $('branch-modal')) closeBranchDialog(); };
   $('branch-name').onkeydown = (e) => { if (e.key === 'Enter') createBranchFromDialog(); };

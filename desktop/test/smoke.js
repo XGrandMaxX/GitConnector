@@ -71,6 +71,16 @@ const CANNED = {
   'app:version': '0.0.0-test',
   'update:state': { enabled: false, log: [] },
 };
+// The REAL baked changelog, not a fixture: the point of this check is that what the build
+// produced renders, so a stub of my own devising would test nothing.
+try {
+  CANNED['app:whatsNew'] = {
+    current: '0.0.0-test',
+    versions: JSON.parse(require('fs').readFileSync(__WHATSNEW__, 'utf8')),
+  };
+} catch (e) {
+  CANNED['app:whatsNew'] = { current: '0.0.0-test', versions: [] };
+}
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch) => Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null }),
   on: () => () => {},
@@ -97,6 +107,18 @@ const DRIVE_FOCUS = `(async () => {
     requestAnimationFrame(step);
   });
   const seen = {};
+  // What's new: clicking the brand must actually fill the panel, and the speed items must
+  // land in their own band rather than being mixed into the ordinary list.
+  document.getElementById('brand').click();
+  for (let i = 0; i < 40 && !document.querySelector('#whatsnew-body .wn-ver'); i++) await frames(2);
+  seen.wnVersions = document.querySelectorAll('#whatsnew-body .wn-ver').length;
+  seen.wnItems = document.querySelectorAll('#whatsnew-body .wn-item').length;
+  seen.wnBands = document.querySelectorAll('#whatsnew-body .wn-big-band').length;
+  seen.wnBigOutsideBand = Array.from(document.querySelectorAll('#whatsnew-body .wn-item.big'))
+    .filter((el) => !el.closest('.wn-big-band')).length;
+  seen.wnEmptyText = (document.getElementById('whatsnew-body').textContent || '').trim().slice(0, 40);
+  closeWhatsNew();
+
   document.getElementById('branch-modal').classList.add('hidden');
   openBranchDialog();
   await frames(12);
@@ -251,7 +273,9 @@ app.whenReady().then(async () => {
   console.log('\n[smoke: ' + (RENDERER.includes('stage') ? 'BUILT (obfuscated)' : 'source') + ' renderer]');
 
   const preloadFile = path.join(os.tmpdir(), 'gc-smoke-preload.js');
-  fs.writeFileSync(preloadFile, PRELOAD);
+  // RENDERER is <root>/src/renderer; the baked changelog sits beside it in src/main.
+  const whatsNew = path.join(RENDERER, '..', 'main', 'whatsnew.json');
+  fs.writeFileSync(preloadFile, PRELOAD.replace('__WHATSNEW__', JSON.stringify(whatsNew)));
 
   const w = new BrowserWindow({
     width: 1280, height: 800, show: false,
@@ -281,6 +305,12 @@ app.whenReady().then(async () => {
   }
 
   const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  check('clicking the brand lists recent versions',
+    focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 5 && focusSeen.wnItems > 0,
+    JSON.stringify({ versions: focusSeen && focusSeen.wnVersions, items: focusSeen && focusSeen.wnItems, text: focusSeen && focusSeen.wnEmptyText }));
+  check('speed and optimisation items are set apart',
+    focusSeen && focusSeen.wnBands > 0 && focusSeen.wnBigOutsideBand === 0,
+    JSON.stringify({ bands: focusSeen && focusSeen.wnBands, stray: focusSeen && focusSeen.wnBigOutsideBand }));
   check('the New branch dialog opens with the caret in its field',
     focusSeen && focusSeen.branch === 'branch-name', JSON.stringify(focusSeen));
   check('...and so does the Add remote dialog',
