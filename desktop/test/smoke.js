@@ -298,6 +298,40 @@ const DRIVE = `(() => {
 
   // ---- every dialog opens, and fits inside the window ----
   out.dialogs = [];
+  // ---- Del on a selection ----
+  // What Del offers depends on which list the files are in, and Discard is the one
+  // action that cannot be undone - so it must never be the default focus.
+  // The handler is deliberately scoped to Local Changes, so go there first.
+  setView('changes');
+  var pressDel = function () {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  };
+  clearPicked();
+  picked.unstaged.add('Assets/Scenes/UI/MainMenu.unity');
+  pressDel();
+  out.delUnstagedOpen = !document.getElementById('delkey-modal').classList.contains('hidden');
+  out.delUnstagedHasUnstage = !document.getElementById('delkey-unstage').classList.contains('hidden');
+  out.delListed = document.querySelectorAll('#delkey-list li').length;
+  closeDelKey();
+
+  clearPicked();
+  picked.staged.add('Assets/Scripts/Player.cs');
+  pressDel();
+  out.delStagedOpen = !document.getElementById('delkey-modal').classList.contains('hidden');
+  out.delStagedHasUnstage = !document.getElementById('delkey-unstage').classList.contains('hidden');
+  closeDelKey();
+
+  // Nothing selected: Del must do nothing at all.
+  clearPicked();
+  pressDel();
+  out.delWithNoSelection = !document.getElementById('delkey-modal').classList.contains('hidden');
+  closeDelKey();
+
+  // The folder menu marks its destructive row the same way the file menu does.
+  var fm = folderMenuItems('Assets/Scenes', false).filter(function (i) { return i !== 'sep'; });
+  out.folderDanger = fm.filter(function (i) { return i.danger === true; }).length;
+  out.folderDiscardLabel = (fm.filter(function (i) { return i.danger === true; })[0] || {}).label || '';
+
   // ---- update channel ----
   // Two channels, and the stored one is reflected when Settings opens. Beta must never
   // be the default: a fresh install following prereleases would be a surprise.
@@ -457,6 +491,18 @@ app.whenReady().then(async () => {
   check('New branch from the + button starts from the current branch',
     out.branchFromButton === 'dev' && out.branchFromDataset === '',
     JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
+  check('Del on unstaged files offers only Discard',
+    out.delUnstagedOpen === true && out.delUnstagedHasUnstage === false,
+    JSON.stringify({ open: out.delUnstagedOpen, unstageShown: out.delUnstagedHasUnstage }));
+  check('...and lists the files it would act on', out.delListed === 1, JSON.stringify(out.delListed));
+  check('Del on staged files offers Unstage as well',
+    out.delStagedOpen === true && out.delStagedHasUnstage === true,
+    JSON.stringify({ open: out.delStagedOpen, unstageShown: out.delStagedHasUnstage }));
+  check('Del with nothing selected does nothing', out.delWithNoSelection === false);
+  check('Discard folder is marked destructive, like the file action',
+    out.folderDanger === 1 && /Discard/i.test(out.folderDiscardLabel),
+    JSON.stringify({ danger: out.folderDanger, label: out.folderDiscardLabel }));
+
   check('Settings offers a stable and a beta channel',
     JSON.stringify(out.channelButtons) === JSON.stringify(['stable', 'beta']),
     JSON.stringify(out.channelButtons));

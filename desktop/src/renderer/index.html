@@ -448,6 +448,21 @@
         </div>
       </div>
 
+      <div id="delkey-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span id="delkey-title" data-i18n="del.title">Selected files</span><span class="x" id="delkey-close">✕</span></div>
+          <div class="modal-body">
+            <div id="delkey-what" class="set-hint"></div>
+            <ul id="delkey-list" class="filelist delkey-list"></ul>
+          </div>
+          <div class="modal-foot">
+            <button id="delkey-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="delkey-unstage" data-i18n="menu.unstage">Unstage</button>
+            <button id="delkey-discard" class="danger-btn" data-i18n="menu.discard">Discard changes</button>
+          </div>
+        </div>
+      </div>
+
       <div id="rename-modal" class="modal-backdrop hidden">
         <div class="modal">
           <div class="modal-head"><span data-i18n="branch.renameTitle">Rename branch</span><span class="x" id="rename-close">✕</span></div>

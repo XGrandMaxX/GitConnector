@@ -20,6 +20,14 @@
 
 const BUNDLES = {
   en: {
+    'del.title': 'Selected files',
+    'del.titleStaged': 'Files in the index',
+    'del.titleUnstaged': 'Uncommitted changes',
+    'del.whatStaged': 'Take {n} file(s) out of the index, or throw the changes away entirely? Discarding cannot be undone.',
+    'del.whatUnstaged': 'Throw away the changes to {n} file(s)? This cannot be undone.',
+    'menu.stageFolder': 'Stage folder ({n})',
+    'menu.unstageFolder': 'Unstage folder ({n})',
+    'menu.discardFolder': 'Discard folder ({n})',
     'ui.updateChannel': 'Updates',
     'ui.channelStable': 'Stable',
     'ui.channelBeta': 'Beta',
@@ -273,6 +281,14 @@ const BUNDLES = {
   },
 
   ru: {
+    'del.title': 'Выбранные файлы',
+    'del.titleStaged': 'Файлы в индексе',
+    'del.titleUnstaged': 'Незакоммиченные изменения',
+    'del.whatStaged': 'Убрать {n} файл(ов) из индекса или выбросить правки совсем? Выброшенное вернуть нельзя.',
+    'del.whatUnstaged': 'Выбросить правки в {n} файле(ах)? Вернуть их будет нельзя.',
+    'menu.stageFolder': 'Папку в индекс ({n})',
+    'menu.unstageFolder': 'Папку из индекса ({n})',
+    'menu.discardFolder': 'Отменить изменения в папке ({n})',
     'ui.updateChannel': 'Обновления',
     'ui.channelStable': 'Стабильные',
     'ui.channelBeta': 'Beta',

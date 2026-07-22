@@ -1616,15 +1616,17 @@ function folderMenuItems(dir, staged) {
   const n = files.length;
   const items = [
     staged
-      ? { label: `Unstage folder (${n})`, action: () => rowAction('unstage', files) }
-      : { label: `Stage folder (${n})`, action: () => rowAction('stage', files) },
+      ? { label: t('menu.unstageFolder', { n }), action: () => rowAction('unstage', files) }
+      : { label: t('menu.stageFolder', { n }), action: () => rowAction('stage', files) },
     'sep',
     { label: t('menu.showInExplorer'), action: () => invoke('app:reveal', { path: absPath(dir), folder: true }) },
     { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(dir).catch(() => {}) },
   ];
   if (!staged) {
     items.push('sep');
-    items.push({ label: `Discard folder (${n})`, className: 'danger', action: () => rowAction('discard', files) });
+    // `danger` is what openContextMenu reads; `className` was ignored, so this row was the
+    // one destructive action in the app that did not look like one.
+    items.push({ label: t('menu.discardFolder', { n }), danger: true, action: () => rowAction('discard', files) });
   }
   return items;
 }
@@ -1734,6 +1736,51 @@ function clearPicked() {
   picked.staged.clear();
   picked.unstaged.clear();
   picked.anchor = null;
+}
+
+/**
+ * Del on a selection of files.
+ *
+ * What Del can mean depends on which list the files are in, and the two meanings are not
+ * equally serious - so it asks rather than picking one:
+ *
+ *   staged   - take them out of the index, or throw the change away entirely
+ *   unstaged - only the second of those exists; there is no index entry to remove
+ *
+ * The names are listed, not just counted. "Discard 12 files?" is a number to agree with;
+ * a list is a decision, and this is the one action in the app that cannot be undone.
+ */
+let delkeyTargets = { files: [], staged: false };
+
+function openDelKey(files, staged) {
+  if (!files.length) return;
+  delkeyTargets = { files, staged };
+  $('delkey-title').textContent = staged ? t('del.titleStaged') : t('del.titleUnstaged');
+  $('delkey-what').textContent = staged
+    ? t('del.whatStaged', { n: files.length })
+    : t('del.whatUnstaged', { n: files.length });
+  const ul = $('delkey-list');
+  ul.innerHTML = '';
+  for (const p of files) {
+    const li = document.createElement('li');
+    li.textContent = p;
+    li.title = p;
+    ul.appendChild(li);
+  }
+  // Unstaging an unstaged file is not a thing, so that button is simply absent there.
+  $('delkey-unstage').classList.toggle('hidden', !staged);
+  $('delkey-modal').classList.remove('hidden');
+  // Cancel takes the focus: Enter on an open dialog must not throw work away.
+  focusField($('delkey-cancel'));
+}
+
+function closeDelKey() { $('delkey-modal').classList.add('hidden'); }
+
+async function delKeyAct(act) {
+  const { files } = delkeyTargets;
+  closeDelKey();
+  if (!files.length) return;
+  await rowAction(act, files, { confirmed: true });
 }
 
 // ---- Changes -------------------------------------------------------------
@@ -1988,7 +2035,7 @@ function renderChanges() {
 // The signature of the diff currently on screen, so an unchanged one is not re-fetched.
 let shownDiffSig = null;
 /** `file` may be one path or several - every action here works on a set. */
-async function rowAction(action, file) {
+async function rowAction(action, file, opts = {}) {
   const files = Array.isArray(file) ? file : [file];
   const one = files[0];
   const many = files.length > 1 ? ` (${files.length} files)` : '';
@@ -2005,7 +2052,7 @@ async function rowAction(action, file) {
     const c = (state.overview && state.overview.coordination) || {};
     return openHandoff(one, (c.waitersByPath || {})[one] || []);
   }
-  if (action === 'discard') {
+  if (action === 'discard' && !opts.confirmed) {
     const what = files.length > 1 ? `${files.length} files` : one;
     if (!confirm(`Discard changes to ${what}? This cannot be undone.`)) return;
   }
@@ -4106,6 +4153,28 @@ function wire() {
   };
   $('branch-close').onclick = closeBranchDialog;
   $('branch-cancel').onclick = closeBranchDialog;
+  $('delkey-close').onclick = closeDelKey;
+  $('delkey-cancel').onclick = closeDelKey;
+  $('delkey-modal').onclick = (e) => { if (e.target === $('delkey-modal')) closeDelKey(); };
+  $('delkey-unstage').onclick = () => { delKeyAct('unstage').catch(() => {}); };
+  $('delkey-discard').onclick = () => { delKeyAct('discard').catch(() => {}); };
+
+  // Del acts on the current selection in Local Changes. Guarded so it cannot fire
+  // while a dialog is open, while typing a commit message, or from another view -
+  // a key that throws away work must be certain about what it was aimed at.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Delete') return;
+    if (state.view !== 'changes') return;
+    if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+    const staged = picked.staged.size > 0;
+    const files = staged ? [...picked.staged] : [...picked.unstaged];
+    if (!files.length) return;
+    e.preventDefault();
+    openDelKey(files, staged);
+  });
+
   $('rename-close').onclick = closeRenameBranch;
   $('rename-cancel').onclick = closeRenameBranch;
   $('rename-go').onclick = () => { renameBranchFromDialog().catch(() => {}); };

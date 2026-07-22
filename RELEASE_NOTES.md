@@ -24,6 +24,44 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.15.1
+
+<!-- short
+- **Del acts on the selected files**, asking what to do: unstage them, or throw the changes away.
+- **"Discard folder" is red**, like every other action that cannot be undone.
+-->
+
+<!-- ru
+- **Del работает по выделенным файлам.** Открывается панель с перечнем того, что будет
+  затронуто, и вариантами: для файлов в индексе — убрать из индекса или выбросить правки,
+  для остальных — только выбросить.
+
+- **«Отменить изменения в папке» стало красным**, как и все остальные необратимые действия.
+  У пункта был указан не тот признак, поэтому цвет не применялся никогда — единственное
+  разрушительное действие в приложении, которое не выглядело таковым.
+
+- В панели перечисляются сами файлы, а не только их количество: «Выбросить 12 файлов?» —
+  это число, с которым соглашаешься, а список — решение, которое принимаешь. Фокус стоит
+  на «Отмена»: Enter в открытом окне не должен уничтожать работу.
+
+- Del намеренно работает только во вкладке «Локальные изменения», не срабатывает при
+  открытом диалоге и при вводе текста.
+-->
+
+- **Del acts on the selected files.** It opens a panel listing exactly what would be
+  affected, with the choices that apply: files in the index can be unstaged or discarded,
+  files outside it can only be discarded.
+
+- **"Discard folder" is red now**, like every other action that cannot be undone. The row
+  carried the wrong property, so the colour never applied - the one destructive action in
+  the app that did not look like one.
+
+- The panel lists the files rather than counting them. "Discard 12 files?" is a number to
+  agree with; a list is a decision. Cancel holds the focus, so Enter on an open dialog
+  cannot throw work away.
+
+- Del is scoped to Local Changes, ignored while a dialog is open, and ignored while typing.
+
 ## 0.15.0
 
 <!-- short

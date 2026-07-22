@@ -323,6 +323,15 @@ body.resizing.row { cursor: row-resize; }
 .ctx-item:hover { background: var(--sel); }
 .ctx-item.danger { color: var(--red); }
 .ctx-item.danger:hover { background: var(--lb-busy-bg); }
+
+/* A button that throws work away should not look like the one beside it that does not. */
+button.danger-btn { color: var(--red); border-color: var(--red); }
+button.danger-btn:hover { background: var(--red); color: #fff; border-color: var(--red); }
+
+/* The Del dialog lists what is about to be acted on: seeing the names is the difference
+   between confirming a count and confirming a decision. */
+.delkey-list { max-height: 220px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.delkey-list li { padding: 3px 8px; }
 .ctx-item.disabled { color: var(--text-faint); cursor: default; }
 .ctx-item.disabled:hover { background: none; }
 .ctx-label { flex: 1; }
