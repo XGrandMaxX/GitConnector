@@ -81,6 +81,15 @@ try {
 } catch (e) {
   CANNED['app:whatsNew'] = { current: '0.0.0-test', versions: [] };
 }
+// One synthetic version with a highlight, so the band is exercised whatever the real
+// changelog happens to contain right now - the last five versions may carry none.
+CANNED['app:whatsNew'].versions = [{
+  version: '9.9.9',
+  items: [
+    { title: 'Something got faster', body: 'measured', highlight: true },
+    { title: 'Something got fixed', body: 'also measured', highlight: false },
+  ],
+}].concat(CANNED['app:whatsNew'].versions || []);
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch) => Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null }),
   on: () => () => {},
@@ -130,6 +139,12 @@ const DRIVE_FOCUS = `(async () => {
   seen.wnBigOutsideBand = Array.from(document.querySelectorAll('#whatsnew-body .wn-item.big'))
     .filter((el) => !el.closest('.wn-big-band')).length;
   seen.wnEmptyText = (document.getElementById('whatsnew-body').textContent || '').trim().slice(0, 40);
+  // How many highlights the built changelog actually carries. Requiring at least one
+  // would tie this check to whatever the last five versions happen to contain.
+  const wn = await window.api.invoke('app:whatsNew');
+  const vs = (wn && wn.data && wn.data.versions) || [];
+  seen.wnExpectedBig = vs.reduce((n, v) => n + v.items.filter((i) => i.highlight).length, 0);
+  seen.wnBigRendered = document.querySelectorAll('#whatsnew-body .wn-item.big').length;
   closeWhatsNew();
 
   document.getElementById('branch-modal').classList.add('hidden');
@@ -419,11 +434,13 @@ app.whenReady().then(async () => {
     Math.abs(focusSeen.fsSmall / focusSeen.fsNormal - 0.75) < 0.02,
     JSON.stringify({ normal: focusSeen && focusSeen.fsNormal, compact: focusSeen && focusSeen.fsCompact, small: focusSeen && focusSeen.fsSmall }));
   check('clicking the brand lists recent versions',
-    focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 5 && focusSeen.wnItems > 0,
+    focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 6 && focusSeen.wnItems > 0,
     JSON.stringify({ versions: focusSeen && focusSeen.wnVersions, items: focusSeen && focusSeen.wnItems, text: focusSeen && focusSeen.wnEmptyText }));
   check('speed and optimisation items are set apart',
-    focusSeen && focusSeen.wnBands > 0 && focusSeen.wnBigOutsideBand === 0,
-    JSON.stringify({ bands: focusSeen && focusSeen.wnBands, stray: focusSeen && focusSeen.wnBigOutsideBand }));
+    focusSeen && focusSeen.wnBigRendered === focusSeen.wnExpectedBig &&
+    focusSeen.wnBigOutsideBand === 0 &&
+    (focusSeen.wnExpectedBig > 0 ? focusSeen.wnBands > 0 : focusSeen.wnBands === 0),
+    JSON.stringify({ expected: focusSeen && focusSeen.wnExpectedBig, rendered: focusSeen && focusSeen.wnBigRendered, bands: focusSeen && focusSeen.wnBands, stray: focusSeen && focusSeen.wnBigOutsideBand }));
   check('the New branch dialog opens with the caret in its field',
     focusSeen && focusSeen.branch === 'branch-name', JSON.stringify(focusSeen));
   check('...and so does the Add remote dialog',
