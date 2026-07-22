@@ -13,9 +13,9 @@
     <div id="app">
       <!-- Repo tabs + toolbar -->
       <header id="tabbar">
-        <div class="brand" id="brand" role="button" tabindex="0" title="What's new - recent versions and what changed">Git<span>Connector</span><em id="brand-version"></em></div>
+        <div class="brand" id="brand" role="button" tabindex="0" title="What's new - recent versions and what changed" data-i18n-title="tip.whatsNew">Git<span>Connector</span><em id="brand-version"></em></div>
         <ul id="repo-tabs" class="repo-tabs"></ul>
-        <button id="btn-add" class="tab-add" title="Add repository folder">＋</button>
+        <button id="btn-add" class="tab-add" title="Add repository folder" data-i18n-title="tip.addRepo">＋</button>
         <div class="spacer"></div>
       </header>
       <div id="progress" class="progress hidden"><div class="bar"></div></div>
@@ -28,19 +28,19 @@
           <!-- Repo actions live with the repo, not in a global header: they all act on
                the project shown below them, and the counts belong next to the branch. -->
           <div id="toolbar" class="repo-actions hidden">
-            <button data-act="fetch" title="Fetch: download commits and refs from the remote (no local changes)">
+            <button data-act="fetch" title="Fetch: download commits and refs from the remote (no local changes)" data-i18n-title="tip.fetch">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v7"/><path d="M5 6l3 3 3-3"/><path d="M3 12.5h10"/></svg>
               <span class="tl" data-i18n="ui.fetch">Fetch</span>
             </button>
-            <button data-act="pull" title="Pull: fetch and merge the remote into your current branch">
+            <button data-act="pull" title="Pull: fetch and merge the remote into your current branch" data-i18n-title="tip.pull">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v9"/><path d="M4.5 7.5L8 11l3.5-3.5"/></svg>
               <span class="tl" data-i18n="ui.pull">Pull</span><span id="behind" class="act-count"></span>
             </button>
-            <button data-act="push" title="Push: upload your commits to the remote">
+            <button data-act="push" title="Push: upload your commits to the remote" data-i18n-title="tip.push">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V5"/><path d="M4.5 8.5L8 5l3.5 3.5"/></svg>
               <span class="tl" data-i18n="ui.push">Push</span><span id="ahead" class="act-count"></span>
             </button>
-            <button data-act="sync" class="wide" title="Sync file locks: publish your claims and pick up teammates'. Advisory only - does NOT touch your code or branches.">
+            <button data-act="sync" class="wide" title="Sync file locks: publish your claims and pick up teammates'. Advisory only - does NOT touch your code or branches." data-i18n-title="tip.syncLocks">
               <svg class="tico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M12.9 3v2.6h-2.6"/></svg>
               <span class="tl" data-i18n="ui.syncLocks">Sync locks</span>
             </button>
@@ -51,24 +51,24 @@
             <li class="nav-item active" data-view="changes">
               <span class="ic">◔</span> <span data-i18n="ui.localChanges">Local Changes</span> <span id="n-changes" class="pill"></span>
             </li>
-            <li class="nav-item" data-view="history" title="Every commit in this repository, across all branches">
+            <li class="nav-item" data-view="history" title="Every commit in this repository, across all branches" data-i18n-title="tip.allCommits">
               <span class="ic">⎇</span> <span data-i18n="ui.allCommits">All Commits</span> <span id="n-history" class="pill"></span>
             </li>
-            <li class="nav-item" data-view="coord" title="Which files are being edited elsewhere, and the rules this team agreed on">
+            <li class="nav-item" data-view="coord" title="Which files are being edited elsewhere, and the rules this team agreed on" data-i18n-title="tip.coordination">
               <span class="ic">🔒</span> <span data-i18n="ui.coordination">Coordination</span> <span id="n-coord" class="pill warn"></span>
             </li>
           </ul>
           <div class="side-section">
             <div class="side-title">
               <span class="tri">▾</span> <span data-i18n="ui.branches">Branches</span>
-              <button id="btn-new-branch" class="side-btn" title="Create a new branch" data-i18n="ui.new">+ New</button>
+              <button id="btn-new-branch" class="side-btn" title="Create a new branch" data-i18n-title="tip.newBranch" data-i18n="ui.new">+ New</button>
             </div>
             <ul id="side-branches" class="tree"></ul>
           </div>
           <div class="side-section">
             <div class="side-title">
               <span class="tri">▾</span> <span data-i18n="ui.remotes">Remotes</span>
-              <button id="btn-new-remote" class="side-btn" title="Add another remote repository (git remote add)" data-i18n="ui.new">+ New</button>
+              <button id="btn-new-remote" class="side-btn" title="Add another remote repository (git remote add)" data-i18n-title="tip.addRemote" data-i18n="ui.new">+ New</button>
             </div>
             <ul id="side-remotes" class="tree"></ul>
           </div>
@@ -81,7 +81,7 @@
             <ul id="side-stashes" class="tree"></ul>
           </div>
         </aside>
-        <div class="splitter splitter-v hidden" id="split-sidebar" title="Drag to resize"></div>
+        <div class="splitter splitter-v hidden" id="split-sidebar" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
 
         <!-- Main -->
         <main id="main">
@@ -113,17 +113,17 @@
                     <ul class="filelist" id="list-staged"></ul>
                   </div>
                 </div>
-                <div class="splitter splitter-h" id="split-commit" title="Drag to resize"></div>
+                <div class="splitter splitter-h" id="split-commit" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
                 <div class="commit-box">
                   <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" />
                   <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>
                   <div class="commit-actions">
-                    <label class="amend"><input type="checkbox" id="amend" /> <span data-i18n="ui.amend">Amend</span></label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled.">!</span>
+                    <label class="amend"><input type="checkbox" id="amend" /> <span data-i18n="ui.amend">Amend</span></label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled." data-i18n-title="tip.amend">!</span>
                     <button id="btn-commit" class="accent" data-i18n="ui.commit">Commit</button>
                   </div>
                 </div>
               </div>
-              <div class="splitter splitter-v" id="split-diff" title="Drag to resize"></div>
+              <div class="splitter splitter-v" id="split-diff" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
               <div class="pane pane-right">
                 <div id="diff-head" class="diff-head"></div>
                 <pre id="diff" class="diff"></pre>
@@ -145,12 +145,12 @@
                 <tbody id="commit-rows"></tbody>
               </table>
             </div>
-            <div class="splitter splitter-h" id="split-history" title="Drag to resize · double-click to reset"></div>
+            <div class="splitter splitter-h" id="split-history" title="Drag to resize · double-click to reset" data-i18n-title="tip.dragResizeReset"></div>
             <div class="history-detail" id="history-detail">
               <div class="ctabs" id="commit-tabs" role="tablist">
                 <button class="ctab active" data-ctab="commit" role="tab" data-i18n="ui.commit">Commit</button>
                 <button class="ctab" data-ctab="changes" role="tab" data-i18n="ui.changes">Changes</button>
-                <button class="ctab" data-ctab="tree" role="tab" title="The whole project as it looked at this commit, not just what changed. Files this commit touched are marked and their folders carry a dot. Click a changed file to see its diff, any other file to read it as it was then." data-i18n="ui.fileTree">File Tree</button>
+                <button class="ctab" data-ctab="tree" role="tab" title="The whole project as it looked at this commit, not just what changed. Files this commit touched are marked and their folders carry a dot. Click a changed file to see its diff, any other file to read it as it was then." data-i18n-title="tip.fileTree" data-i18n="ui.fileTree">File Tree</button>
                 <span class="spacer"></span>
                 <span id="commit-meta" class="commit-meta"></span>
               </div>
@@ -164,7 +164,7 @@
                 <!-- 2. CHANGES - the diff, as before -->
                 <div class="ctab-pane detail-split hidden" id="cpane-changes">
                   <ul id="commit-files" class="filelist"></ul>
-                  <div class="splitter splitter-v" id="split-detail" title="Drag to resize · double-click to reset"></div>
+                  <div class="splitter splitter-v" id="split-detail" title="Drag to resize · double-click to reset" data-i18n-title="tip.dragResizeReset"></div>
                   <pre id="commit-diff" class="diff"></pre>
                 </div>
 
@@ -173,11 +173,11 @@
                   <div class="ftree-side">
                     <div class="ftree-head">
                       <input id="ftree-filter" data-i18n-placeholder="ui.phFilterFiles" type="text" spellcheck="false" placeholder="Filter files…" />
-                      <label class="ftree-only" title="Show only the files this commit changed."><input type="checkbox" id="ftree-changed-only" /> Changed</label>
+                      <label class="ftree-only" title="Show only the files this commit changed." data-i18n-title="tip.changedOnly"><input type="checkbox" id="ftree-changed-only" /> Changed</label>
                     </div>
                     <div id="commit-tree" class="ftree" role="tree"></div>
                   </div>
-                  <div class="splitter splitter-v" id="split-tree" title="Drag to resize · double-click to reset"></div>
+                  <div class="splitter splitter-v" id="split-tree" title="Drag to resize · double-click to reset" data-i18n-title="tip.dragResizeReset"></div>
                   <div class="ftree-view">
                     <div id="commit-file-head" class="diff-head"></div>
                     <pre id="commit-file" class="diff"></pre>
@@ -212,7 +212,7 @@
               <div class="claude-row">
                 <div>
                   <b data-i18n="coord.warnOutside">Warn outside this app</b> <span id="hook-status" class="muted"></span>
-                  <span class="info" tabindex="0" title="Installs a pre-commit hook into this repository. It warns before you commit a file somebody else has claimed - including when you are working in Fork or the command line, where this app is not watching. It never blocks on error, and &quot;git commit --no-verify&quot; always skips it, so it guards against mistakes rather than preventing anything outright.">!</span><br />
+                  <span class="info" tabindex="0" title="Installs a pre-commit hook into this repository. It warns before you commit a file somebody else has claimed - including when you are working in Fork or the command line, where this app is not watching. It never blocks on error, and &quot;git commit --no-verify&quot; always skips it, so it guards against mistakes rather than preventing anything outright." data-i18n-title="tip.preCommitHook">!</span><br />
                   <span class="muted" data-i18n="coord.warnOutsideDesc">Adds a git hook so a commit over someone else's claim is caught even in Fork or the terminal. Per machine - it is not pushed to anyone.</span>
                 </div>
                 <button id="btn-hook-toggle" data-i18n="ui.install">Install</button>
@@ -221,7 +221,7 @@
                 <span id="coord-meta" class="coord-meta"></span>
                 <span class="policy-row">
                   <label><span data-i18n="coord.integrationBranch">Integration branch:</span>
-                    <span class="info" tabindex="0" title="The branch your team merges into, and the one setting here that belongs to the whole team rather than this machine. It decides when a lock frees: a claim is released once the file stops differing from this branch. Changing it changes it for everyone, because if two machines disagree about it they disagree about whether work is finished - and whoever has the wrong one holds every lock forever, including on files nobody has touched in weeks.">!</span>
+                    <span class="info" tabindex="0" title="The branch your team merges into, and the one setting here that belongs to the whole team rather than this machine. It decides when a lock frees: a claim is released once the file stops differing from this branch. Changing it changes it for everyone, because if two machines disagree about it they disagree about whether work is finished - and whoever has the wrong one holds every lock forever, including on files nobody has touched in weeks." data-i18n-title="tip.integrationBranch">!</span>
                   </label>
                   <select id="integration-select"></select>
                   <span id="integ-by" class="integ-by"></span>
@@ -241,7 +241,7 @@
                    here would sit above the two lists that matter every day. -->
               <section id="transfers-section" class="lock-col hidden" style="margin-bottom:12px">
                 <h3><span data-i18n="ui.incomingFiles">Incoming files</span> <span id="cnt-transfers" class="sec-count"></span>
-                  <span class="info" tabindex="0" title="A teammate handed you these files along with the claim. They travel on a ref of their own - nothing is committed to any branch and there is nothing to pull. Taking one writes it into your working tree, where it appears in Local Changes as an ordinary uncommitted change.">!</span>
+                  <span class="info" tabindex="0" title="A teammate handed you these files along with the claim. They travel on a ref of their own - nothing is committed to any branch and there is nothing to pull. Taking one writes it into your working tree, where it appears in Local Changes as an ordinary uncommitted change." data-i18n-title="tip.incomingFiles">!</span>
                 </h3>
                 <ul id="transfers-list" class="lock-items"></ul>
               </section>
@@ -254,7 +254,7 @@
                 <section class="lock-col">
                   <h3><span data-i18n="ui.yourClaims">Your claims</span> <span id="cnt-mine" class="sec-count"></span>
                     <button id="btn-unlock-all" class="sec-action hidden"
-                            title="Release every claim you hold, in one go." data-i18n="ui.unlockAll">Unlock all</button>
+                            title="Release every claim you hold, in one go." data-i18n-title="tip.unlockAll" data-i18n="ui.unlockAll">Unlock all</button>
                   </h3>
                   <ul id="locks-mine" class="lock-items"></ul>
                 </section>
@@ -271,7 +271,7 @@
               <div class="rules-block">
                 <div class="rules-head">
                   <h3><span data-i18n="ui.projectRules">Project rules (shared)</span>
-                    <span class="info" tabindex="0" title="A shared note that syncs to everyone on this project and is given to Claude Code as project context. Use it for conventions a teammate (or Claude) cannot infer from the code: which folders are owned by whom, what must never be edited directly, which scenes to keep locked while working. Plain text, one rule per line.">!</span>
+                    <span class="info" tabindex="0" title="A shared note that syncs to everyone on this project and is given to Claude Code as project context. Use it for conventions a teammate (or Claude) cannot infer from the code: which folders are owned by whom, what must never be edited directly, which scenes to keep locked while working. Plain text, one rule per line." data-i18n-title="tip.projectRules">!</span>
                   </h3>
                   <button id="btn-rules-save" class="accent" data-i18n="ui.saveRules">Save rules</button>
                 </div>
@@ -289,7 +289,7 @@
            them out of the header and always in the same corner. -->
       <!-- Git console: a panel across the bottom, like a terminal in an IDE, rather
            than a separate screen that hides the files you are working on. -->
-      <div class="splitter splitter-h hidden" id="split-term" title="Drag to resize"></div>
+      <div class="splitter splitter-h hidden" id="split-term" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
       <div id="term-panel" class="term-wrap hidden">
         <div class="term-head">
           <span data-i18n="ui.gitConsole">Git console</span>
@@ -308,14 +308,14 @@
       <!-- Status bar: what the app is doing, plus the two app-level controls. Keeps
            them out of the header and always in the same corner. -->
       <footer id="statusbar" class="statusbar">
-        <span id="sb-branch" class="sb-item" title="Current branch"></span>
-        <span id="sb-sync" class="sb-item" title="File coordination at a glance: how many files you have claimed and how many teammates or Claude are holding elsewhere. A claim is advisory - it warns before two people edit the same file, it does not block git. Click to open Coordination."></span>
+        <span id="sb-branch" class="sb-item" title="Current branch" data-i18n-title="tip.currentBranch"></span>
+        <span id="sb-sync" class="sb-item" title="File coordination at a glance: how many files you have claimed and how many teammates or Claude are holding elsewhere. A claim is advisory - it warns before two people edit the same file, it does not block git. Click to open Coordination." data-i18n-title="tip.statusLocks"></span>
         <span class="spacer"></span>
         <span id="sb-updated" class="sb-item sb-quiet"></span>
-        <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)">
+        <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)" data-i18n-title="tip.console">
           <span class="ti">▸_</span> <span data-i18n="ui.console">Console</span>
         </button>
-        <button id="btn-settings" class="sb-btn" title="Settings (theme, your name, notifications)">
+        <button id="btn-settings" class="sb-btn" title="Settings (theme, your name, notifications)" data-i18n-title="tip.settings">
           <span class="ti">⚙</span> <span data-i18n="ui.settings">Settings</span>
         </button>
       </footer>
@@ -349,9 +349,9 @@
               <select id="fetch-remote"></select>
             </div>
             <div class="opt-row-group">
-              <label class="set-check" title="Fetch from every remote instead of just the one above (git fetch --all).">
+              <label class="set-check" title="Fetch from every remote instead of just the one above (git fetch --all)." data-i18n-title="tip.fetchAll">
                 <input type="checkbox" id="fetch-all" /><span class="opt-title" data-i18n="ui.fetchAllRemotes">Fetch all remotes</span>
-                <span class="info" tabindex="0" title="Fetch from every remote instead of just the one above (git fetch --all).">!</span>
+                <span class="info" tabindex="0" title="Fetch from every remote instead of just the one above (git fetch --all)." data-i18n-title="tip.fetchAll">!</span>
               </label>
             </div>
           </div>
@@ -375,19 +375,19 @@
             <div class="set-row">
               <label data-i18n="ui.localChangesLabel">Local changes</label>
               <div class="opt-row-group" id="co-choices">
-                <label class="set-check" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first.">
+                <label class="set-check" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first." data-i18n-title="tip.coKeep">
                   <input type="radio" name="co-mode" value="keep" checked /><span class="opt-title" data-i18n="ui.dontChange">Don't change</span>
-                  <span class="info" tabindex="0" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first.">!</span>
+                  <span class="info" tabindex="0" title="Carry your uncommitted changes over to the other branch. If any of them would be overwritten by that branch, git refuses to switch - which is the right answer: nothing is lost, and you can stash or commit first." data-i18n-title="tip.coKeep">!</span>
                   <span class="check-note" data-i18n="ui.dontChangeHint">take them with you; git refuses if they would be overwritten</span>
                 </label>
-                <label class="set-check" title="Put your changes aside (git stash), switch, then put them back. Use this when &quot;Don't change&quot; refuses because the branches touch the same files.">
+                <label class="set-check" title="Put your changes aside (git stash), switch, then put them back. Use this when &quot;Don't change&quot; refuses because the branches touch the same files." data-i18n-title="tip.coStash">
                   <input type="radio" name="co-mode" value="stash" /><span class="opt-title" data-i18n="ui.stashReapply">Stash and reapply</span>
-                  <span class="info" tabindex="0" title="Put your changes aside (git stash), switch, then put them back. Use this when &quot;Don't change&quot; refuses because the branches touch the same files.">!</span>
+                  <span class="info" tabindex="0" title="Put your changes aside (git stash), switch, then put them back. Use this when &quot;Don't change&quot; refuses because the branches touch the same files." data-i18n-title="tip.coStash">!</span>
                   <span class="check-note" data-i18n="ui.stashReapplyShort">set aside, switch, put back</span>
                 </label>
-                <label class="set-check danger-check" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone.">
+                <label class="set-check danger-check" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone." data-i18n-title="tip.coDiscard">
                   <input type="radio" name="co-mode" value="discard" /><span class="opt-title" data-i18n="ui.discard">Discard</span>
-                  <span class="info" tabindex="0" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone.">!</span>
+                  <span class="info" tabindex="0" title="Throw your uncommitted changes away and switch (git checkout --force). They are NOT recoverable. Untracked files are left alone." data-i18n-title="tip.coDiscard">!</span>
                   <span class="check-note" data-i18n="ui.discardHint">discard local changes (--force) - not recoverable</span>
                 </label>
               </div>
@@ -525,7 +525,7 @@
               <div class="set-hint" data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</div>
             </div>
             <div class="set-row">
-              <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project.">!</span></label>
+              <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project." data-i18n-title="tip.autolockIgnore">!</span></label>
               <textarea id="ignore-text" class="set-area" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
               <div class="set-hint" data-i18n="ui.autolockHint">One glob per line. Applies to the current project only; saved with Save.</div>
             </div>
@@ -565,11 +565,11 @@
             </div>
             <div id="pull-hint" class="push-summary"></div>
             <div class="opt-row-group">
-              <label class="set-check" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">
-                <input type="checkbox" id="pull-rebase" /><span class="opt-title" data-i18n="ui.rebaseInstead">Rebase instead of merge</span><span class="info" tabindex="0" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared.">!</span><span class="check-note" data-i18n="ui.rebaseHint">keeps history linear, but rewrites your commits</span>
+              <label class="set-check" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared." data-i18n-title="tip.rebase">
+                <input type="checkbox" id="pull-rebase" /><span class="opt-title" data-i18n="ui.rebaseInstead">Rebase instead of merge</span><span class="info" tabindex="0" title="Replays your local commits on top of the incoming ones instead of creating a merge commit (git pull --rebase). History stays a straight line, but the commits are rewritten - never rebase commits you have already pushed and shared." data-i18n-title="tip.rebase">!</span><span class="check-note" data-i18n="ui.rebaseHint">keeps history linear, but rewrites your commits</span>
               </label>
-              <label class="set-check" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">
-                <input type="checkbox" id="pull-stash" /><span class="opt-title" data-i18n="ui.stashReapplyPull">Stash and reapply local changes</span><span class="info" tabindex="0" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash.">!</span>
+              <label class="set-check" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash." data-i18n-title="tip.pullStash">
+                <input type="checkbox" id="pull-stash" /><span class="opt-title" data-i18n="ui.stashReapplyPull">Stash and reapply local changes</span><span class="info" tabindex="0" title="Puts your uncommitted changes aside, pulls, then puts them back (git stash / git stash pop). Use it when the pull refuses to run because you have local edits. If reapplying conflicts, your work stays safe in the stash." data-i18n-title="tip.pullStash">!</span>
                 <span class="check-note" data-i18n="ui.stashReapplyHint">lets you pull without committing first</span>
               </label>
             </div>
@@ -610,10 +610,10 @@
 
             <!-- Merge request: a panel of its own, full width, so nothing is squeezed. -->
             <div class="opt-card">
-              <label class="set-check opt-card-head" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">
+              <label class="set-check opt-card-head" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab." data-i18n-title="tip.mergeRequest">
                 <input type="checkbox" id="push-mr" />
                 <span class="opt-title" data-i18n="ui.createMR">Create merge request</span>
-                <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab.">!</span>
+                <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab." data-i18n-title="tip.mergeRequest">!</span>
               </label>
               <div id="push-mr-opts" class="opt-card-body hidden">
                 <div class="set-row"><label data-i18n="ui.mergeInto">Merge into</label><select id="push-mr-target"></select></div>
@@ -626,12 +626,12 @@
             </div>
 
             <div class="opt-row-group">
-              <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">
+              <label class="set-check" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release." data-i18n-title="tip.pushTags">
                 <input type="checkbox" id="push-tags" /><span class="opt-title" data-i18n="ui.pushAllTags">Push all tags</span>
-                <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release.">!</span>
+                <span class="info" tabindex="0" title="Also pushes every local tag to the remote (git push --tags). Tags are permanent labels on commits - usually you only need this when you are publishing a release." data-i18n-title="tip.pushTags">!</span>
               </label>
-              <label class="set-check danger-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">
-                <input type="checkbox" id="push-force" /><span class="opt-title" data-i18n="ui.forcePush">Force push</span><span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits.">!</span>
+              <label class="set-check danger-check" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits." data-i18n-title="tip.forcePush">
+                <input type="checkbox" id="push-force" /><span class="opt-title" data-i18n="ui.forcePush">Force push</span><span class="info" tabindex="0" title="Overwrites the remote branch with yours (git push --force-with-lease). Use only after a rebase or amend. --with-lease aborts if a teammate pushed something you have not fetched yet, so you cannot silently erase their commits." data-i18n-title="tip.forcePush">!</span>
                 <span class="check-note" data-i18n="ui.forcePushHint">replaces the server's version of the branch</span>
               </label>
             </div>
@@ -657,9 +657,9 @@
             <!-- Only shown when the file has uncommitted changes, because only then is
                  there anything to send. Handing over the claim without them leaves the
                  recipient looking at the shared version and wondering where the work is. -->
-            <label id="ho-deliver-row" class="set-check hidden" title="Commits this one file on your current branch and pushes it, so the person taking over actually receives your work. Without this they get the right to edit the file, but not your changes - those exist only on this machine until they are pushed.">
+            <label id="ho-deliver-row" class="set-check hidden" title="Commits this one file on your current branch and pushes it, so the person taking over actually receives your work. Without this they get the right to edit the file, but not your changes - those exist only on this machine until they are pushed." data-i18n-title="tip.handoffSend">
               <input type="checkbox" id="ho-deliver" checked /><span class="opt-title" data-i18n="ui.sendChangesToo">Send my changes too</span>
-              <span class="info" tabindex="0" title="A claim is permission, not content. Uncommitted changes live on this machine only, so unless they are committed and pushed the person taking over starts from the shared version of the file.">!</span>
+              <span class="info" tabindex="0" title="A claim is permission, not content. Uncommitted changes live on this machine only, so unless they are committed and pushed the person taking over starts from the shared version of the file." data-i18n-title="tip.claimNotContent">!</span>
             </label>
             <div id="ho-hint" class="set-hint"></div>
           </div>

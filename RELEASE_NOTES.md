@@ -24,11 +24,48 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.14.3
+
+<!-- short
+- **Every tooltip is translated** - all 36 of them, from toolbar buttons to the long explanations.
+- **Release notes are shown in the interface language**, so this panel is now in Russian when the app is.
+-->
+
+<!-- ru
+- **Подсказки переведены.** Все 36 всплывающих подсказок — от кнопок на панели до длинных
+  объяснений про rebase, force push и общую ветку. Раньше интерфейс был русским, а
+  подсказка к нему английской.
+
+- **Описания обновлений теперь на русском.** Эта панель показывает текст на языке
+  интерфейса. Версии, вышедшие до появления русского, остаются на английском — это
+  честнее, чем машинный перевод задним числом.
+-->
+
+- **Every tooltip is translated.** All 36 of them, from the toolbar buttons to the long
+  explanations of rebase, force push and the integration branch. The interface was Russian
+  while its own tooltips were still English.
+
+- **Release notes follow the interface language.** This panel shows Russian when the app
+  is in Russian. Versions released before the Russian interface existed stay in English -
+  that is more honest than translating them after the fact.
+
+- Tooltips were checked by scanning the running window for any that still contained no
+  Russian at all, rather than by opening dialogs and reading them.
+
 ## 0.14.2
 
 <!-- short
 - **Right-clicking a branch actually opens its menu now** - it was being closed inside the same click.
 - **Right-clicking a repository tab works again** for the same reason.
+-->
+
+<!-- ru
+- **Правый клик по ветке наконец открывает меню.** Оно открывалось и закрывалось внутри
+  того же клика, что неотличимо от «ничего не произошло»: строку обрабатывал сначала свой
+  обработчик, а следом общий, который закрывает меню при клике вне списка файлов.
+
+- **Правый клик по вкладке репозитория тоже заработал** — по той же причине. Close,
+  Close all, «Открыть в проводнике» и «Копировать путь» были недоступны.
 -->
 
 - **Right-clicking a local branch opens the menu.** It was opening and closing inside the
@@ -52,6 +89,13 @@ why you would restart now", not "this mentions performance".
 - **Fixes New branch from the "+" button**, which since 0.13.8 read "[object PointerEvent]" as its starting point and could not create a branch.
 -->
 
+<!-- ru
+- **Исправлено создание ветки кнопкой «+».** С 0.13.8 в поле «Начиная с» стояло
+  `[object PointerEvent]`, и ветка не создавалась: эта строка уходила в git как коммит,
+  от которого ветвиться. Через меню правой кнопки всё работало, поэтому и не бросалось
+  в глаза.
+-->
+
 - **Fixes "New branch" from the "+" button. Update promptly if you create branches that
   way.** Since 0.13.8 "Starting from" showed `[object PointerEvent]` and creating the
   branch failed, because that string was handed to git as the commit to branch from.
@@ -71,6 +115,18 @@ why you would restart now", not "this mentions performance".
 - **Git's own vocabulary stays in Latin in the Russian interface** - Fetch, Pull, Push, Stage, Stash, Rebase, Remote, origin.
 - **The Coordination tab is translated**, including the text the app builds as it runs.
 - **Compact is now -15% and Small -25%**, so the three text sizes are actually distinguishable.
+-->
+
+<!-- ru
+- **Термины git больше не переводятся.** Fetch, Pull, Push, Stage, Unstage, Stash,
+  Rebase, Amend, Checkout, Remote, Branches, Tags, origin и merge request остаются как
+  есть: так их называют вслух и так их печатает сам git. Кнопка «Влить» рядом с
+  терминалом, где написано `pull`, — это два имени одной вещи.
+
+- **Вкладка «Координация» переведена целиком**, включая то, что собирается на ходу.
+  Счётчики склоняются правильно: 1 замок, 2 замка, 5 замков.
+
+- **Размеры текста стали различимы:** обычный без изменений, компактный −15%, мелкий −25%.
 -->
 
 - **Git's own vocabulary is no longer translated.** Fetch, Pull, Push, Stage, Unstage,
@@ -100,6 +156,14 @@ why you would restart now", not "this mentions performance".
 - **174 strings translated**, with anything untranslated falling back to English rather than to a blank.
 -->
 
+<!-- ru
+- **Появился русский интерфейс.** Настройки → Язык, рядом с темой. Превью сразу, Отмена
+  возвращает как было.
+
+- **Непереведённое показывается по-английски**, а не пустотой и не служебным
+  идентификатором: смешанный язык должен читаться как смешанный, а не как поломка.
+-->
+
 - **The interface is available in Russian.** Settings > Language, next to Theme. The
   preview is live and Cancel puts it back, the same as the other two.
 
@@ -126,6 +190,18 @@ why you would restart now", not "this mentions performance".
 <!-- short
 - **Right-click a local branch for Checkout, New branch, Rename, Delete and Copy name.**
 - **Release notes are English-only and the interface has a translation layer** ready for more languages.
+-->
+
+<!-- ru
+- **Правый клик по локальной ветке открывает меню:** Checkout, новая ветка,
+  переименовать, копировать имя, удалить. Раньше правый клик сразу удалял ветку, а
+  переименования не было вовсе.
+
+- **Новая ветка создаётся от той, по которой кликнули** — не нужно сначала переходить на
+  неё и потом возвращаться.
+
+- **Переименование работает и на текущей ветке.** Совпадение имён показывается ошибкой, а
+  не «решается» затиранием чужой ветки вместе с её коммитами.
 -->
 
 - **Right-clicking a local branch opens a menu with everything you can do to it.**

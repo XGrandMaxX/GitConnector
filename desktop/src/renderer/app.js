@@ -681,7 +681,7 @@ function renderSidebarBranchesFrom(b) {
       `<span class="bico">${x.current ? '✓' : BRANCH_SVG}</span>` +
       `<span class="bname">${esc(x.name)}</span>` +
       (tracking.length ? `<span class="behind">${tracking.join(' ')}</span>` : '');
-    li.title = x.name + (x.upstream ? ` -> ${x.upstream}` : '') + '  (' + t('branch.rightClick') + ')';
+    li.title = x.name + (x.upstream ? ' -> ' + x.upstream : '') + '  (' + t('branch.rightClick') + ')';
     if (!x.current) li.onclick = () => checkout(x.name);
     li.oncontextmenu = (e) => {
       e.preventDefault();
@@ -696,7 +696,7 @@ function renderSidebarBranchesFrom(b) {
     if (x.name.endsWith('/' + SYNC_BRANCH)) continue;
     const li = document.createElement('li');
     li.innerHTML = `<span class="bico">⬡</span><span class="bname">${esc(x.name)}</span>`;
-    li.title = `${x.name} - click to check out; remote branches can't be deleted here`;
+    li.title = t('tip.remoteBranchRow', { name: x.name });
     li.onclick = () => checkoutRemote(x.name);
     br.appendChild(li);
   }
@@ -930,12 +930,16 @@ async function openWhatsNew() {
         (i.body ? '<div class="wn-body">' + esc(i.body) + '</div>' : '') +
       '</div>' +
     '</div>';
+  const ru = window.i18n.getLanguage() === 'ru';
   body.innerHTML = versions.map((v) => {
-    const big = v.items.filter((i) => i.highlight);
-    const rest = v.items.filter((i) => !i.highlight);
+    // A version written before the Russian interface has no Russian entry; showing the
+    // English one beats showing nothing, and matches how the rest of the app falls back.
+    const list = ru && v.itemsRu && v.itemsRu.length ? v.itemsRu : v.items;
+    const big = list.filter((i) => i.highlight);
+    const rest = list.filter((i) => !i.highlight);
     return '<div class="wn-ver">' +
       '<div class="wn-head"><span class="wn-num">' + esc(v.version) + '</span>' +
-        (v.version === current ? '<span class="wn-now">installed</span>' : '') + '</div>' +
+        (v.version === current ? '<span class="wn-now">' + esc(t('wn.installed')) + '</span>' : '') + '</div>' +
       (big.length
         ? '<div class="wn-big-band"><div class="wn-band-title">Speed and optimisation</div>' +
             big.map(item).join('') + '</div>'
@@ -943,7 +947,7 @@ async function openWhatsNew() {
       rest.map(item).join('') +
     '</div>';
   }).join('');
-  note.textContent = current ? 'Installed: ' + current : '';
+  note.textContent = current ? t('wn.installedVersion', { v: current }) : '';
 }
 function closeWhatsNew() { $('whatsnew-modal').classList.add('hidden'); }
 
@@ -2811,7 +2815,7 @@ async function refreshHookStatus() {
     // Install would be refused, so offering it produces a guaranteed error toast.
     btn.textContent = t('ui.install');
     btn.disabled = true;
-    btn.title = 'The existing hook is left alone - it might be the thing running your tests.';
+    btn.title = t('tip.foreignHookKept');
     btn.dataset.state = 'foreign';
   } else if (st.state === 'elsewhere') {
     el.textContent = '· ' + t('coord.hooksElsewhere', { path: st.hooksPath });
@@ -3306,7 +3310,7 @@ async function renderTransfers() {
     if (t.conflict) {
       const keep = document.createElement('button');
       keep.textContent = 'Keep mine';
-      keep.title = 'Leave your version alone. Theirs stays here until you decide.';
+      keep.title = t('tip.keepMine');
       keep.onclick = () => toast('Kept your version - theirs is still listed here', 'ok');
       li.appendChild(keep);
     }

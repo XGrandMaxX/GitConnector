@@ -150,30 +150,46 @@ function versionsIn(markdown) {
  * @returns {Array<{version:string, items:Array<{title:string, body:string, highlight:boolean}>}>}
  */
 const HIGHLIGHT = '⚡'; // high voltage sign
+
+/** One bullet -> {title, body, highlight}. */
+function itemOf(raw) {
+  const highlight = raw.trimStart().startsWith(HIGHLIGHT);
+  const text = raw.replace(/^\s*⚡\s*/, '');
+  const bold = /\*\*([\s\S]+?)\*\*/.exec(text);
+  const title = bold ? plain(bold[1].replace(/[`*]/g, '')).replace(/[.\s]+$/, '') : '';
+  const rest = bold ? text.slice(text.indexOf(bold[0]) + bold[0].length) : text;
+  // Only the bold markers and backticks go: a lone `*` is multiplication in a code
+  // fragment, and stripping it turned calc(Npx * var(--fs)) into nonsense. The
+  // leading punctuation is whatever joined the lead to the sentence after it, which
+  // has no job left once the lead is its own line.
+  const plainRest = plain(rest.replace(/\*\*/g, '').replace(/`/g, ''));
+  return { title, body: plainRest.replace(/^[\s\-:,.;]+/, ''), highlight };
+}
+
+/** The `<!-- ru ... -->` block of a section, if it has one. */
+function russianBlock(markdown, version) {
+  const body = sectionFor(markdown, version);
+  const m = /<!--\s*ru\s*([\s\S]*?)-->/.exec(body);
+  return m ? m[1] : '';
+}
+
 function parseVersions(markdown, limit = 5) {
   return versionsIn(markdown).slice(0, limit).map((version) => {
-    // HTML comments carry the English list and build notes - not part of the story.
+    // HTML comments carry the summary list and the Russian text - the prose outside them
+    // is the English entry.
     const body = sectionFor(markdown, version).replace(/<!--[\s\S]*?-->/g, '');
-    const items = topBullets(body)
-      .map((raw) => {
-        const highlight = raw.trimStart().startsWith(HIGHLIGHT);
-        const text = raw.replace(/^\s*⚡\s*/, '');
-        const bold = /\*\*([\s\S]+?)\*\*/.exec(text);
-        const title = bold ? plain(bold[1].replace(/[`*]/g, '')).replace(/[.\s]+$/, '') : '';
-        const rest = bold ? text.slice(text.indexOf(bold[0]) + bold[0].length) : text;
-        // Only the bold markers and backticks go: a lone `*` is multiplication in a code
-        // fragment, and stripping it turned calc(Npx * var(--fs)) into nonsense. The
-        // leading punctuation is whatever joined the lead to the sentence after it, which
-        // has no job left once the lead is its own line.
-        const plainRest = plain(rest.replace(/\*\*/g, '').replace(/`/g, ''));
-        return { title, body: plainRest.replace(/^[\s\-:,.;]+/, ''), highlight };
-      })
-      .filter((i) => i.title || i.body);
-    return { version, items };
+    const keep = (i) => i.title || i.body;
+    return {
+      version,
+      items: topBullets(body).map(itemOf).filter(keep),
+      // Empty when a version predates the Russian interface; the panel then shows English
+      // rather than a gap, which is the same fallback the interface itself uses.
+      itemsRu: topBullets(russianBlock(markdown, version)).map(itemOf).filter(keep),
+    };
   });
 }
 
 module.exports = {
   compactNotes, sectionFor, englishBlock, leadOf, plain, topBullets,
-  versionsIn, parseVersions, HIGHLIGHT, MAX_CHARS,
+  versionsIn, parseVersions, russianBlock, HIGHLIGHT, MAX_CHARS,
 };
