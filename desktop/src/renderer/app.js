@@ -653,8 +653,27 @@ function renderStatus(ov) {
     nHist.classList.toggle('show', !!total);
   }
 
-  $('behind').textContent = b.behind ? String(b.behind) : '';
+  // Behind WHAT, and say so on the button.
+  //
+  // A branch that tracks nothing has no upstream to be behind, so this badge stayed empty
+  // while the shared branch collected commits - and the first sign of it was a push being
+  // refused, after the fact, in a toast. `compare` is that same distance measured against
+  // the shared branch, which is the thing the push would have hit.
+  const cmp = b.compare && b.compare.behind ? b.compare : null;
+  const behind = b.behind || (cmp ? cmp.behind : 0);
+  const againstRef = b.upstream || (cmp ? cmp.ref : '');
+  $('behind').textContent = behind ? String(behind) : '';
   $('ahead').textContent = b.ahead ? String(b.ahead) : '';
+  const pullBtn = document.querySelector('[data-act="pull"]');
+  if (pullBtn) {
+    const word = window.i18n.plural(behind, [t('unit.commitOne'), t('unit.commitFew'), t('unit.commitMany')]);
+    pullBtn.title = behind
+      ? t('tip.pullBehind', { n: behind, commits: word, ref: againstRef })
+      : t('tip.pullLevel', { ref: againstRef || t('tip.theRemote') });
+    // Not a warning, an invitation - but it has to catch the eye, because the whole
+    // complaint was that nothing did.
+    pullBtn.classList.toggle('has-incoming', behind > 0);
+  }
 
   $('sb-branch').innerHTML = b.branch ? BRANCH_SVG + '<span>' + esc(b.branch) + '</span>' : '';
   $('sb-branch').title = b.upstream ? `tracking ${b.upstream}` : 'no upstream set';
@@ -4112,6 +4131,29 @@ function onPushTargetChange() {
   $('push-hint').innerHTML =
     `<b>${esc(branch)}</b> → <b>${esc(remote)}/${esc(remoteBranch)}</b>` +
     (extras.length ? `<br><span class="muted">${esc(extras.join(' · '))}</span>` : '');
+  // Ask git what is over there BEFORE the push, not after it comes back refused. The
+  // answer used to arrive as a red toast explaining a failure; the same fact belongs in
+  // the dialog, next to the target that carries it.
+  if (known) checkPushTarget(`${remote}/${remoteBranch}`, branch);
+}
+
+/**
+ * Whether the chosen target holds commits this branch does not, shown under the hint.
+ *
+ * Fires per target change and lands late by design - the dialog must open at once. The
+ * token guards against a slower answer for an earlier target overwriting a newer one.
+ */
+let pushProbeToken = 0;
+async function checkPushTarget(ref, branch) {
+  const mine = ++pushProbeToken;
+  const r = await invoke('git:aheadBehind', { repo: state.repo, ref }).catch(() => null);
+  if (mine !== pushProbeToken) return;
+  const el = $('push-hint');
+  if (!el || !r || !r.behind) return;
+  const word = window.i18n.plural(r.behind, [t('unit.commitOne'), t('unit.commitFew'), t('unit.commitMany')]);
+  el.innerHTML += `<div class="push-warn">${esc(t('push.targetAhead', {
+    ref, n: r.behind, commits: word, branch,
+  }))}</div>`;
 }
 
 /** "origin/feature/x" -> { remote: "origin", remoteBranch: "feature/x" } (remotes have no "/"). */

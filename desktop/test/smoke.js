@@ -72,6 +72,7 @@ const CANNED = {
   'update:state': { enabled: false, log: [] },
   'git:diff': { text: '', staged: false },
   'git:push': { ok: true, mrUrl: '' },
+  'git:aheadBehind': { ref: 'origin/dev', behind: 3, ahead: 2 },
   'repo:overview': { refsSig: 'x', status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, locks: {}, branch: { branch: 'dev', ahead: 0, behind: 0, upstream: null }, coordination: { initialized: false, mine: [], others: [], queue: [] } },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
@@ -218,6 +219,33 @@ const DRIVE_FOCUS = `(async () => {
   document.getElementById('remote-modal').classList.add('hidden');
 
   setView('changes');
+  // ---- being behind is visible before the push, not after it is refused ----
+  // A branch that tracks nothing has no upstream to be behind, so the Pull badge stayed
+  // empty while the shared branch moved on and the first word about it was a red toast.
+  var savedBranch = state.overview.branch;
+  state.overview.branch = { branch: 'UI_Update_#6', ahead: 2, behind: 0, upstream: null,
+    compare: { ref: 'origin/dev', behind: 3, ahead: 2 } };
+  renderStatus(state.overview);
+  var pullBtn = document.querySelector('[data-act="pull"]');
+  seen.behindBadge = document.getElementById('behind').textContent;
+  seen.behindGlow = pullBtn.classList.contains('has-incoming');
+  seen.behindTip = pullBtn.title;
+
+  // Level again: the badge and the glow must both go.
+  state.overview.branch = { branch: 'dev', ahead: 0, behind: 0, upstream: 'origin/dev' };
+  renderStatus(state.overview);
+  seen.levelBadge = document.getElementById('behind').textContent;
+  seen.levelGlow = pullBtn.classList.contains('has-incoming');
+  state.overview.branch = savedBranch;
+  renderStatus(state.overview);
+
+  // And the push dialog says it about the target you picked.
+  document.getElementById('push-hint').innerHTML = 'x';
+  await checkPushTarget('origin/dev', 'UI_Update_#6');
+  await frames(4);
+  var warn = document.querySelector('#push-hint .push-warn');
+  seen.pushWarn = warn ? warn.textContent : '';
+
   // ---- Del is an unstage key ----
   // It used to open a dialog whose other button threw the work away for good, one key
   // over from Backspace. Last in this driver: unstaging refreshes from the canned
@@ -551,6 +579,19 @@ app.whenReady().then(async () => {
   check('New branch from the + button starts from the current branch',
     out.branchFromButton === 'dev' && out.branchFromDataset === '',
     JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
+  check('a branch with no upstream still shows what is waiting on the shared branch',
+    focusSeen.behindBadge === '3' && focusSeen.behindGlow === true,
+    JSON.stringify({ badge: focusSeen.behindBadge, glow: focusSeen.behindGlow }));
+  check('...and the Pull button names the branch it is behind',
+    /origin\/dev/.test(focusSeen.behindTip) && /3/.test(focusSeen.behindTip),
+    JSON.stringify(focusSeen.behindTip));
+  check('...and both go once the branch is level again',
+    focusSeen.levelBadge === '' && focusSeen.levelGlow === false,
+    JSON.stringify({ badge: focusSeen.levelBadge, glow: focusSeen.levelGlow }));
+  check('the push dialog says the target is ahead before the push is attempted',
+    /origin\/dev/.test(focusSeen.pushWarn) && /3/.test(focusSeen.pushWarn),
+    JSON.stringify(focusSeen.pushWarn));
+
   check('Del unstages a staged selection', focusSeen.delFromStaged === 1, JSON.stringify(focusSeen.delFromStaged));
   check('Del on an unstaged selection does nothing - there is nothing to take back',
     focusSeen.delFromUnstaged === 0, JSON.stringify(focusSeen.delFromUnstaged));

@@ -20,6 +20,13 @@
 
 const BUNDLES = {
   en: {
+    'unit.commitOne': 'commit',
+    'unit.commitFew': 'commits',
+    'unit.commitMany': 'commits',
+    'tip.theRemote': 'the remote',
+    'tip.pullBehind': '{ref} has {n} {commits} you do not. Pull to bring them in',
+    'tip.pullLevel': 'Level with {ref} - nothing to pull',
+    'push.targetAhead': '{ref} has {n} {commits} {branch} does not. Pushing would be refused - pull or merge them first',
     'ref.headTip': 'You are here: {name} is checked out, and this is its latest commit',
     'ref.localTip': 'Local branch {name} points at this commit. Double-click it in Branches to switch',
     'ref.remoteTip': 'On the server: {remote} had {name} at this commit when it was last fetched',
@@ -298,6 +305,13 @@ const BUNDLES = {
   },
 
   ru: {
+    'unit.commitOne': 'коммит',
+    'unit.commitFew': 'коммита',
+    'unit.commitMany': 'коммитов',
+    'tip.theRemote': 'сервером',
+    'tip.pullBehind': 'На {ref} есть {n} {commits}, которых нет у вас. Pull их заберёт',
+    'tip.pullLevel': 'С {ref} всё сходится - забирать нечего',
+    'push.targetAhead': 'На {ref} есть {n} {commits}, которых нет в {branch}. Push будет отклонён - сначала заберите их',
     'ref.headTip': 'Вы здесь: {name} - текущая ветка, и это её последний коммит',
     'ref.localTip': 'Локальная ветка {name} указывает на этот коммит. Переключиться - в списке Branches',
     'ref.remoteTip': 'На сервере: у {remote} ветка {name} стояла здесь на момент последнего fetch',

@@ -24,6 +24,35 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.16.5
+
+<!-- short
+- **The Pull button shows what is waiting for you**, even on a branch that tracks nothing.
+- **The Push dialog says the target is ahead** before the push, instead of a red toast after it is refused.
+-->
+
+<!-- ru
+- **Кнопка Pull показывает, что вас ждёт.** Раньше счётчик считался только относительно
+  upstream, и ветка, которая ничего не отслеживает (обычная фича-ветка), не показывала
+  ничего - сколько бы коммитов ни накопилось на общей ветке. Теперь, если upstream нет,
+  расстояние меряется до общей ветки: у Pull появляется число и синяя рамка, а подсказка
+  называет ветку - «На origin/dev есть 3 коммита, которых нет у вас».
+
+- **Диалог Push предупреждает заранее.** О том, что на целевой ветке есть чужие коммиты,
+  раньше сообщал красный тост - уже после того, как сервер отклонил push. Теперь это
+  написано в самом диалоге, рядом с выбранной целью, до нажатия кнопки.
+-->
+
+- **The Pull button shows what is waiting for you.** The count was measured against the
+  upstream only, so a branch that tracks nothing - an ordinary feature branch - showed
+  nothing at all however many commits piled up on the shared branch. With no upstream the
+  distance is now measured against the shared branch instead: Pull gets a number and an
+  outline, and its tooltip names the branch - "origin/dev has 3 commits you do not".
+
+- **The Push dialog says it first.** That the target holds commits you do not was
+  something a red toast explained after the server had already refused the push. It is
+  written in the dialog now, beside the target you picked, before the button is pressed.
+
 ## 0.16.4
 
 <!-- short

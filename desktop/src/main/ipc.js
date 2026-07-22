@@ -81,11 +81,27 @@ function registerIpc(ipcMain, { repoManager }) {
       // manual action instead of vanishing on the next tick.
       gitSvc.refsSignature(repo),
     ]);
+    // A branch that tracks nothing has no "behind" of its own, so the Pull badge stayed
+    // empty while the shared branch moved on - and the first word about it was a push
+    // being refused. Measure against the shared branch instead, and say which one it is.
+    if (!branch.upstream && coordination && coordination.integrationBranch) {
+      const remotes = await gitSvc.remotes(repo).catch(() => []);
+      const first = (remotes || [])
+        .map((r) => (typeof r === 'string' ? r : r.name))
+        .filter(Boolean);
+      const remote = first.includes('origin') ? 'origin' : first[0];
+      if (remote) {
+        branch.compare = await gitSvc
+          .aheadBehind(repo, `${remote}/${coordination.integrationBranch}`)
+          .catch(() => null);
+      }
+    }
     return { branch, status, locks, coordination, commitCount, refsSig };
   });
 
   // ---- git reads ---------------------------------------------------------
   handle('git:branchInfo', ({ repo }) => gitSvc.branchInfo(repo));
+  handle('git:aheadBehind', ({ repo, ref }) => gitSvc.aheadBehind(repo, ref));
   handle('git:status', ({ repo }) => gitSvc.status(repo));
   handle('git:log', ({ repo, limit }) => gitSvc.log(repo, limit));
   handle('git:branches', ({ repo }) => gitSvc.branches(repo));

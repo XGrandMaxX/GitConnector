@@ -935,3 +935,12 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
    chip readable as a place plus a name instead of one long word. */
 .reflabel .rl-dim { opacity: 0.6; }
 .reflabel.head { letter-spacing: 0.2px; }
+
+/* Commits waiting on the server are not an error, so the Pull button glows rather than
+   turning red - but it has to catch the eye, since the complaint was that nothing did. */
+.repo-actions button.has-incoming { border-color: var(--accent); }
+.repo-actions button.has-incoming .act-count { background: var(--accent); color: #fff; }
+.repo-actions button.has-incoming .act-count { border-radius: 8px; padding: 0 4px; }
+/* Said in the dialog, before the push, instead of in a toast after it was refused. */
+.push-warn { margin-top: 6px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--rl-tag-bd);
+  background: var(--rl-tag-bg); color: var(--rl-tag-fg); font-size: calc(11px * var(--fs)); line-height: 1.45; }

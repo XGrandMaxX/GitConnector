@@ -1763,6 +1763,50 @@ async function main() {
       back.mergeable !== false && back.escalated !== true, JSON.stringify(back));
   }
 
+  console.log('\n[how far behind a branch that tracks nothing]');
+  {
+    const ab = P.join(tmp, 'aheadbehind');
+    git(tmp, ['clone', '-q', remote, ab]);
+    git(ab, ['config', 'user.email', 'ab@x']);
+    git(ab, ['config', 'user.name', 'ab']);
+
+    // A feature branch cut from main, tracking nothing - the state where the Pull badge
+    // used to stay empty however far the shared branch ran ahead.
+    git(ab, ['checkout', '-q', '-b', 'feature/x']);
+    fs.writeFileSync(P.join(ab, 'README.md'), '# demo\nmine\n');
+    git(ab, ['add', '-A']);
+    git(ab, ['commit', '-qm', 'mine']);
+
+    // Meanwhile main collects two commits and they reach the server.
+    const other = P.join(tmp, 'teammate');
+    git(tmp, ['clone', '-q', remote, other]);
+    git(other, ['config', 'user.email', 't@x']);
+    git(other, ['config', 'user.name', 't']);
+    for (const n of [1, 2]) {
+      fs.writeFileSync(P.join(other, 'README.md'), '# demo\ntheirs ' + n + '\n');
+      git(other, ['add', '-A']);
+      git(other, ['commit', '-qm', 'theirs ' + n]);
+    }
+    git(other, ['push', '-q', 'origin', 'main']);
+    git(ab, ['fetch', '-q', 'origin']);
+
+    const info = await gitSvc.branchInfo(ab);
+    check('a branch that tracks nothing reports no upstream',
+      !info.upstream && info.behind === 0, JSON.stringify(info));
+
+    const cmp = await gitSvc.aheadBehind(ab, 'origin/main');
+    check('...but the distance to the shared branch is still measurable',
+      cmp && cmp.behind === 2 && cmp.ahead === 1, JSON.stringify(cmp));
+
+    const same = await gitSvc.aheadBehind(ab, 'HEAD');
+    check('a branch is neither ahead nor behind itself',
+      same && same.behind === 0 && same.ahead === 0, JSON.stringify(same));
+
+    const missing = await gitSvc.aheadBehind(ab, 'origin/no-such-branch');
+    check('an unknown ref answers nothing rather than a wrong number',
+      missing === null, JSON.stringify(missing));
+  }
+
   console.log('\n[the file list hears a save without being asked]');
   {
     const { watchRepo, ignored } = require('../src/main/fs-watch');

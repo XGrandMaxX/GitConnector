@@ -145,6 +145,23 @@ async function branchInfo(repo) {
   return info;
 }
 
+/**
+ * How far HEAD is from an arbitrary ref - the one you are about to push to, or the shared
+ * branch a feature branch was cut from.
+ *
+ * branchInfo only ever measures against the upstream, so a branch with none (or one that
+ * pushes somewhere other than what it tracks) had nowhere to learn it was behind. That is
+ * a state git will refuse to push from, and until it did there was nothing on screen
+ * saying so.
+ */
+async function aheadBehind(repo, ref) {
+  if (!ref) return null;
+  const counts = await out(repo, ['rev-list', '--left-right', '--count', `${ref}...HEAD`]);
+  if (!counts) return null;
+  const [behind, ahead] = counts.split(/\s+/).map((n) => parseInt(n, 10) || 0);
+  return { ref, behind, ahead };
+}
+
 async function status(repo) {
   const raw = await out(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   const res = { staged: [], unstaged: [], untracked: [], conflicted: [] };
@@ -820,6 +837,7 @@ function isRepo(dir) {
 
 module.exports = {
   branchInfo,
+  aheadBehind,
   status,
   log,
   branches,
