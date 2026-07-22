@@ -1,65 +1,104 @@
 # Release notes
 
 The top section must be headed by the version being shipped, or `ship.bat` refuses to
-release. These notes are shown to users in the update prompt, so write them for the
-person deciding whether to restart now.
+release. These notes are shown to users in the update prompt and in the What's new panel,
+so write them for the person deciding whether to restart now.
+
+## How to write an entry
+
+**English only.** The interface is English, and these notes are part of it. Russian will
+follow when the interface itself is translated, as a second bundle rather than as prose
+mixed into this file. Entries below 0.13.2 predate this rule and are left as they were
+written - they have already shipped, and only the newest five versions are ever displayed.
+
+**Impersonal voice.** Describe what changed and why it matters, not who or what changed
+it. "Two independent causes, both fixed" - not "both of them mine". No first person, no
+authorship, no mention of how the work was produced or reviewed. A changelog is about the
+software.
+
+**Structure.** Each version is `## <version>`, then a `<!-- short ... -->` block holding
+the one-line summaries for the update dialog (300 characters, so keep the bold lead of
+each line self-contained), then the full entries as `- **Lead.** Explanation.` bullets.
+
+**Highlights.** Prefix a bullet with ⚡ to lift it into the "Speed and optimisation" band
+at the top of its version in the What's new panel. Mark deliberately: it means "this is
+why you would restart now", not "this mentions performance".
+
+## 0.13.8
+
+<!-- short
+- **Right-click a local branch for Checkout, New branch, Rename, Delete and Copy name.**
+- **Release notes are English-only and the interface has a translation layer** ready for more languages.
+-->
+
+- **Right-clicking a local branch opens a menu with everything you can do to it.**
+  Checkout, New branch, Rename, Copy branch name and Delete. Previously a right-click went
+  straight to Delete, which is a strange thing for a context menu to do and left renaming
+  with no route at all.
+
+- **New branch from the menu starts from the branch you clicked.** Right-click `dev`,
+  choose New branch, and "Starting from" reads `dev` - no need to switch to it first and
+  switch back afterwards.
+
+- **Rename works on any local branch, including the one you are on** - git moves HEAD with
+  it. Renaming onto a name that already exists is refused and reported rather than
+  resolved: the forcing form of the command overwrites the other branch and takes its
+  commits with it, which is not something a rename should ever do quietly.
+
+- **Delete stays local.** A row in this list is a local branch, and the menu never reaches
+  the server. On the branch you are currently on, Checkout and Delete are disabled with
+  the reason shown, while Rename and Copy stay available.
+
+- Seven tests cover the git side of renaming, and four more drive the menu in the built
+  app: all five actions present, the two that cannot apply to the current branch disabled,
+  and "New branch" carrying the right starting point.
 
 ## 0.13.7
 
-<!-- en
+<!-- short
 - **Interface text is 10% smaller by default**, closer to the size other git clients use.
 - **Settings > Interface text switches between Normal, Compact and Small**, previewed live.
 -->
 
-- **Текст в интерфейсе стал на 10% меньше.** Свои размеры были заметно крупнее, чем у
-  клиентов, рядом с которыми приложение стоит на экране, и в паре с Fork это бросалось в
-  глаза.
+- ⚡ **Interface text is 10% smaller.** The app's own sizes were noticeably larger than the
+  git clients it sits next to on the same screen, which stands out when both are open.
 
-- **Настройки → Interface text: Normal / Compact / Small.** Compact (−10%) стоит по
-  умолчанию, Small — это −18%. Превью живое: жмёшь и сразу видишь, Cancel возвращает как
-  было. Сделал переключателем, а не одним фиксированным размером, потому что «на сколько
-  меньше» - вопрос монитора и зрения, а не правильного ответа.
+- **Settings > Interface text: Normal, Compact or Small.** Compact (-10%) is the new
+  default and Small is -18%. The preview is live and Cancel puts it back. It is a choice
+  rather than one fixed size because how much smaller depends on the monitor and the eyes
+  in front of it.
 
-- Под капотом это одна переменная: все 113 размеров шрифта в стилях записаны как
-  `calc(Npx * var(--fs))`, поэтому меняются вместе и ни одно правило не нужно
-  пересматривать отдельно. Значение ограничено с обеих сторон и в интерфейсе, и при записи
-  на диск - иначе испорченное значение оставило бы окно, в котором нельзя прочитать даже
-  эту настройку, чтобы вернуть всё назад.
+- Underneath it is a single variable: all 113 font sizes in the stylesheet are written as
+  `calc(Npx * var(--fs))`, so they move together and no rule needs a separate opinion. The
+  value is clamped both in the interface and on the way to disk - a corrupted one would
+  otherwise leave a window whose text is too small to reach this setting and undo it.
 
-- Высота строк задана отступами, а не жёстко, поэтому списки Stage/Unstage слегка
-  подтягиваются вместе с текстом - но не настолько, чтобы строки слиплись.
-
-- Проверка на собранном приложении измеряет настоящую строку файла при трёх масштабах и
-  требует, чтобы размер менялся ровно во столько раз, во сколько обещано.
+- Row heights come from padding rather than fixed values, so the Stage and Unstage lists
+  tighten slightly along with the text without the rows closing up.
 
 ## 0.13.6
 
-<!-- en
+<!-- short
 - **Click the GitConnector name in the title bar to see what's new** - the last five versions and what changed in each.
 - **Speed and optimisation work is called out separately**, at the top of its version.
 -->
 
-- **Клик по надписи GitConnector в шапке открывает «What's new».** Последние пять версий
-  и что в каждой изменилось - без интернета, всё вшито в саму сборку.
+- **Clicking the GitConnector name in the title bar opens What's new.** The last five
+  versions and what changed in each, with no network involved - the notes are built into
+  the application.
 
-- **Крупные вещи про скорость и оптимизацию вынесены отдельно** - золотой полосой вверху
-  своей версии, остальное идёт списком под ней. Пометка проставляется вручную при
-  написании заметок, а не угадывается по словам: «это важное обновление» - суждение о
-  самой правке, и поиск по слову «быстрее» одновременно пропустил бы настоящую работу и
-  вытащил бы случайные упоминания.
+- **Speed and optimisation work is set apart** in a band at the top of its version, with
+  everything else listed underneath. The marking is deliberate rather than guessed from
+  keywords: whether a change is a big one is a judgement about the change, and a search
+  for the word "faster" would both miss real work and promote passing mentions.
 
-- Заметки собираются из `RELEASE_NOTES.md` на этапе сборки и кладутся в приложение уже
-  разобранными, так что ни файла, ни парсера в установленной копии нет. Если запускать из
-  исходников, панель читает файл напрямую - иначе она была бы пустой ровно у того, кто
-  эти заметки и правит.
-
-- Три проверки на собранном приложении: панель открывается по клику на надпись, показывает
-  версии, и ни один выделенный пункт не оказывается вне своей полосы. Данные в проверке -
-  настоящие, из сборки, а не выдуманный образец.
+- The notes are parsed when the application is built and shipped as data, so an installed
+  copy carries neither the source file nor a parser. Running from source the panel reads
+  the file directly, which keeps it useful for whoever is editing it.
 
 ## 0.13.5
 
-<!-- en
+<!-- short
 - **"Unstage all" no longer leaves renamed files behind.** A rename is one row but two index entries, and only the row's own path was being reset.
 - **New files show "A" instead of git's "?"**, and a renamed row now says where the file came from.
 - **Files are indented inside their folder**, and double-clicking a folder stages or unstages it.
@@ -67,146 +106,129 @@ person deciding whether to restart now.
 - **The New branch dialog always opens with the caret in its field.**
 -->
 
-- **«Unstage all» больше не оставляет переименованные файлы.** Те два файла, что у тебя
-  зависали в Staged - это половинки переименований.
+- **"Unstage all" no longer leaves renamed files behind.** A rename is one row in git's
+  status but two entries in the index: the new path added and the old path deleted. Only
+  the path named by the row was being reset, so the deletion stayed staged - and since no
+  row named the old path, nothing in the interface could clear it. Unity renames an asset
+  together with its `.meta`, so these stranded in pairs. Both halves are now taken out
+  together, whether by the button, the context menu or a double-click.
 
-  Переименование - это **одна** строка в `git status` (`Stonewall 3.mat -> Stonewall 1.mat`),
-  но **две** записи в индексе: новый путь добавлен, старый удалён. Кнопка сбрасывала только
-  те пути, которые видит в списке, а список показывает лишь новое имя. Старое оставалось
-  в индексе, и ни одна строка в интерфейсе на него не указывала - то есть убрать его из
-  Staged было нельзя вообще ничем. Unity переименовывает ассет вместе с `.meta`, поэтому
-  они и зависали парами. Теперь при снятии строки снимаются обе половины - и для «Unstage
-  all», и для одного файла через ПКМ или двойной клик.
+- **New files show `A` instead of `?`.** The question mark is git's internal word for
+  "untracked", and it was also the one status code with no colour, so new files appeared
+  as grey question marks among coloured rows. Hovering the letter still gives the precise
+  meaning: "new, not tracked yet".
 
-- **Новые файлы показываются как `A`, а не `?`.** `?` - это служебное обозначение git для
-  «не отслеживается»; оно ещё и не было раскрашено, потому что цвета заданы только для
-  M/A/D/R/U, вот новые файлы и выглядели серыми вопросами среди цветных строк. Наведение
-  на букву по-прежнему говорит точно: «new, not tracked yet».
+- **A renamed row says where the file came from.** The list can only show where it landed;
+  the tooltip on the row and on the `R` gives the previous name.
 
-- **Переименованная строка теперь говорит, откуда файл.** В списке видно только куда он
-  попал; подсказка на строке и на букве `R` показывает прежнее имя.
+- **Files are indented inside their folder.** A file used to line up under its folder's
+  expander rather than under its name, so a folder and its contents read as siblings and
+  the tree looked flat.
 
-- **Файлы теперь отступают внутрь своей папки.** Раньше файл вставал под «раскрывашкой»
-  папки, а не под её именем, и дерево читалось как плоский список. Шаг вложенности
-  увеличен, файл дополнительно сдвинут вправо.
+- **Double-clicking a folder stages or unstages it.** A single click still collapses it,
+  now after a 200ms pause - otherwise the first of the two clicks rebuilt the list and the
+  second landed on nothing.
 
-- **Двойной клик по папке делает Stage или Unstage всей папки.** Одиночный клик
-  по-прежнему сворачивает её, просто теперь он ждёт 200 мс - иначе первый из двух кликов
-  успевал перестроить список и второй уходил в пустоту.
+- ⚡ **A hidden window polls once a minute instead of every 8 seconds.** One poll is about
+  a dozen git processes, and on Windows every process start is inspected by Defender's
+  real-time protection, so a minimised window quietly asking "anything new?" turns into a
+  constant antivirus load while you work in Unity. Focus polls immediately, and if you are
+  waiting on a file - or someone is waiting on you - the fast cadence stays.
 
-- ⚡ **Свёрнутое окно опрашивает git раз в минуту, а не раз в 8 секунд.** Один опрос - это
-  около десятка процессов git, а на Windows каждый запуск процесса проверяет защита
-  Microsoft Defender в реальном времени. Свёрнутое окно, которое каждые 8 секунд тихо
-  спрашивает «есть новости?», превращается в постоянную нагрузку от антивируса, пока ты
-  работаешь в Unity. При возврате фокуса опрос происходит сразу, а если ты кого-то ждёшь
-  (или ждут тебя) - частота остаётся высокой независимо от фокуса.
+- **The New branch dialog always opens with the caret in its field.** `focus()` is a
+  request rather than a guarantee: it does nothing while an element is still hidden, and
+  anything running afterwards can take focus back. The dialog made one attempt on a 30ms
+  timer and never checked the result. Focus is now retried across frames until the field
+  really holds it, in every dialog and in the console.
 
-- **Диалог «New branch» больше не открывается без курсора в поле.** `focus()` - это
-  просьба, а не гарантия: он не делает ничего, пока элемент ещё скрыт, и любой код,
-  выполнившийся следом, может забрать фокус обратно. Диалог делал ровно одну попытку на
-  таймере в 30 мс и результат не проверял. Теперь фокус повторяется несколько кадров, пока
-  поле его действительно не получит - и так во всех диалогах и в терминале. Проверка
-  добавлена в смоук-тест собранного приложения.
-
-- **История больше не ломается на репозитории, который git не может прочитать.** Если
-  `git log` возвращал не список (битый путь, клонирование ещё идёт, ни одного коммита),
-  вкладка падала с ошибкой и продолжала показывать строки прошлого репозитория.
-
-- Двенадцать новых тестов: что переименование помнит исходный путь, что снятие строки очищает
-  индекс полностью, что снятие одного файла не оставляет вторую половину, что ни одна
-  строка не показывает `?`, что файл отступает дальше своей папки и что по папке есть
-  двойной клик - последние три проверяются на собранном приложении.
+- **History no longer breaks on a repository git cannot read.** When `git log` returned
+  something that was not a list - a bad path, a clone still in progress, no commits at all
+  - the tab threw and kept showing the previous repository's rows.
 
 ## 0.13.4
 
-<!-- en
+<!-- short
 - **A claim whose file stopped diverging can age out again.** It was being heartbeated forever, so the 72-hour safety valve could never fire on it.
 -->
 
-- **Claim, у которого файл перестал отличаться, снова может состариться.** Четвёртая
-  находка того же ревью - подтвердил её отдельным экспериментом, потому что два
-  проверяющих из трёх её отвергли (они, похоже, споткнулись о ту же ловушку, что и я
-  сначала: реестр сливается по правилу «свежее побеждает», и состаренная запись просто
-  возвращалась с сервера, из-за чего эксперимент ничего не измерял).
-
-  Суть: у claim'а есть предохранитель - если запись не обновлялась 72 часа, она сгорает.
-  Работает он только пока «сердцебиение» не продлевают тем claim'ам, чей файл уже совпал
-  с общей веткой. Медленная ветка кода это правило соблюдала всегда, а быстрая - нет. Пока
-  вердикты не сохранялись, быстрая ветка почти не срабатывала и ошибка не проявлялась;
-  в 0.13.2 она стала основной. Итог: закоммитил, ушёл на другую ветку - и claim
-  продлевался каждые 3 минуты вечно, то есть предохранитель на нём не срабатывал никогда.
-  Теперь быстрая ветка применяет то же правило.
-
-  Два теста: у claim'а без расхождения дату не двигают, у claim'а с расхождением - двигают.
+- **A claim whose file stopped differing from the shared branch can expire again.** A claim
+  is dropped after 72 hours without an update, and that valve only works while the
+  heartbeat is withheld from claims whose file already matches the shared branch. One of
+  the two code paths applied that rule and the other did not. While verdicts were not being
+  saved the second path was rarely reached, so the omission stayed invisible; 0.13.2 made
+  it the common path. The effect: commit, switch to another branch, and the claim was
+  renewed every three minutes forever, so the valve never fired on it. Both paths now apply
+  the same rule.
 
 ## 0.13.3
 
-<!-- en
+<!-- short
 - **Fixes a claim-releasing bug shipped in 0.13.2.** One unreadable path made a whole batch report every file as absent, releasing claims on work that existed only on your machine. Update now.
 - **The lock registry no longer rewrites and re-pushes itself on every tick.**
 -->
 
-- **Чинит баг из 0.13.2, из-за которого claim мог сняться с неразделённой работы.
-  Обновись сразу.** Нашёл состязательным ревью собственных правок уже после публикации -
-  выпускаю через час после 0.13.2.
+- **Fixes a defect in 0.13.2 that could release a claim on unshared work. Update
+  promptly.**
 
-  Ускорение 0.13.2 считало хэши всех изменённых файлов одной командой. Оказалось, что
-  `git hash-object` не пропускает путь, который не может прочитать: он падает и бросает
-  **все** пути после него. Код принимал это за «пачка ничего не вернула» и помечал каждый
-  файл как отсутствующий на диске - а «нет на диске» для движка значит «правку откатили,
-  claim можно снять». Достаточно одного такого пути: `git status` показывает вложенный
-  репозиторий или submodule одной строкой-папкой, и Windows даёт ту же ошибку на файле,
-  который держит открытым Unity или Rider. Теперь папки и нечитаемое отсеиваются заранее,
-  а сбой продолжается со следующего пути - плохой путь больше не отвечает за хорошие.
+  The 0.13.2 speed-up computed the hashes of all changed files in one command. It turns
+  out `git hash-object` does not skip a path it cannot read: it fails and abandons every
+  path after it. That was being read as "the batch returned nothing", which marked every
+  file as absent from disk - and to the engine, absent means the edit was reverted and the
+  claim can be dropped. One such path is enough: git reports a nested repository or a
+  submodule as a single directory entry, and Windows gives the same error for a file held
+  open by Unity or Rider. Directories and unreadable paths are now filtered out in advance,
+  and a failure resumes at the next path, so one bad path can no longer speak for the good
+  ones.
 
-- **Та же ошибка направления во втором месте.** Если общий `git diff` падал (например,
-  из-за сломанного git-lfs на Unity-проекте), пустой результат читался как «ничего не
-  изменилось» и снимал claim'ы со всего прохода. Раньше ошибка git означала «файл
-  отличается» и claim удерживался. Вернул безопасное направление: при сбое спрашиваем
-  по каждому файлу отдельно.
+- **The same failure direction in a second place.** When the shared `git diff` failed - a
+  broken git-lfs on a Unity project, for instance - an empty result was read as "nothing
+  changed" and released the claims of the whole pass. Previously a git error meant "the
+  file differs" and the claim was held. The safe direction is restored: on failure each
+  file is asked about individually.
 
-- ⚡ **Реестр замков перестал переписывать и перепушивать сам себя каждый тик.** Кэш
-  вердиктов ключевался в том числе на ветку самого реестра - а публикация вердикта эту
-  ветку двигает. То есть запись кэша делала этот же кэш недействительным: каждые 8 секунд
-  все записи пересчитывались, переписывались и уходили в пуш, на каждой машине. Ветку
-  реестра из ключа убрал.
+- ⚡ **The lock registry no longer rewrites and re-pushes itself on every tick.** The
+  verdict cache was keyed partly on the registry's own branch - and publishing a verdict
+  moves that branch. Writing the cache therefore invalidated it: every eight seconds all
+  records were re-evaluated, rewritten and pushed, on every machine. The registry branch is
+  no longer part of the key.
 
-- Три регрессионных теста на каждый случай, все падают на 0.13.2 и проходят сейчас.
-  Скорость 0.13.2 сохранена полностью (замер на 130 файлах: сводка 20 мс, автозахват
-  1.7 с, переоценка 1.2 с).
+- Three regression tests, one per case, each verified to fail against 0.13.2. The speed of
+  0.13.2 is unchanged: at 130 files the lock overview takes 20ms, auto-claiming 1.7s and
+  re-evaluation 1.2s.
 
 ## 0.13.2
 
-<!-- en
+<!-- short
 - **130 changed files no longer slow everything down.** The lock summary ran two or three git processes per claim after every action; it now reads a value gc stamps onto the record. Re-evaluating claims after a commit: 36 s -> ~1.3 s. Auto-claiming 130 files: 20+ s -> ~1.6 s.
 - **The Push button counts unpushed commits even on a branch with no upstream.**
 -->
 
-- ⚡ **130 файлов в изменениях больше не тормозят всё подряд.** Stage, unstage, коммит,
-  пуш, discard с переключением ветки - всё упиралось в одно место: после каждого
-  действия сводка замков запускала два-три git-процесса **на каждый claim**. При 130
-  файлах это сотни процессов на каждое нажатие - вот и были те 10-30 секунд. Теперь
-  ответ («на какой ветке лежит работа») вычисляется там, где уже есть кэш изменений, и
-  записывается в сам реестр, а сводка его просто читает: сотни процессов -> 16 мс.
+- ⚡ **130 changed files no longer slow everything down.** Stage, unstage, commit, push and
+  discard-with-branch-switch all led to one place: after every action the lock overview ran
+  two or three git processes **per claim**. At 130 files that is hundreds of processes per
+  click - the ten to thirty seconds that were being reported. The answer ("which branch is
+  holding this work") is now worked out where the change-detection cache already lives and
+  written into the registry itself, so the overview simply reads it: hundreds of processes
+  became 16ms.
 
-- ⚡ **Переоценка claim'ов после коммита: 36 с -> ~1.3 с.** Коммит двигает HEAD, HEAD входит
-  в ключ кэша, значит один коммит заново проверял все 130 записей - по шесть процессов на
-  каждую. Общие вопросы (что на интеграционной ветке, что на сервере, хэши рабочих
-  файлов) теперь задаются один раз на весь проход, а не 130 раз.
+- ⚡ **Re-evaluating claims after a commit: 36s to about 1.3s.** A commit moves HEAD, HEAD
+  is part of the cache key, so a single commit re-checked all 130 records at roughly six
+  processes each. The questions shared by the whole pass - what is on the integration
+  branch, what is on the server, the working-tree hashes - are now asked once instead of
+  130 times.
 
-- ⚡ **Автозахват 130 изменённых файлов: 20+ с -> ~1.6 с.** Создание одного claim'а стоило
-  ~10 git-процессов; теперь на всю пачку уходит меньше тридцати. Это тот самый спиннер
-  после discard или переключения ветки.
+- ⚡ **Auto-claiming 130 changed files: over 20s to about 1.6s.** Creating one claim cost
+  about ten git processes; the whole batch now takes fewer than thirty. This is the spinner
+  that appeared after a discard or a branch switch.
 
-- ⚡ **Запись в реестр пакетная.** Раньше - два процесса на каждую запись (260 на пачку из
-  130), теперь два на всю пачку.
+- ⚡ **Registry writes are batched.** Two processes per record (260 for a batch of 130)
+  became two for the entire batch.
 
-- **Push 1.** Счётчик незапушенных коммитов на кнопке Push теперь показывается и у свежей
-  ветки без upstream - считаются коммиты, которых нет ни на одном remote.
+- **Push counter.** The number of unpushed commits on the Push button now also appears for
+  a fresh branch with no upstream, counting commits that have not reached any remote.
 
-- «Files unstaged, а ничего не произошло» - это была отрисовка устаревшего состояния,
-  пока движок был занят той самой сводкой. Вместе с тормозами должно уйти и это; если
-  ещё раз увидишь - напиши.
+- "Files unstaged, but nothing happened" was a stale repaint while the engine was busy with
+  that same overview, and should go away along with the delays.
 
 ## 0.13.1
 

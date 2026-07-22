@@ -735,6 +735,17 @@ function deleteBranch(repo, name, { force = false } = {}) {
   return runGit(repo, ['branch', force ? '-D' : '-d', name]);
 }
 
+/**
+ * Rename a LOCAL branch. Works on the current branch too - git moves HEAD with it.
+ *
+ * Plain -m, never -M: the forcing form overwrites an existing branch of the target name
+ * and takes its commits with it. A name collision is something to report, not to resolve
+ * by deleting someone's work.
+ */
+function renameBranch(repo, from, to) {
+  return runGit(repo, ['branch', '-m', from, to]);
+}
+
 async function tags(repo) {
   const raw = await out(repo, ['tag', '--sort=-creatordate', '--format=%(refname:short)']);
   return raw ? raw.split('\n').filter(Boolean).slice(0, 200) : [];
@@ -820,6 +831,7 @@ module.exports = {
   remoteNameProblem,
   checkoutRemote,
   deleteBranch,
+  renameBranch,
   tags,
   stashes,
   applyPatch,

@@ -149,6 +149,10 @@ async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
   applyTheme(appCfg.theme);
   applyTextScale(appCfg.textScale);
+  // Static labels carry their English in the markup, so this only has to run once the
+  // stored language is known - and it is a no-op while English is the only bundle.
+  window.i18n.setLanguage(appCfg.language || 'en');
+  window.i18n.applyI18n();
 }
 function openSettings() {
   for (const b of document.querySelectorAll('#theme-seg button')) {
@@ -652,12 +656,11 @@ function renderSidebarBranchesFrom(b) {
       `<span class="bico">${x.current ? '✓' : BRANCH_SVG}</span>` +
       `<span class="bname">${esc(x.name)}</span>` +
       (tracking.length ? `<span class="behind">${tracking.join(' ')}</span>` : '');
-    li.title = x.name + (x.upstream ? ` -> ${x.upstream}` : '') + (x.current ? '' : '  (right-click to delete)');
+    li.title = x.name + (x.upstream ? ` -> ${x.upstream}` : '') + '  (' + t('branch.rightClick') + ')';
     if (!x.current) li.onclick = () => checkout(x.name);
     li.oncontextmenu = (e) => {
       e.preventDefault();
-      if (x.current) { toast("Can't delete the current branch - switch away first", 'err'); return; }
-      deleteLocalBranch(x.name);
+      openContextMenu(e.clientX, e.clientY, localBranchMenu(x));
     };
     bl.appendChild(li);
   }
@@ -786,6 +789,74 @@ async function checkoutRemote(remoteRef) {
     }
   });
 }
+/**
+ * What you can do to a local branch.
+ *
+ * Delete stays local, always: a branch row in this list IS a local branch, and a menu
+ * that sometimes reaches the server would be a menu you have to read twice before
+ * clicking. Remote branches have their own list and their own (much shorter) story.
+ */
+function localBranchMenu(x) {
+  return [
+    {
+      label: t('branch.checkout'),
+      disabled: !!x.current,
+      hint: x.current ? t('branch.alreadyOn') : '',
+      action: () => checkout(x.name),
+    },
+    { label: t('branch.new'), hint: t('branch.from', { name: x.name }), action: () => openBranchDialog(x.name) },
+    'sep',
+    { label: t('branch.rename'), action: () => openRenameBranch(x.name) },
+    { label: t('branch.copyName'), action: () => copyText(x.name, t('branch.copied')) },
+    'sep',
+    {
+      label: t('branch.delete'),
+      danger: true,
+      disabled: !!x.current,
+      hint: x.current ? t('branch.switchFirst') : t('branch.localOnly'),
+      action: () => deleteLocalBranch(x.name),
+    },
+  ];
+}
+
+/** Clipboard write with the toast, since three menus want exactly this. */
+function copyText(text, okMsg) {
+  navigator.clipboard.writeText(text)
+    .then(() => toast(okMsg || t('common.copied'), 'ok'))
+    .catch(() => toast(t('common.copyFailed'), 'err'));
+}
+
+function openRenameBranch(name) {
+  $('rename-from').textContent = name;
+  $('rename-modal').dataset.from = name;
+  $('rename-name').value = name;
+  $('rename-hint').textContent = '';
+  $('rename-modal').classList.remove('hidden');
+  focusField($('rename-name'));
+  // Select the name so typing replaces it, but leave the caret at the end for an edit.
+  try { $('rename-name').select(); } catch { /* not fatal */ }
+}
+function closeRenameBranch() { $('rename-modal').classList.add('hidden'); }
+
+async function renameBranchFromDialog() {
+  const from = $('rename-modal').dataset.from;
+  const to = $('rename-name').value.trim();
+  if (to === from) { closeRenameBranch(); return; }
+  // Same rules as creating one - plus "it already exists", which branchNameProblem
+  // reports by looking at the list we already have.
+  const problem = branchNameProblem(to);
+  if (problem) { $('rename-hint').textContent = problem; return; }
+  closeRenameBranch();
+  await withBusy(async () => {
+    const r = await invoke('git:renameBranch', { repo: state.repo, from, to });
+    if (r && r.ok === false) { toast(r.stderr || t('branch.renameFailed'), 'err'); return; }
+    toast(t('branch.renamed', { from, to }), 'ok');
+    // The rename may have moved HEAD, so the status bar is stale too, not just the list.
+    await refreshActive({ claim: false });
+    await renderSidebarBranches();
+  });
+}
+
 async function deleteLocalBranch(name) {
   if (!confirm(`Delete LOCAL branch "${name}"? This does not touch the remote.`)) return;
   await withBusy(async () => {
@@ -854,9 +925,15 @@ function closeWhatsNew() { $('whatsnew-modal').classList.add('hidden'); }
  * This used to call window.prompt(), which Electron does not implement at all - the
  * button silently did nothing. Nothing in the console, no error, just no dialog.
  */
-function openBranchDialog() {
+/**
+ * @param {string} [from]  branch to start the new one from. Defaults to where you are,
+ *   which is what the "+ New" button means; the branch context menu passes the branch it
+ *   was opened on, so "New branch" on dev starts from dev without switching to it first.
+ */
+function openBranchDialog(from) {
   if (!state.repo) return;
-  const cur = (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
+  const cur = from || (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
+  $('branch-modal').dataset.from = from || '';
   $('branch-from').textContent = cur;
   $('branch-name').value = '';
   $('branch-checkout').checked = true;
@@ -884,9 +961,12 @@ async function createBranchFromDialog() {
     return;
   }
   const checkout = $('branch-checkout').checked;
+  // Empty means "from wherever HEAD is", which is what git does with no start point.
+  const from = $('branch-modal').dataset.from || '';
   closeBranchDialog();
   await withBusy(async () => {
-    const ok = await gitMut('git:createBranch', { repo: state.repo, name, checkout }, `Created ${name}`);
+    const ok = await gitMut('git:createBranch', { repo: state.repo, name, checkout, from },
+      t('branch.created', { name }));
     if (ok) {
       await refreshActive();
       await renderSidebarBranches();
@@ -3928,6 +4008,11 @@ function wire() {
   };
   $('branch-close').onclick = closeBranchDialog;
   $('branch-cancel').onclick = closeBranchDialog;
+  $('rename-close').onclick = closeRenameBranch;
+  $('rename-cancel').onclick = closeRenameBranch;
+  $('rename-go').onclick = () => { renameBranchFromDialog().catch(() => {}); };
+  $('rename-modal').onclick = (e) => { if (e.target === $('rename-modal')) closeRenameBranch(); };
+  $('rename-name').onkeydown = (e) => { if (e.key === 'Enter') renameBranchFromDialog().catch(() => {}); };
   $('brand').onclick = () => { openWhatsNew().catch(() => {}); };
   // The brand is a div, so the keyboard needs telling it is a button.
   $('brand').onkeydown = (e) => {

@@ -118,6 +118,19 @@ function writeWhatsNew() {
     console.error("stage: RELEASE_NOTES.md produced no versions - What's new would ship empty.");
     process.exit(1);
   }
+  // The interface is English; these notes are part of it. Enforced here rather than left
+  // to whoever writes the next entry, because the mistake is invisible until a build has
+  // already been published - the file is full of older Russian sections that still parse
+  // perfectly well, and only the newest five are ever shown.
+  const cyrillic = versions.filter((v) => v.items.some((i) => /[Ѐ-ӿ]/.test(i.title + i.body)));
+  if (cyrillic.length) {
+    console.error(
+      'stage: these versions would show non-English text in What\'s new: ' +
+      cyrillic.map((v) => v.version).join(', ') +
+      '\n  Release notes are English-only until the interface itself is translated.'
+    );
+    process.exit(1);
+  }
 }
 
 function main() {

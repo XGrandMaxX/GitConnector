@@ -263,7 +263,44 @@ const DRIVE = `(() => {
 
   // ---- every dialog opens, and fits inside the window ----
   out.dialogs = [];
-  ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'handoff-modal'].forEach(function (id) {
+  // ---- right-click on a local branch ----
+  renderSidebarBranchesFrom({
+    local: [
+      { name: 'UI_Update_#5', current: true, ahead: 1, behind: 0, upstream: 'origin/dev' },
+      { name: 'dev', current: false, ahead: 0, behind: 2, upstream: 'origin/dev' },
+    ],
+    remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
+  });
+  out.branchRows = document.querySelectorAll('#side-branches li').length;
+  var devRow = Array.from(document.querySelectorAll('#side-branches li'))
+    .filter(function (li) { return (li.textContent || '').indexOf('dev') >= 0; })[0];
+  if (devRow) {
+    devRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }));
+  }
+  out.branchMenu = Array.from(document.querySelectorAll('#ctx-menu .ctx-item'))
+    .map(function (r) {
+      var l = r.querySelector('.ctx-label');
+      return { label: l ? l.textContent : '', disabled: r.classList.contains('disabled') };
+    });
+  closeContextMenu();
+  // ...and on the branch you are already on: Checkout and Delete must be refused, and the
+  // rest must still work - a menu that vanishes on the current branch is a menu you cannot
+  // use to rename or copy the thing you are looking at.
+  var curRow = document.querySelector('#side-branches li.current');
+  if (curRow) curRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 90 }));
+  out.currentBranchMenu = Array.from(document.querySelectorAll('#ctx-menu .ctx-item'))
+    .map(function (r) {
+      var l = r.querySelector('.ctx-label');
+      return { label: l ? l.textContent : '', disabled: r.classList.contains('disabled') };
+    });
+  closeContextMenu();
+
+  // New branch from the menu must start from THAT branch, not from HEAD.
+  openBranchDialog('dev');
+  out.branchFromField = (document.getElementById('branch-from').textContent || '').trim();
+  closeBranchDialog();
+
+  ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'rename-modal', 'handoff-modal'].forEach(function (id) {
     const el = document.getElementById(id);
     if (!el) { out.dialogs.push({ id: id, ok: false, why: 'missing' }); return; }
     el.classList.remove('hidden');
@@ -318,6 +355,21 @@ app.whenReady().then(async () => {
   }
 
   const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  {
+    const m = (out.branchMenu || []).map((i) => i.label);
+    const want = ['Checkout', 'New branch…', 'Rename…', 'Copy branch name', 'Delete'];
+    check('right-clicking a local branch offers all five actions',
+      want.every((w) => m.includes(w)), JSON.stringify(m));
+    const cur = out.currentBranchMenu || [];
+    const off = (label) => (cur.find((i) => i.label === label) || {}).disabled;
+    check('...and on the branch you are on, Checkout and Delete are refused',
+      cur.length > 0 && off('Checkout') === true && off('Delete') === true,
+      JSON.stringify(cur));
+    check('...while Rename and Copy stay available there',
+      off('Rename…') === false && off('Copy branch name') === false, JSON.stringify(cur));
+  }
+  check('New branch from the menu starts from that branch',
+    out.branchFromField === 'dev', JSON.stringify(out.branchFromField));
   check('one setting scales the text of the whole interface',
     focusSeen && focusSeen.fsNormal > 0 &&
     Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.9) < 0.02 &&

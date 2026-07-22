@@ -146,6 +146,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
   handleMut('git:createBranch', ({ repo, name, checkout, from }) => gitSvc.createBranch(repo, name, { checkout, from }));
   handleMut('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));
+  handleMut('git:renameBranch', ({ repo, from, to }) => gitSvc.renameBranch(repo, from, to));
   handleMut('git:apply', ({ repo, patch, reverse }) => gitSvc.applyPatch(repo, patch, { reverse }));
 
   // ---- coordination ------------------------------------------------------

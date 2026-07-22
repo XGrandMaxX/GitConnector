@@ -453,6 +453,27 @@
         </div>
       </div>
 
+      <div id="rename-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span data-i18n="branch.renameTitle">Rename branch</span><span class="x" id="rename-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-row">
+              <label data-i18n="branch.newName">New name</label>
+              <input id="rename-name" type="text" spellcheck="false" />
+              <div id="rename-hint" class="set-hint"></div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="branch.currentName">Current name</label>
+              <span id="rename-from" class="set-readonly"></span>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button id="rename-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="rename-go" class="accent" data-i18n="branch.renameAction">Rename</button>
+          </div>
+        </div>
+      </div>
+
       <div id="whatsnew-modal" class="modal-backdrop hidden">
         <div class="modal wide">
           <div class="modal-head"><span>What's new</span><span class="x" id="whatsnew-close">✕</span></div>
@@ -672,6 +693,8 @@
         </div>
       </div>
     </div>
+    <!-- Before app.js: t() is used while the renderer is defining its own helpers. -->
+    <script src="i18n.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

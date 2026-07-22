@@ -67,7 +67,10 @@ function leadOf(bullet) {
  */
 function englishBlock(markdown, version) {
   const body = sectionFor(markdown, version);
-  const m = /<!--\s*en\s*([\s\S]*?)-->/.exec(body);
+  // `short` is the current name; `en` is what it was called while the long prose was
+  // Russian and this block was the only English in the file. Both are read, because the
+  // older sections are still in the file and still have to parse.
+  const m = /<!--\s*(?:short|en)\s*([\s\S]*?)-->/.exec(body);
   return m ? m[1] : '';
 }
 
@@ -158,7 +161,12 @@ function parseVersions(markdown, limit = 5) {
         const bold = /\*\*([\s\S]+?)\*\*/.exec(text);
         const title = bold ? plain(bold[1].replace(/[`*]/g, '')).replace(/[.\s]+$/, '') : '';
         const rest = bold ? text.slice(text.indexOf(bold[0]) + bold[0].length) : text;
-        return { title, body: plain(rest.replace(/[`*]/g, '')), highlight };
+        // Only the bold markers and backticks go: a lone `*` is multiplication in a code
+        // fragment, and stripping it turned calc(Npx * var(--fs)) into nonsense. The
+        // leading punctuation is whatever joined the lead to the sentence after it, which
+        // has no job left once the lead is its own line.
+        const plainRest = plain(rest.replace(/\*\*/g, '').replace(/`/g, ''));
+        return { title, body: plainRest.replace(/^[\s\-:,.;]+/, ''), highlight };
       })
       .filter((i) => i.title || i.body);
     return { version, items };

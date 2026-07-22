@@ -1608,6 +1608,45 @@ async function main() {
     }
   }
 
+  console.log('\n[renaming a local branch]');
+  {
+    const rb = P.join(tmp, 'renamebranch');
+    git(tmp, ['clone', '-q', remote, rb]);
+    git(rb, ['config', 'user.email', 'rb@x']);
+    git(rb, ['config', 'user.name', 'rb']);
+    write(P.join(rb, 'a.txt'), 'a\n');
+    git(rb, ['add', '-A']); git(rb, ['commit', '-qm', 'base']);
+    await gitSvc.createBranch(rb, 'old-name', { checkout: false });
+    const names = async () => (await gitSvc.branches(rb)).local.map((b) => b.name);
+
+    let r = await gitSvc.renameBranch(rb, 'old-name', 'new-name');
+    check('a branch you are not on is renamed', r.ok === true, r.stderr);
+    let ns = await names();
+    check('...the old name is gone and the new one is there',
+      !ns.includes('old-name') && ns.includes('new-name'), JSON.stringify(ns));
+
+    // Renaming the branch you are standing on: git moves HEAD with it.
+    const cur = (await gitSvc.branchInfo(rb)).branch;
+    r = await gitSvc.renameBranch(rb, cur, 'trunk');
+    check('the current branch can be renamed', r.ok === true, r.stderr);
+    check('...and HEAD follows it', (await gitSvc.branchInfo(rb)).branch === 'trunk',
+      (await gitSvc.branchInfo(rb)).branch);
+
+    // A collision must be reported, never resolved by overwriting the other branch:
+    // -M would silently take its commits with it.
+    await gitSvc.createBranch(rb, 'keeper', { checkout: false });
+    r = await gitSvc.renameBranch(rb, 'new-name', 'keeper');
+    check('renaming onto an existing branch is refused', r.ok === false, JSON.stringify(r));
+    ns = await names();
+    check('...and both branches survive',
+      ns.includes('new-name') && ns.includes('keeper'), JSON.stringify(ns));
+
+    // Local only: the remote must not have moved.
+    const remoteBranches = (await gitSvc.branches(rb)).remote.map((b) => b.name);
+    check('the remote is untouched by a local rename',
+      remoteBranches.some((b) => b.endsWith('/main')), JSON.stringify(remoteBranches));
+  }
+
   console.log('\n[a rename is two index entries, not one]');
   {
     const rn = P.join(tmp, 'renames');
