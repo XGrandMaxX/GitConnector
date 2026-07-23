@@ -916,7 +916,10 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   font-size: calc(10px * var(--fs)); border-radius: 999px; padding: 1px 7px;
   border: 1px solid var(--line-2); color: var(--text-faint);
 }
-.build-tag.beta { color: var(--gold); border-color: var(--gold); }
+/* Red, not gold: a beta is untested, and the list must say so at a glance rather than
+   read as just another badge. The whole row leans warm so the eye catches it. */
+.build-tag.beta { color: var(--red); border-color: var(--red); font-weight: 600; }
+.build-row.beta-row .build-ver { color: var(--red); }
 .build-row .spacer { flex: 1; }
 .build-row .now { font-size: calc(10px * var(--fs)); color: var(--green); }
 .build-row button { padding: 1px 9px; font-size: calc(11px * var(--fs)); }

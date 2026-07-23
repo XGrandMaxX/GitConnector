@@ -212,6 +212,7 @@ function openSettings() {
   }
   $('set-username').value = appCfg.username || '';
   $('set-notif').checked = appCfg.notifications !== false;
+  $('set-autostart').checked = appCfg.autoStart !== false;
   // Per-project, so it is only meaningful with a repo open.
   const ign = $('ignore-text');
   const cur = state.overview && state.overview.coordination;
@@ -246,15 +247,21 @@ async function showBuilds() {
       const li = document.createElement('li');
       li.className = 'build-row';
       const isNow = b.version === r.current;
+      const isBeta = b.channel === 'beta';
+      if (isBeta) li.classList.add('beta-row');
       li.innerHTML =
         '<span class="build-ver">' + esc(b.version) + '</span>' +
-        (b.channel === 'beta' ? '<span class="build-tag beta">beta</span>' : '<span class="build-tag">stable</span>') +
+        (isBeta ? '<span class="build-tag beta">beta</span>' : '<span class="build-tag">stable</span>') +
         '<span class="spacer"></span>' +
         (isNow ? '<span class="now">' + esc(t('wn.installed')) + '</span>' : '');
       if (!isNow) {
         const go = document.createElement('button');
+        if (isBeta) go.classList.add('danger-btn');
         go.textContent = t('ui.installBuild');
         go.onclick = async () => {
+          // A beta is untested by definition, so it is never installed without a plain
+          // warning first - it is the one thing in this list that might not work.
+          if (isBeta && !confirm(t('build.betaWarn', { version: b.version }))) return;
           go.disabled = true;
           go.textContent = t('ui.downloading');
           const res = await invoke('update:installBuild', { file: b.file }).catch(() => null);
@@ -289,6 +296,7 @@ async function saveSettings() {
   const updateChannel = chanBtn ? chanBtn.dataset.channel : 'stable';
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
+  const autoStart = $('set-autostart').checked;
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
   // that is instant. The dialog used to vanish the moment the button was pressed, so a
   // slow save looked like a dialog that closed without doing anything.
@@ -298,7 +306,7 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, textScale, language, updateChannel });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, autoStart, textScale, language, updateChannel });
     if (state.repo) await saveIgnore({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);

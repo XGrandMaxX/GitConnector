@@ -33,6 +33,11 @@ function defaults() {
     // Which update feed to follow: 'stable' or 'beta'. A stable release is published
     // to both feeds, so beta means "sooner", never "older".
     updateChannel: 'stable',
+    // Launch with Windows. On by default: this is a coordination tool, and a lock nobody
+    // is publishing helps nobody - the app should be running whenever the machine is. It
+    // starts into the tray (see the --autostart arg), so a default-on autostart does not
+    // put a window in the person's face on every boot.
+    autoStart: true,
     // How often (seconds) the app fetches the shared lock registry - i.e. the max delay
     // before you see a teammate's lock. Git-native has no push, so this is the floor;
     // sub-second "instant red" would need the optional SaaS backend.

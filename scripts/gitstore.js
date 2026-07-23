@@ -103,7 +103,15 @@ class GitStore {
     // fetched history, and on a repository that tags releases that is real extra
     // negotiation and objects on every poll. The registry has no tags to miss.
     if (integ) {
-      const both = runGit(['fetch', '--quiet', '--no-tags', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      let both = runGit(['fetch', '--quiet', '--no-tags', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      // A lost ref race is not a reason to give up on the combined form. It used to be
+      // read as "the combined fetch failed", which sent the pass down the fallback path
+      // and spent TWO more fetches on work the first one had already done - a race
+      // costing three round trips instead of one, on a poll that runs every eight
+      // seconds. One retry first; only a real failure falls through.
+      if (!both.ok && /incorrect old value provided|cannot lock ref|failed to lock/i.test(both.stderr || '')) {
+        both = runGit(['fetch', '--quiet', '--no-tags', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      }
       if (both.ok) return true;
       // A branch that does not exist on the remote yet fails the whole combined fetch,
       // so fall back to fetching each independently (the original behaviour).

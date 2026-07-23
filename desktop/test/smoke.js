@@ -65,11 +65,16 @@ const PRELOAD = `
 'use strict';
 const { contextBridge } = require('electron');
 const CANNED = {
-  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, installId: 'x', layout: {} },
+  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, autoStart: true, installId: 'x', layout: {} },
   'repos:list': [],
   'claude:status': { installed: true },
   'app:version': '0.0.0-test',
   'update:state': { enabled: false, log: [] },
+  'update:builds': { ok: true, current: '0.17.2', builds: [
+    { version: '0.18.0-beta.1', channel: 'beta', file: 'GitConnector-Setup-0.18.0-beta.1.exe', size: 9 },
+    { version: '0.17.2', channel: 'stable', file: 'GitConnector-Setup-0.17.2.exe', size: 9 },
+    { version: '0.17.0', channel: 'stable', file: 'GitConnector-Setup-0.17.0.exe', size: 9 },
+  ] },
   'git:diff': { text: '', staged: false },
   'git:push': { ok: true, mrUrl: '' },
   'git:aheadBehind': { ref: 'origin/dev', behind: 3, ahead: 2 },
@@ -106,6 +111,7 @@ let syncCalls = 0;
 let fullFileCalls = 0;
 let unstageCalls = 0;
 let stashPushCalls = 0;
+let installBuildCalls = 0; let lastInstallFile = null;
 let lastStashFiles = null;
 contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
@@ -113,6 +119,8 @@ contextBridge.exposeInMainWorld('probe', {
   fullFileCalls: () => fullFileCalls,
   unstageCalls: () => unstageCalls,
   stashPushCalls: () => stashPushCalls,
+  installBuildCalls: () => installBuildCalls,
+  resetInstallBuild: () => { installBuildCalls = 0; },
   resetUnstageCalls: () => { unstageCalls = 0; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
 });
@@ -122,6 +130,8 @@ contextBridge.exposeInMainWorld('api', {
     if (ch === 'git:fullFile') fullFileCalls++;
     if (ch === 'git:unstage') unstageCalls++;
     if (ch === 'git:stashPush') { stashPushCalls++; }
+    if (ch === 'update:installBuild') { installBuildCalls++; lastInstallFile = payload && payload.file; }
+    if (ch === 'update:installBuild') return Promise.resolve({ ok: true, data: { ok: true } });
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
   },
   on: () => () => {},
@@ -249,6 +259,44 @@ const DRIVE_FOCUS = `(async () => {
   await frames(12);
   seen.remote = document.activeElement ? document.activeElement.id : '';
   document.getElementById('remote-modal').classList.add('hidden');
+
+  // ---- the builds list, and the beta guard ----
+  openSettings();
+  await showBuilds();
+  await frames(4);
+  var betaRow = document.querySelector('#build-list .beta-row');
+  var stableRow = [].slice.call(document.querySelectorAll('#build-list .build-row'))
+    .filter(function (li) { return !li.classList.contains('beta-row') && li.querySelector('button'); })[0];
+  seen.betaIsRed = betaRow
+    ? getComputedStyle(betaRow.querySelector('.build-tag.beta')).color : '(no beta row)';
+  var realConfirm = window.confirm;
+  var confirmText = null;
+
+  // Cancelling the warning must NOT install.
+  window.confirm = function (m) { confirmText = m; return false; };
+  window.probe.resetInstallBuild();
+  betaRow.querySelector('button').click();
+  await frames(4);
+  seen.betaCancelledInstalls = window.probe.installBuildCalls();
+  seen.betaWarnShown = confirmText;
+
+  // Accepting it installs.
+  window.confirm = function () { return true; };
+  window.probe.resetInstallBuild();
+  betaRow.querySelector('button').click();
+  await frames(4);
+  seen.betaAcceptedInstalls = window.probe.installBuildCalls();
+
+  // A STABLE build installs with no warning at all.
+  var confirmedForStable = false;
+  window.confirm = function () { confirmedForStable = true; return true; };
+  window.probe.resetInstallBuild();
+  if (stableRow) stableRow.querySelector('button').click();
+  await frames(4);
+  seen.stableInstalls = window.probe.installBuildCalls();
+  seen.stableAskedFirst = confirmedForStable;
+  window.confirm = realConfirm;
+  closeSettings();
 
   setView('changes');
   // ---- being behind is visible before the push, not after it is refused ----
@@ -602,6 +650,8 @@ const DRIVE = `(() => {
   // be the default: a fresh install following prereleases would be a surprise.
   openSettings();
   out.hasBuildsButton = !!document.getElementById('set-show-builds');
+  out.autostartPresent = !!document.getElementById('set-autostart');
+  out.autostartChecked = document.getElementById('set-autostart').checked;
   closeSettings();
   // ---- interface language ----
   var label = function () {
@@ -847,6 +897,18 @@ app.whenReady().then(async () => {
     /discard[^|]*$/i.test(focusSeen.menuUnstagedFile.trim()), focusSeen.menuUnstagedFile);
   check('Discard is marked destructive',
     focusSeen.discardIsDanger === true, JSON.stringify(focusSeen.discardIsDanger));
+
+  check('Settings has a launch-on-startup toggle, on by default',
+    out.autostartPresent === true && out.autostartChecked === true,
+    JSON.stringify({ present: out.autostartPresent, checked: out.autostartChecked }));
+  check('a beta build is drawn in red', /rgb\(229/.test(focusSeen.betaIsRed || ''), focusSeen.betaIsRed);
+  check('installing a beta warns first, and cancelling it installs nothing',
+    /beta/i.test(focusSeen.betaWarnShown || '') && focusSeen.betaCancelledInstalls === 0,
+    JSON.stringify({ warned: !!focusSeen.betaWarnShown, installs: focusSeen.betaCancelledInstalls }));
+  check('...and accepting the warning installs it', focusSeen.betaAcceptedInstalls === 1,
+    JSON.stringify(focusSeen.betaAcceptedInstalls));
+  check('a stable build installs with no warning', focusSeen.stableInstalls === 1 && focusSeen.stableAskedFirst === false,
+    JSON.stringify({ installs: focusSeen.stableInstalls, asked: focusSeen.stableAskedFirst }));
 
   check('Settings offers a way to see other builds',
     out.hasBuildsButton === true);

@@ -610,6 +610,17 @@ function commit(repo, message, { amend = false } = {}) {
 const REF_RACE_RE = /incorrect old value provided|cannot lock ref|failed to lock/i;
 
 /**
+ * The one message that is provably harmless on its own.
+ *
+ * "incorrect old value provided" is fetch's batched compare-and-swap being refused
+ * because the winner already wrote the value we were about to write. "cannot lock ref"
+ * is a different animal: it is also what a stale .lock file left by a killed git looks
+ * like, and that does not clear by itself. Retrying both is right; reporting success for
+ * both is not.
+ */
+const REF_CAS_LOST_RE = /incorrect old value provided/i;
+
+/**
  * The branch the lock registry lives on. Excluded from the user-facing fetch: it is this
  * app's own bookkeeping, the coordination sync keeps it current, and fetching it here is
  * what put the two processes on the same ref in the first place. Measured: with the
@@ -627,10 +638,21 @@ async function fetch(repo, { remote = '', all = false } = {}) {
   if (!names.length) names.push('origin');
 
   const once = async (name) => {
-    // Negative refspecs need git 2.29. On anything older the whole fetch would fail on the
-    // argument rather than on the network, so that failure falls back to the plain form.
-    const excluding = ['fetch', '--prune', name,
-      '+refs/heads/*:refs/remotes/' + name + '/*', '^refs/heads/' + REGISTRY_BRANCH];
+    // The repository's OWN refspecs, handed straight back, plus the exclusion.
+    //
+    // Not a synthesized "+refs/heads/*:refs/remotes/<name>/*": passing that replaces what
+    // the repository is configured to fetch, and a single-branch clone would silently
+    // start pulling every branch on the server. Measured: a clone made with
+    // --single-branch went from one remote-tracking ref to three. Re-passing the
+    // configured lines keeps a narrow clone narrow, keeps a hand-added second refspec
+    // working, and still brings new branches and prunes deleted ones.
+    const conf = ((await out(repo, ['config', '--get-all', 'remote.' + name + '.fetch'])) || '')
+      .split('\n').map((x) => x.trim()).filter(Boolean);
+    // Negative refspecs need git 2.29. On anything older the fetch fails on the argument
+    // rather than on the network, so that failure falls back to the plain form.
+    const excluding = conf.length
+      ? ['fetch', '--prune', name, ...conf, '^refs/heads/' + REGISTRY_BRANCH]
+      : ['fetch', '--prune', name];
     let r = await runGit(repo, excluding, { interactive: true });
     if (!r.ok && /negative refspec|unknown option|invalid refspec|Invalid refspec/i.test(r.stderr || '')) {
       r = await runGit(repo, ['fetch', '--prune', name], { interactive: true });
@@ -641,10 +663,11 @@ async function fetch(repo, { remote = '', all = false } = {}) {
     if (!r.ok && REF_RACE_RE.test(r.stderr || '')) {
       const again = await runGit(repo, ['fetch', '--prune', name], { interactive: true });
       if (again.ok) return again;
-      // Still racing. The refs are correct regardless - the losing process is the one
-      // that read an old value, not the one that wrote a wrong one - so this is reported
-      // as the no-op it is rather than as a failure the person has to act on.
-      if (REF_RACE_RE.test(again.stderr || '')) {
+      // Still racing. Only the compare-and-swap message is reported as the no-op it is:
+      // the loser read an old value, it did not write a wrong one, and the ref holds the
+      // winner's - correct - value. A lock-file error is NOT swallowed, because the same
+      // words come out of a stale .lock left by a killed git, and that needs a person.
+      if (REF_CAS_LOST_RE.test(again.stderr || '')) {
         return { ok: true, code: 0, stdout: r.stdout || '', stderr: '', raced: true };
       }
       return again;

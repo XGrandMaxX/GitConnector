@@ -2030,6 +2030,44 @@ async function main() {
     check('...and a deleted branch is still pruned',
       !refs().includes('origin/feature/arrives'), refs().join(' '));
 
+    // A narrow clone must STAY narrow. Passing a synthesized +refs/heads/*:... replaces
+    // what the repository is configured to fetch, and a --single-branch clone silently
+    // started pulling every branch on the server - measured, one ref became three.
+    const narrow = P.join(tmp, 'fetch-narrow');
+    git(tmp, ['clone', '-q', '--single-branch', '--branch', 'main', remote, narrow]);
+    const narrowRefs = () => git(narrow, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes'])
+      .split('\n').map((x) => x.trim()).filter(Boolean);
+    const before = narrowRefs().length;
+    await gitSvc.fetch(narrow);
+    check('a single-branch clone stays single-branch',
+      narrowRefs().length === before, before + ' -> ' + narrowRefs().length + ": " + narrowRefs().join(' '));
+
+    // A refspec somebody added by hand must keep working.
+    const extra = P.join(tmp, 'fetch-extra');
+    git(tmp, ['clone', '-q', remote, extra]);
+    git(extra, ['config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/keep/origin/*']);
+    git(extra, ['fetch', '-q', 'origin']);
+    const kept = () => git(extra, ['for-each-ref', '--format=%(refname)', 'refs/keep'])
+      .split('\n').map((x) => x.trim()).filter(Boolean).length;
+    const keptBefore = kept();
+    await gitSvc.fetch(extra);
+    check('a second configured refspec is left alone',
+      keptBefore > 0 && kept() === keptBefore, keptBefore + ' -> ' + kept());
+
+    // The registry ref is the sync's to maintain: a user fetch must not move it.
+    // Moved from ANOTHER clone: pushing from this one would update the remote-tracking
+    // ref itself, which is git doing its job and not our fetch doing the wrong thing.
+    const away = P.join(tmp, 'fetch-mover');
+    git(tmp, ['clone', '-q', remote, away]);
+    const blob2 = sh('git', ['hash-object', '-w', '--stdin'], away, 'moved elsewhere\n');
+    const tree2 = sh('git', ['mktree'], away, '100644 blob ' + blob2 + '\tr.json\n');
+    const c2 = sh('git', ['commit-tree', tree2, '-m', 'registry'], away, '');
+    git(away, ['push', '-q', '--force', 'origin', c2 + ':refs/heads/claude-connector']);
+    const regWas = git(fr, ['rev-parse', 'refs/remotes/origin/claude-connector']);
+    await gitSvc.fetch(fr);
+    check('a user fetch leaves the registry ref to the coordination sync',
+      git(fr, ['rev-parse', 'refs/remotes/origin/claude-connector']) === regWas);
+
     // A real failure must still be a failure.
     const dead = P.join(tmp, 'fetch-dead');
     git(tmp, ['clone', '-q', remote, dead]);

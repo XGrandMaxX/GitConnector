@@ -35,6 +35,24 @@ if (!app.requestSingleInstanceLock()) {
 
 let win = null;
 let tray = null;
+// Launched by Windows at login carries --autostart, and then the window starts in the
+// tray rather than in front of whatever the person is doing. A launch from the Start
+// menu or the installer has no such arg and opens normally.
+const startHidden = process.argv.includes('--autostart');
+
+/**
+ * Register (or clear) the "launch at login" entry.
+ *
+ * Never in development: that would put a dev electron.exe in the person's Startup, and it
+ * would still be there after the checkout moved. Only a packaged install writes it, and it
+ * carries --autostart so the login launch goes straight to the tray.
+ */
+function applyAutoStart(enabled) {
+  if (!app.isPackaged) return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!enabled, path: process.execPath, args: ['--autostart'] });
+  } catch { /* a platform without login items - nothing to do */ }
+}
 let repoManager = null;
 let activeRepo = null;
 let pollTimer = null;
@@ -115,6 +133,10 @@ function createWindow() {
     height: 800,
     minWidth: 960,
     minHeight: 600,
+    // A login launch builds the window but does not paint it: the app runs in the tray,
+    // ready, until the person opens it. Everything else - the poller, the updater, the
+    // tray icon - works against a hidden window exactly as against a shown one.
+    show: !startHidden,
     // The BODY colour, not the header colour: this paints the pre-load flash and the
     // gutter while a window edge is dragged, both of which are body area.
     backgroundColor: isLight ? '#e9e9ec' : '#171a1f',
@@ -356,6 +378,9 @@ async function pollActiveRepo() {
 
 app.whenReady().then(() => {
   appSettings.init(app.getPath('userData'));
+  // Keep the OS "launch at login" entry in step with the setting on every start, so the
+  // default-on takes effect on the first packaged run and a later change is honoured.
+  applyAutoStart(appSettings.get().autoStart !== false);
   repoManager = new RepoManager(app.getPath('userData'));
   registerIpc(ipcMain, { repoManager });
 
@@ -426,6 +451,9 @@ app.whenReady().then(() => {
     // by getPublic, and a bulk patch must not be able to put one back.
     const { gitlabTokens, gitlabHosts, ...safe } = patch || {};
     appSettings.set(safe);
+    // The OS entry is the truth for "launch at login"; the setting mirrors it, so a
+    // change here is pushed straight to Windows rather than waiting for the next start.
+    if (Object.prototype.hasOwnProperty.call(safe, 'autoStart')) applyAutoStart(safe.autoStart !== false);
     return { ok: true, data: appSettings.getPublic() };
   });
 

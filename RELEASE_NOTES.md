@@ -24,6 +24,37 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.17.3
+
+<!-- short
+- **Launch on system startup** - a new setting, on by default; the app starts into the tray with Windows.
+- **Beta builds are marked in red and warn before they install** - and they are still never installed automatically.
+-->
+
+<!-- ru
+- **Запуск при старте системы.** Новая галочка в настройках, по умолчанию включена:
+  приложение запускается вместе с Windows сразу в трей, чтобы ваши замки публиковались
+  ещё до того, как вы его откроете. Запуск при входе идёт в трей и не выводит окно на
+  передний план. Выключить - снять галочку в настройках.
+
+- **Beta-сборки помечены красным и предупреждают перед установкой.** В списке «Другие
+  сборки» beta теперь красная, а не золотая, и при установке спрашивает подтверждение на
+  вашем языке: это сборка, выложенная до обкатки, в ней могут быть проблемы, которых нет
+  в стабильной. Автообновление beta по-прежнему не предлагает и не ставит - оно всегда
+  берёт последнюю стабильную; beta ставится только вручную и осознанно.
+-->
+
+- **Launch on system startup.** A new setting, on by default: the app starts into the
+  tray with Windows so your locks are published before you open it. The login launch goes
+  to the tray and does not put a window in front of anything. Turn it off by unchecking
+  it in Settings.
+
+- **Beta builds are marked in red and warn before they install.** In the Other builds
+  list a beta is now red rather than gold, and installing one asks for confirmation in
+  your language first: it is a build put out before it has been used for long and may have
+  problems the stable version does not. Auto-update still never offers or installs a beta -
+  it always takes the newest stable; a beta is only ever installed by hand, on purpose.
+
 ## 0.17.2
 
 <!-- short
