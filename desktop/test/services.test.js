@@ -1848,6 +1848,337 @@ async function main() {
     check('and it stops when told to', afterStop === 0, 'fired after stop: ' + afterStop);
   }
 
+  console.log('\n[work parked in a stash is still work]');
+  {
+    // Stashing puts the shared version back on disk, so the file stops diverging and the
+    // content is on no branch - which read as "the work was discarded" and released the
+    // claim. Measured before the fix: one stash push, one sync, and gc reported it freed.
+    const sp = P.join(tmp, 'stashparked');
+    git(tmp, ['clone', '-q', remote, sp]);
+    git(sp, ['config', 'user.email', 'sp@x']);
+    git(sp, ['config', 'user.name', 'GrandMax']);
+    LockService.init(sp);
+    const SCENE = 'Assets/Scenes/Game.unity';
+    fs.mkdirSync(P.join(sp, 'Assets', 'Scenes'), { recursive: true });
+    fs.writeFileSync(P.join(sp, SCENE), 'scene v1\n');
+    git(sp, ['add', '-A']);
+    git(sp, ['commit', '-qm', 'scene']);
+    git(sp, ['push', '-q', 'origin', 'HEAD:main']);
+
+    fs.writeFileSync(P.join(sp, SCENE), 'scene v2 - unfinished\n');
+    await LockService.autoClaimChanges(sp, [SCENE]);
+    await LockService.sync(sp, 20000);
+    const held = async () => ((await LockService.summary(sp)).mine || []).filter((m) => m.path === SCENE).length;
+    check('an edited scene is claimed', (await held()) === 1);
+
+    const push = await gitSvc.stashPush(sp, [SCENE]);
+    check('stashing takes the change off disk',
+      push.ok && fs.readFileSync(P.join(sp, SCENE), 'utf8').indexOf('v1') >= 0, JSON.stringify(push));
+
+    const r = await LockService.sync(sp, 20000);
+    check('...and the claim is NOT released - the work still exists, in the stash',
+      (await held()) === 1, JSON.stringify({ freed: r && r.freed }));
+
+    // And the app can say where it is.
+    const mine = ((await LockService.summary(sp)).mine || []).filter((m) => m.path === SCENE)[0];
+    check('...and coordination names the stash as what is holding it',
+      !!mine && mine.unmergedOn === 'stash', JSON.stringify(mine && mine.unmergedOn));
+
+    // Restoring gives the file back, exactly, and only that file.
+    const list = await gitSvc.stashList(sp);
+    check('the entry knows which files it was taken for',
+      list.length === 1 && list[0].ours === true && list[0].files.length === 1 && list[0].files[0] === SCENE,
+      JSON.stringify(list.map((e) => ({ ours: e.ours, files: e.files }))));
+    const back = await gitSvc.stashRestore(sp, list[0].sha, list[0].files, { drop: true });
+    check('restoring brings the work back',
+      back.ok && fs.readFileSync(P.join(sp, SCENE), 'utf8').indexOf('unfinished') >= 0, JSON.stringify(back));
+    // Staged, then edited again: a stash keeps BOTH snapshots and a restore brings back
+    // the newer one. The other is still inside the entry, so nothing is lost - but the
+    // list has to say so, because deleting the entry is when it stops existing.
+    fs.writeFileSync(P.join(sp, SCENE), 'scene staged\n');
+    git(sp, ['add', SCENE]);
+    fs.writeFileSync(P.join(sp, SCENE), 'scene edited after staging\n');
+    await gitSvc.stashPush(sp, [SCENE]);
+    const two = await gitSvc.stashList(sp);
+    check('an entry holding two versions of a file says which',
+      two.length === 1 && (two[0].staged || []).length === 1 && two[0].staged[0] === SCENE,
+      JSON.stringify(two.map((e) => ({ files: e.files, staged: e.staged }))));
+    const r2 = await gitSvc.stashRestore(sp, two[0].sha, two[0].files, { drop: false });
+    check('...and a restore brings back the newer of the two',
+      r2.ok && fs.readFileSync(P.join(sp, SCENE), 'utf8').indexOf('after staging') >= 0,
+      JSON.stringify(r2));
+    check('...while the staged one is still inside the entry',
+      !!git(sp, ['rev-parse', two[0].sha + '^2:' + SCENE]));
+
+    // Dropping by commit id must hit the right entry even after the stack shifts.
+    fs.writeFileSync(P.join(sp, 'README.md'), 'newer stash on top\n');
+    await gitSvc.stashPush(sp, ['README.md']);
+    const before = await gitSvc.stashList(sp);
+    check('two entries now', before.length === 2, String(before.length));
+    const target = before.find((e) => (e.files || []).indexOf(SCENE) >= 0);
+    const d = await gitSvc.stashDrop(sp, target.sha);
+    const after = await gitSvc.stashList(sp);
+    check('dropping by id removes THAT entry, not whatever is on top',
+      d.ok && after.length === 1 && (after[0].files || []).indexOf('README.md') >= 0,
+      JSON.stringify({ drop: d, left: after.map((e) => e.files) }));
+    await gitSvc.stashDrop(sp, after[0].sha);
+
+    check('...and the entry is gone once it has been taken back',
+      (await gitSvc.stashList(sp)).length === 0);
+  }
+
+  console.log('\n[a stash restore cannot quietly take work with it]');
+  {
+    const rz = P.join(tmp, 'restore-safety');
+    git(tmp, ['clone', '-q', remote, rz]);
+    git(rz, ['config', 'user.email', 'r@x']);
+    git(rz, ['config', 'user.name', 'r']);
+    const SC = 'Scene.unity';
+    fs.writeFileSync(P.join(rz, SC), 'base\n');
+    git(rz, ['add', '-A']);
+    git(rz, ['commit', '-qm', 'scene']);
+
+    // Work stashed, then DIFFERENT work done and staged. Restoring overwrites the file
+    // and resets the index, so the staged version would exist nowhere - and the first
+    // version of the check asked git whether the file was "dirty", which is a
+    // working-tree-versus-index question and answers "clean" for exactly this state.
+    fs.writeFileSync(P.join(rz, SC), 'stashed version\n');
+    const st = await gitSvc.stashPush(rz, [SC]);
+    fs.writeFileSync(P.join(rz, SC), 'newer work, staged\n');
+    git(rz, ['add', SC]);
+    check('a file whose only copy of the work is STAGED is flagged before a restore',
+      (await gitSvc.stashConflicts(rz, st.sha, [SC])).length === 1,
+      JSON.stringify(await gitSvc.stashConflicts(rz, st.sha, [SC])));
+
+    // ...and the ordinary case must not nag: nothing of its own is on disk.
+    git(rz, ['checkout', '-q', 'HEAD', '--', SC]);
+    check('...while an ordinary restore asks nothing',
+      (await gitSvc.stashConflicts(rz, st.sha, [SC])).length === 0);
+  }
+
+  console.log('\n[a discard says what actually happened]');
+  {
+    const dz = P.join(tmp, 'discard-back');
+    git(tmp, ['clone', '-q', remote, dz]);
+    git(dz, ['config', 'user.email', 'db@x']);
+    git(dz, ['config', 'user.name', 'db']);
+
+    // The ordinary case: an edit thrown away, and the file back as it was.
+    const target = P.join(dz, 'README.md');
+    const before = fs.readFileSync(target, 'utf8');
+    fs.writeFileSync(target, 'changed by the test\n');
+    const ok = await gitSvc.discard(dz, ['README.md']);
+    check('a discard that works reports success and restores the file',
+      ok.ok === true && fs.readFileSync(target, 'utf8') === before, JSON.stringify(ok));
+
+    // git refusing must be reported, not swallowed - the first version returned ok
+    // whatever happened, so a discard that did nothing still toasted "Discarded".
+    const bad = await gitSvc.discard(dz, ['no/such/file.cs']);
+    check('git refusing a discard is reported',
+      bad.ok === false && /did not match|pathspec|error/i.test(String(bad.stderr || '')),
+      JSON.stringify(bad));
+
+    // A file something else is holding open stays where it is, and says so.
+    const stuck = P.join(dz, 'stuck.txt');
+    fs.writeFileSync(stuck, 'held');
+    const realRm = fs.rmSync;
+    fs.rmSync = (p, o) => {
+      if (String(p).endsWith('stuck.txt')) { const e = new Error('EBUSY'); e.code = 'EBUSY'; throw e; }
+      return realRm(p, o);
+    };
+    let held;
+    try { held = await gitSvc.discard(dz, ['stuck.txt']); } finally { fs.rmSync = realRm; }
+    check('a file that cannot be deleted is not reported as discarded',
+      held.ok === false && /in use or read-only/.test(String(held.stderr)) && fs.existsSync(stuck),
+      JSON.stringify(held));
+    realRm(stuck, { force: true });
+
+    // And a filename that is also a pattern is discarded by name.
+    fs.writeFileSync(P.join(dz, 'a[bc].txt'), 'one\n');
+    fs.writeFileSync(P.join(dz, 'ab.txt'), 'two\n');
+    git(dz, ['add', '-A']);
+    git(dz, ['commit', '-qm', 'brackets']);
+    fs.writeFileSync(P.join(dz, 'a[bc].txt'), 'edited\n');
+    fs.writeFileSync(P.join(dz, 'ab.txt'), 'ALSO EDITED\n');
+    await gitSvc.discard(dz, ['a[bc].txt']);
+    check('discarding "a[bc].txt" leaves ab.txt alone',
+      fs.readFileSync(P.join(dz, 'a[bc].txt'), 'utf8').indexOf('one') >= 0 &&
+      fs.readFileSync(P.join(dz, 'ab.txt'), 'utf8').indexOf('ALSO EDITED') >= 0);
+  }
+
+  console.log('\n[a stash entry can always be opened again]');
+  {
+    const oz = P.join(tmp, 'stash-open');
+    git(tmp, ['clone', '-q', remote, oz]);
+    git(oz, ['config', 'user.email', 'o@x']);
+    git(oz, ['config', 'user.name', 'o']);
+    fs.writeFileSync(P.join(oz, 'keep.txt'), 'base\n');
+    fs.writeFileSync(P.join(oz, 'gone.txt'), 'base\n');
+    git(oz, ['add', '-A']);
+    git(oz, ['commit', '-qm', 'two files']);
+
+    // A deletion inside the entry. checkout is atomic, so one unrestorable path used to
+    // fail the whole restore and take the ordinary edits beside it down with it.
+    fs.writeFileSync(P.join(oz, 'keep.txt'), 'edited\n');
+    fs.unlinkSync(P.join(oz, 'gone.txt'));
+    const del = await gitSvc.stashPush(oz, ['keep.txt', 'gone.txt']);
+    const dl = await gitSvc.stashList(oz);
+    const dr = await gitSvc.stashRestore(oz, del.sha, dl[0].files, { drop: true });
+    check('an entry holding a deleted file still restores',
+      dr.ok && fs.readFileSync(P.join(oz, 'keep.txt'), 'utf8').indexOf('edited') >= 0,
+      JSON.stringify(dr));
+    check('...and the deletion is reinstated, not silently undone',
+      !fs.existsSync(P.join(oz, 'gone.txt')));
+    git(oz, ['checkout', '-q', 'HEAD', '--', '.']);
+
+    // An entry made with -u elsewhere: its untracked half is invisible to `stash show`,
+    // so a restore listed only the tracked files and the drop threw the rest away.
+    fs.writeFileSync(P.join(oz, 'keep.txt'), 'terminal edit\n');
+    fs.writeFileSync(P.join(oz, 'brand-new.txt'), 'never committed\n');
+    git(oz, ['stash', 'push', '-u', '-m', 'made in the terminal']);
+    const ul = await gitSvc.stashList(oz);
+    check('an entry made with -u elsewhere names its untracked files too',
+      ul[0].files.includes('brand-new.txt') && (ul[0].untracked || []).includes('brand-new.txt'),
+      JSON.stringify({ files: ul[0].files, untracked: ul[0].untracked }));
+    const ur = await gitSvc.stashRestore(oz, ul[0].sha, ul[0].files, { drop: true });
+    check('...and they come back rather than being dropped with the entry',
+      ur.ok && fs.existsSync(P.join(oz, 'brand-new.txt')), JSON.stringify(ur));
+
+    // The app's own pre-pull safety stash is a sentence, not a file list.
+    git(oz, ['checkout', '-q', 'HEAD', '--', '.']);
+    fs.writeFileSync(P.join(oz, 'keep.txt'), 'dirty before a pull\n');
+    git(oz, ['stash', 'push', '-u', '-m', 'GitConnector: before pull']);
+    const pl = await gitSvc.stashList(oz);
+    check('the pre-pull safety stash is read as a snapshot, not as a file called "before pull"',
+      pl[0].ours === false && pl[0].files.includes('keep.txt'),
+      JSON.stringify({ ours: pl[0].ours, files: pl[0].files }));
+  }
+
+  console.log('\n[a path is a name, not a pattern]');
+  {
+    const gz = P.join(tmp, 'glob-path');
+    git(tmp, ['clone', '-q', remote, gz]);
+    git(gz, ['config', 'user.email', 'g@x']);
+    git(gz, ['config', 'user.name', 'g']);
+    fs.writeFileSync(P.join(gz, 'a[bc].txt'), 'one\n');
+    fs.writeFileSync(P.join(gz, 'ab.txt'), 'two\n');
+    git(gz, ['add', '-A']);
+    git(gz, ['commit', '-qm', 'brackets']);
+    fs.writeFileSync(P.join(gz, 'ab.txt'), 'CHANGED\n');   // only the OTHER file moved
+    const L = require('../../scripts/locks');
+    check('a filename that is also a character class is answered about itself',
+      L.unchangedVsRev(gz, 'HEAD', 'a[bc].txt') === true,
+      'git matched the pattern against ab.txt instead');
+  }
+
+  console.log('\n[a finished rebase does not switch the guard off for good]');
+  {
+    const rb = P.join(tmp, 'rebase-leftover');
+    git(tmp, ['clone', '-q', remote, rb]);
+    const L = require('../../scripts/locks');
+    // git leaves REBASE_HEAD behind after a conflicted rebase carried through with
+    // --continue; reading it as "a rebase is running" disabled the guard permanently.
+    fs.writeFileSync(P.join(rb, '.git', 'REBASE_HEAD'), 'deadbeef\n');
+    check('a leftover REBASE_HEAD does not suspend the guard',
+      L.inProgressOperation(rb) === false);
+    fs.mkdirSync(P.join(rb, '.git', 'rebase-merge'), { recursive: true });
+    check('...but a rebase actually in progress does',
+      L.inProgressOperation(rb) === true);
+  }
+
+  console.log('\n[dropping a stash entry hits the entry that was asked for]');
+  {
+    const dz = P.join(tmp, 'drop-race');
+    git(tmp, ['clone', '-q', remote, dz]);
+    git(dz, ['config', 'user.email', 'd2@x']);
+    git(dz, ['config', 'user.name', 'd2']);
+    fs.writeFileSync(P.join(dz, 'A.txt'), 'a\n');
+    fs.writeFileSync(P.join(dz, 'B.txt'), 'b\n');
+    git(dz, ['add', '-A']);
+    git(dz, ['commit', '-qm', 'two files']);
+
+    fs.writeFileSync(P.join(dz, 'A.txt'), 'precious\n');
+    const precious = await gitSvc.stashPush(dz, ['A.txt']);
+    fs.writeFileSync(P.join(dz, 'A.txt'), 'junk\n');
+    const junk = await gitSvc.stashPush(dz, ['A.txt']);
+
+    // Another program pushes a stash while the drop is being resolved - the CLI, a git
+    // hook, Fork. Every index shifts by one, so a drop by position lands on IT.
+    setTimeout(() => {
+      fs.writeFileSync(P.join(dz, 'B.txt'), 'from the command line\n');
+      git(dz, ['stash', 'push', '-m', 'outside entry', '--', 'B.txt']);
+    }, 40);
+    const dr = await gitSvc.stashDrop(dz, junk.sha);
+    await new Promise((r) => setTimeout(r, 250));
+
+    const now = (git(dz, ['stash', 'list', '--format=%H %gs']) || '').split('\n').filter(Boolean);
+    const has = (sha) => now.some((l) => l.startsWith(sha));
+    check('the entry asked for is the one that goes',
+      dr.ok ? !has(junk.sha) : has(junk.sha), JSON.stringify({ drop: dr, left: now.length }));
+    check('...the other GitConnector entry is untouched', has(precious.sha), now.join(' | '));
+    check('...and an entry pushed by another program survives',
+      now.some((l) => /outside entry|restored by GitConnector/.test(l)), now.join(' | '));
+
+    // And the plain case: drop the OLDER of two entries, not whatever is on top.
+    const left = await gitSvc.stashList(dz);
+    const oldest = left[left.length - 1];
+    const r2 = await gitSvc.stashDrop(dz, oldest.sha);
+    const after = await gitSvc.stashList(dz);
+    check('dropping the oldest entry removes that one',
+      r2.ok && !after.some((e) => e.sha === oldest.sha) && after.length === left.length - 1,
+      JSON.stringify({ r2, before: left.length, after: after.length }));
+  }
+
+  console.log('\n[a file the shared branch moved on without us]');
+  {
+    const up = P.join(tmp, 'upstream-a');
+    const dn = P.join(tmp, 'upstream-b');
+    git(tmp, ['clone', '-q', remote, up]);
+    git(up, ['config', 'user.email', 'u@x']);
+    git(up, ['config', 'user.name', 'Alice']);
+    LockService.init(up);
+    const SCENE = 'Assets/Scenes/Level.unity';
+    fs.mkdirSync(P.join(up, 'Assets', 'Scenes'), { recursive: true });
+    fs.writeFileSync(P.join(up, SCENE), 'level v1\n');
+    git(up, ['add', '-A']);
+    git(up, ['commit', '-qm', 'level']);
+    git(up, ['push', '-q', 'origin', 'HEAD:main']);
+
+    git(tmp, ['clone', '-q', remote, dn]);
+    git(dn, ['config', 'user.email', 'd@x']);
+    git(dn, ['config', 'user.name', 'Bob']);
+    LockService.init(dn);
+
+    // Alice changes the scene and pushes. Her claim releases - the work reached everyone.
+    fs.writeFileSync(P.join(up, SCENE), 'level v2 - Alice\n');
+    git(up, ['add', '-A']);
+    git(up, ['commit', '-qm', 'level work']);
+    git(up, ['push', '-q', 'origin', 'HEAD:main']);
+
+    // Bob has not pulled. His registry sync fetches the shared branch with it.
+    await LockService.sync(dn, 20000);
+    const cfgB = require('../../scripts/config').loadConfig(dn);
+    const stale = require('../../scripts/locks').upstreamChanged(dn, cfgB);
+    check('a file changed on the shared branch reads as behind here',
+      stale.has(SCENE), JSON.stringify([...stale]));
+    check('...and nothing is holding it - it is not a lock question',
+      !((await LockService.lockMap(dn))[SCENE]), JSON.stringify((await LockService.lockMap(dn))[SCENE]));
+
+    const svc = await gitSvc.upstreamStale(dn, { remote: cfgB.remote, integrationBranch: cfgB.integrationBranch });
+    check('the desktop reports the same set as the engine',
+      svc.includes(SCENE), JSON.stringify(svc));
+
+    // Taking the change clears it.
+    git(dn, ['pull', '-q', '--ff-only', 'origin', 'main']);
+    check('pulling clears it',
+      !require('../../scripts/locks').upstreamChanged(dn, cfgB).has(SCENE));
+
+    // Alice, who pushed it, is never told her own file is behind.
+    const cfgA = require('../../scripts/config').loadConfig(up);
+    check('the person who pushed it is not told it is behind',
+      !require('../../scripts/locks').upstreamChanged(up, cfgA).has(SCENE));
+  }
+
   console.log('\n[a merge refuses to drop what it cannot write]');
   {
     // update-index --index-info IGNORES a path Windows cannot verify (a reserved device

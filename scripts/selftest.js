@@ -263,6 +263,129 @@ function main() {
   const defA = connector(A, ['todo', '--json']).out;
   check('deny queued the file', /src\/app\.js/.test(defA), defA.replace(/\n/g, ' ').slice(0, 120));
 
+  // ---- T7b: a file the shared branch moved on without us -------------------
+  //
+  // Nobody holds it - whoever changed it pushed, and their claim released correctly.
+  // But this checkout still has the old bytes, and for a whole-file type an edit made
+  // on them has to be reconciled by hand later. That is not a lock question, so the
+  // hook asks it before the lock questions. Its own pair of clones, both on main, so
+  // the pushes here are ordinary fast-forwards whatever the rest of the suite has done.
+  {
+    // Not setupClone: it cuts a new branch, and both of these have to stay ON main -
+    // being behind the shared branch is the whole subject.
+    const mkClone = (name, email) => {
+      const d = path.join(tmp, name);
+      git(tmp, ['clone', '--quiet', remote, d]);
+      git(d, ['config', 'user.email', email]);
+      git(d, ['config', 'user.name', email.split('@')[0]]);
+      return d;
+    };
+    // On a branch of its own. This scenario has to move the SHARED branch forward three
+    // times, and the rest of the suite pushes to main from machines whose tips would then
+    // be behind - the whole file would start failing several tests later, somewhere else.
+    const SHARED = 'stale-main';
+    const P1 = mkClone('stale-alice', 'sa@x');
+    git(P1, ['checkout', '-q', '-b', SHARED]);
+    git(P1, ['push', '-q', '-u', 'origin', SHARED]);
+    connector(P1, ['init']);
+    connector(P1, ['config', 'set', 'integrationBranch', SHARED]);
+    const SCENE = 'Assets/Scenes/Main.unity';
+
+    // Alice adds the scene and pushes it.
+    fs.mkdirSync(path.join(P1, 'Assets', 'Scenes'), { recursive: true });
+    fs.writeFileSync(path.join(P1, SCENE), 'scene v1\n');
+    git(P1, ['add', '-A']);
+    git(P1, ['commit', '-qm', 'add scene']);
+    git(P1, ['push', '-q', 'origin', SHARED]);
+
+    // Bob clones now, so he has v1 - no pull needed, and no argument with the untracked
+    // .gitignore that init writes on a machine that has not seen the tracked one yet.
+    const P2 = mkClone('stale-bob', 'sb@x');
+    git(P2, ['checkout', '-q', SHARED]);
+    connector(P2, ['init']);
+    connector(P2, ['config', 'set', 'policy', 'defer']);
+    connector(P2, ['config', 'set', 'integrationBranch', SHARED]);
+
+    // Then Alice changes it again.
+    fs.writeFileSync(path.join(P1, SCENE), 'scene v2 - Alice\n');
+    git(P1, ['add', '-A']);
+    git(P1, ['commit', '-qm', 'scene work']);
+    git(P1, ['push', '-q', 'origin', SHARED]);
+    git(P2, ['fetch', '-q', 'origin']);                        // ...and now knows of v2
+
+    const L = require('./locks');
+    const cfg2 = require('./config').loadConfig(P2);
+    check('the engine sees the scene as behind for the person who has not pulled',
+      L.upstreamChanged(P2, cfg2).has(SCENE), JSON.stringify([...L.upstreamChanged(P2, cfg2)]));
+    check('...and not for the person who pushed it',
+      !L.upstreamChanged(P1, require('./config').loadConfig(P1)).has(SCENE));
+
+    let hs = runHook(preHook, P2, editPayload(P2, SCENE));
+    check('editing a file the shared branch moved on is denied',
+      hs.json && hs.json.hookSpecificOutput.permissionDecision === 'deny',
+      hs.json ? hs.json.hookSpecificOutput.permissionDecision : 'no-json');
+    check('...and the refusal says how to clear it',
+      hs.json && /pull/i.test(hs.json.hookSpecificOutput.permissionDecisionReason || ''),
+      (hs.json && hs.json.hookSpecificOutput.permissionDecisionReason || '').slice(0, 70));
+
+    // A file git CAN merge is nobody's emergency.
+    fs.writeFileSync(path.join(P1, 'src', 'app.js'), 'export const a = 99;\n');
+    git(P1, ['add', '-A']);
+    git(P1, ['commit', '-qm', 'code work']);
+    git(P1, ['push', '-q', 'origin', SHARED]);
+    git(P2, ['fetch', '-q', 'origin']);
+    hs = runHook(preHook, P2, editPayload(P2, 'src/app.js'));
+    // It may well be denied - the shared registry in this suite carries claims on
+    // src/app.js from the earlier machines. What must never happen is being denied for
+    // being BEHIND: git merges this kind of file, which is the whole point of lite mode.
+    check('a mergeable file is not blocked for being behind',
+      !hs.json || !/changed on .* and this checkout does not have/.test(
+        hs.json.hookSpecificOutput.permissionDecisionReason || ''),
+      (hs.json && hs.json.hookSpecificOutput.permissionDecisionReason || '').slice(0, 70));
+
+    // Already modified here: both versions exist whatever happens next, and taking away
+    // the ability to edit takes away the ability to resolve.
+    fs.writeFileSync(path.join(P2, SCENE), 'scene - Bob was here too\n');
+    hs = runHook(preHook, P2, editPayload(P2, SCENE));
+    check('a file already modified here is allowed, loudly',
+      hs.json && hs.json.hookSpecificOutput.permissionDecision === 'allow' &&
+      /ALSO modified here/.test(hs.json.hookSpecificOutput.permissionDecisionReason || ''),
+      hs.json ? hs.json.hookSpecificOutput.permissionDecision : 'no-json');
+    git(P2, ['checkout', '-q', 'HEAD', '--', SCENE]);
+
+    // Mid-merge the file still reads as behind while the person is resolving that file.
+    fs.writeFileSync(path.join(P2, '.git', 'MERGE_HEAD'), 'deadbeef\n');
+    hs = runHook(preHook, P2, editPayload(P2, SCENE));
+    check('an unfinished merge suspends the guard',
+      !hs.json || hs.json.hookSpecificOutput.permissionDecision !== 'deny',
+      hs.json ? hs.json.hookSpecificOutput.permissionDecision : 'passthrough');
+    fs.unlinkSync(path.join(P2, '.git', 'MERGE_HEAD'));
+
+    // A file somebody else HOLDS must be handled by the lock path, not by the stale
+    // guard. The guard used to run first and answer "allow" for a file that was both
+    // behind and locally modified - returning from the hook before the lock check ever
+    // ran, and letting the edit through on a file another person was actively holding.
+    connector(P1, ['claim', SCENE, '--note', 'mine']);
+    connector(P1, ['sync']);
+    connector(P2, ['sync']);
+    fs.writeFileSync(path.join(P2, SCENE), 'Bob edits a file Alice holds\n');
+    hs = runHook(preHook, P2, editPayload(P2, SCENE));
+    check('a lock still blocks, even when the file is also behind',
+      hs.json && hs.json.hookSpecificOutput.permissionDecision === 'deny' &&
+      /locked by/.test(hs.json.hookSpecificOutput.permissionDecisionReason || ''),
+      hs.json ? hs.json.hookSpecificOutput.permissionDecisionReason.slice(0, 60) : 'no-json');
+    connector(P1, ['release', SCENE]);
+    connector(P1, ['sync']);
+    connector(P2, ['sync']);
+    git(P2, ['checkout', '-q', 'HEAD', '--', SCENE]);
+    // Taking the change clears it.
+    git(P2, ['merge', '-q', '--ff-only', 'origin/' + SHARED]);
+    hs = runHook(preHook, P2, editPayload(P2, SCENE));
+    check('pulling it clears the refusal',
+      !hs.json || hs.json.hookSpecificOutput.permissionDecision !== 'deny',
+      hs.json ? hs.json.hookSpecificOutput.permissionDecision : 'passthrough');
+  }
+
   connector(A, ['config', 'set', 'policy', 'ask']);
   h = runHook(preHook, A, editPayload(A, 'src/app.js'));
   check('ask -> ask', h.json && h.json.hookSpecificOutput.permissionDecision === 'ask',

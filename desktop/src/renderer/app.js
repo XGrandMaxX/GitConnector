@@ -464,12 +464,13 @@ async function selectRepo(r) {
   const cached = repoModels.get(r.path);
   if (cached && cached.overview) {
     state.overview = cached.overview;
+    setStale((cached.overview || {}).stale);
     lastRefsSig = cached.overview.refsSig || null;
     setView('changes');
     renderChanges();
     if (cached.branches) renderSidebarBranchesFrom(cached.branches);
     if (cached.tags) renderTree('side-tags', 'sec-tags', cached.tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
-    if (cached.stashes) renderTree('side-stashes', 'sec-stashes', cached.stashes, (sh) => `<span class="bico">≡</span><span class="bname">${esc(sh)}</span>`);
+    if (cached.stashes) renderStashes(cached.stashes);
   } else {
     showLoading(true, `Loading ${r.name}…`);
   }
@@ -542,6 +543,7 @@ async function refreshActiveInner({ claim = true } = {}) {
   cacheModel(forRepo, { overview });
   if (forRepo !== state.repo) return;
   state.overview = overview;
+  setStale((overview || {}).stale);
   // Redraw the branch/remote sidebar when the refs actually moved - a push, a fetch, a
   // deleted branch. Keyed off the cheap fingerprint in the overview, so the poll pays one
   // git call for "did anything change" instead of the several branches() costs every tick,
@@ -839,13 +841,131 @@ async function renderSidebarExtras() {
   const forRepo = state.repo;
   const [tags, stashes] = await Promise.all([
     invoke('git:tags', { repo: forRepo }),
-    invoke('git:stashes', { repo: forRepo }),
+    invoke('git:stashList', { repo: forRepo }),
   ]);
   if (forRepo !== state.repo) return;
   cacheModel(forRepo, { tags, stashes });
   renderTree('side-tags', 'sec-tags', tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
-  renderTree('side-stashes', 'sec-stashes', stashes, (s) => `<span class="bico">≡</span><span class="bname">${esc(s)}</span>`);
+  renderStashes(stashes);
 }
+/**
+ * The stash list, with what is actually in each entry.
+ *
+ * It used to be the display strings git prints - "stash@{0}: On dev: WIP" - which say
+ * nothing about which files are inside and lead nowhere. An entry is worth showing only
+ * if you can get your work back out of it.
+ */
+let stashEntries = [];
+function renderStashes(list) {
+  stashEntries = list || [];
+  const ul = $('side-stashes');
+  ul.innerHTML = '';
+  $('sec-stashes').classList.toggle('hidden', !stashEntries.length);
+  for (const e of stashEntries) {
+    const li = document.createElement('li');
+    const files = e.files || [];
+    const label = files.length === 1
+      ? files[0].split('/').pop()
+      : files.length + ' ' + window.i18n.plural(files.length, [t('unit.fileOne'), t('unit.fileFew'), t('unit.fileMany')]);
+    li.innerHTML = '<span class="bico">≡</span><span class="bname">' + esc(label) + '</span>' +
+      (e.at ? '<span class="behind">' + esc(shortWhen(e.at)) + '</span>' : '');
+    li.title = files.join(String.fromCharCode(10)) + (e.ours ? '' : String.fromCharCode(10) + t('stash.foreign'));
+    li.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openContextMenu(ev.clientX, ev.clientY, stashMenu(e));
+    };
+    li.ondblclick = () => stashRestore(e, false);
+    ul.appendChild(li);
+  }
+}
+
+/** "3 min", "2 h", "5 d" - enough to tell one entry from another. */
+function shortWhen(ms) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  if (min < 60) return min + ' min';
+  if (min < 60 * 24) return Math.round(min / 60) + ' h';
+  return Math.round(min / (60 * 24)) + ' d';
+}
+
+function stashMenu(e) {
+  return [
+    { label: t('stash.restore'), hint: t('stash.restoreHint'), action: () => stashRestore(e, false) },
+    { label: t('stash.pop'), hint: t('stash.popHint'), action: () => stashRestore(e, true) },
+    'sep',
+    { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText((e.files || []).join(String.fromCharCode(10))).catch(() => {}) },
+    { label: t('stash.drop'), danger: true, action: () => stashDrop(e) },
+  ];
+}
+
+/**
+ * Take the files out of the working tree and remember them.
+ *
+ * The claim is deliberately NOT released. Stashing is not finishing: the work exists,
+ * it is on this machine only, and telling everyone the scene is free would be the exact
+ * failure the whole coordination system is for. The engine knows to look in the stash
+ * for it, so the lock stays and the Coordination tab names where the work is.
+ */
+async function stashFiles(files) {
+  const list = Array.isArray(files) ? files : [files];
+  if (!list.length) return;
+  await withBusy(async () => {
+    const r = await invoke('git:stashPush', { repo: state.repo, files: list }).catch(() => null);
+    if (!r || !r.ok) {
+      toast((r && r.stderr) || t('stash.failed'), 'err');
+      return;
+    }
+    toast(t('stash.done', { n: list.length }), 'ok');
+    clearPicked();
+    await refreshActive({ claim: false });
+    await renderSidebarExtras();
+  });
+}
+
+/**
+ * Put an entry back.
+ *
+ * Restoring writes over whatever is on disk, so anything that has moved on since is
+ * named first and the person decides. `pop` only drops the entry once the files are
+ * actually back - a drop that runs regardless is how a stash becomes the place work
+ * went to die.
+ */
+async function stashRestore(e, drop) {
+  const files = e.files || [];
+  if (!files.length) return toast(t('stash.emptyEntry'), 'err');
+  const clash = await invoke('git:stashConflicts', { repo: state.repo, sha: e.sha, files }).catch(() => []);
+  if (clash && clash.length) {
+    const names = clash.map((f) => f.split('/').pop()).join(', ');
+    if (!confirm(t('stash.clash', { files: names }))) return;
+  }
+  await withBusy(async () => {
+    const r = await invoke('git:stashRestore', { repo: state.repo, sha: e.sha, files, drop: drop === true }).catch(() => null);
+    if (!r || !r.ok) {
+      toast((r && r.stderr) || t('stash.failed'), 'err');
+      return;
+    }
+    toast(t('stash.restored', { n: files.length }), 'ok');
+    await refreshActive();
+    await renderSidebarExtras();
+  });
+}
+
+/** Throw an entry away. The only irreversible thing here, so it asks by name. */
+async function stashDrop(e) {
+  const files = e.files || [];
+  // A stash keeps the working tree AND the index as it stood. When a file was staged and
+  // then edited again the two differ, and only the newer one comes back on a restore - so
+  // deleting the entry is the moment the other version stops existing anywhere.
+  const alsoStaged = (e.staged || []).length ? String.fromCharCode(10, 10) + t('stash.alsoStaged', { files: (e.staged || []).join(', ') }) : '';
+  if (!confirm(t('stash.dropConfirm', { files: files.join(', ') || e.ref }) + alsoStaged)) return;
+  await withBusy(async () => {
+    const r = await invoke('git:stashDrop', { repo: state.repo, sha: e.sha }).catch(() => null);
+    if (!r || !r.ok) return toast((r && r.stderr) || t('stash.failed'), 'err');
+    toast(t('stash.dropped'), 'ok');
+    await renderSidebarExtras();
+  });
+}
+
 function renderTree(ulId, secId, items, itemHtml) {
   const ul = $(ulId);
   ul.innerHTML = '';
@@ -1696,6 +1816,11 @@ function folderMenuItems(dir, staged) {
     { label: t('menu.showInExplorer'), action: () => invoke('app:reveal', { path: absPath(dir), folder: true }) },
     { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(dir).catch(() => {}) },
   ];
+  // Unstaged only: for a staged folder, Unstage already says the reversible thing.
+  if (!staged) {
+    items.push('sep');
+    items.push({ label: t('menu.discardFolder', { n }), danger: true, action: () => rowAction('discard', files) });
+  }
   return items;
 }
 
@@ -1718,6 +1843,25 @@ function fileMenuItems(p, staged, lock) {
     action: () => invoke('app:reveal', { path: absPath(p) }),
   });
   items.push({ label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(p).catch(() => {}) });
+  // Unstaged only. In the Staged pane the answer is Unstage - the change survives, it
+  // just leaves the index - so a second, irreversible option there would be a trap.
+  if (!staged) {
+    items.push({
+      label: t('menu.discard') + n,
+      danger: true,
+      hint: t('menu.discardHint'),
+      action: () => rowAction('discard', targets),
+    });
+  }
+  // Set the change aside without losing it. Only where there is something to set aside:
+  // offering it on a file with no local change would make an entry holding nothing.
+  if (!staged) {
+    items.push({
+      label: 'Stash' + n,
+      hint: t('menu.stashHint'),
+      action: () => stashFiles(targets),
+    });
+  }
   items.push('sep');
 
   const busy = lock && (lock.state === 'busy' || lock.state === 'stale');
@@ -1821,6 +1965,20 @@ function lockFor(file) {
   return (state.overview && state.overview.locks && state.overview.locks[file]) || null;
 }
 /**
+ * Has the shared branch moved this file on without us?
+ *
+ * Not a lock: nobody is holding it. The person who changed it pushed and their claim
+ * released, correctly - but this checkout still has the old bytes, and for a file that is
+ * coordinated whole nothing good comes of editing them.
+ */
+let staleSet = new Set();
+function isStale(file) {
+  return staleSet.has(file);
+}
+function setStale(list) {
+  staleSet = new Set(list || []);
+}
+/**
  * File-type marks.
  *
  * Drawn, not typed. The list used Unicode symbols, and a font without the glyph renders
@@ -1922,6 +2080,35 @@ const TREE_STEP = 16;
  * are inset - a file at the repository root has no folder to sit inside.
  */
 const TREE_FILE_INSET = 14;
+/**
+ * How far a .meta sits inside its asset. Enough for the elbow to be legible without
+ * pushing the name off the right edge of an already deep Unity path.
+ */
+const META_INSET = 14;
+
+/**
+ * Put a Unity .meta directly under the asset it describes.
+ *
+ * Unity writes one beside every asset, so they always change in pairs and the list reads
+ * as twice as many things as actually happened - nine rows for four scripts, with the eye
+ * left to match the names up itself. This is the pairing the Coordination lists already
+ * use (nestMeta), applied to the files of ONE folder. They stay separate changes and stay
+ * separately stageable; this only says which asset each one is about.
+ *
+ * A .meta whose asset is not in the list stands on its own - it is then the change, not a
+ * companion to one.
+ */
+function pairMeta(files) {
+  const byName = new Map(files.map((f) => [f.name, f]));
+  const out = [];
+  for (const f of files) {
+    if (f.name.endsWith('.meta') && byName.has(f.name.slice(0, -5))) continue; // drawn below its asset
+    out.push(f);
+    const companion = byName.get(f.name + '.meta');
+    if (companion) out.push({ ...companion, nested: true });
+  }
+  return out;
+}
 
 function renderChangeTree(ul, items, staged) {
   const closed = closedDirs[staged ? 'staged' : 'unstaged'];
@@ -1957,19 +2144,26 @@ function renderChangeTree(ul, items, staged) {
       if (!shut) walk(d.node, d.path, depth + 1);
     }
     // Files after folders: the folders are the route, the files are the destination.
-    for (const f of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) {
-      ul.appendChild(fileRow(f, staged, depth));
+    for (const f of pairMeta([...node.files].sort((a, b) => a.name.localeCompare(b.name)))) {
+      ul.appendChild(fileRow(f, staged, depth, f.nested === true));
     }
   };
   walk(buildFileTree(items), '', 0);
 }
 
-function fileRow(f, staged, depth = 0) {
+function fileRow(f, staged, depth = 0, nested = false) {
   const code = typeof f === 'string' ? '?' : f.code;
   const p = typeof f === 'string' ? f : f.path;
   const name = (typeof f === 'object' && f.name) || p.split('/').pop();
   const li = document.createElement('li');
-  li.style.paddingLeft = (6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0)) + 'px';
+  const indent = 6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0);
+  li.style.paddingLeft = (indent + (nested ? META_INSET : 0)) + 'px';
+  if (nested) {
+    // The elbow is drawn from the asset row above, so it has to start where THAT row
+    // starts - which is an inline pixel value, not something a stylesheet can know.
+    li.classList.add('metarow');
+    li.style.setProperty('--elbow', (indent + 4) + 'px');
+  }
   const lock = lockFor(p);
   let lockHtml = '';
   if (lock && lock.state) {
@@ -2006,6 +2200,15 @@ function fileRow(f, staged, depth = 0) {
     } else if (lock.state === 'stale') {
       lockHtml = '<span class="lockbadge stale" title="' + tip + '">⚠ stale</span>';
     }
+  }
+  // Out of date here, whatever the locks say. Shown even when the row already carries a
+  // lock badge: they answer different questions - who is holding it, and whether what you
+  // are looking at is still the current version.
+  if (isStale(p)) {
+    const shared = (state.overview && state.overview.coordination &&
+      ((state.overview.coordination.remote || 'origin') + '/' + state.overview.coordination.integrationBranch)) || 'the shared branch';
+    lockHtml += '<span class="lockbadge behind" title="' + esc(t('stale.tip', { ref: shared })) + '">↓ ' +
+      esc(t('stale.badge')) + '</span>';
   }
   const kind = fileKind(name);
   // An untracked file borrows A's letter and colour, so say which kind of "added" it is;
@@ -2102,8 +2305,13 @@ async function rowAction(action, file, opts = {}) {
     const c = (state.overview && state.overview.coordination) || {};
     return openHandoff(one, (c.waitersByPath || {})[one] || []);
   }
+  if (action === 'discard' && !opts.confirmed) {
+    const what = files.length > 1 ? `${files.length} ${t('unit.fileMany')}` : one;
+    if (!confirm(t('discard.confirm', { what }))) return;
+  }
   await withBusy(async () => {
     if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files }, `Staged${many}`);
+    else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
     else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
     clearPicked();
     // Staging does not change which files are modified, so skip the auto-claim pass.
@@ -3257,8 +3465,52 @@ async function unlockAllMine() {
   }
 }
 
+/**
+ * Files the shared branch changed that this checkout has not taken.
+ *
+ * They are almost never in Local Changes - a file you have not touched is not a local
+ * change - so the row badge has nothing to draw on and this is the only place the
+ * person can be told at all.
+ */
+function renderStaleSection() {
+  const sec = $('stale-section');
+  if (!sec) return;
+  const list = [...staleSet].sort();
+  sec.classList.toggle('hidden', !list.length);
+  $('cnt-stale').textContent = list.length ? String(list.length) : '';
+  const ul = $('stale-list');
+  ul.innerHTML = '';
+  for (const p of list) {
+    const li = document.createElement('li');
+    li.className = 'lock-item';
+    const whole = !isMergeablePath(p);
+    const cut = p.lastIndexOf('/');
+    const name = cut >= 0 ? p.slice(cut + 1) : p;
+    const dir = cut >= 0 ? p.slice(0, cut) : '';
+    li.innerHTML =
+      '<span class="lp">' +
+        '<span class="lock-name">' + esc(name) + '</span>' +
+        (dir ? '<span class="lock-dir"><bdi>' + esc(dir) + '</bdi></span>' : '') +
+      '</span>' +
+      '<span class="who">' + esc(whole ? t('coord.staleWhole') : t('coord.staleMergeable')) + '</span>';
+    li.title = p;
+    li.ondblclick = () => invoke('app:reveal', { path: absPath(p) }).catch(() => {});
+    ul.appendChild(li);
+  }
+}
+
+/** Whether git merges this path line by line - the same list the engine uses. */
+function isMergeablePath(p) {
+  const dot = p.lastIndexOf('.');
+  const ext = dot >= 0 ? p.slice(dot).toLowerCase() : '';
+  return MERGEABLE_EXT.includes(ext);
+}
+const MERGEABLE_EXT = ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py', '.java',
+  '.cpp', '.cc', '.h', '.hpp', '.c', '.go', '.rs', '.css', '.json'];
+
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
+  renderStaleSection();
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
@@ -3283,9 +3535,13 @@ async function renderCoord() {
       // it just never said it.
       note: l.granted && behindCount() > 0
         ? `handed to you - pull to get the work (${behindCount()} to pull)`
-        : l.unmergedOn
-          ? `held until ${esc(l.unmergedOn)} reaches ${esc(c.integrationBranch || 'the shared branch')}`
-          : `on ${l.branch}`,
+        : l.unmergedOn === 'stash'
+          // Set aside, not finished. The claim stays for exactly that reason, and this is
+          // where somebody looking for their own work is told where it went.
+          ? t('coord.inStash')
+          : l.unmergedOn
+            ? `held until ${esc(l.unmergedOn)} reaches ${esc(c.integrationBranch || 'the shared branch')}`
+            : `on ${l.branch}`,
       who: w.length ? `${w.length} waiting` : '',
       release: true,
       actions: (l.granted && behindCount() > 0

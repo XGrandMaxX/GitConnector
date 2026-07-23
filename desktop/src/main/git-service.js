@@ -26,7 +26,7 @@ function killTree(pid) {
   } catch { /* best effort - never let cleanup throw into the caller */ }
 }
 
-function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = false, env: envOverride = null } = {}) {
+function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = false, env: envOverride = null, input = null } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
   // any other process - our own worker, a Claude Code hook, or Fork - fails hard with
@@ -67,10 +67,19 @@ function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = fal
         });
       }
     );
+    // Commands that read their work from stdin - cat-file --batch-check, update-index
+    // --index-info - sit there forever if nobody closes it. execFile leaves the pipe open,
+    // so the caller's input is written here and the stream ended.
+    if (input != null && child.stdin) {
+      try {
+        child.stdin.end(input);
+      } catch { /* the process may already be gone */ }
+      child.stdin.on('error', () => { /* EPIPE when git exits early */ });
+    }
   });
 }
 
-const INDEX_LOCK_RE = /index\.lock.*File exists|Unable to create.*index\.lock/i;
+const INDEX_LOCK_RE =/index\.lock.*File exists|Unable to create.*index\.lock/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -160,6 +169,39 @@ async function aheadBehind(repo, ref) {
   if (!counts) return null;
   const [behind, ahead] = counts.split(/\s+/).map((n) => parseInt(n, 10) || 0);
   return { ref, behind, ahead };
+}
+
+/**
+ * Files the shared branch has changed that this checkout has not taken yet.
+ *
+ * Someone pushes a scene; their claim releases, correctly, because the work reached
+ * everyone. But a teammate who has not pulled still has the old bytes and nothing said
+ * so - they open it, edit it, and the two versions cannot both survive. No lock can
+ * express that: nobody is holding the file. Three dots asks git what the other side has
+ * gained since the two parted, which is exactly the question.
+ *
+ * The registry sync already fetches the integration branch on every poll, so this needs
+ * no network of its own - and it is memoised on the pair of tips, because the answer
+ * cannot change while neither has moved. Measured on a real Unity checkout: 24 ms when
+ * the tips are close, about a second when thirty commits behind, and zero on the poll
+ * that follows.
+ */
+const staleMemo = new Map(); // repo -> { key, files }
+async function upstreamStale(repo, { remote = 'origin', integrationBranch = '' } = {}) {
+  if (!integrationBranch) return [];
+  const ref = `${remote}/${integrationBranch}`;
+  const [head, tip] = await Promise.all([
+    out(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+    out(repo, ['rev-parse', '--verify', '--quiet', ref]),
+  ]);
+  if (!head || !tip) return [];
+  const key = `${head}|${tip}`;
+  const hit = staleMemo.get(repo);
+  if (hit && hit.key === key) return hit.files;
+  const raw = await out(repo, ['diff', '--name-only', '-z', '--no-renames', `HEAD...${ref}`]);
+  const files = raw ? raw.split(NUL).filter(Boolean) : [];
+  staleMemo.set(repo, { key, files });
+  return files;
 }
 
 async function status(repo) {
@@ -516,6 +558,36 @@ async function unstage(repo, files) {
   }
   return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra]);
 }
+/**
+ * Throw local changes away.
+ *
+ * Both halves report what happened. The first version returned {ok:true} whatever
+ * occurred - the git result was dropped and a failed unlink was caught and ignored -
+ * so a file Unity was holding open stayed exactly where it was while the toast said
+ * "Discarded".
+ */
+async function discard(repo, files) {
+  const st = await status(repo);
+  const untracked = files.filter((f) => st.untracked.includes(f));
+  const tracked = files.filter((f) => !st.untracked.includes(f));
+  const failed = [];
+  if (tracked.length) {
+    const r = await runGitMut(repo, ['checkout', '--', ...tracked.map((f) => `:(literal)${f}`)]);
+    if (!r.ok) return { ok: false, stderr: r.stderr || 'git checkout failed' };
+  }
+  for (const f of untracked) {
+    try {
+      fs.rmSync(path.join(repo, f), { force: true, recursive: true });
+    } catch (e) {
+      failed.push(`${f}: ${e.code === 'EPERM' || e.code === 'EBUSY'
+        ? 'in use or read-only - close the program holding it'
+        : String(e.message || e)}`);
+    }
+  }
+  if (failed.length) return { ok: false, stderr: failed.join('\n') };
+  return { ok: true };
+}
+
 function commit(repo, message, { amend = false } = {}) {
   const args = ['commit', '-m', message];
   if (amend) args.push('--amend');
@@ -796,6 +868,267 @@ async function stashes(repo) {
 }
 
 /**
+ * The marker that says an entry was made by this app, and for which files.
+ *
+ * `git stash push -- <paths>` snapshots the WHOLE working tree and only resets the paths
+ * given, so the entry itself cannot say which files it was made for - `stash show` lists
+ * everything that happened to be dirty at the time. Measured: stashing a.txt while b.txt
+ * was also modified produces an entry listing both. So the paths are written into the
+ * message, which is the one part of an entry we control.
+ */
+// Its own word, not the plain product name: pull() writes "GitConnector: before pull"
+// for its safety stash, and a prefix test on the name alone read that sentence as a
+// one-item file list called "before pull" - an entry reported as ours, whose real
+// contents were never looked at and whose Restore ran checkout on a path that does not
+// exist.
+const STASH_TAG = 'GitConnector-files:';
+
+function stashMessageFor(files) {
+  return `${STASH_TAG} ${files.join(' | ')}`;
+}
+function stashFilesFrom(message) {
+  const at = String(message || '').indexOf(STASH_TAG);
+  if (at < 0) return null; // somebody else's stash - we do not know its shape
+  return String(message)
+    .slice(at + STASH_TAG.length)
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Every stash entry with a stable identity.
+ *
+ * stash@{N} is a position in a reflog and shifts the moment another entry is pushed, so
+ * anything that has to survive a round trip through the UI uses the commit id instead.
+ */
+async function stashList(repo) {
+  const US = String.fromCharCode(31);
+  const raw = await out(repo, ['stash', 'list', `--format=%H${US}%gd${US}%gs${US}%ct`]);
+  if (!raw) return [];
+  const rows = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    const [sha, ref, subject, ts] = line.split(US);
+    const mine = stashFilesFrom(subject);
+    rows.push({
+      sha,
+      ref,
+      subject,
+      at: Number(ts) * 1000 || 0,
+      // Ours: exactly the files it was taken for. Somebody else's: whatever the snapshot
+      // holds, which is the honest answer for an entry we did not shape.
+      files: mine,
+      ours: !!mine,
+    });
+  }
+  // Everything else about every entry, in TWO processes rather than one per entry and
+  // two more per file inside it. The sidebar rebuilds whenever the refs move - which the
+  // coordination sync does about once a minute - so a fan-out here is paid all day.
+  const foreign = rows.filter((r) => !r.files);
+  if (foreign.length) {
+    const named = await Promise.all(
+      foreign.map((r) => out(repo, ['stash', 'show', '--name-only', '--no-color', r.sha]))
+    );
+    foreign.forEach((r, i) => {
+      r.files = named[i] ? named[i].split('\n').map((x) => x.trim()).filter(Boolean) : [];
+    });
+  }
+
+  // A stash holds up to three snapshots: the working tree, the index as it stood, and -
+  // when it was taken with -u - the untracked files. Two of those matter here.
+  //
+  // The index one differs from the working tree when a file was staged and then edited
+  // again ("MM"): a restore gives back the newer of the two, so the other exists only
+  // inside the entry and deleting the entry is when it stops existing.
+  //
+  // The untracked one is invisible to `stash show`, so an entry made by `git stash -u`
+  // elsewhere listed only its tracked files - and "Restore and delete" then threw the
+  // untracked ones away without ever having shown them.
+  const probes = [];
+  for (const r of rows) {
+    for (const f of r.files) probes.push(`${r.sha}:${f}`, `${r.sha}^2:${f}`);
+  }
+  const blob = new Map();
+  if (probes.length) {
+    const bc = await runGit(repo, ['cat-file', '--batch-check=%(objectname)'], { readOnly: true, input: probes.join('\n') + '\n' });
+    const lines = bc.ok ? bc.stdout.split('\n') : [];
+    probes.forEach((p, i) => {
+      const v = (lines[i] || '').trim();
+      blob.set(p, /^[0-9a-f]{40,64}$/.test(v) ? v : null);
+    });
+  }
+  // Untracked files live on a third parent, which exists only when -u was used. One read
+  // each, all at once: this list is rebuilt whenever the refs move, so a sequential loop
+  // over twenty entries is a second of git on the background poll.
+  const untracked = await Promise.all(
+    rows.map((r) => out(repo, ['ls-tree', '-r', '--name-only', `${r.sha}^3`]))
+  );
+  rows.forEach((r, i) => {
+    r.staged = r.files.filter((f) => {
+      const w = blob.get(`${r.sha}:${f}`);
+      const ix = blob.get(`${r.sha}^2:${f}`);
+      return w && ix && w !== ix;
+    });
+    r.untracked = untracked[i] ? untracked[i].split('\n').map((x) => x.trim()).filter(Boolean) : [];
+    if (r.untracked.length) r.files = r.files.concat(r.untracked.filter((f) => !r.files.includes(f)));
+  });
+  return rows;
+}
+
+/** Take the given paths out of the working tree and remember them. */
+async function stashPush(repo, files) {
+  if (!files || !files.length) return { ok: false, stderr: 'no files given' };
+  const r = await runGitMut(repo, ['stash', 'push', '-m', stashMessageFor(files), '--', ...files]);
+  if (!r.ok) return { ok: false, stderr: r.stderr || 'git stash failed' };
+  // "No local changes to save" is an exit-0 no-op: there would be no entry, and a later
+  // restore would take somebody else's. Say so instead.
+  if (/No local changes to save/i.test(r.stdout || '')) {
+    return { ok: false, stderr: 'nothing to stash - those files have no local changes' };
+  }
+  const sha = await out(repo, ['rev-parse', 'refs/stash']);
+  return { ok: true, sha: sha || '' };
+}
+
+/**
+ * Would restoring this entry overwrite work that is not in it?
+ *
+ * `git checkout <stash> -- <path>` does exactly what it is told and says nothing, so the
+ * question has to be asked before, not after: for each file, does the copy on disk now
+ * differ from what the stash holds AND from what HEAD holds? If it does, there is local
+ * work that neither side knows about, and restoring would erase it.
+ */
+async function stashConflicts(repo, sha, files) {
+  const at = [];
+  for (const f of files || []) {
+    // Three places the file can be, and the restore writes over two of them: checkout
+    // replaces what is on disk, and the reset that follows replaces what is in the index.
+    const [inStash, inIndex, inHead] = await Promise.all([
+      out(repo, ['rev-parse', `${sha}:${f}`]),
+      out(repo, ['rev-parse', `:0:${f}`]),
+      out(repo, ['rev-parse', `HEAD:${f}`]),
+    ]);
+    let onDisk = null;
+    try {
+      if (fs.existsSync(path.join(repo, f))) {
+        onDisk = await out(repo, ['hash-object', '--', path.join(repo, f)]);
+      }
+    } catch { /* unreadable: treat as absent */ }
+    // Content that is in NEITHER the stash nor the last commit exists only here, and the
+    // restore is about to remove it. The first version of this asked git whether the file
+    // was "dirty" - a working-tree-versus-index question - so work that had been STAGED
+    // and not touched since read as clean, no warning appeared, and the restore wiped it
+    // out of the index with nothing left pointing at it.
+    const doomed = (blob) => blob && blob !== inStash && blob !== inHead;
+    if (doomed(onDisk) || doomed(inIndex)) at.push(f);
+  }
+  return at;
+}
+
+/**
+ * Put a stash entry's files back. Only the files the entry was taken FOR - a pathspec
+ * stash snapshots the whole tree, and `git stash apply` would restore all of it, dragging
+ * unrelated changes back with it.
+ *
+ * The restored change lands as an ordinary unstaged modification, which is what it was
+ * before it was stashed. `checkout` stages it, so it is unstaged again afterwards.
+ */
+async function stashRestore(repo, sha, files, { drop = false } = {}) {
+  const list = files && files.length ? files : null;
+  if (!list) return { ok: false, stderr: 'nothing to restore' };
+  // Which snapshot holds each path. A file that was DELETED when the entry was made is
+  // in none of them, and one such path used to fail the whole checkout - it is atomic,
+  // so the ordinary modifications beside it were not restored either, and the entry
+  // could never be opened at all.
+  const where = new Map();
+  for (const f of list) {
+    /* eslint-disable no-await-in-loop */
+    if (await out(repo, ['rev-parse', `${sha}:${f}`])) where.set(f, sha);
+    else if (await out(repo, ['rev-parse', `${sha}^3:${f}`])) where.set(f, `${sha}^3`); // untracked half
+    else where.set(f, null); // deleted in the entry
+  }
+  const restored = [];
+  const failed = [];
+  for (const [f, rev] of where) {
+    if (rev) {
+      const co = await runGitMut(repo, ['checkout', rev, '--', `:(literal)${f}`]);
+      if (!co.ok) { failed.push(`${f}: ${co.stderr || 'checkout failed'}`); continue; }
+      await runGitMut(repo, ['reset', '-q', 'HEAD', '--', `:(literal)${f}`]);
+      restored.push(f);
+      continue;
+    }
+    // The entry records this file as gone, so restoring it means removing it here.
+    try {
+      fs.rmSync(path.join(repo, f), { force: true });
+      await runGitMut(repo, ['reset', '-q', 'HEAD', '--', `:(literal)${f}`]);
+      restored.push(f);
+    } catch (e) {
+      failed.push(`${f}: ${String(e.message || e)}`);
+    }
+  }
+  if (failed.length && !restored.length) return { ok: false, stderr: failed.join('\n') };
+  if (drop) {
+    // Never delete an entry that did not fully come back. A partial restore followed by
+    // a drop is the one sequence where the app itself loses the work.
+    if (failed.length) {
+      return { ok: true, restored, dropWarning: 'the entry was kept - some files did not come back:\n' + failed.join('\n') };
+    }
+    const d = await stashDrop(repo, sha);
+    if (!d.ok) return { ok: true, restored, dropWarning: d.stderr };
+  }
+  return { ok: true, restored, warning: failed.length ? failed.join('\n') : undefined };
+}
+
+/**
+ * Drop one entry by commit id.
+ *
+ * `git stash drop` only takes a stash@{N}, and N shifts, so the position is looked up
+ * fresh against the commit id at the moment of dropping rather than trusted from
+ * whenever the panel was drawn.
+ */
+async function stashDrop(repo, sha) {
+  // `git stash drop` only takes a POSITION, and a position is not an identity: the moment
+  // any other process pushes a stash - the CLI, a hook, Fork - every index shifts by one
+  // and the drop lands on somebody else's entry. That was measured: with a few entries
+  // made outside this app, resolving the position took about a second, and an external
+  // push inside that second deleted the wrong work and reported success.
+  //
+  // The window cannot be closed with two processes, so it is made RECOVERABLE instead.
+  // git prints what it deleted - "Dropped stash@{1} (7e4d67c...)" - and `git stash store`
+  // puts a stash commit back on the stack. So: drop, read what actually went, and if it
+  // was not the entry asked for, put it straight back and try again.
+  const listShas = async () => {
+    const raw = await out(repo, ['stash', 'list', '--format=%H']);
+    return raw ? raw.split('\n').map((x) => x.trim()).filter(Boolean) : [];
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = await listShas();
+    const idx = before.indexOf(sha);
+    if (idx < 0) {
+      return attempt === 0
+        ? { ok: false, stderr: 'that stash entry is no longer there' }
+        : { ok: true }; // an earlier pass in this loop removed it
+    }
+    const r = await runGitMut(repo, ['stash', 'drop', `stash@{${idx}}`]);
+    if (!r.ok) return { ok: false, stderr: r.stderr || 'could not drop the entry' };
+    const said = /\(([0-9a-f]{7,64})\)/.exec(`${r.stdout || ''}\n${r.stderr || ''}`);
+    const dropped = said ? said[1] : null;
+    if (!dropped || dropped === sha || sha.startsWith(dropped)) return { ok: true };
+    // The wrong one. Put it back before anything else happens - the content is still in
+    // the object database, and `stash store` re-attaches it to the stack.
+    const back = await runGitMut(repo, ['stash', 'store', '-m', 'restored by GitConnector', dropped]);
+    if (!back.ok) {
+      return {
+        ok: false,
+        stderr: `another program changed the stash at the same moment and git deleted the wrong entry (${dropped.slice(0, 8)}). ` +
+          `It could not be put back automatically - recover it with:  git stash store ${dropped}`,
+      };
+    }
+  }
+  return { ok: false, stderr: 'the stash kept changing while this was running - nothing was deleted; try again' };
+}
+
+/**
  * Apply a patch to the index (used for hunk-level staging). `reverse` unstages.
  * The patch is fed on stdin; a single reconstructed hunk (with its file header).
  */
@@ -838,6 +1171,7 @@ function isRepo(dir) {
 module.exports = {
   branchInfo,
   aheadBehind,
+  upstreamStale,
   status,
   log,
   branches,
@@ -873,7 +1207,14 @@ module.exports = {
   deleteBranch,
   renameBranch,
   tags,
+  discard,
   stashes,
+  stashList,
+  stashPush,
+  stashRestore,
+  stashDrop,
+  stashConflicts,
+  stashFilesFrom,
   applyPatch,
   isRepo,
 };

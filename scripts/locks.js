@@ -26,7 +26,7 @@ const {
 
 /** git diff --quiet: true when the working tree copy of `relPath` equals `rev`. */
 function unchangedVsRev(root, rev, relPath) {
-  const r = runGit(['diff', '--quiet', rev, '--', relPath], { cwd: root });
+  const r = runGit(['diff', '--quiet', rev, '--', `:(literal)${relPath}`], { cwd: root });
   return r.code === 0; // 0 = no difference, 1 = differs, other = error
 }
 
@@ -58,6 +58,16 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
           .split('\n').map((s) => s.trim()).filter(Boolean);
   // Lazy: a pass where every claim hits its verdict cache never asks these questions,
   // so the processes only run when some claim actually needs re-evaluating.
+  // The stash, listed once per pass rather than per claim. Same lazy shape as the
+  // branch list: a pass where every claim is plainly still diverging never asks.
+  let _stashRefs = null;
+  const stashRefsFn = () => {
+    if (!_stashRefs) {
+      const r = runGit(['rev-list', '-g', 'refs/stash'], { cwd: root });
+      _stashRefs = r.ok ? r.stdout.split(String.fromCharCode(10)).map((x) => x.trim()).filter(Boolean) : [];
+    }
+    return _stashRefs;
+  };
   let _localRefs = null;
   const localRefsFn = () => {
     if (!_localRefs) {
@@ -128,6 +138,7 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
     remoteRefs,
     blobAt,
     get localRefs() { return localRefsFn(); },
+    get stashRefs() { return stashRefsFn(); },
     get diff() { return diffFn(); },
     get branch() {
       if (_branch === null) _branch = currentBranch(root);
@@ -679,15 +690,108 @@ function candidateRefs(root, cfg, rec, pre) {
     const exists = pre ? pre.remoteRefs.includes(remoteCopy) : refExists(root, remoteCopy);
     if (exists) out.push(remoteCopy);
   }
+  // The stash holds unshared work too, and it is the one place that looks exactly like
+  // throwing the work away: stashing a claimed scene puts the shared version back on
+  // disk, the content is on no branch, and the pass concluded the work had been
+  // discarded and released the claim - telling everyone the scene was free while it sat
+  // in a stash. Measured, before this line existed: one stash push, one sync, and the
+  // claim came back freed.
+  //
+  // Reached only when a claim already looks finished, and there are rarely more than a
+  // handful of entries, so the cost is a few cat-file reads on a path that is not the
+  // ordinary tick.
+  for (const ref of stashRefs(root, pre)) out.push(ref);
   return out;
+}
+
+/**
+ * Files the shared branch has changed that this checkout has not taken yet.
+ *
+ * The case this exists for: someone finishes a scene and pushes it. Their claim releases,
+ * correctly - the work reached everyone. But a teammate who has not pulled still has the
+ * OLD scene on disk, and nothing anywhere said so. They open it, edit it, and produce a
+ * change against a base that no longer exists. Git cannot merge a scene, so one of the two
+ * versions is going to be thrown away.
+ *
+ * A claim cannot express this: nobody is holding the file. It is a property of the
+ * checkout, not of the registry, and git already knows it - three dots asks for what the
+ * other side has since the two parted, which is exactly "what came in that I do not have".
+ *
+ * Fail-open on any error: a guard that cannot answer must not become a wall.
+ */
+function upstreamChanged(root, cfg) {
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  if (!refExists(root, intRef)) return new Set();
+  const r = runGit(['diff', '--name-only', '-z', '--no-renames', `HEAD...${intRef}`], { cwd: root });
+  if (!r.ok) return new Set();
+  return new Set(r.stdout.split('\0').filter(Boolean));
+}
+
+/**
+ * Is a merge, rebase, cherry-pick, revert or bisect half-finished?
+ *
+ * Every "you are behind the shared branch" answer is wrong during one of these: HEAD does
+ * not move until the operation completes, so the incoming work still reads as missing
+ * while the person is standing in the middle of taking it. Refusing edits there refuses
+ * the resolution of the very conflict being reported.
+ */
+function inProgressOperation(root) {
+  const gitDir = runGit(['rev-parse', '--git-dir'], { cwd: root });
+  if (!gitDir.ok) return false;
+  const dir = gitDir.stdout.trim();
+  const abs = require('path').isAbsolute(dir) ? dir : require('path').join(root, dir);
+  // Deliberately NOT REBASE_HEAD: git leaves it behind after a conflicted rebase that
+  // was carried through with --continue, and it only disappears on --abort or the next
+  // clean rebase. Reading it as "a rebase is running" would switch this guard off for
+  // good on any checkout that ever hit a rebase conflict. The rebase-merge and
+  // rebase-apply directories are the ones git actually removes when it finishes.
+  for (const name of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG',
+    'rebase-merge', 'rebase-apply']) {
+    try {
+      if (require('fs').existsSync(require('path').join(abs, name))) return true;
+    } catch { /* unreadable git dir: no opinion */ }
+  }
+  return false;
+}
+
+/**
+ * The same question for ONE path, for callers that only care about the file in front of
+ * them. `git diff --quiet` exits 1 when it differs, 0 when it does not, and something
+ * else on error - which must read as "no opinion", not as "stale".
+ */
+function upstreamChangedPath(root, cfg, relPath) {
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  if (!refExists(root, intRef)) return false;
+  // :(literal) - a Unity asset called "portraits[a-c].png" is a legal filename and a
+  // character class as a pathspec, so git would answer about whatever else matched.
+  const r = runGit(['diff', '--quiet', `HEAD...${intRef}`, '--', `:(literal)${relPath}`], { cwd: root });
+  return r.code === 1;
+}
+
+/**
+ * Every entry in the stash, newest first, as revisions that can be read like any other.
+ *
+ * stash@{N} is a reflog position and shifts as entries are pushed, so the commit ids are
+ * used instead - they name the same work whatever else happens to the stack.
+ */
+function stashRefs(root, pre) {
+  if (pre && pre.stashRefs) return pre.stashRefs;
+  const r = runGit(['rev-list', '-g', 'refs/stash'], { cwd: root });
+  if (!r.ok) return []; // no stash at all: git errors rather than printing nothing
+  return r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
 /** Which ref is still holding the work behind this claim, for the UI to name. */
 function unmergedRefFor(root, cfg, rec, pre) {
   const mine = rec.divergedBlob;
   if (!mine) return '';
+  const stashes = new Set(stashRefs(root, pre));
   for (const ref of candidateRefs(root, cfg, rec, pre)) {
-    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) === mine) return ref;
+    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) !== mine) continue;
+    // A stash entry is a commit id, and the interface says "held until X reaches dev" -
+    // which is nonsense about a stash: it never reaches anything, it comes back out.
+    // Naming it as a stash is both shorter and the truth.
+    return stashes.has(ref) ? 'stash' : ref;
   }
   return '';
 }
@@ -758,6 +862,11 @@ module.exports = {
   unchangedVsRev,
   gcPrecomp,
   classify,
+  // "the shared branch moved and this checkout has not taken it"
+  upstreamChanged,
+  upstreamChangedPath,
+  inProgressOperation,
+  stashRefs,
   // line-level ("lite") locking
   matchesIgnore,
   lockModeFor,

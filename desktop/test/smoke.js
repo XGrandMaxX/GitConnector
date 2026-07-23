@@ -73,6 +73,14 @@ const CANNED = {
   'git:diff': { text: '', staged: false },
   'git:push': { ok: true, mrUrl: '' },
   'git:aheadBehind': { ref: 'origin/dev', behind: 3, ahead: 2 },
+  'git:stashPush': { ok: true, sha: 'abc1234' },
+  'git:stashConflicts': [],
+  'git:stashList': [
+    { sha: 'aaaa111', ref: 'stash@{0}', subject: 'GitConnector: Assets/Scenes/UI/MainMenu.unity',
+      at: 0, files: ['Assets/Scenes/UI/MainMenu.unity'], ours: true },
+    { sha: 'bbbb222', ref: 'stash@{1}', subject: 'On dev: WIP', at: 0,
+      files: ['a.txt', 'b.txt'], ours: false },
+  ],
   'repo:overview': { refsSig: 'x', status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, locks: {}, branch: { branch: 'dev', ahead: 0, behind: 0, upstream: null }, coordination: { initialized: false, mine: [], others: [], queue: [] } },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
@@ -97,11 +105,14 @@ CANNED['app:whatsNew'].versions = [{
 let syncCalls = 0;
 let fullFileCalls = 0;
 let unstageCalls = 0;
+let stashPushCalls = 0;
+let lastStashFiles = null;
 contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
   fullFileCalls: () => fullFileCalls,
   unstageCalls: () => unstageCalls,
+  stashPushCalls: () => stashPushCalls,
   resetUnstageCalls: () => { unstageCalls = 0; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
 });
@@ -110,6 +121,7 @@ contextBridge.exposeInMainWorld('api', {
     if (ch === 'lock:sync') syncCalls++;
     if (ch === 'git:fullFile') fullFileCalls++;
     if (ch === 'git:unstage') unstageCalls++;
+    if (ch === 'git:stashPush') { stashPushCalls++; }
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
   },
   on: () => () => {},
@@ -270,6 +282,118 @@ const DRIVE_FOCUS = `(async () => {
   });
   seen.diffRows = rows;
 
+  // Two-digit numbers on both sides: the case where a too-narrow column pushes its
+  // digits out of their box and into the column beside it.
+  var wide = [
+    'diff --git a/x.cs b/x.cs',
+    '@@ -95,6 +95,7 @@',
+    ' keep',
+    '+added',
+    ' keep two',
+  ].join(String.fromCharCode(10));
+  renderDiff(document.getElementById('diff'), wide, null);
+  var ink = null;
+  var ctx = [].slice.call(document.querySelectorAll('#diff .ln')).filter(function (el) {
+    var o = el.querySelector('.lno'), n = el.querySelector('.lnn');
+    return o && n && o.textContent && n.textContent;
+  })[0];
+  if (ctx) {
+    var rg = document.createRange();
+    rg.selectNodeContents(ctx.querySelector('.lno'));
+    var a = rg.getBoundingClientRect();
+    rg.selectNodeContents(ctx.querySelector('.lnn'));
+    var b = rg.getBoundingClientRect();
+    ink = { gap: Math.round(b.left - a.right), old: ctx.querySelector(".lno").textContent, nw: ctx.querySelector(".lnn").textContent };
+  }
+  seen.gutterInk = ink;
+
+  // The list has been re-rendered from the canned (empty) overview by the push above,
+  // so the fixture is put back before anything is read off a row.
+  state.overview.status = {
+    staged: [], conflicted: [], untracked: [],
+    unstaged: [
+      { path: 'Assets/Scenes/UI/MainMenu.unity', code: 'M' },
+      { path: 'Assets/Art/Sprites/HUD-32x32.png', code: 'M' },
+      { path: 'Assets/Scripts/Boot.cs', code: 'M' },
+    ],
+  };
+  state.overview.locks = {
+    'Assets/Scenes/UI/MainMenu.unity': { state: 'self', owner: 'dev#1', branch: 'dev', mode: 'file', mergeable: false },
+  };
+  renderChanges();
+  // ---- a .meta belongs to the asset beside it ----
+  // Unity writes one per asset, so they always change in pairs; listed flat, four
+  // scripts read as eight unrelated rows.
+  state.overview.status = {
+    staged: [], conflicted: [], untracked: [],
+    unstaged: [
+      { path: 'Assets/Scripts/Boot.cs', code: 'A' },
+      { path: 'Assets/Scripts/Boot.cs.meta', code: 'A' },
+      { path: 'Assets/Scripts/Player.cs', code: 'M' },
+      { path: 'Assets/Scripts/Player.cs.meta', code: 'M' },
+      // No asset for this one in the list: it IS the change, not a companion.
+      { path: 'Assets/Scripts/Orphan.png.meta', code: 'M' },
+    ],
+  };
+  renderChanges();
+  var metaRows = [].map.call(document.querySelectorAll('#list-unstaged li[data-path]'), function (li) {
+    return {
+      path: li.dataset.path,
+      nested: li.classList.contains('metarow'),
+      pad: parseFloat(li.style.paddingLeft) || 0,
+    };
+  });
+  seen.metaRows = metaRows;
+  var one = document.querySelector('#list-unstaged li[data-path="Assets/Scripts/Boot.cs.meta"]');
+  seen.metaStillARow = !!(one && one.ondblclick && one.onclick);
+  seen.metaMenu = one ? fileMenuItems(one.dataset.path, false, null).filter(function (i) { return i !== 'sep'; }).length : 0;
+  // Put the shared fixture back: the blocks after this one read rows off it.
+  state.overview.status = {
+    staged: [], conflicted: [], untracked: [],
+    unstaged: [
+      { path: 'Assets/Scenes/UI/MainMenu.unity', code: 'M' },
+      { path: 'Assets/Art/Sprites/HUD-32x32.png', code: 'M' },
+      { path: 'Assets/Scripts/Boot.cs', code: 'M' },
+    ],
+  };
+  renderChanges();
+
+  // ---- behind, and the stash ----
+  // A file the shared branch moved on without us is not a lock question - nobody is
+  // holding it - so it gets its own mark, and it has to survive alongside a lock badge.
+  state.overview.stale = ['Assets/Scenes/UI/MainMenu.unity'];
+  setStale(state.overview.stale);
+  renderChanges();
+  var staleRow = document.querySelector('#list-unstaged li[data-path="Assets/Scenes/UI/MainMenu.unity"]');
+  var cleanRow = document.querySelector('#list-unstaged li[data-path="Assets/Art/Sprites/HUD-32x32.png"]');
+  seen.staleBadge = staleRow ? !!staleRow.querySelector('.lockbadge.behind') : null;
+  seen.staleKeptLock = staleRow ? staleRow.querySelectorAll('.lockbadge').length : 0;
+  seen.cleanNoBadge = cleanRow ? !!cleanRow.querySelector('.lockbadge.behind') : null;
+  state.overview.stale = [];
+  setStale([]);
+  renderChanges();
+
+  // Stash sits in the file menu, on unstaged rows only - there is nothing to set aside
+  // about a file whose change is already in the index.
+  var uMenu = fileMenuItems('Assets/Scenes/UI/MainMenu.unity', false, null).filter(function (i) { return i !== 'sep'; });
+  var sMenu = fileMenuItems('Assets/Scenes/UI/MainMenu.unity', true, null).filter(function (i) { return i !== 'sep'; });
+  seen.stashInUnstaged = uMenu.filter(function (i) { return /^Stash/.test(String(i.label || '')); }).length;
+  seen.stashInStaged = sMenu.filter(function (i) { return /^Stash/.test(String(i.label || '')); }).length;
+
+  window.probe.resetUnstageCalls();
+  var stashItem = uMenu.filter(function (i) { return /^Stash/.test(String(i.label || '')); })[0];
+  if (stashItem) stashItem.action();
+  await frames(6);
+  seen.stashPushed = window.probe.stashPushCalls();
+
+  // The list shows what is inside each entry, not the raw git line.
+  renderStashes((await window.api.invoke('git:stashList')).data);
+  var rows = [].slice.call(document.querySelectorAll('#side-stashes li'));
+  seen.stashRows = rows.map(function (li) {
+    return { text: li.textContent.replace(/\s+/g, ' ').trim(), title: li.title };
+  });
+  seen.stashSectionShown = !document.getElementById('sec-stashes').classList.contains('hidden');
+
   // ---- Del is an unstage key ----
   // It used to open a dialog whose other button threw the work away for good, one key
   // over from Backspace. Last in this driver: unstaging refreshes from the canned
@@ -297,11 +421,18 @@ const DRIVE_FOCUS = `(async () => {
   await frames(4);
   seen.delFromNothing = window.probe.unstageCalls();
 
-  // And no menu anywhere still offers to throw a change away.
-  var fm = folderMenuItems('Assets/Scenes', false).filter(function (i) { return i !== 'sep'; });
-  var fi = fileMenuItems('Assets/Scenes/UI/MainMenu.unity', false, null).filter(function (i) { return i !== 'sep'; });
-  seen.menuLabels = fm.concat(fi).map(function (i) { return String(i.label || ''); }).join(' | ');
-  seen.dangerRows = fm.concat(fi).filter(function (i) { return i.danger === true; }).length;
+  // Discard belongs in the UNSTAGED pane only: in Staged the answer is Unstage, and a
+  // second, irreversible option beside it would be a trap.
+  var labels = function (items) { return items.filter(function (i) { return i !== 'sep'; })
+    .map(function (i) { return String(i.label || ''); }).join(' | '); };
+  seen.menuUnstagedFile = labels(fileMenuItems('Assets/Scenes/UI/MainMenu.unity', false, null));
+  seen.menuStagedFile = labels(fileMenuItems('Assets/Scenes/UI/MainMenu.unity', true, null));
+  seen.menuUnstagedDir = labels(folderMenuItems('Assets/Scenes', false));
+  seen.menuStagedDir = labels(folderMenuItems('Assets/Scenes', true));
+  // ...and it has to look destructive wherever it is offered.
+  seen.discardIsDanger = fileMenuItems('Assets/Scenes/UI/MainMenu.unity', false, null)
+    .filter(function (i) { return i !== 'sep' && /discard/i.test(String(i.label || '')); })
+    .every(function (i) { return i.danger === true; });
 
   return seen;
 })()`;
@@ -619,6 +750,9 @@ app.whenReady().then(async () => {
   {
     var dr = focusSeen.diffRows || [];
     var find = function (t) { return dr.filter(function (r) { return r.code.indexOf(t) >= 0; })[0]; };
+    check('the two line-number columns never touch',
+      focusSeen.gutterInk && focusSeen.gutterInk.gap >= 4,
+      JSON.stringify(focusSeen.gutterInk));
     check('a diff line is not clipped at its first character',
       dr.length > 0 && dr[0].code.indexOf('diff --git') === 0,
       JSON.stringify(dr[0] && dr[0].code));
@@ -638,13 +772,59 @@ app.whenReady().then(async () => {
       dr[0].o === '' && dr[0].n === '', JSON.stringify(dr[0]));
   }
 
+  {
+    var mr = focusSeen.metaRows || [];
+    var at = function (p) { return mr.filter(function (r) { return r.path === p; })[0] || { nested: null, pad: null }; };
+    var order = mr.map(function (r) { return r.path.split('/').pop(); }).join(' ');
+    check('a .meta is drawn directly under the asset it describes',
+      order === 'Boot.cs Boot.cs.meta Orphan.png.meta Player.cs Player.cs.meta', order);
+    check('...marked as nested, and indented past its asset',
+      at('Assets/Scripts/Boot.cs.meta').nested === true &&
+      at('Assets/Scripts/Boot.cs.meta').pad > at('Assets/Scripts/Boot.cs').pad,
+      JSON.stringify(mr));
+    check('...while a .meta whose asset is not listed stands on its own',
+      at('Assets/Scripts/Orphan.png.meta').nested === false &&
+      at('Assets/Scripts/Orphan.png.meta').pad === at('Assets/Scripts/Boot.cs').pad,
+      JSON.stringify(at('Assets/Scripts/Orphan.png.meta')));
+    check('...and it is still a full row: clickable, stageable, with its own menu',
+      focusSeen.metaStillARow === true && focusSeen.metaMenu >= 4,
+      JSON.stringify({ row: focusSeen.metaStillARow, menuItems: focusSeen.metaMenu }));
+  }
+
+  check('a file the shared branch moved on is marked as behind',
+    focusSeen.staleBadge === true && focusSeen.cleanNoBadge === false,
+    JSON.stringify({ stale: focusSeen.staleBadge, clean: focusSeen.cleanNoBadge }));
+  check('...alongside its lock badge, not instead of it',
+    focusSeen.staleKeptLock === 2, JSON.stringify(focusSeen.staleKeptLock));
+  check('Stash is offered on an unstaged row and not on a staged one',
+    focusSeen.stashInUnstaged === 1 && focusSeen.stashInStaged === 0,
+    JSON.stringify({ unstaged: focusSeen.stashInUnstaged, staged: focusSeen.stashInStaged }));
+  check('...and choosing it asks git to stash that file',
+    focusSeen.stashPushed === 1, JSON.stringify(focusSeen.stashPushed));
+  check('the stash list names the file rather than the raw git line',
+    (focusSeen.stashRows || []).length === 2 &&
+    /MainMenu\.unity/.test(focusSeen.stashRows[0].text) &&
+    /2 /.test(focusSeen.stashRows[1].text),
+    JSON.stringify(focusSeen.stashRows));
+  check('...and an entry made outside the app says so',
+    (focusSeen.stashRows || []).length === 2 && /GitConnector|outside/i.test(focusSeen.stashRows[1].title),
+    JSON.stringify(focusSeen.stashRows && focusSeen.stashRows[1]));
+
   check('Del unstages a staged selection', focusSeen.delFromStaged === 1, JSON.stringify(focusSeen.delFromStaged));
   check('Del on an unstaged selection does nothing - there is nothing to take back',
     focusSeen.delFromUnstaged === 0, JSON.stringify(focusSeen.delFromUnstaged));
   check('Del with nothing selected does nothing', focusSeen.delFromNothing === 0, JSON.stringify(focusSeen.delFromNothing));
-  check('no menu anywhere offers to throw changes away',
-    !/discard/i.test(focusSeen.menuLabels) && focusSeen.dangerRows === 0,
-    JSON.stringify({ danger: focusSeen.dangerRows, labels: focusSeen.menuLabels }));
+  check('an unstaged file can be discarded',
+    /discard/i.test(focusSeen.menuUnstagedFile), focusSeen.menuUnstagedFile);
+  check('...and so can an unstaged folder',
+    /discard/i.test(focusSeen.menuUnstagedDir), focusSeen.menuUnstagedDir);
+  check('a staged file offers Unstage and NOT Discard',
+    /unstage/i.test(focusSeen.menuStagedFile) && !/discard/i.test(focusSeen.menuStagedFile),
+    focusSeen.menuStagedFile);
+  check('...and neither does a staged folder',
+    !/discard/i.test(focusSeen.menuStagedDir), focusSeen.menuStagedDir);
+  check('Discard is marked destructive',
+    focusSeen.discardIsDanger === true, JSON.stringify(focusSeen.discardIsDanger));
 
   check('Settings offers a way to see other builds',
     out.hasBuildsButton === true);

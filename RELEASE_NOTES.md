@@ -24,6 +24,130 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.17.0
+
+<!-- short
+- **A file the shared branch moved on without you is marked, and edits to it are refused** until you pull.
+- **Stash a single file from its right-click menu**, and take it back from the Stashes list.
+- **Stashed work no longer looks abandoned**: the lock stays while the work sits in a stash.
+- **A .meta is drawn under the asset it belongs to** in Local Changes, the way Coordination already did.
+- **Line numbers no longer run together** - "10" beside "10" read as "1010".
+- **Discard is back**, on unstaged changes only.
+-->
+
+<!-- ru
+- **Файл, который на общей ветке уже изменили, помечается - и править его не дают.**
+  Раньше картина была такая: коллега закончил сцену, запушил, его замок снялся - всё
+  правильно, работа дошла до всех. Но у того, кто ещё не сделал Pull, на диске лежит
+  старая сцена, и об этом не говорил никто. Он её открывал, правил - и получались две
+  версии, из которых выживет одна.
+
+  Замком это не выразить: файл никто не держит. Теперь приложение просто спрашивает git,
+  что на общей ветке появилось такого, чего здесь нет, и помечает такие файлы значком
+  «устарел». А хук отказывает Claude в правке - для файлов, которые координируются
+  целиком (сцены, префабы, ассеты). Отказ говорит, что делать: Pull всё снимает.
+
+  Отказ намеренно НЕ срабатывает там, где он только мешает: если файл уже правили здесь
+  (две версии всё равно существуют, и запрет отнимает возможность их свести), посреди
+  незавершённого merge или rebase, на detached HEAD, и при policy=overwrite. Всё это
+  проверено тестами.
+
+- **Stash по одному файлу.** ПКМ по файлу в Local Changes -> Stash: изменение уходит из
+  рабочей копии, но не пропадает. Список Stashes теперь показывает, что внутри каждой
+  записи - имя файла или «2 файла» и сколько времени назад - и умеет вернуть работу
+  обратно, вернуть и удалить запись, или удалить.
+
+  Возвращается ровно тот файл, для которого запись делали: git при stash по одному пути
+  всё равно снимает снимок всего дерева, и обычный apply притащил бы обратно чужие
+  изменения. Если файл с тех пор успел измениться на диске - об этом спрашивают до того,
+  как что-то будет перезаписано.
+
+- **Отложенная работа больше не выглядит брошенной.** Это оказалось главной поломкой:
+  stash возвращает на диск общую версию, содержимое не лежит ни на одной ветке - и
+  сборка мусора делала вывод «работу выбросили» и снимала замок. То есть коллеге
+  сообщалось, что сцена свободна, пока работа лежала в stash. Проверено до правки:
+  один stash push, одна синхронизация - и замок снят. Теперь stash входит в число мест,
+  где ищется незавершённая работа, замок держится, а вкладка Coordination прямо пишет,
+  что работа отложена.
+
+- **Файл .meta показывается под своим ассетом** в Local Changes - так, как это давно
+  сделано во вкладке Coordination. Unity пишет .meta рядом с каждым ассетом, поэтому они
+  всегда меняются парами, и плоский список читался как вдвое больше несвязанных строк.
+  Строка остаётся полноценной: её можно выбрать, застейджить, вызвать меню - она просто
+  перестаёт тянуть внимание на себя. Свернуть нельзя: это настоящее изменение.
+
+- **Номера строк в диффе больше не слипаются.** Ширина колонки задавалась по числу цифр,
+  а глобальный border-box вычитал из неё отступы - на две цифры оставался примерно
+  пиксель, число вылезало влево и вставало вплотную к соседнему: «10» рядом с «10»
+  читалось как «1010».
+
+- **Discard вернулся** - только в Unstaged. В Staged остаётся Unstage: изменение никуда
+  не девается, просто выходит из индекса, и вторая, необратимая кнопка рядом с ней была
+  бы ловушкой. Клавиша Delete по-прежнему только анстейджит.
+
+- Перед выпуском изменения прошли состязательное ревью: двенадцать подтверждённых
+  находок, все закрыты. Три из них - потеря работы в stash: удаление записи по позиции
+  могло стереть чужую запись, если другая программа трогала stash в ту же секунду;
+  возврат из stash молча затирал изменение, которое уже добавлено в индекс; запись,
+  сделанная через `git stash -u` вне приложения, теряла свою неотслеживаемую половину.
+  Ещё одна - в новом запрете правки: он срабатывал раньше проверки замков и в одном
+  случае пропускал правку файла, который занят другим человеком.
+-->
+
+- **A file the shared branch moved on without you is marked, and edits to it are refused.**
+  The old picture: a teammate finishes a scene and pushes it, their lock releases - all
+  correct, the work reached everyone. But whoever has not pulled still has the old scene on
+  disk, and nothing said so. They open it, edit it, and two versions exist where only one
+  can survive.
+
+  No lock can express that, because nobody is holding the file. The app now asks git what
+  the shared branch has gained that this checkout does not, marks those files "behind", and
+  the hook refuses edits to them for files coordinated as a whole - scenes, prefabs, assets.
+  The refusal says what clears it: pulling.
+
+  It deliberately does NOT fire where it would only get in the way: a file already modified
+  here (both versions exist regardless, and blocking removes the ability to reconcile them),
+  during an unfinished merge or rebase, on a detached HEAD, and under policy=overwrite. All
+  of those are pinned by tests.
+
+- **Stash one file at a time.** Right-click a file in Local Changes -> Stash: the change
+  leaves the working copy without being lost. The Stashes list now shows what is inside each
+  entry - the file name, or "2 files", and how long ago - and can restore it, restore and
+  delete the entry, or delete it.
+
+  Exactly the file the entry was made for comes back. Git snapshots the whole working tree
+  even when stashing one path, so an ordinary apply would drag unrelated changes back with
+  it. If the file has changed on disk since, that is put to you before anything is written
+  over.
+
+- **Work set aside no longer looks abandoned.** This was the real defect underneath the
+  feature: stashing puts the shared version back on disk and the content sits on no branch,
+  so the collector concluded the work had been discarded and released the lock - telling
+  everyone the scene was free while the work sat in a stash. Measured before the fix: one
+  stash push, one sync, and the lock came back released. The stash is now one of the places
+  unshared work is looked for, the lock stays, and Coordination says the work is set aside.
+
+- **A .meta is drawn under the asset it belongs to** in Local Changes, the way Coordination
+  already did. Unity writes one beside every asset, so they always change in pairs and a flat
+  list read as twice as many unrelated rows. It stays a full row - selectable, stageable, with
+  its own menu - it just stops competing for attention. Not collapsible: it is a real change.
+
+- **Line numbers in the diff no longer run together.** The column was sized to the digits while
+  the global border-box subtracted the padding from that width, leaving about a pixel for two
+  digits - so the number overflowed left and landed against its neighbour: "10" beside "10"
+  read as "1010".
+
+- **Discard is back**, on unstaged changes only. In Staged the answer is Unstage - the change
+  survives, it just leaves the index - and a second, irreversible option beside it would be a
+  trap. The Delete key still only unstages.
+
+- The release went through an adversarial review before shipping: twelve confirmed findings, all
+  closed. Three were work loss in the stash - deleting an entry by position could remove someone
+  else's entry if another program touched the stash in the same second; a restore silently
+  overwrote a change that had already been staged; an entry made with `git stash -u` outside the
+  app lost its untracked half. One more was in the new edit guard: it ran before the lock check
+  and, in one case, let an edit through on a file somebody else was holding.
+
 ## 0.16.7
 
 <!-- short

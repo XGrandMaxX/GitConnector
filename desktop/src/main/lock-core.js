@@ -259,6 +259,8 @@ const core = {
       owner: cfg.owner,
       policy: cfg.policy,
       integrationBranch: cfg.integrationBranch,
+      // Named so callers can build the remote-tracking ref without guessing at origin.
+      remote: cfg.remote,
       integrationBranchShared: !!cfg.integrationBranchShared,
       integrationBranchSetBy: cfg.integrationBranchSetBy || '',
       // What we are waiting for, with our place in each line.

@@ -242,6 +242,15 @@
                    were permanently truncated. -->
               <!-- Files being handed to you. Hidden until there are some: an empty box
                    here would sit above the two lists that matter every day. -->
+              <!-- Changed on the shared branch, and not here yet. Not locks - nobody is
+                   holding them - but the same question: what is going on with the files
+                   we share. Hidden when there is nothing to say. -->
+              <section id="stale-section" class="lock-col hidden" style="margin-bottom:12px">
+                <h3><span data-i18n="coord.staleTitle">Changed on the shared branch</span> <span id="cnt-stale" class="sec-count"></span>
+                  <span class="info" tabindex="0" title="Somebody pushed these and this checkout has not taken them yet. Nobody is holding them - the lock released correctly when the work reached everyone - but the copy on this disk is the old one. Pull before editing any of them: a file coordinated as a whole cannot be merged line by line afterwards." data-i18n-title="tip.staleSection">!</span>
+                </h3>
+                <ul id="stale-list" class="lock-items"></ul>
+              </section>
               <section id="transfers-section" class="lock-col hidden" style="margin-bottom:12px">
                 <h3><span data-i18n="ui.incomingFiles">Incoming files</span> <span id="cnt-transfers" class="sec-count"></span>
                   <span class="info" tabindex="0" title="A teammate handed you these files along with the claim. They travel on a ref of their own - nothing is committed to any branch and there is nothing to pull. Taking one writes it into your working tree, where it appears in Local Changes as an ordinary uncommitted change." data-i18n-title="tip.incomingFiles">!</span>

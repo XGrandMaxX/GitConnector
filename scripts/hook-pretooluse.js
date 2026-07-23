@@ -101,6 +101,7 @@ function main() {
 
   const mode = H.locks.lockModeFor(rel, cfg);
 
+
   if (mode === 'lite') {
     // Measured in the working file, then mapped onto the shared base axis - stored
     // regions live in base coordinates and the two only coincide when your copy of the
@@ -108,7 +109,15 @@ function main() {
     const raw = editTargetRange(root, rel, input);
     const range = H.locks.workingRangeToBase(root, cfg, rel, raw);
     const cr = H.locks.classifyRegionEdit(store, cfg, rel, range);
-    if (!cr.conflict) H.passThrough(); // different lines / free -> git will merge
+    // Asked only once the LOCKS have said yes. It used to run first and, for a file that
+    // was both behind and locally modified, answered "allow" - which returned from the
+    // hook before the lock check ever ran, letting an edit through on a file somebody
+    // else was actively holding. Being out of date is the lesser question; it is asked
+    // second.
+    if (!cr.conflict) {
+      if (staleGuard(ctx, input, rel, mode)) return;
+      H.passThrough(); // different lines / free -> git will merge
+    }
     const where = cr.kind === 'file' ? 'has a full lock on this file' : `is editing overlapping lines (${fmtRanges(cr.at)})`;
     return decideBusy(ctx, input, rel, cr.owner, `${cr.owner} ${where}`, `lines ${raw.s}-${raw.e}`, {
       mode: 'lite',
@@ -118,11 +127,89 @@ function main() {
 
   // whole-file mode
   const { state, lock } = H.locks.classify(store, cfg, rel);
-  if (state !== 'busy') H.passThrough();
+  if (state !== 'busy') {
+    if (staleGuard(ctx, input, rel, mode)) return;
+    H.passThrough();
+  }
   return decideBusy(ctx, input, rel, lock.owner, `locked by ${lock.owner} on ${lock.branch}`, 'whole file', {
     mode: 'file',
     regions: null,
   });
+}
+
+/**
+ * Refuse an edit to a file the shared branch has moved on without us.
+ *
+ * Returns true when it decided (H.decide exits the process, so the return is for the
+ * reader). Three deliberate restrictions, because a guard that fires when it should not
+ * is worse than no guard:
+ *
+ *  - Only files coordinated as a WHOLE. Code that git merges line by line is a warning at
+ *    most; the whole point of lite mode is that two people can work in one .cs file.
+ *    Measured on the real Unity project this was built for: of 3598 whole-file-mode paths,
+ *    36 are plain text git would merge fine, so the over-reach is about one percent and
+ *    the way out - policy=overwrite - is named in the refusal.
+ *  - Only when the file is NOT already modified here. If there are local changes, the
+ *    conflict already exists and blocking further edits protects nothing while taking
+ *    away the person's ability to resolve it. Say it, allow it.
+ *  - It obeys the same policy knob as a busy lock: overwrite proceeds, ask asks. Someone
+ *    who has already chosen to work that way does not get a new kind of wall.
+ */
+function staleGuard(ctx, input, rel, mode) {
+  const { cfg, root } = ctx;
+  if (mode !== 'file') return false; // git merges the rest
+  // Mid-merge, mid-rebase, mid-cherry-pick: HEAD has not moved yet, so the file still
+  // reads as behind - and the person is standing in the conflict resolving that exact
+  // file. Refusing there would refuse the fix for the problem being reported.
+  //
+  // Detached HEAD likewise: a bisect or a look at an old commit is deliberately not on
+  // the shared branch, and measuring "behind" against it says nothing useful.
+  if (H.locks.inProgressOperation(root) || H.util.currentBranch(root) === 'DETACHED') return false;
+  let stale = false;
+  try {
+    stale = H.locks.upstreamChangedPath(root, cfg, rel);
+  } catch {
+    return false; // fail-open, like everything else in this hook
+  }
+  if (!stale) return false;
+
+  // Already edited here: the divergence exists whether or not this edit happens.
+  let dirty = false;
+  try {
+    dirty = !H.locks.unchangedVsRev(root, 'HEAD', rel);
+  } catch { /* treat as clean */ }
+
+  const shared = `${cfg.remote}/${cfg.integrationBranch}`;
+  const why = `"${rel}" changed on ${shared} and this checkout does not have that change yet`;
+
+  if (dirty) {
+    H.decide('allow',
+      `git-connector: ${why}, and it is ALSO modified here. Two versions of this file now exist and it is ` +
+      `coordinated as a whole file, so merging them is a manual job at best. Tell the user before doing ` +
+      `anything else: they need to pull and reconcile the two by hand, or decide which version to keep.`);
+    return true;
+  }
+  if (cfg.policy === 'overwrite') {
+    H.decide('allow', `git-connector: ${why}, but policy=overwrite. Editing the old version means the newer one ` +
+      `is lost when this is merged; tell the user you proceeded on a stale file.`);
+    return true;
+  }
+  if (cfg.policy === 'ask') {
+    H.decide('ask', `git-connector: ${why}. Editing it now builds on a version nobody else has. Pull first, ` +
+      `or confirm with the user that you should proceed anyway.`);
+    return true;
+  }
+  H.decide('deny',
+    `git-connector: ${why} (policy=defer).\n\n` +
+    `This is not a lock - nobody is holding the file. It is out of date here, and this file is coordinated as a ` +
+    `whole rather than line by line, so an edit made on the old bytes is likely to need reconciling by hand.\n\n` +
+    `DO: tell the user in one line: "${rel} changed on ${shared} - pull before editing it." Pulling clears this ` +
+    `immediately, and the edit will then be allowed. Continue on OTHER files meanwhile.\n\n` +
+    `If the user says to go ahead without pulling, they can set policy=overwrite in Settings (or ` +
+    `.claude-connector/config.json) and you may retry the edit once after they have.\n\n` +
+    `DO NOT: retry this edit before then, or work around it by writing the file some other way - the problem is ` +
+    `the base you would be editing, not the tool being used.`);
+  return true;
 }
 
 /**

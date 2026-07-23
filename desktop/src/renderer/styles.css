@@ -375,7 +375,12 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
    number it will have to show; this is the fallback and the value the check-every-var
    test looks for. */
 .diff { --gut: 4ch; }
-.diff .lno, .diff .lnn { flex: none; width: var(--gut, 4ch); padding: 0 6px 0 4px;
+/* content-box, deliberately, against the global border-box above: --gut is the width of
+   the DIGITS, and the padding has to sit outside it. Under border-box a two-digit number
+   got a content box of about one pixel, overflowed left across the gap, and landed against
+   the other column - "10" beside "10" read as "1010", which is what a duplicated line
+   number looks like. */
+.diff .lno, .diff .lnn { box-sizing: content-box; flex: none; width: var(--gut, 4ch); padding: 0 6px 0 4px;
   text-align: right; font-style: normal; color: var(--text-faint); opacity: 0.6;
   white-space: nowrap; overflow-wrap: normal;
   user-select: none; -webkit-user-select: none; }
@@ -956,3 +961,29 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* Said in the dialog, before the push, instead of in a toast after it was refused. */
 .push-warn { margin-top: 6px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--rl-tag-bd);
   background: var(--rl-tag-bg); color: var(--rl-tag-fg); font-size: calc(11px * var(--fs)); line-height: 1.45; }
+
+/* Out of date here. Not an error and not a lock - the file is simply older than what
+   the shared branch holds - so it reads as information, in the same warm tone the
+   "unsynced" states already use. */
+.lockbadge.behind { background: var(--unsynced-bg); color: var(--unsynced-fg); border-color: var(--unsynced-fg); }
+/* Time since a stash was taken, right-aligned like the ahead/behind counts. */
+#side-stashes .behind { margin-left: auto; padding-left: 8px; opacity: 0.7; }
+#side-stashes li { display: flex; align-items: center; }
+
+/* A .meta under its asset, in the changed-files lists. The same shape Coordination uses:
+   an elbow to show the pairing, and quieter text, because it is a companion file and
+   almost never the one you came to look at. It stays a full row - clickable, stageable,
+   right-clickable - it just stops competing for attention. Not collapsible: hiding it
+   would hide a real change. */
+/* Where the elbow starts: the indent of the asset row above. fileRow sets the real value
+   per row, because that indent is a pixel figure only the tree knows; this is the
+   fallback and the declaration the check-every-var test looks for. */
+.filelist li.metarow { --elbow: 10px; position: relative; }
+.filelist li.metarow::before {
+  content: ''; position: absolute; left: var(--elbow, 10px); top: 0; bottom: 50%;
+  border-left: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2);
+  width: 7px; border-bottom-left-radius: 4px; pointer-events: none;
+}
+.filelist li.metarow .fname { color: var(--text-dim); font-size: calc(11px * var(--fs)); }
+.filelist li.metarow .fico { opacity: 0.55; }
+.filelist li.metarow .code { opacity: 0.75; }

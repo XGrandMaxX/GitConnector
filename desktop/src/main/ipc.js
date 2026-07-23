@@ -96,7 +96,18 @@ function registerIpc(ipcMain, { repoManager }) {
           .catch(() => null);
       }
     }
-    return { branch, status, locks, coordination, commitCount, refsSig };
+    // Files the shared branch has moved on without us. Not a lock - nobody is holding
+    // them - so it cannot ride in the lock map; it is a property of this checkout.
+    let stale = [];
+    if (coordination && coordination.integrationBranch) {
+      stale = await gitSvc
+        .upstreamStale(repo, {
+          remote: coordination.remote || 'origin',
+          integrationBranch: coordination.integrationBranch,
+        })
+        .catch(() => []);
+    }
+    return { branch, status, locks, coordination, commitCount, refsSig, stale };
   });
 
   // ---- git reads ---------------------------------------------------------
@@ -119,7 +130,17 @@ function registerIpc(ipcMain, { repoManager }) {
   // ---- git mutations -----------------------------------------------------
   handleMut('git:stage', ({ repo, files }) => gitSvc.stage(repo, files));
   handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
+  handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
+  // ---- stash -------------------------------------------------------------
+  // Reads are plain; anything that touches the working tree or the index goes through
+  // the serialised gate, since a stash push and a stage racing for .git/index.lock is
+  // exactly what that gate exists for.
+  handle('git:stashList', ({ repo }) => gitSvc.stashList(repo));
+  handle('git:stashConflicts', ({ repo, sha, files }) => gitSvc.stashConflicts(repo, sha, files));
+  handleMut('git:stashPush', ({ repo, files }) => gitSvc.stashPush(repo, files));
+  handleMut('git:stashRestore', ({ repo, sha, files, drop }) => gitSvc.stashRestore(repo, sha, files, { drop }));
+  handleMut('git:stashDrop', ({ repo, sha }) => gitSvc.stashDrop(repo, sha));
   handle('git:fetch', ({ repo, remote, all }) => gitSvc.fetch(repo, { remote, all }));
   handle('git:pull', ({ repo, remote, branch, rebase, stash }) =>
     gitSvc.pull(repo, { remote, branch, rebase, stash }));
