@@ -1,6 +1,6 @@
 {
   "name": "git-connector",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "description": "Cross-machine soft file-locking for Claude Code: two+ developers using Claude on the same git repo avoid clobbering each other's unpushed changes. Includes a shared, editable project-rules section.",
   "author": {
     "name": "GitConnector"

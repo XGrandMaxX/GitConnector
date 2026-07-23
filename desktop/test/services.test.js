@@ -19,6 +19,12 @@ const eng = require('../src/main/engine');
 
 let PASS = 0, FAIL = 0;
 const fails = [];
+/** git with something on stdin - mktree and hash-object need it. */
+function sh(cmd, args, cwd, input) {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', input });
+  return (r.stdout || '').trim();
+}
+
 function check(name, cond, detail) {
   if (cond) { PASS++; console.log('  ✓ ' + name); }
   else { FAIL++; fails.push(name + (detail ? ' — ' + detail : '')); console.log('  ✗ ' + name + (detail ? '  (' + detail + ')' : '')); }
@@ -1403,7 +1409,17 @@ async function main() {
   console.log('\n[interactive git]');
   const gsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
   check('push may ask for credentials', /function push\([\s\S]{0,200}?interactive: true/.test(gsSrc));
-  check('fetch may ask for credentials', /args\.push\(remote\);\s*\n\s*return runGit\(repo, args, \{ interactive: true \}\)/.test(gsSrc));
+  // Every git in fetch(), not one particular line of it: the function grew a fallback and
+  // a retry, and an assertion pinned to the old shape passed for the wrong reason once and
+  // then failed for the wrong reason. What matters is that NO path there is silent.
+  {
+    const body = gsSrc.slice(gsSrc.indexOf('async function fetch(repo,'));
+    const fetchBody = body.slice(0, body.indexOf('\n}\n') + 3);
+    const calls = fetchBody.match(/runGit\(repo, [^;]*?\)/g) || [];
+    check('every git fetch may ask for credentials',
+      calls.length >= 2 && calls.every((c) => /interactive: true/.test(c)),
+      calls.length + ' call(s): ' + calls.map((c) => (/interactive: true/.test(c) ? 'interactive' : 'SILENT')).join(', '));
+  }
   check('pull may ask for credentials', /buildPullArgs\(opts\), \{ interactive: true \}/.test(gsSrc));
   // And the default stays silent, because most git in this app is nobody's idea.
   check('the default is still no prompting',
@@ -1954,6 +1970,72 @@ async function main() {
     git(rz, ['checkout', '-q', 'HEAD', '--', SC]);
     check('...while an ordinary restore asks nothing',
       (await gitSvc.stashConflicts(rz, st.sha, [SC])).length === 0);
+  }
+
+  console.log('\n[two git processes fetching the same ref]');
+  {
+    // The Fetch button ran `git fetch --all --prune`, which the ordinary refspec makes
+    // cover refs/remotes/origin/claude-connector - the very ref the coordination sync
+    // rewrites every eight seconds. git reads a ref then updates it with a
+    // compare-and-swap, so the two collided and the button reported a red error for a
+    // race that harmed nothing. Reproduced 40 times out of 40 before the fix.
+    const fr = P.join(tmp, 'fetch-race');
+    git(tmp, ['clone', '-q', remote, fr]);
+    git(fr, ['config', 'user.email', 'fr@x']);
+    git(fr, ['config', 'user.name', 'fr']);
+
+    // An orphan registry branch on the remote, force-moved the way the real one is.
+    const moveRegistry = () => {
+      const blob = sh('git', ['hash-object', '-w', '--stdin'], fr, 'r' + Math.random() + '\n');
+      const tree = sh('git', ['mktree'], fr, '100644 blob ' + blob + '\tr.json\n');
+      const c = sh('git', ['commit-tree', tree, '-m', 'registry'], fr, '');
+      git(fr, ['push', '-q', '--force', 'origin', c + ':refs/heads/claude-connector']);
+      return c;
+    };
+    moveRegistry();
+    git(fr, ['fetch', '-q', 'origin']);
+
+    let failures = 0;
+    for (let i = 0; i < 6; i++) {
+      moveRegistry();
+      // The registry sync and the Fetch button, at the same moment.
+      const sync = new Promise((res) => {
+        const c = require('child_process').spawn('git', ['fetch', '--quiet', '--no-tags', 'origin',
+          '+claude-connector:refs/remotes/origin/claude-connector'], { cwd: fr });
+        c.on('close', res);
+      });
+      const [r] = await Promise.all([gitSvc.fetch(fr), sync]);
+      if (!r.ok) failures++;
+    }
+    check('the Fetch button does not collide with the coordination sync',
+      failures === 0, failures + ' of 6 fetches failed');
+
+    // It must still do the job it is for.
+    const other = P.join(tmp, 'fetch-race-2');
+    git(tmp, ['clone', '-q', remote, other]);
+    git(other, ['config', 'user.email', 'o@x']);
+    git(other, ['config', 'user.name', 'o']);
+    git(other, ['checkout', '-q', '-b', 'feature/arrives']);
+    fs.writeFileSync(P.join(other, 'README.md'), 'a new branch\n');
+    git(other, ['commit', '-qam', 'branch work']);
+    git(other, ['push', '-q', 'origin', 'feature/arrives']);
+    await gitSvc.fetch(fr);
+    const refs = () => git(fr, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin'])
+      .split('\n').map((x) => x.trim()).filter(Boolean);
+    check('a new branch still arrives', refs().includes('origin/feature/arrives'), refs().join(' '));
+    check('...and the registry ref is not pruned away',
+      refs().includes('origin/claude-connector'), refs().join(' '));
+    git(other, ['push', '-q', 'origin', '--delete', 'feature/arrives']);
+    await gitSvc.fetch(fr);
+    check('...and a deleted branch is still pruned',
+      !refs().includes('origin/feature/arrives'), refs().join(' '));
+
+    // A real failure must still be a failure.
+    const dead = P.join(tmp, 'fetch-dead');
+    git(tmp, ['clone', '-q', remote, dead]);
+    git(dead, ['remote', 'set-url', 'origin', P.join(tmp, 'not-a-repo.git')]);
+    const bad = await gitSvc.fetch(dead);
+    check('a remote that cannot be reached is still reported', bad.ok === false, JSON.stringify(bad).slice(0, 90));
   }
 
   console.log('\n[a discard says what actually happened]');

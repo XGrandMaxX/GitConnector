@@ -110,7 +110,14 @@ class GitStore {
     }
     let any = false;
     const one = (refspec) => {
-      const r = runGit(['fetch', '--quiet', '--no-tags', this.remote, refspec], { cwd: this.root, timeoutMs: t });
+      let r = runGit(['fetch', '--quiet', '--no-tags', this.remote, refspec], { cwd: this.root, timeoutMs: t });
+      // Somebody else moved the same remote-tracking ref between git reading it and
+      // writing it. Somebody else is the desktop app's Fetch button, or a Claude Code
+      // hook in its own process - nothing an in-process lock can reach. Nothing is
+      // damaged either way; the loser simply read a stale value. One more go.
+      if (!r.ok && /incorrect old value provided|cannot lock ref|failed to lock/i.test(r.stderr || '')) {
+        r = runGit(['fetch', '--quiet', '--no-tags', this.remote, refspec], { cwd: this.root, timeoutMs: t });
+      }
       if (r.ok) any = true;
       return r.ok;
     };

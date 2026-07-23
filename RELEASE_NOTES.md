@@ -24,6 +24,51 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.17.2
+
+<!-- short
+- **Fetch no longer reports a red error for a collision that harmed nothing** - it stopped fetching the app's own bookkeeping branch, which is what the two processes were colliding on.
+-->
+
+<!-- ru
+- **Fetch больше не показывает ошибку «incorrect old value provided».**
+
+  Что происходило: git читает значение ref, затем записывает новое со сверкой - если
+  между чтением и записью ref сдвинулся, запись отклоняется. Кнопка Fetch тянула
+  `--prune` по всем веткам, а под общий шаблон `refs/heads/*` попадала и служебная ветка
+  реестра замков - та самая, которую синхронизация переписывает каждые восемь секунд.
+  Два процесса на одном ref, и кто-то обязательно проигрывал. Воспроизведено 40 из 40.
+
+  Ничего при этом не терялось: ref в итоге всегда оказывался правильным, и красная
+  надпись была единственным последствием. Теперь Fetch не забирает служебную ветку
+  вовсе - она не нужна пользователю и её ведёт синхронизация. Стало 0 из 30 на том же
+  сценарии. Всё остальное Fetch делает как раньше: новые ветки приходят, удалённые
+  подчищаются, настоящая ошибка по-прежнему видна.
+
+  Столкнуться на общей ветке всё ещё теоретически можно - хуки Claude Code работают в
+  своём процессе, и никакой замок внутри приложения до них не дотянется, - поэтому обе
+  стороны теперь один раз повторяют попытку, а гонку, которая ничему не навредила, не
+  показывают как сбой.
+-->
+
+- **Fetch no longer reports a red error for a collision that harmed nothing.**
+
+  What happened: git reads a ref, then writes the new value with a compare-and-swap - and
+  if the ref moved in between, the write is refused. The Fetch button pruned across every
+  branch, and the shared `refs/heads/*` pattern swept in the app's own lock-registry
+  branch - the one the coordination sync rewrites every eight seconds. Two processes on
+  one ref, and one of them always lost. Reproduced 40 times out of 40.
+
+  Nothing was ever damaged by it: the ref ended up correct every time, and the red line
+  was the whole of the consequence. Fetch now leaves that branch alone - it is not the
+  user's, and the sync keeps it current. The same scenario now fails 0 times in 30.
+  Everything else about Fetch is unchanged: new branches arrive, deleted ones are pruned,
+  and a real failure is still reported as one.
+
+  A collision on the shared branch is still possible in principle - the Claude Code hooks
+  run in their own process, where no lock inside the app can reach them - so both sides
+  now retry once, and a race that harmed nothing is not shown as a failure.
+
 ## 0.17.1
 
 <!-- short
