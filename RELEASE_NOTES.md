@@ -24,6 +24,38 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.17.1
+
+<!-- short
+- **A dialog that opened while the window had no focus now takes the caret when it comes back** - the "I cannot type the branch name" case.
+- **Discard sits last in the menu**, on a line of its own.
+-->
+
+<!-- ru
+- **Поле в диалоге снова принимает ввод после Pull.** Fetch, Pull и Push запускают git
+  в интерактивном режиме, и в Windows помощник по учётным данным может забрать фокус у
+  окна и не вернуть его. Диалог при этом открыт и выглядит готовым, а нажатия уходят
+  мимо - до тех пор, пока не кликнешь по окну. Раньше приложение пыталось поставить
+  курсор в поле несколько кадров подряд и сдавалось; теперь запрос запоминается и
+  выполняется в тот момент, когда окно снова получает фокус. Закрытый тем временем
+  диалог не всплывает и курсор себе не забирает.
+
+- **Discard теперь последний в меню**, за отдельной чертой, и заметнее остальных: это
+  единственный необратимый пункт, а на строку выше - Stage, к которому рука тянется
+  чаще всего.
+-->
+
+- **A field in a dialog accepts typing again after a Pull.** Fetch, Pull and Push run git
+  interactively, and on Windows the credential helper can take focus from the window and
+  not give it back. The dialog is on screen and looks ready while every keystroke goes
+  somewhere else - until you click the window. The app used to try to place the caret for
+  a few frames and give up; the request is now remembered and honoured the moment the
+  window has focus again. A dialog closed in the meantime is not re-focused behind you.
+
+- **Discard sits last in the menu**, behind a rule of its own and drawn a little heavier:
+  it is the one item there that cannot be undone, and Stage - what the hand is usually
+  reaching for - is one row up in every other menu.
+
 ## 0.17.0
 
 <!-- short

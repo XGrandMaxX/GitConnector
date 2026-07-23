@@ -321,7 +321,11 @@ body.resizing.row { cursor: row-resize; }
 .ctx-menu { position: fixed; z-index: 60; min-width: 210px; padding: 4px; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: calc(12px * var(--fs)); user-select: none; }
 .ctx-item { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; border-radius: 3px; cursor: pointer; color: var(--text); white-space: nowrap; }
 .ctx-item:hover { background: var(--sel); }
-.ctx-item.danger { color: var(--red); }
+/* The one row in a menu that cannot be undone. Red is not quite enough on its own when
+   it sits in a list of eight - a slightly heavier weight and a warmer hover make the
+   hand slow down before it lands. */
+.ctx-item.danger { color: var(--red); font-weight: 600; }
+.ctx-item.danger .ctx-hint { color: var(--red); opacity: 0.75; }
 .ctx-item.danger:hover { background: var(--lb-busy-bg); }
 
 /* A button that throws work away should not look like the one beside it that does not. */

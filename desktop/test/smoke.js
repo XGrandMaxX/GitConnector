@@ -224,6 +224,26 @@ const DRIVE_FOCUS = `(async () => {
   openBranchDialog();
   await frames(12);
   seen.branch = document.activeElement ? document.activeElement.id : '';
+  // A dialog that opened while the WINDOW had no focus - Fetch, Pull and Push run git
+  // interactively, and on Windows the credential helper can take the foreground and not
+  // give it back. Every focus attempt is refused, so the caret must land the moment the
+  // window comes back rather than leaving the person to click the field.
+  closeBranchDialog();
+  var bn = document.getElementById('branch-name');
+  var realFocus = bn.focus.bind(bn);
+  bn.focus = function () { realFocus(); bn.blur(); };
+  openBranchDialog();
+  await frames(16);
+  seen.branchWhileUnfocused = document.activeElement ? document.activeElement.id : '';
+  bn.focus = realFocus;
+  window.dispatchEvent(new Event('focus'));
+  await frames(10);
+  seen.branchAfterWindowFocus = document.activeElement ? document.activeElement.id : '';
+  closeBranchDialog();
+  window.dispatchEvent(new Event('focus'));
+  await frames(6);
+  seen.branchAfterClose = document.activeElement ? document.activeElement.id : '';
+
   closeBranchDialog();
   openRemoteDialog();
   await frames(12);
@@ -823,6 +843,8 @@ app.whenReady().then(async () => {
     focusSeen.menuStagedFile);
   check('...and neither does a staged folder',
     !/discard/i.test(focusSeen.menuStagedDir), focusSeen.menuStagedDir);
+  check('Discard is the last item in the menu, with nothing after it',
+    /discard[^|]*$/i.test(focusSeen.menuUnstagedFile.trim()), focusSeen.menuUnstagedFile);
   check('Discard is marked destructive',
     focusSeen.discardIsDanger === true, JSON.stringify(focusSeen.discardIsDanger));
 
@@ -859,6 +881,11 @@ app.whenReady().then(async () => {
     focusSeen.wnBigOutsideBand === 0 &&
     (focusSeen.wnExpectedBig > 0 ? focusSeen.wnBands > 0 : focusSeen.wnBands === 0),
     JSON.stringify({ expected: focusSeen && focusSeen.wnExpectedBig, rendered: focusSeen && focusSeen.wnBigRendered, bands: focusSeen && focusSeen.wnBands, stray: focusSeen && focusSeen.wnBigOutsideBand }));
+  check('a dialog opened while the window had no focus takes the caret when it returns',
+    focusSeen.branchWhileUnfocused !== 'branch-name' && focusSeen.branchAfterWindowFocus === 'branch-name',
+    JSON.stringify({ during: focusSeen.branchWhileUnfocused, after: focusSeen.branchAfterWindowFocus }));
+  check('...and a dialog closed meanwhile is not re-focused behind you',
+    focusSeen.branchAfterClose !== 'branch-name', focusSeen.branchAfterClose);
   check('the New branch dialog opens with the caret in its field',
     focusSeen && focusSeen.branch === 'branch-name', JSON.stringify(focusSeen));
   check('...and so does the Add remote dialog',

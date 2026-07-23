@@ -95,13 +95,37 @@ async function withBusy(fn) {
  */
 function focusField(el, tries = 8) {
   if (!el) return;
+  pendingField = el;
   const attempt = (left) => {
-    if (el.isConnected && el.getClientRects().length) {
-      try { el.focus({ preventScroll: true }); } catch { el.focus(); }
-    }
-    if (document.activeElement !== el && left > 0) requestAnimationFrame(() => attempt(left - 1));
+    if (pendingField !== el) return;              // another dialog took over
+    if (!el.isConnected || !el.getClientRects().length) { pendingField = null; return; } // closed
+    try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+    if (document.activeElement === el) { pendingField = null; return; }
+    // Out of tries, still not focused. The request is KEPT rather than dropped: the usual
+    // reason is that the window itself does not have focus, and no number of retries
+    // inside an unfocused window will ever succeed. It is honoured when focus comes back.
+    if (left > 0) requestAnimationFrame(() => attempt(left - 1));
   };
   attempt(tries);
+}
+
+/**
+ * The field a dialog opened for, until the caret is actually in it.
+ *
+ * Retrying across a few frames is not enough when the WINDOW is the thing that lost
+ * focus. Fetch, Pull and Push run git interactively, which on Windows lets the credential
+ * helper take the foreground; when it exits, the app is not always given it back. The
+ * dialog is on screen, the field looks ready, and every keystroke goes somewhere else -
+ * until you click the window, which is exactly the "for a while I cannot type" report.
+ *
+ * So the request is remembered, and honoured the moment the window has focus again.
+ */
+let pendingField = null;
+function refocusOpenDialog() {
+  const el = pendingField;
+  if (!el) return;
+  if (!el.isConnected || !el.getClientRects().length) { pendingField = null; return; }
+  focusField(el, 6);
 }
 
 // Client-side glob ignore matching (mirrors lock-core; keeps auto-claim network-quiet).
@@ -1843,16 +1867,6 @@ function fileMenuItems(p, staged, lock) {
     action: () => invoke('app:reveal', { path: absPath(p) }),
   });
   items.push({ label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(p).catch(() => {}) });
-  // Unstaged only. In the Staged pane the answer is Unstage - the change survives, it
-  // just leaves the index - so a second, irreversible option there would be a trap.
-  if (!staged) {
-    items.push({
-      label: t('menu.discard') + n,
-      danger: true,
-      hint: t('menu.discardHint'),
-      action: () => rowAction('discard', targets),
-    });
-  }
   // Set the change aside without losing it. Only where there is something to set aside:
   // offering it on a file with no local change would make an entry holding nothing.
   if (!staged) {
@@ -1883,6 +1897,22 @@ function fileMenuItems(p, staged, lock) {
   } else {
     items.push({ label: t('menu.lock') + n, hint: 'mark it as yours', action: () => rowAction('claim', targets) });
     items.push({ label: t('menu.fullLock') + n, hint: 'nobody else may edit it at all', action: () => rowAction('full', targets) });
+  }
+
+  // Last, behind a rule of its own. It is the one item here that cannot be undone, so it
+  // sits where nothing else follows it - away from Stage, which is one row up in every
+  // other menu and is what the hand is usually reaching for.
+  //
+  // Unstaged only: in the Staged pane the answer is Unstage, which loses nothing, and a
+  // second irreversible option beside it would be a trap.
+  if (!staged) {
+    items.push('sep');
+    items.push({
+      label: t('menu.discard') + n,
+      danger: true,
+      hint: t('menu.discardHint'),
+      action: () => rowAction('discard', targets),
+    });
   }
 
   return items;
@@ -4767,6 +4797,15 @@ function wire() {
     const p = li.dataset.path;
     openContextMenu(e.clientX, e.clientY, fileMenuItems(p, staged, lockFor(p)));
     selectFile(p, staged); // after the menu exists, so its re-render cannot disturb it
+  });
+
+  // Coming back to the window is when a dialog that never got the caret can finally have
+  // it. Both events, because Electron delivers them differently depending on how focus
+  // was lost - a click, alt-tab, or a child process taking the foreground and giving it
+  // back. Nothing happens unless a dialog is actually waiting.
+  window.addEventListener('focus', refocusOpenDialog);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refocusOpenDialog();
   });
 
   wireUpdates();
