@@ -2035,6 +2035,58 @@ async function main() {
       (await gitSvc.stashConflicts(rz, st.sha, [SC])).length === 0);
   }
 
+  // ---- the registry branch is not project history ---------------------------
+  // refs/remotes/<remote>/HEAD is a local symref and it goes stale: on a repository where
+  // the coordination branch was pushed first it points straight at claude-connector. Then
+  // `git pull <remote>` with no branch tries to merge an orphan branch into the user's work
+  // and fails with "refusing to merge unrelated histories" - which reads as a catastrophe
+  // and is really a bad symref. Seen in the field, so it is pinned down here.
+  console.log('\n[the coordination branch is never merged into work]');
+  {
+    const cfgMod = require('../../scripts/config');
+    const rbare = P.join(tmp, 'reg-remote.git');
+    git(tmp, ['init', '-q', '--bare', '-b', 'main', rbare]);
+    const rc = P.join(tmp, 'reg-clone');
+    git(tmp, ['clone', '-q', rbare, rc]);
+    git(rc, ['config', 'user.email', 'r@x']); git(rc, ['config', 'user.name', 'r']);
+    fs.writeFileSync(P.join(rc, 'f.txt'), 'v\n');
+    git(rc, ['add', '-A']); git(rc, ['commit', '-qm', 'seed']); git(rc, ['push', '-q', 'origin', 'main']);
+    // An orphan coordination branch on the remote, exactly as the engine publishes it.
+    git(rc, ['checkout', '-q', '--orphan', 'claude-connector']);
+    git(rc, ['rm', '-rq', '--cached', '.']);
+    // rm --cached leaves the file on disk and untracked, which then blocks the switch back.
+    fs.rmSync(P.join(rc, 'f.txt'), { force: true });
+    fs.writeFileSync(P.join(rc, 'reg.json'), '{}\n');
+    git(rc, ['add', 'reg.json']); git(rc, ['commit', '-qm', 'registry']);
+    git(rc, ['push', '-q', 'origin', 'claude-connector']);
+    git(rc, ['checkout', '-q', 'main']);
+    git(rc, ['fetch', '-q', 'origin']);
+    // The stale symref that causes it all.
+    git(rc, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/claude-connector']);
+
+    const guarded = await gitSvc.pull(rc, { remote: 'origin', branch: 'claude-connector' });
+    check('pulling the coordination branch is refused outright',
+      guarded && guarded.ok === false && /coordination branch/i.test(guarded.stderr || ''),
+      JSON.stringify(guarded).slice(0, 120));
+    const guarded2 = await gitSvc.pull(rc, { remote: 'origin', branch: 'origin/claude-connector' });
+    check('...however it is spelled', guarded2 && guarded2.ok === false, JSON.stringify(guarded2).slice(0, 100));
+
+    // A branch that tracks nothing: without a name, git would fall back to that symref.
+    git(rc, ['checkout', '-qb', 'solo']);
+    const solo = await gitSvc.pull(rc, { remote: 'origin' });
+    check('a pull with no branch never resolves to the coordination branch',
+      !(solo && /unrelated histories/i.test(String(solo.stderr || ''))),
+      JSON.stringify(solo && solo.stderr).slice(0, 120));
+
+    // And the integration branch must not be detected from that symref either - claims are
+    // resolved against it, so an orphan branch there means no lock ever finishes.
+    cfgMod.invalidateConfig(rc);
+    const detected = cfgMod.loadConfig(rc).integrationBranch;
+    check('the integration branch is never the coordination branch',
+      detected !== 'claude-connector', String(detected));
+    git(rc, ['checkout', '-q', 'main']);
+  }
+
   console.log('\n[announcing that origin moved]');
   {
     const cfgMod = require('../../scripts/config');

@@ -24,6 +24,109 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.0
+
+<!-- short
+- **The repo owner can announce that origin moved** - everyone gets a banner and a one-click reconnect instead of a broken git.
+- **An event log in the console** keeps the last 30 things that mattered.
+- **Clearer Pull errors, and remote branches name their repository**
+- **Pull no longer trips over a stale remote HEAD**
+- **Log rows no longer overlap, and an update error is readable**
+-->
+
+<!-- ru
+- **Владелец репозитория может заранее объявить, что origin переехал.** Coordination →
+  «Сообщить о переезде origin…», пока СТАРЫЙ адрес ещё доступен - именно туда публикуются
+  данные координации. Объявление расходится через тот же реестр, что и замки, и каждый
+  вместо сломанного git видит плашку: старый адрес → новый, кто объявил, и кнопку
+  «Переподключить origin». Старый remote сохраняется как origin-old, так что работа,
+  отправленная только на старый адрес, не теряется.
+
+  Честно про безопасность: реестр - это git-ветка без подписи, поэтому переподключение -
+  ВСЕГДА ваш клик по показанному целиком URL, никогда не автоматически; объявление
+  принимается только от записанного владельца; смена владельца - отдельное красное
+  предупреждение. Плашку показывают сборки начиная с 0.18.0 - кто на более старой,
+  уведомления не увидит, и диалог объявления об этом прямо говорит.
+
+- **Журнал событий в консоли.** Рядом с «Консоль git» вкладка «Журнал»: последние 30
+  важных сообщений - ошибки, слияния, обновления версии - без рутинных «запулено/запушено».
+  Сохраняется между запусками.
+
+- **Понятнее ошибки Pull.** Локальные изменения мешают слиянию - предложит отложить их в
+  stash, сделать Pull и вернуть. Нет общей истории («unrelated histories») - объяснит, что
+  репозиторий, скорее всего, пересоздали или он переехал, и НЕ будет сливать насильно.
+
+- **Pull больше не спотыкается о протухший HEAD у remote.** `git pull <remote>` без имени
+  ветки берёт `refs/remotes/<remote>/HEAD`, а этот локальный symref устаревает - и на
+  репозитории, куда ветку координации запушили первой, он указывает прямо на неё. Pull
+  пытался влить orphan-ветку в работу и падал с «no history in common», что выглядит как
+  катастрофа, а на деле - кривой symref. Теперь ветка всегда называется явно (та, которую
+  отслеживает текущая), а слить ветку координации в рабочую нельзя вообще. Заодно она
+  никогда не может стать integration branch - иначе ни один замок не завершался бы.
+
+- **Видно, к какому репозиторию относится ветка.** При наведении на серверную ветку -
+  fetch-URL её remote; в диалоге создания ветки под стартовой точкой написан её репозиторий.
+  После переезда origin это отличает origin от origin-old с одного взгляда.
+
+- **Починен журнал: строки больше не наезжают друг на друга.** Строка уровня info получала
+  класс, совпадавший с оформлением круглого значка «(!)», и превращалась в него - длинный
+  URL вываливался наружу, а следующая запись рисовалась поверх.
+
+- **Ошибка обновления больше не печатает веб-страницу.** Если сервер отклоняет запрос по
+  стране или IP, теперь выводится одна понятная фраза, а не разметка страницы блокировки со
+  всеми заголовками. Бета-сборки помечены красным и в списке «Что нового».
+
+- Разные версии продолжают работать вместе - это проверено по всем сборкам, которые
+  предлагаются: формат реестра, поля записей и сроки жизни замков совпадают, и сборка,
+  не знающая про новую запись, не может её уничтожить.
+-->
+
+- **The repo owner can announce that origin moved, in advance.** Coordination → "Announce
+  origin moved…", while the OLD address is still reachable - that is where the coordination
+  data is published. It travels through the same registry the locks use, and each teammate
+  sees a banner - old address → new, who announced it, a "Reconnect origin" button - instead
+  of a broken git. The old remote is kept as origin-old, so work pushed only to the old
+  address is not lost.
+
+  Honestly about security: the registry is a git branch and carries no signature, so
+  reconnecting is ALWAYS your explicit click on a URL shown in full, never automatic; an
+  announcement is acted on only when the recorded owner made it; and a change of owner is a
+  separate red notice. The banner exists from 0.18.0 onwards, so anyone on an older build is
+  not told - and the announce dialog says so.
+
+- **An event log in the console.** Next to "Git console" there is a "Log" tab: the last 30
+  things worth remembering - errors, merges, version updates - without the routine
+  pulled/pushed toasts. Kept across restarts.
+
+- **Clearer Pull errors.** Local changes blocking the merge offer to stash them, pull, and
+  bring them back. Branches with no shared history are explained - the repository was likely
+  re-created or moved - and never force-merged.
+
+- **Pull no longer trips over a stale remote HEAD.** `git pull <remote>` with no branch named
+  falls back to `refs/remotes/<remote>/HEAD`, and that local symref goes stale - on a
+  repository where the coordination branch was pushed first it points straight at it. Pull
+  then tried to merge an orphan branch into your work and failed with "no history in common",
+  which reads as a catastrophe and is really a bad symref. The branch is now always named
+  (the one your branch tracks), and the coordination branch cannot be merged into work at
+  all. It can no longer be picked as the integration branch either, which would have meant no
+  claim ever finished.
+
+- **You can see which repository a branch belongs to.** Hovering a remote branch shows its
+  remote's fetch URL, and the New branch dialog names the repository its starting point is
+  from. After an origin move that tells origin from origin-old at a glance.
+
+- **Fixed: log rows painted over one another.** An info row carried a class that also styles
+  the little round (!) badge, so the row became one: a long URL spilled out of it and the
+  next entry was drawn on top.
+
+- **Fixed: an update error printed a whole web page.** When the server refuses a request by
+  country or IP, that refusal is now one readable sentence instead of the block page's markup
+  and every header. Beta builds are also marked red in What's new.
+
+- Versions still work together, checked across every build on offer: registry paths, record
+  fields and lock lifetimes are identical, and a build that has never heard of a newer record
+  cannot destroy it.
+
 ## 0.18.0-beta.3
 
 <!-- short

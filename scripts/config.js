@@ -53,7 +53,11 @@ function detectIntegrationBranch(root) {
   const up = upstream ? shortOf(upstream) : '';
   if (up && !up.includes('/') && up !== 'HEAD') return up;
 
-  if (headBranch && !headBranch.includes('/')) return headBranch;
+  // ...but never the coordination branch. The remote's HEAD symref is stale often enough -
+  // on a repository where the registry was pushed first it points straight at it - and an
+  // integration branch of claude-connector would resolve every claim against an orphan
+  // branch, so no lock would ever finish.
+  if (headBranch && !headBranch.includes('/') && headBranch !== 'claude-connector') return headBranch;
   for (const b of ['main', 'master', 'develop', 'dev']) if (has(b)) return b;
   return 'main';
 }

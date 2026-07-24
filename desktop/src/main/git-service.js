@@ -714,8 +714,38 @@ function buildPullArgs(opts = {}) {
  * The stash is only taken when the tree is actually dirty - `stash push` on a clean
  * tree stores nothing, and a later `pop` would then restore somebody else's stash.
  */
+/**
+ * Which branch a pull should actually name.
+ *
+ * `git pull <remote>` with no branch falls back to the remote's HEAD symref, and that symref
+ * is not trustworthy: on a repository where the coordination branch happened to be pushed
+ * first, refs/remotes/<remote>/HEAD points at claude-connector. Pull then tries to merge an
+ * orphan branch into the user's work and fails with "refusing to merge unrelated histories",
+ * which reads as a catastrophe and is really a stale symref. So the branch is always named -
+ * the one this branch tracks, or failing that the branch you are on.
+ */
+async function pullBranchFor(repo, remote) {
+  const up = await out(repo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+  if (up && up.includes('/')) {
+    const [upRemote, ...rest] = up.split('/');
+    if (upRemote === remote && rest.length) return rest.join('/');
+  }
+  return (await out(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])) || '';
+}
+
 async function pull(repo, opts = {}) {
   const { stash = false } = opts;
+  if (opts.remote && !opts.branch) {
+    const resolved = await pullBranchFor(repo, opts.remote);
+    if (resolved && resolved !== 'HEAD') opts = { ...opts, branch: resolved };
+  }
+  // Merging the registry into working code is never what anyone meant.
+  const wanted = String(opts.branch || '').replace(/^.*\//, '');
+  if (wanted === REGISTRY_BRANCH) {
+    return { ok: false, stderr: 'that is the coordination branch GitConnector keeps its ' +
+      'locks on - it is not project history and must never be merged into your work. Pick a ' +
+      'real branch, such as the one this branch tracks.' };
+  }
   let stashed = false;
   if (stash) {
     const st = await status(repo);
