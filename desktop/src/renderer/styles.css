@@ -620,6 +620,8 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .set-check { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--fs)); color: var(--text); }
 .set-check > input[type="checkbox"] { margin: 0; flex: none; }
 .set-hint { font-size: calc(11px * var(--fs)); color: var(--text-faint); line-height: 1.45; }
+/* A hint that is a caveat, not background: the reader has to act on it. */
+.set-hint.warn { color: var(--gold); }
 /* Update dialog contents. */
 .update-version { font-size: calc(15px * var(--fs)); font-weight: 600; color: var(--text); margin-bottom: 6px; }
 .update-notes { margin-top: 10px; padding: 8px 10px; max-height: 180px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font-size: calc(12px * var(--fs)); color: var(--text-dim); white-space: pre-wrap; }

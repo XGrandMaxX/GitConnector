@@ -489,6 +489,7 @@
           <div class="modal-head"><span data-i18n="announce.title">Announce that origin moved</span><span class="x" id="announce-close">✕</span></div>
           <div class="modal-body">
             <div class="set-hint" data-i18n="announce.intro">Tell the team origin has a new URL. Everyone gets a banner offering to reconnect - their git is never left broken. Do this while the OLD origin is still reachable: that is where the coordination data is published.</div>
+            <div class="set-hint warn" data-i18n="announce.oldBuilds">Only builds from 0.18.0-beta.1 onwards show that banner. Anyone on an older build will not be told - tell them yourself, or have them update first. Everything else (locks, claims, the shared branch) keeps working between versions either way.</div>
             <div class="set-row">
               <label data-i18n="announce.newUrl">New origin URL</label>
               <input id="announce-url" type="text" spellcheck="false" placeholder="https://gitlab.com/team/repo.git" />
