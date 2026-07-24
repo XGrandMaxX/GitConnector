@@ -265,7 +265,8 @@ async function syncState(repo) {
  */
 async function commitCount(repo) {
   const raw = await out(repo, ['rev-list', '--count', '--all',
-    '--exclude=refs/remotes/*/claude-connector', '--exclude=refs/claude-connector/*']);
+    '--exclude=refs/remotes/*/claude-connector', '--exclude=refs/claude-connector/*',
+    '--exclude=refs/heads/claude-connector', '--exclude=refs/remotes/*/HEAD']);
   const n = parseInt(raw, 10);
   return Number.isFinite(n) ? n : 0;
 }
@@ -273,11 +274,17 @@ async function commitCount(repo) {
 async function log(repo, limit = 200) {
   const fmt = ['%H', '%h', '%P', '%an', '%ae', '%ct', '%s', '%D'].join(SEP);
   // Hide the coordination lock-registry from the history graph (excludes must precede --all).
+  // refs/remotes/*/HEAD goes too. It is a symref, so it never reaches a commit some real
+  // branch does not - except when it points AT an excluded branch, and then it drags the
+  // registry back into the graph through the side door. Which is exactly what happened:
+  // a stale origin/HEAD aimed at claude-connector put the lock registry in the history.
   const raw = await out(repo, [
     'log',
     `--max-count=${limit}`,
     '--exclude=refs/remotes/*/claude-connector',
     '--exclude=refs/claude-connector/*',
+    '--exclude=refs/heads/claude-connector',
+    '--exclude=refs/remotes/*/HEAD',
     '--all',
     `--pretty=format:${fmt}${REC}`,
     '--date-order',
@@ -298,7 +305,15 @@ async function log(repo, limit = 200) {
         email,
         ts: parseInt(ts, 10) * 1000,
         subject,
-        refs: refs ? refs.split(',').map((s) => s.trim()).filter(Boolean) : [],
+        // Decorations are listed per commit regardless of what the walk excluded, so the
+        // registry has to be dropped here too - and a remote's HEAD symref is only ever a
+        // second name for a branch already in this list, so it is noise on every row.
+        // "HEAD -> dev" is kept: that one says which branch you are on. "origin/HEAD" is
+        // dropped - a second name for a branch already on this row.
+        refs: refs
+          ? refs.split(',').map((s) => s.trim()).filter(Boolean)
+            .filter((r) => !/(^|\/)claude-connector$/.test(r) && !/\/HEAD$/.test(r))
+          : [],
         // Which side of the sync line this commit sits on.
         unpushed: sync.unpushed.has(sha),
         incoming: sync.incoming.has(sha),
@@ -714,6 +729,27 @@ function buildPullArgs(opts = {}) {
  * The stash is only taken when the tree is actually dirty - `stash push` on a clean
  * tree stores nothing, and a later `pop` would then restore somebody else's stash.
  */
+/**
+ * Delete a branch ON the server. Not a local operation with a remote side effect - this is
+ * the remote copy, gone for everyone who has not fetched yet and for everyone who has.
+ *
+ * The coordination branch is refused outright. It is not project history: it carries every
+ * claim the team holds, and deleting it from the server would take the whole team's
+ * coordination with it. Nobody reaches for that on purpose, which is exactly why it has to
+ * be impossible by accident.
+ */
+async function deleteRemoteBranch(repo, remote, branch) {
+  const r = String(remote || '').trim();
+  const name = String(branch || '').replace(new RegExp('^' + r + '/'), '').trim();
+  if (!r || !name) return { ok: false, stderr: 'name both the remote and the branch' };
+  if (name === REGISTRY_BRANCH) {
+    return { ok: false, stderr: 'that is the coordination branch GitConnector keeps the ' +
+      'team\'s file claims on, not project history. Deleting it from the server would wipe ' +
+      'every claim the team holds. It is not removed from here.' };
+  }
+  return runGitMut(repo, ['push', r, '--delete', name]);
+}
+
 /**
  * Which branch a pull should actually name.
  *
@@ -1365,6 +1401,7 @@ module.exports = {
   createBranch,
   addRemote,
   setRemoteUrl,
+  deleteRemoteBranch,
   remoteHasRegistry,
   testRemote,
   remoteNameProblem,

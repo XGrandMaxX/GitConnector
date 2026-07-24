@@ -102,6 +102,9 @@ function showLogTab(on) {
   $('log-out').classList.toggle('hidden', !on);
   $('term-tab-console').classList.toggle('active', !on);
   $('term-tab-log').classList.toggle('active', on);
+  // Clear empties the git console. On the log tab there is nothing for it to act on, and a
+  // button that looks live but does nothing is worse than no button.
+  $('term-clear').classList.toggle('hidden', on);
   if (on) renderEventLog();
 }
 function esc(s) {
@@ -929,6 +932,11 @@ function renderSidebarBranchesFrom(b) {
     li.title = t('tip.remoteBranchRow', { name: x.name }) +
       (url ? '\n' + t('tip.remoteRepoUrl', { remote: remoteName, url }) : '');
     li.onclick = () => checkoutRemote(x.name);
+    li.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openContextMenu(e.clientX, e.clientY, remoteBranchMenu(x.name, remoteName, url));
+    };
     br.appendChild(li);
   }
 }
@@ -1173,6 +1181,39 @@ async function checkoutRemote(remoteRef) {
  * that sometimes reaches the server would be a menu you have to read twice before
  * clicking. Remote branches have their own list and their own (much shorter) story.
  */
+/**
+ * Right-click on a remote branch: check it out, or delete it from the server.
+ *
+ * The second one is not a local action with a remote effect - it is the copy everybody
+ * pulls from, so it asks twice and the second question names the branch and the repository
+ * it is about to disappear from.
+ */
+function remoteBranchMenu(fullName, remoteName, url) {
+  const short = fullName.slice(fullName.indexOf('/') + 1);
+  return [
+    { label: t('branch.checkout'), hint: t('remote.checkoutHint', { name: short }),
+      action: () => checkoutRemote(fullName) },
+    { label: t('branch.copyName'), action: () => copyText(fullName, t('branch.copied')) },
+    'sep',
+    { label: t('remote.deleteOnServer'), danger: true, hint: url || remoteName,
+      action: () => deleteRemoteBranchFlow(fullName, remoteName, short, url) },
+  ];
+}
+
+/** Two questions, because the branch does not come back and it is not only yours. */
+async function deleteRemoteBranchFlow(fullName, remoteName, short, url) {
+  if (!confirm(t('remote.deleteAsk1', { branch: short, remote: remoteName }))) return;
+  if (!confirm(t('remote.deleteAsk2', { branch: short, where: url || remoteName }))) return;
+  await withBusy(async () => {
+    const r = await invoke('git:deleteRemoteBranch',
+      { repo: state.repo, remote: remoteName, branch: short }).catch(() => null);
+    if (!r || r.ok === false) { toast((r && r.stderr) || t('remote.deleteFailed'), 'err'); return; }
+    logEvent('info', t('remote.deleted', { name: fullName }));
+    toast(t('remote.deleted', { name: fullName }), 'ok');
+    await renderSidebarBranches();
+  });
+}
+
 function localBranchMenu(x) {
   return [
     {

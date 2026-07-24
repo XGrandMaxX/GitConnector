@@ -2078,6 +2078,29 @@ async function main() {
       !(solo && /unrelated histories/i.test(String(solo.stderr || ''))),
       JSON.stringify(solo && solo.stderr).slice(0, 120));
 
+    // The same symref dragged the registry into the history graph: --all walks
+    // refs/remotes/origin/HEAD, which is not matched by the claude-connector excludes.
+    const rows = await gitSvc.log(rc, 50);
+    check('the coordination branch stays out of the history',
+      !rows.some((c) => (c.refs || []).some((r) => /claude-connector/.test(r))),
+      JSON.stringify(rows.map((c) => c.refs).filter((r) => r && r.length)).slice(0, 140));
+    check('...and its commit is not walked in through a remote HEAD',
+      !rows.some((c) => c.subject === 'registry'), rows.map((c) => c.subject).join('|').slice(0, 80));
+    check('...and a remote HEAD is never drawn as a ref of its own',
+      !rows.some((c) => (c.refs || []).some((r) => /\/HEAD$/.test(r))));
+
+    // Deleting a branch on the server is offered from the sidebar now, so the one branch
+    // that must never go that way is refused before git is asked: it carries the team's
+    // claims, and removing it from the server would take the whole team's coordination.
+    const refused = await gitSvc.deleteRemoteBranch(rc, 'origin', 'claude-connector');
+    check('the coordination branch cannot be deleted from the server',
+      refused && refused.ok === false && /claims/i.test(refused.stderr || ''),
+      JSON.stringify(refused).slice(0, 120));
+    const refused2 = await gitSvc.deleteRemoteBranch(rc, 'origin', 'origin/claude-connector');
+    check('...not even spelled with its remote', refused2 && refused2.ok === false);
+    const stillThere = git(rc, ['ls-remote', '--heads', rbare, 'claude-connector']);
+    check('...and it is still on the remote', /claude-connector/.test(stillThere), stillThere.slice(0, 60));
+
     // And the integration branch must not be detected from that symref either - claims are
     // resolved against it, so an orphan branch there means no lock ever finishes.
     cfgMod.invalidateConfig(rc);

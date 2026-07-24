@@ -515,8 +515,14 @@ const DRIVE_FOCUS = `(async () => {
     seen.logRowCount = lrows.length;
     seen.logRowsFullWidth = lrows.length === 2 && lrows.every(function (r) { return r.w > 200 && r.mw > 100; });
     seen.logRowsNoOverlap = lrows.length === 2 && lrows[1].top >= lrows[0].top + lrows[0].mh;
+    // Clear empties the git console; on the log tab it has nothing to act on.
+    seen.clearHiddenOnLog = document.getElementById('term-clear').classList.contains('hidden');
+    // The tabs must not read as two more actions next to Clear and Hide.
+    seen.tabsAreSegmented = !!document.querySelector('.term-tabs .term-tab') &&
+      !document.getElementById('term-tab-log').classList.contains('link');
     document.querySelector('.term-wrap').classList.add('hidden');
     showLogTab(false);
+    seen.clearBackOnConsole = !document.getElementById('term-clear').classList.contains('hidden');
 
     var mk = function (over) {
       return Object.assign({
@@ -1035,6 +1041,11 @@ app.whenReady().then(async () => {
     focusSeen.logRowsFullWidth === true, JSON.stringify({ rows: focusSeen.logRowCount }));
   check('...and a long URL never makes one row paint over the next',
     focusSeen.logRowsNoOverlap === true, JSON.stringify({ rows: focusSeen.logRowCount }));
+  check('the console tabs read as tabs, not as two more actions',
+    focusSeen.tabsAreSegmented === true);
+  check('...Clear is gone on the log tab and back on the console',
+    focusSeen.clearHiddenOnLog === true && focusSeen.clearBackOnConsole === true,
+    JSON.stringify({ onLog: focusSeen.clearHiddenOnLog, onConsole: focusSeen.clearBackOnConsole }));
   check('a trusted move shows the reconnect banner', focusSeen.bannerOnMove === true);
   check('...hidden once origin is already at the new URL', focusSeen.bannerHiddenWhenApplied === true);
   check('...hidden when the move is not from the owner', focusSeen.bannerHiddenUntrusted === true);

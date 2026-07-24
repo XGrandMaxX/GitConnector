@@ -321,10 +321,11 @@
       <div class="splitter splitter-h hidden" id="split-term" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
       <div id="term-panel" class="term-wrap hidden">
         <div class="term-head">
-          <span data-i18n="ui.gitConsole">Git console</span>
+          <span class="term-tabs">
+            <button id="term-tab-console" class="term-tab active" data-i18n="ui.gitConsole">Git console</button>
+            <button id="term-tab-log" class="term-tab" data-i18n="ui.eventLog">Log</button>
+          </span>
           <span class="term-cwd" id="term-cwd"></span>
-          <button id="term-tab-console" class="link term-tab active" data-i18n="ui.gitConsole">Git console</button>
-          <button id="term-tab-log" class="link term-tab" data-i18n="ui.eventLog">Log</button>
           <span class="spacer"></span>
           <button id="term-clear" class="link" data-i18n="ui.clear">Clear</button>
           <button id="term-hide" class="link" data-i18n="ui.hide">Hide</button>

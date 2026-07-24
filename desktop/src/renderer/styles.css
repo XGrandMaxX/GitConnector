@@ -247,7 +247,11 @@ textarea { resize: none; }
 .empty { flex: 1; display: flex; align-items: center; justify-content: center; }
 .empty-inner { text-align: center; color: var(--text-dim); }
 .empty-inner h1 { color: var(--text); font-weight: 600; }
-.view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* overflow:hidden is containment, not decoration. The panes inside carry min-heights so they
+   stay usable, and when the console is dragged tall there is less room than those minimums
+   add up to - the detail pane then kept its size and painted straight over the console.
+   Clipping is the right answer: every pane inside scrolls on its own. */
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 /* Changes */
 .split { flex: 1; display: flex; min-height: 0; }
@@ -433,7 +437,9 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 
 /* 190, not 140: the tab strip and the meta line both come out of this budget now, and
    at 140 the panes below them had nothing left. */
-.history-detail { flex: 1; display: flex; flex-direction: column; min-height: 190px; }
+/* A smaller floor than the pane wants: it only bites when the window is squeezed, and there
+   the choice is between a shorter detail pane and one that no longer fits at all. */
+.history-detail { flex: 1; display: flex; flex-direction: column; min-height: 140px; }
 .ctabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; background: var(--sidebar); border-bottom: 1px solid var(--line); flex: none; }
 .ctab { height: 29px; padding: 0 13px; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-dim); font-size: calc(12px * var(--fs)); }
 .ctab:hover { color: var(--text); background: var(--hover); }
@@ -1030,5 +1036,11 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .log-row .log-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .log-row.log-err .log-msg { color: var(--red); }
 .log-row.log-warn .log-msg { color: var(--gold); }
-.term-tab { opacity: 0.6; }
-.term-tab.active { opacity: 1; font-weight: 600; }
+/* Tabs, not actions. Clear and Hide are links that DO something; these two choose what the
+   panel shows. As plain links they read identically, so the pair becomes one segmented
+   control and the actions stay text. */
+.term-tabs { display: inline-flex; border: 1px solid var(--line-2); border-radius: 999px; overflow: hidden; }
+.term-tab { padding: 2px 11px; border: 0; background: transparent; color: var(--text-faint);
+  font-size: calc(11px * var(--fs)); font-weight: 500; cursor: pointer; }
+.term-tab:hover { color: var(--text); background: var(--hover); }
+.term-tab.active { background: var(--accent); color: #fff; font-weight: 600; }
