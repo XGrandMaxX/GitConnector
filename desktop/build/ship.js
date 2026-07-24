@@ -206,22 +206,29 @@ async function main() {
   step(4, 'Staging + obfuscation');
   run('node', ['build/stage.js', '--obfuscate']);
 
+  // A version carrying a prerelease tag (0.15.0-beta.1) is a beta.
+  const isBeta = /-/.test(version);
+  const channel = isBeta ? 'beta' : 'latest';
+
   step(5, 'Build installer');
   fs.rmSync(OUT, { recursive: true, force: true });
   run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
 
   step(6, 'Verify the feed manifest against the artifact on disk');
-  // A version carrying a prerelease tag (0.15.0-beta.1) is a beta: electron-builder
-  // names the manifest after the channel it derives from that tag, and electron-updater
-  // on the client asks for the channel the user chose. Nothing else distinguishes them -
-  // same pipeline, same checks, same registry.
-  const isBeta = /-/.test(version);
-  const channel = isBeta ? 'beta' : 'latest';
+  // The build config pins publish.channel to "latest", so electron-builder always writes
+  // latest.yml - which is what we WANT baked into the installer, because the client's channel
+  // is chosen at runtime (autoUpdater.channel defaults to latest) and a beta install must
+  // auto-update to stable only. For a beta, the feed we publish is the SAME manifest under
+  // the beta name: rename latest.yml -> beta.yml so only the beta channel carries this build
+  // and the real latest.yml on the server (the last stable) is never touched. The manifest
+  // body has no channel field, so the rename is purely a filename.
   const ymlPath = path.join(OUT, `${channel}.yml`);
-  if (!fs.existsSync(ymlPath)) {
-    die(`${channel}.yml was not produced. Expected it for version ${version}` +
-      (isBeta ? ' (a prerelease tag selects the beta channel).' : '.'));
+  if (isBeta) {
+    const built = path.join(OUT, 'latest.yml');
+    if (!fs.existsSync(built)) die(`latest.yml was not produced for ${version}; cannot form the beta feed.`);
+    fs.renameSync(built, ymlPath);
   }
+  if (!fs.existsSync(ymlPath)) die(`${channel}.yml was not produced. Expected it for version ${version}.`);
   console.log(`  channel: ${isBeta ? 'beta' : 'stable'}`);
   const yml = fs.readFileSync(ymlPath, 'utf8');
   const mVer = /^version:\s*(.+)$/m.exec(yml);
