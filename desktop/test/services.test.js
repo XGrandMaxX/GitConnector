@@ -763,6 +763,33 @@ async function main() {
   // It has to fire ONCE. It is wired to the window's did-finish-load, and closing to the
   // tray and reopening builds a new window - so without a guard the offer would reappear
   // every single time the window came back.
+  // ---- an update error a person can read -----------------------------------
+  // electron-updater puts the whole exchange in err.message, body included. When gitlab.com
+  // (behind Cloudflare) refuses a request from a blocked country it answers with an HTML
+  // page, and that page went into the settings panel verbatim - markup, headers and all.
+  console.log('\n[update errors are readable]');
+  {
+    const { readableError } = require('../src/main/updater.js');
+    const blocked = '403\n"method: GET url: https://gitlab.com/api/v4/projects/84583184/packages/generic/' +
+      'gitconnector/latest/latest.yml\n\nData:\n <!DOCTYPE html>\\n<html>\\n <head>\\n <title>Blocked - ' +
+      'GitLab</title>\\n <p>You are currently viewing from a blocked IP address or country.</p>\\n ' +
+      'Client IP: 188.191.22.238\\n Ray ID: a202e5033ea78ba1\\n Location: UA\\n </body></html>"\n' +
+      'Headers:\n{ "cache-control": "private, max-age=0, no-store" }';
+    const r = readableError(new Error(blocked));
+    check('a blocked location is named as one', r.kind === 'blocked', JSON.stringify(r));
+    check('...and says where', r.where === 'UA', r.where);
+    check('...and keeps the status code', /403/.test(r.text), r.text);
+    check('...and no markup reaches the interface',
+      !/[<>]/.test(r.text) && !/DOCTYPE|<html/i.test(r.text), r.text);
+    check('...and fits on a line', r.text.length <= 90, String(r.text.length));
+
+    const plain = readableError(new Error('net::ERR_INTERNET_DISCONNECTED'));
+    check('an ordinary error is passed through', plain.kind === null &&
+      /ERR_INTERNET_DISCONNECTED/.test(plain.text), JSON.stringify(plain));
+    const huge = readableError(new Error('x'.repeat(5000)));
+    check('...and a runaway one is cut short', huge.text.length <= 200, String(huge.text.length));
+  }
+
   console.log('\n[updater startup check]');
   const upd = require('../src/main/updater');
   check('checkOnStartup is exported', typeof upd.checkOnStartup === 'function');

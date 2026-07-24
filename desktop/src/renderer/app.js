@@ -4532,6 +4532,22 @@ function tailOf(st) {
   return tail ? `\n${tail}` : '';
 }
 
+/**
+ * What to put on screen for an update error.
+ *
+ * Recognised ones get a sentence in the reader's language, because the raw text is written
+ * for whoever wrote the updater. A server that refuses a whole country is the case worth
+ * naming: there is nothing to retry and nothing to fix in the app, and without saying so
+ * the panel just shows a number.
+ */
+function updateErrorText(st) {
+  if (!st || !st.lastError) return '';
+  if (st.lastErrorKind === 'blocked') {
+    return t('upd.blocked') + (st.lastErrorWhere ? ' (' + st.lastErrorWhere + ')' : '');
+  }
+  return st.lastError;
+}
+
 /** Settings: show the running version and let the user check on demand. */
 async function refreshVersionRow() {
   const hint = $('set-update-hint');
@@ -4547,7 +4563,7 @@ async function refreshVersionRow() {
   $('set-version').textContent = v || '';
   if (!st) return;
   if (!st.enabled) {
-    hint.textContent = 'Automatic updates are not available in this build.' + (st.lastError ? ` (${st.lastError})` : '');
+    hint.textContent = 'Automatic updates are not available in this build.' + (st.lastError ? ` (${updateErrorText(st)})` : '');
     return;
   }
   const last = st.lastSuccessfulCheckAt ? relTime(st.lastSuccessfulCheckAt).replace('active ', '') : 'never';
@@ -4557,7 +4573,7 @@ async function refreshVersionRow() {
   // check does nothing" is unanswerable without shipping a debug build.
   if (st.lastError || !st.lastSuccessfulCheckAt) {
     const tail = (st.log || []).slice(-6).join('\n');
-    hint.textContent += (st.lastError ? `\nLast error: ${st.lastError}` : '') + (tail ? `\n${tail}` : '');
+    hint.textContent += (st.lastError ? `\nLast error: ${updateErrorText(st)}` : '') + (tail ? `\n${tail}` : '');
     hint.style.whiteSpace = 'pre-wrap';
   } else {
     hint.style.whiteSpace = '';
@@ -5143,12 +5159,12 @@ function wire() {
     } else if (!st.enabled) {
       hint.textContent =
         'Automatic updates are turned off in this build' +
-        (st.lastError ? ` (${st.lastError})` : '') +
+        (st.lastError ? ` (${updateErrorText(st)})` : '') +
         '.\nAsk for a fresh installer - the one you have cannot update itself.';
     } else if (st.available) {
       hint.textContent = `Version ${st.available.version} is available.`;
     } else if (st.lastError) {
-      hint.textContent = `Could not check: ${st.lastError}` + tailOf(st);
+      hint.textContent = `Could not check: ${updateErrorText(st)}` + tailOf(st);
     } else if (!st.lastSuccessfulCheckAt) {
       hint.textContent = 'The check did not complete.' + tailOf(st);
     } else {

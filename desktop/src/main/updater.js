@@ -43,6 +43,8 @@ const state = {
   downloaded: false,
   lastSuccessfulCheckAt: null,
   lastError: null,
+  lastErrorKind: null, // 'blocked' when the server refused this location outright
+  lastErrorWhere: '',  // the country code it named, when it named one
   progress: 0,
   transfer: null, // human-readable: how much actually had to be downloaded
 };
@@ -114,7 +116,21 @@ function fetchUrl(urlStr, token, depth = 0) {
         r.resume();
         return resolve(fetchUrl(new URL(r.headers.location, urlStr).toString(), token, depth + 1));
       }
-      if (r.statusCode !== 200) { r.resume(); return reject(new Error('HTTP ' + r.statusCode)); }
+      if (r.statusCode !== 200) {
+        // Read a little of the body before giving up: a refusal that is about WHERE the
+        // request came from says so in the page it returns, and "HTTP 403" on its own
+        // sends the reader looking for a broken token that is perfectly fine.
+        const head = [];
+        let seen = 0;
+        r.on('data', (c) => { if (seen < 4096) { head.push(c); seen += c.length; } });
+        r.on('end', () => {
+          const body = Buffer.concat(head).toString('utf8');
+          reject(new Error('HTTP ' + r.statusCode +
+            (/blocked IP address or country/i.test(body) ? ' - blocked IP address or country' : '')));
+        });
+        r.on('error', () => reject(new Error('HTTP ' + r.statusCode)));
+        return;
+      }
       const chunks = [];
       r.on('data', (c) => chunks.push(c));
       r.on('end', () => resolve(Buffer.concat(chunks)));
@@ -328,7 +344,7 @@ function init(opts = {}) {
   });
   autoUpdater.on('error', (err) => {
     state.checking = false;
-    state.lastError = err && err.message ? err.message : String(err);
+    noteError(err);
     send('update:state', publicState());
   });
 
@@ -343,6 +359,43 @@ function init(opts = {}) {
 
 function publicState() {
   return { ...state, log: logLines.slice(-12) };
+}
+
+/**
+ * A line a person can act on, out of an updater error.
+ *
+ * electron-updater puts the WHOLE exchange in err.message: method, URL, every response
+ * header, and the response body. When the far end answers with an HTML page instead of a
+ * feed, that body is an entire document - and it went into the settings panel verbatim,
+ * markup and all, which tells the reader nothing and hides the one line that matters.
+ *
+ * The case seen in the wild: gitlab.com sits behind Cloudflare, which answers a request
+ * from a blocked country with 403 and an interstitial page. Nothing about that is fixable
+ * from inside the app, so the least it can do is say so in one sentence.
+ */
+function readableError(err) {
+  const raw = String((err && err.message) || err || '').replace(/\s+/g, ' ').trim();
+  const lead = /^(?:HttpError:\s*)?(\d{3})\b/.exec(raw) || /\bHTTP\s*(\d{3})\b/.exec(raw);
+  const code = lead ? lead[1] : '';
+  if (/blocked IP address or country/i.test(raw)) {
+    const at = /Location:\s*([A-Za-z]{2})\b/.exec(raw);
+    return {
+      kind: 'blocked',
+      where: at ? at[1].toUpperCase() : '',
+      text: 'the update server refused this location' + (at ? ' (' + at[1].toUpperCase() + ')' : '') +
+        (code ? ' - HTTP ' + code : ''),
+    };
+  }
+  // Anything else: a message that runs past a line is a document, not an error.
+  return { kind: null, where: '', text: raw.length > 200 ? raw.slice(0, 197) + '...' : raw };
+}
+/** Record an error in the one shape the interface reads. */
+function noteError(err) {
+  const e = readableError(err);
+  state.lastError = e.text;
+  state.lastErrorKind = e.kind;
+  state.lastErrorWhere = e.where;
+  return e;
 }
 
 async function check({ silent = true } = {}) {
@@ -381,7 +434,7 @@ async function check({ silent = true } = {}) {
     }
     log(`checkForUpdates() -> version ${r.updateInfo && r.updateInfo.version}`);
   } catch (err) {
-    state.lastError = err && err.message ? err.message : String(err);
+    noteError(err);
     if (!silent) {
       dialog.showMessageBox(win, {
         type: 'warning',
@@ -400,7 +453,7 @@ async function download() {
   try {
     await autoUpdater.downloadUpdate();
   } catch (err) {
-    state.lastError = err && err.message ? err.message : String(err);
+    noteError(err);
     send('update:state', publicState());
   }
   return publicState();
@@ -453,4 +506,5 @@ function openReleasesPage(url) {
 module.exports = {
   setWindow,
   checkOnStartup,
-  replay, init, check, download, install, stop, publicState, openReleasesPage, builds, installBuild };
+  replay, init, check, download, install, stop, publicState, openReleasesPage, builds, installBuild,
+  readableError };
