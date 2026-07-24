@@ -24,6 +24,36 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.0-beta.3
+
+<!-- short
+- **Announcing a move now says who will not see it** - builds older than 0.18.0-beta.1 cannot show the banner.
+- **Versions still work together**: checked across every build on offer, and now covered by a test.
+-->
+
+<!-- ru
+- **При объявлении переезда теперь честно сказано, кто его НЕ увидит.** Плашку показывают
+  только сборки начиная с 0.18.0-beta.1 - в более старых этой механики просто нет. Владелец
+  единственный, кто может предупредить таких людей напрямую, поэтому диалог об этом и говорит.
+
+- **Разные версии продолжают работать вместе - это проверено.** По всем сборкам, которые
+  сейчас предлагаются (с 0.16.2), совпадают пути в реестре, поля записей замков и регионов,
+  колонки индекса, поля coordination.json и сроки жизни замков. Union-слияние сохраняет путь,
+  который есть только с одной стороны, а запись накладывается на существующее дерево, а не
+  заменяет его - поэтому сборка, ничего не знающая про новую запись, не может её уничтожить.
+  Замки, claim'ы и общая ветка работают между версиями в обе стороны.
+-->
+
+- **Announcing a move now says who will not see it.** The banner exists only from
+  0.18.0-beta.1 onwards, so anyone on an older build is not told a move was announced - and
+  the owner is the only one who can go and tell them. The dialog says so.
+
+- **Versions still work together, and it is checked.** Across every build still on offer
+  (0.16.2 up) the registry paths, lock and region record fields, index columns,
+  coordination.json fields and lock lifetimes are identical; the union merge keeps a path
+  present on one side only, so a build that has never heard of a newer record cannot destroy
+  it. Locks, claims and the shared branch work in both directions between versions.
+
 ## 0.18.0-beta.2
 
 <!-- short
