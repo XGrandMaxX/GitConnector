@@ -750,6 +750,38 @@ const DRIVE = `(() => {
   const subj = real.length ? real[0].querySelector('.c-subj') : null;
   out.firstRowSubject = subj ? subj.textContent : '';
 
+  // ---- Ctrl+F over the history ----
+  (function () {
+    var set = function (v) { document.getElementById('csearch-input').value = v; applyCommitSearch(); };
+    openCommitSearch();
+    out.searchOpens = !document.getElementById('commit-search').classList.contains('hidden');
+    // A subject that matches exactly one commit.
+    set('number 42');
+    out.searchExactCount = document.getElementById('csearch-count').textContent;
+    var cur = document.querySelector('#commit-rows tr.csearch-current');
+    out.searchCurrentSubj = cur ? (cur.querySelector('.c-subj') || {}).textContent : '';
+    out.searchKeywordMarks = cur ? cur.querySelectorAll('.c-subj mark').length : 0;
+    out.searchDimsOthers = !!document.querySelector('#commit-rows tr.csearch-dim');
+    out.searchWholeRowHit = !!(cur && cur.classList.contains('csearch-hit'));
+    // A one-word query hits many; stepping moves the current one.
+    set('number');
+    var n1 = document.getElementById('csearch-count').textContent;
+    stepCommitSearch(1);
+    var n2 = document.getElementById('csearch-count').textContent;
+    out.searchManyThenStep = n1 + '|' + n2;
+    // Fuzzy: a typo is a near match, and the toggle turns it off.
+    set('numbir 42');
+    out.searchSimilarFound = !!document.querySelector('#commit-rows tr.csearch-similar');
+    document.getElementById('csearch-fuzzy').checked = false;
+    document.getElementById('csearch-fuzzy').dispatchEvent(new Event('change'));
+    out.searchSimilarGoneWhenOff = document.getElementById('csearch-count').classList.contains('none');
+    document.getElementById('csearch-fuzzy').checked = true;
+    document.getElementById('csearch-fuzzy').dispatchEvent(new Event('change'));
+    closeCommitSearch();
+    out.searchClosed = document.getElementById('commit-search').classList.contains('hidden') &&
+      !document.querySelector('#commit-rows tr.csearch-dim');
+  })();
+
   // Scrolling must not move the columns. With table-layout:fixed the browser sizes
   // columns from the FIRST ROW, and once the list is scrolled the first row is a colspan
   // spacer - which reflowed the whole table into five equal columns halfway down.
@@ -797,6 +829,8 @@ const DRIVE = `(() => {
   // ---- Coordination ----
   setView('coord');
   out.coordVisible = !document.getElementById('view-coord').classList.contains('hidden');
+  var coordNav = document.querySelector('.nav-item[data-view="coord"] .ic');
+  out.coordIconIsSvg = !!(coordNav && coordNav.querySelector('svg')) && !/🔒/.test(coordNav ? coordNav.textContent : '');
 
   // ---- every dialog opens, and fits inside the window ----
   out.dialogs = [];
@@ -899,6 +933,26 @@ const DRIVE = `(() => {
     });
     el.classList.add('hidden');
   });
+
+  // Settings must not run off its own edge. The two-column grid used a bare 1fr, which will
+  // not shrink below its content, so the wordier column (worse in Russian) pushed past the
+  // modal and was clipped. Measured in Russian, against the modal's right edge.
+  (function () {
+    var prevLang = document.documentElement.lang || 'en';
+    applyLanguage('ru');
+    var m = document.getElementById('settings-modal');
+    m.classList.remove('hidden');
+    var modal = m.querySelector('.modal');
+    var mr = modal.getBoundingClientRect();
+    var spill = 0;
+    m.querySelectorAll('.set-grid *').forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      if (r.width && r.right > mr.right + 0.5) spill++;
+    });
+    out.settingsSpill = spill;
+    m.classList.add('hidden');
+    applyLanguage(prevLang);
+  })();
 
   setView('changes');
 
@@ -1237,6 +1291,20 @@ app.whenReady().then(async () => {
   check('the commit subject is drawn', /commit subject number 0/.test(out.firstRowSubject || ''),
     JSON.stringify(out.firstRowSubject));
 
+  check('Ctrl+F opens a search over the history', out.searchOpens === true);
+  check('...an exact query lands on one commit', out.searchExactCount === '1/1',
+    JSON.stringify(out.searchExactCount));
+  check('...on the right commit, with its keywords marked',
+    /number 42$/.test(out.searchCurrentSubj || '') && out.searchKeywordMarks >= 2,
+    JSON.stringify({ subj: out.searchCurrentSubj, marks: out.searchKeywordMarks }));
+  check('...the whole matched row is lifted and the rest dimmed',
+    out.searchWholeRowHit === true && out.searchDimsOthers === true);
+  check('...a broad query matches many and stepping advances the current one',
+    /^1\/120\|2\/120/.test(out.searchManyThenStep || ''), JSON.stringify(out.searchManyThenStep));
+  check('...a typo still finds it as a near match', out.searchSimilarFound === true);
+  check('...and turning off "similar" drops it', out.searchSimilarGoneWhenOff === true);
+  check('...closing clears every highlight', out.searchClosed === true);
+
   check('the columns do not move when the list is scrolled',
     JSON.stringify(out.colsAtTop) === JSON.stringify(out.colsScrolled),
     JSON.stringify(out.colsAtTop) + ' vs ' + JSON.stringify(out.colsScrolled));
@@ -1251,9 +1319,12 @@ app.whenReady().then(async () => {
 
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
+  check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
   for (const d of out.dialogs || []) {
     check('dialog ' + d.id + ' opens and fits the window', d.ok, 'top=' + d.top + ' h=' + d.h);
   }
+  check('Settings does not run off its right edge (Russian)', out.settingsSpill === 0,
+    (out.settingsSpill || 0) + ' element(s) past the modal');
 
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
   const realErrors = consoleErrors.filter((m) => !/Autofill|DevTools|Electron Security|Request Autofill/i.test(m));

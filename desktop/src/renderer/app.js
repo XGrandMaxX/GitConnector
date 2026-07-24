@@ -1813,6 +1813,37 @@ function wireCommitTabs() {
     e.preventDefault();
     selectCommit(state.commits[next], { scroll: true }).catch(() => {});
   });
+
+  // Ctrl/Cmd+F opens the history search. Only there - it is a search OF the commit list, not
+  // a global command - and Escape closes it from anywhere inside the view.
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F') && !e.shiftKey && !e.altKey) {
+      if (!$('setup-gate').classList.contains('hidden')) return;
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      e.preventDefault();
+      openCommitSearch();
+      return;
+    }
+    if (e.key === 'Escape' && commitSearch.open) { e.preventDefault(); closeCommitSearch(); }
+  });
+
+  // The search bar's own keys: type to search, Enter/Shift+Enter to step, Esc to close.
+  let searchDebounce = null;
+  $('csearch-input').addEventListener('input', () => {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(applyCommitSearch, 110);
+  });
+  $('csearch-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); stepCommitSearch(e.shiftKey ? -1 : 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeCommitSearch(); }
+  });
+  $('csearch-next').onclick = () => stepCommitSearch(1);
+  $('csearch-prev').onclick = () => stepCommitSearch(-1);
+  $('csearch-close').onclick = () => closeCommitSearch();
+  $('csearch-fuzzy').addEventListener('change', (e) => {
+    commitSearch.fuzzy = e.target.checked;
+    applyCommitSearch();
+  });
 }
 
 /**
@@ -3122,6 +3153,9 @@ async function loadHistoryInner() {
   // not iterable" and left History showing the previous repository's rows.
   state.commits = Array.isArray(commits) ? commits : [];
   state.graph = computeGraph(state.commits);
+  // The history reloaded under an open search (a fetch, a poll): recompute against the new
+  // list so highlights and the count follow it rather than pointing at rows that moved.
+  if (commitSearch.q.trim()) { computeSearch(); updateSearchCount(); }
   renderCommitRows(true);
 }
 
@@ -3146,16 +3180,178 @@ function syncDot(c) {
   return '';
 }
 
+/**
+ * Ctrl+F over the whole history.
+ *
+ * Highlight in place, never filter: a filtered list loses the graph and the sense of when a
+ * commit sits relative to its neighbours, which is half of why you open the history at all.
+ * So matches are marked, non-matches dimmed, and you step between them. "Similar" is the
+ * near-miss layer - a subsequence of the subject, or a word one or two typos away - shown
+ * more faintly and toggleable, because "find that commit whose message I half-remember" is
+ * the actual task as often as an exact substring is.
+ */
+const commitSearch = { open: false, q: '', tokens: [], fuzzy: true, hits: [], cur: -1, byIndex: new Map() };
+
+function csEsc(s) { return esc(s); }
+/** Every [start,end) where `token` occurs in `text` (case-insensitive). */
+function csRanges(text, token) {
+  const out = [];
+  if (!text || !token) return out;
+  const low = text.toLowerCase();
+  let from = 0; let k;
+  while ((k = low.indexOf(token, from)) !== -1) { out.push([k, k + token.length]); from = k + token.length; }
+  return out;
+}
+function csRangesAll(text, tokens) {
+  let out = [];
+  for (const t of tokens) out = out.concat(csRanges(text, t));
+  return out;
+}
+function csMerge(ranges) {
+  if (!ranges || ranges.length < 2) return ranges || [];
+  const rs = ranges.slice().sort((a, b) => a[0] - b[0]);
+  const out = [rs[0].slice()];
+  for (let i = 1; i < rs.length; i++) {
+    const last = out[out.length - 1];
+    if (rs[i][0] <= last[1]) last[1] = Math.max(last[1], rs[i][1]);
+    else out.push(rs[i].slice());
+  }
+  return out;
+}
+/** Escape `text`, wrapping the given ranges in <mark>. */
+function csMark(text, ranges) {
+  const m = csMerge(ranges);
+  if (!m.length) return csEsc(text);
+  let html = ''; let pos = 0;
+  for (const [s, e] of m) { html += csEsc(text.slice(pos, s)) + '<mark>' + csEsc(text.slice(s, e)) + '</mark>'; pos = e; }
+  return html + csEsc(text.slice(pos));
+}
+/** Letters of `needle` appear in order somewhere in `hay` (a fuzzy-finder subsequence). */
+function csSubseq(needle, hay) {
+  let i = 0;
+  for (let j = 0; j < hay.length && i < needle.length; j++) if (hay[j] === needle[i]) i++;
+  return i === needle.length;
+}
+/** Levenshtein(a,b) <= thr, bailing out the moment a whole row exceeds it. */
+function csClose(a, b, thr) {
+  if (Math.abs(a.length - b.length) > thr) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > thr) return false;
+    prev = cur;
+  }
+  return prev[b.length] <= thr;
+}
+function csWords(s) { return (s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean); }
+
+function computeSearch() {
+  commitSearch.byIndex = new Map();
+  commitSearch.hits = [];
+  const q = (commitSearch.q || '').trim();
+  commitSearch.tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!q) { commitSearch.cur = -1; return; }
+  const toks = commitSearch.tokens;
+  const flat = q.toLowerCase().replace(/\s+/g, '');
+  const commits = state.commits || [];
+  for (let i = 0; i < commits.length; i++) {
+    const c = commits[i];
+    const subj = c.subject || ''; const auth = c.author || ''; const em = c.email || '';
+    const sha = (c.sha || '').toLowerCase(); const sh = c.short || '';
+    // Exact: every token turns up somewhere on the row (subject, author, email, or sha).
+    const hay = (subj + '\0' + auth + '\0' + em + '\0' + sha + '\0' + sh).toLowerCase();
+    let type = toks.every((t) => hay.includes(t)) ? 'exact' : null;
+    if (!type && commitSearch.fuzzy) {
+      // AND, not OR: EVERY token has to be accounted for, each either present outright or a
+      // typo away from a word on the row. An OR here made one exactly-matching word ("number"
+      // in every subject) mark the whole history as "similar". A short token must be present
+      // literally - fuzzing two characters matches far too much to be a near miss.
+      const words = csWords(subj).concat(csWords(auth));
+      const covered = toks.every((t) =>
+        hay.includes(t) || (t.length >= 3 && words.some((w) => csClose(t, w, t.length >= 6 ? 2 : 1))));
+      // ...or the whole query, run together, is a subsequence of the row - "half-remembered".
+      const asSubseq = flat.length >= 4 && csSubseq(flat, (subj + ' ' + auth).toLowerCase().replace(/\s+/g, ''));
+      if (covered || asSubseq) type = 'similar';
+    }
+    if (!type) continue;
+    commitSearch.byIndex.set(i, {
+      type,
+      subj: csRangesAll(subj, toks),
+      auth: csRangesAll(auth, toks),
+      sha: csRangesAll(sh, toks),
+    });
+    commitSearch.hits.push(i);
+  }
+  commitSearch.cur = commitSearch.hits.length ? 0 : -1;
+}
+
+function updateSearchCount() {
+  const el = $('csearch-count'); if (!el) return;
+  const n = commitSearch.hits.length;
+  if (!commitSearch.q.trim()) { el.textContent = ''; el.classList.remove('none'); return; }
+  if (!n) { el.textContent = t('search.none'); el.classList.add('none'); return; }
+  el.classList.remove('none');
+  const exact = commitSearch.hits.filter((i) => commitSearch.byIndex.get(i).type === 'exact').length;
+  const tail = exact < n ? ' (~' + (n - exact) + ')' : '';
+  el.textContent = (commitSearch.cur + 1) + '/' + n + tail;
+}
+
+function applyCommitSearch() {
+  commitSearch.q = $('csearch-input').value;
+  computeSearch();
+  updateSearchCount();
+  renderCommitRows(true);
+  if (commitSearch.cur >= 0) revealCommit(commitSearch.hits[commitSearch.cur]);
+}
+function stepCommitSearch(dir) {
+  const n = commitSearch.hits.length; if (!n) return;
+  commitSearch.cur = (commitSearch.cur + dir + n) % n;
+  updateSearchCount();
+  renderCommitRows(true);
+  revealCommit(commitSearch.hits[commitSearch.cur]);
+}
+function openCommitSearch() {
+  if (!state.repo) return;
+  if (state.view !== 'history') setView('history');
+  commitSearch.open = true;
+  $('commit-search').classList.remove('hidden');
+  const inp = $('csearch-input');
+  inp.focus(); inp.select();
+}
+function closeCommitSearch() {
+  commitSearch.open = false;
+  commitSearch.q = '';
+  const inp = $('csearch-input'); if (inp) inp.value = '';
+  $('commit-search').classList.add('hidden');
+  computeSearch();
+  updateSearchCount();
+  renderCommitRows(true);
+}
+
 function commitRowEl(c, i, gw) {
   const tr = document.createElement('tr');
+  const m = commitSearch.q ? commitSearch.byIndex.get(i) : null;
+  const searching = !!commitSearch.q.trim();
+  const searchCls = searching
+    ? (m ? ' csearch-hit' + (m.type === 'similar' ? ' csearch-similar' : '') +
+        (commitSearch.hits[commitSearch.cur] === i ? ' csearch-current' : '') : ' csearch-dim')
+    : '';
   tr.className = (state.selectedCommit === c.sha ? 'selected' : '') +
-    (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '');
+    (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '') + searchCls;
   const isHead = c.refs.some(isHeadRef);
+  const subjHtml = m ? csMark(c.subject, m.subj) : esc(c.subject);
+  const authHtml = m ? csMark(c.author, m.auth) : esc(c.author);
+  const shaHtml = m ? csMark(c.short, m.sha) : esc(c.short);
   tr.innerHTML =
     `<td class="c-graph">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
-    `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${esc(c.subject)}</span></td>` +
-    `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}<span class="an">${esc(c.author)}</span></span></td>` +
-    `<td class="c-sha">${syncDot(c)}${esc(c.short)}</td>` +
+    `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${subjHtml}</span></td>` +
+    `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}<span class="an">${authHtml}</span></span></td>` +
+    `<td class="c-sha">${syncDot(c)}${shaHtml}</td>` +
     `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
   // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
   // added at the top, index-based lookup would silently select the neighbour.

@@ -66,7 +66,7 @@
               <span class="ic">⎇</span> <span data-i18n="ui.allCommits">All Commits</span> <span id="n-history" class="pill"></span>
             </li>
             <li class="nav-item" data-view="coord" title="Which files are being edited elsewhere, and the rules this team agreed on" data-i18n-title="tip.coordination">
-              <span class="ic">🔒</span> <span data-i18n="ui.coordination">Coordination</span> <span id="n-coord" class="pill warn"></span>
+              <span class="ic ic-svg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.6"/><path d="M8 10.5V7.2a4 4 0 0 1 8 0v3.3"/><circle cx="12" cy="15.2" r="1.35"/></svg></span> <span data-i18n="ui.coordination">Coordination</span> <span id="n-coord" class="pill warn"></span>
             </li>
           </ul>
           <div class="side-section">
@@ -147,6 +147,20 @@
 
           <!-- ALL COMMITS -->
           <section id="view-history" class="view hidden">
+            <!-- Ctrl+F: search the whole history at once. Floats over the list so it costs no
+                 layout, and highlights matches in place rather than filtering rows away. -->
+            <div id="commit-search" class="csearch hidden">
+              <span class="csearch-ico">⌕</span>
+              <input id="csearch-input" type="text" spellcheck="false" autocomplete="off"
+                     data-i18n-placeholder="search.commitsPh" placeholder="Search commits…" />
+              <span id="csearch-count" class="csearch-count"></span>
+              <label class="csearch-fuzzy" title="Also show near matches" data-i18n-title="search.similarTip">
+                <input type="checkbox" id="csearch-fuzzy" checked /> <span>~</span>
+              </label>
+              <button id="csearch-prev" class="csearch-btn" title="Previous (Shift+Enter)" data-i18n-title="search.prev">↑</button>
+              <button id="csearch-next" class="csearch-btn" title="Next (Enter)" data-i18n-title="search.next">↓</button>
+              <button id="csearch-close" class="csearch-btn" title="Close (Esc)" data-i18n-title="search.close">✕</button>
+            </div>
             <div class="history-top" id="history-top">
               <table class="commit-table">
                 <!-- Column widths live here, not in the first row. With table-layout:fixed the

@@ -215,6 +215,11 @@ textarea { resize: none; }
 .nav-item:hover { background: var(--hover); }
 .nav-item.active { background: var(--sel); }
 .nav-item .ic { width: 15px; text-align: center; color: var(--text-dim); font-size: calc(12px * var(--fs)); }
+/* A drawn glyph, not an emoji: a line-icon lock inherits the same dimmed colour as the ◔ and
+   ⎇ beside it and turns with the theme, where the emoji padlock stayed its own colour and
+   read as a sticker dropped onto the list. */
+.nav-item .ic-svg { display: inline-flex; align-items: center; justify-content: center; }
+.nav-item .ic-svg svg { width: 14px; height: 14px; }
 .pill { min-width: 16px; padding: 0 5px; font-size: calc(10px * var(--fs)); font-weight: 600; line-height: 15px; text-align: center; border-radius: 8px; background: var(--pill-bg); color: var(--pill-fg); display: none; margin-left: auto; }
 .pill.show { display: inline-block; }
 .pill.warn { background: var(--pill-warn-bg); color: var(--pill-warn-fg); }
@@ -251,7 +256,35 @@ textarea { resize: none; }
    stay usable, and when the console is dragged tall there is less room than those minimums
    add up to - the detail pane then kept its size and painted straight over the console.
    Clipping is the right answer: every pane inside scrolls on its own. */
-.view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+
+/* Commit search: a find bar that floats over the history, top-right, like a browser's. */
+.csearch { position: absolute; top: 8px; right: 16px; z-index: 8; display: flex; align-items: center;
+  gap: 4px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line-2);
+  border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.csearch-ico { color: var(--text-faint); font-size: calc(14px * var(--fs)); padding: 0 2px; }
+.csearch input[type="text"] { width: 210px; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 5px; padding: 4px 8px; font-size: calc(12px * var(--fs)); color: var(--text); }
+.csearch input[type="text"]:focus { outline: none; border-color: var(--accent); }
+.csearch-count { min-width: 54px; text-align: center; color: var(--text-faint);
+  font-size: calc(11px * var(--fs)); font-variant-numeric: tabular-nums; }
+.csearch-count.none { color: var(--red); }
+.csearch-fuzzy { display: inline-flex; align-items: center; gap: 3px; color: var(--text-faint);
+  font-size: calc(12px * var(--fs)); cursor: pointer; user-select: none; }
+.csearch-fuzzy input { margin: 0; }
+.csearch-btn { border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
+  padding: 2px 6px; border-radius: 5px; font-size: calc(12px * var(--fs)); }
+.csearch-btn:hover { background: var(--hover); color: var(--text); }
+
+/* Matches highlighted in place: non-matches dimmed, matched rows lifted, the current one
+   ringed, and the words themselves marked. A near ("similar") match is lifted more gently
+   and its words are not marked, since it matched as a whole rather than on a substring. */
+.commit-table tr.csearch-dim { opacity: .32; }
+.commit-table tr.csearch-hit td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.commit-table tr.csearch-similar td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.commit-table tr.csearch-current td { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.commit-table tr.csearch-current td.c-graph { box-shadow: inset 2px 0 0 var(--accent); }
+.commit-table mark { background: var(--gold); color: #1a1400; border-radius: 2px; padding: 0 1px; }
 
 /* Changes */
 .split { flex: 1; display: flex; min-height: 0; }
@@ -915,8 +948,12 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* Settings used to be one column of full-width rows, so four small segmented controls
    took as much height as everything else put together. They pair up now; the fields that
    need the width - name, ignore list - stay full width outside the grid. */
-.set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
-@media (max-width: 560px) { .set-grid { grid-template-columns: 1fr; } }
+/* minmax(0, 1fr), not 1fr: a bare 1fr will not shrink below its content's min width, so the
+   longer-worded column (a segmented control plus a full sentence, and more so in Russian)
+   pushed the grid wider than the modal, which clips it - the right column ran off the edge. */
+.set-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 22px; }
+.set-grid > * { min-width: 0; }
+@media (max-width: 560px) { .set-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* Builds available to install, newest first. Shown on request rather than always: most
    of the time the only interesting version is the one already running. */
