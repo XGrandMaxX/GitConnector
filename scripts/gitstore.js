@@ -290,8 +290,26 @@ class GitStore {
     if (p.endsWith('.json')) {
       const ra = this._readBlobJson(ea.sha);
       const rb = this._readBlobJson(eb.sha);
-      const ua = ra && ra.updatedAt ? Date.parse(ra.updatedAt) : 0;
-      const ub = rb && rb.updatedAt ? Date.parse(rb.updatedAt) : 0;
+      let ua = ra && ra.updatedAt ? Date.parse(ra.updatedAt) : 0;
+      let ub = rb && rb.updatedAt ? Date.parse(rb.updatedAt) : 0;
+      // A shared-settings record dated well into the future cannot be allowed to WIN the
+      // merge: that is precisely how a bad clock or a forged record shrugs off every later
+      // retraction (config.sharedFile refuses such a record on read - the merge has to
+      // agree, or the read guard is defeated on the path that actually decides what ships).
+      // Scoped to settings/ so lock and region records, which live under locks/, keep the
+      // plain newest-wins they rely on. A real record simply beats one dated past the
+      // horizon; two future records fall through to the deterministic tie-break below.
+      //
+      // The horizon is THIS machine's wall clock, so a clamp is not a settled answer - like
+      // commit-time resolution, another machine (or this one a minute later) may clamp
+      // differently until real time passes the future date. Flag _timeResolved so reconcile
+      // re-examines it instead of memoising a clock-dependent winner as final; it converges
+      // for everyone once the date is no longer in the future.
+      if (p.startsWith('settings/')) {
+        const horizon = Date.now() + 5 * 60 * 1000;
+        if (ua > horizon) { ua = 0; this._timeResolved = true; }
+        if (ub > horizon) { ub = 0; this._timeResolved = true; }
+      }
       if (ua || ub) {
         if (ub !== ua) return ub > ua ? eb : ea;
         return ea.sha < eb.sha ? ea : eb;

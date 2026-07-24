@@ -176,6 +176,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('hooks:uninstall', ({ repo }) => gitHooks.uninstall(repo));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
   handle('git:addRemote', ({ repo, name, url }) => gitSvc.addRemote(repo, name, url));
+  handleMut('git:setRemoteUrl', ({ repo, name, url }) => gitSvc.setRemoteUrl(repo, name, url));
+  handle('git:remoteHasRegistry', ({ repo, url }) => gitSvc.remoteHasRegistry(repo, url));
   handle('git:testRemote', ({ repo, url }) => gitSvc.testRemote(repo, url));
   handle('git:remoteInfo', ({ repo }) => gitSvc.remoteInfo(repo));
   handle('git:remoteBranches', ({ repo, remote }) => gitSvc.remoteBranches(repo, remote));
@@ -209,6 +211,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:getConfig', ({ repo }) => LockService.getConfig(repo));
   handle('lock:setConfig', ({ repo, key, value }) => LockService.setConfig(repo, key, value));
   handle('lock:setIntegrationBranch', ({ repo, value }) => LockService.setIntegrationBranch(repo, value));
+  handle('lock:announceRemoteMove', ({ repo, url }) => LockService.announceRemoteMove(repo, url));
+  handle('lock:clearRemoteMove', ({ repo }) => LockService.clearRemoteMove(repo));
 
   // ---- Claude Code integration ------------------------------------------
   handle('claude:status', () => claudeSetup.status());

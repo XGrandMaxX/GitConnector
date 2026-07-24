@@ -826,6 +826,46 @@ async function addRemote(repo, name, url) {
 }
 
 /**
+ * Point an existing remote at a new URL, keeping the old one reachable.
+ *
+ * The old URL is preserved under a free name (origin-old, origin-old-2, ...) rather than
+ * discarded: a teammate may have commits pushed only to the old host, and `git push
+ * origin-old` still has to reach them. A fixed name would be overwritten on a SECOND move
+ * and lose the first; the rotating name keeps every prior address.
+ */
+async function setRemoteUrl(repo, name, url) {
+  const nm = String(name || '').trim();
+  const badName = remoteNameProblem(nm);
+  if (badName) return { ok: false, stderr: badName };
+  const to = String(url || '').trim();
+  if (!to) return { ok: false, stderr: 'give the repository URL' };
+
+  const current = (await out(repo, ['remote', 'get-url', nm])) || '';
+  if (current && current.trim() !== to) {
+    const existing = new Set(((await out(repo, ['remote'])) || '').split('\n').map((s) => s.trim()).filter(Boolean));
+    let keep = `${nm}-old`;
+    for (let i = 2; existing.has(keep); i++) keep = `${nm}-old-${i}`;
+    // Best effort: preserving the old address must never block the repoint itself.
+    await runGitMut(repo, ['remote', 'add', keep, current.trim()]).catch(() => {});
+  }
+  const r = await runGitMut(repo, ['remote', 'set-url', nm, to]);
+  if (!r.ok) return { ok: false, stderr: r.stderr || 'could not set the remote URL' };
+  return { ok: true, url: to };
+}
+
+/**
+ * Does the URL host a coordination registry? After a move, the owner must have pushed the
+ * claude-connector branch too, or coordination silently dies when everyone repoints. This
+ * is the pre-flight the reconnect uses to warn.
+ */
+async function remoteHasRegistry(repo, url) {
+  const r = await runGit(repo, ['ls-remote', '--heads', String(url || '').trim(), 'claude-connector'],
+    { timeoutMs: 15000, env: { GIT_TERMINAL_PROMPT: '0' } });
+  if (!r.ok) return { ok: false, stderr: r.stderr || 'could not reach that repository' };
+  return { ok: true, hasRegistry: /\bclaude-connector\b/.test(r.stdout || '') };
+}
+
+/**
  * Can git reach this URL, and is it a repository?
  *
  * ls-remote is the cheapest question that answers both, and it is capped: a wrong host
@@ -1284,6 +1324,8 @@ module.exports = {
   checkout,
   createBranch,
   addRemote,
+  setRemoteUrl,
+  remoteHasRegistry,
   testRemote,
   remoteNameProblem,
   checkoutRemote,

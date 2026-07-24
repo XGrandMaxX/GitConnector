@@ -127,10 +127,16 @@ function compactNotes(markdown, version) {
   return [header, ...out].join('\n');
 }
 
-/** Every "## <version>" heading, in the order the file lists them (newest first). */
+/**
+ * Every "## <version>" heading, in the order the file lists them (newest first).
+ *
+ * The suffix is optional so a prerelease heading - "## 0.18.0-beta.1" - is a version too.
+ * Without it the What's new panel (which is built from this list) would skip every beta
+ * section and show the last stable as the newest, on a build that is itself a beta.
+ */
 function versionsIn(markdown) {
   const out = [];
-  const re = /^##[ \t]+(\d+\.\d+\.\d+)[ \t]*$/gm;
+  const re = /^##[ \t]+(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[ \t]*$/gm;
   let m;
   while ((m = re.exec(String(markdown || '')))) out.push(m[1]);
   return out;

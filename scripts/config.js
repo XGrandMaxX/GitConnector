@@ -13,6 +13,12 @@ const { readJson, writeJson, gitOut, machineId } = require('./util');
 const DATA_DIR = '.claude-connector';
 // Where the team's shared coordination settings live inside the registry branch.
 const SETTINGS_STORE_PATH = 'settings/coordination.json';
+// The de-facto repo owner, and a pending "origin moved" announcement. Each in its OWN
+// file: the registry's union merge resolves per file, and the settings file carries no
+// updatedAt, so two machines editing two different fields of one file would let one erase
+// the other by commit time. Separate files (each with its own updatedAt) never collide.
+const OWNER_STORE_PATH = 'settings/owner.json';
+const REMOTE_MOVE_STORE_PATH = 'settings/remote-move.json';
 const CONFIG_FILE = 'config.json';
 
 function dataDir(root) {
@@ -148,18 +154,70 @@ function defaults(root, opts = {}) {
  * case is one rev-parse; the file itself is only re-read when the registry moves.
  */
 const sharedCache = new Map();
-function sharedSettings(root) {
+/**
+ * Read one JSON file out of the shared registry tree.
+ *
+ * A future-dated `updatedAt` is refused. It is the one field an attacker can set to make
+ * a record permanently win the newest-wins merge and shrug off every retraction, so a
+ * record claiming to be from tomorrow is treated as if it were not there at all - the same
+ * as a corrupt one.
+ */
+function sharedFile(root, storePath) {
   const refs = ['refs/claude-connector/registry', 'refs/remotes/origin/claude-connector'];
   const ref = refs.find((r) => gitOut(['rev-parse', '--verify', '--quiet', r], { cwd: root }));
   if (!ref) return null;
   const sha = gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: root });
-  const hit = sharedCache.get(root);
+  const key = `${root}\0${storePath}`;
+  const hit = sharedCache.get(key);
   if (hit && hit.sha === sha) return hit.value;
-  const raw = gitOut(['cat-file', '-p', `${sha}:${SETTINGS_STORE_PATH}`], { cwd: root });
+  const raw = gitOut(['cat-file', '-p', `${sha}:${storePath}`], { cwd: root });
   let value = null;
   try { value = raw ? JSON.parse(raw) : null; } catch { value = null; }
-  sharedCache.set(root, { sha, value });
+  if (value && value.updatedAt) {
+    const t = Date.parse(value.updatedAt);
+    if (Number.isFinite(t) && t > Date.now() + 5 * 60 * 1000) value = null; // dated ahead: ignored
+  }
+  sharedCache.set(key, { sha, value });
   return value;
+}
+
+function sharedSettings(root) { return sharedFile(root, SETTINGS_STORE_PATH); }
+/**
+ * Who owns origin-move announcements. Kept in the SAME record as the move itself, not a
+ * separate owner.json: two files resolved independently by the union merge can land on
+ * different sides of a tie, leaving a move whose announcer is not the recorded owner -
+ * which reads as untrusted and is silently ignored. One record cannot split that way. The
+ * owner half survives after the move is cleared, so ownership persists between moves.
+ */
+function sharedOwner(root) {
+  const rec = sharedFile(root, REMOTE_MOVE_STORE_PATH);
+  return rec && rec.ownerId ? { ownerId: rec.ownerId, ownerName: rec.ownerName || '' } : null;
+}
+function sharedRemoteMove(root) { return sharedFile(root, REMOTE_MOVE_STORE_PATH); }
+
+/** A stored move is usable only if it names both ends and the new end is a real git URL. */
+function validMove(m) {
+  if (!m || m.cleared) return null;
+  if (!m.newUrl || !m.oldUrl) return null;
+  if (urlProblem(m.newUrl)) return null;
+  return m;
+}
+
+/**
+ * Is a string a plausible git remote URL? Deliberately permissive about the HOST - the
+ * whole point of a move is a new host - but it must be a real URL shape, so a typo or a
+ * stray sentence can never be announced or applied. Returns an error string, or ''.
+ */
+function urlProblem(url) {
+  const u = String(url || '').trim();
+  if (!u) return 'give the repository URL';
+  if (/\s/.test(u)) return 'a URL cannot contain spaces';
+  // scheme://host/path (https, ssh, git, ftp), scp-style user@host:path, or a local path.
+  const scheme = /^(https?|ssh|git|ftps?):\/\/[^/]+\/.+/i.test(u);
+  const scp = /^[^@\s]+@[^:\s]+:.+/.test(u);
+  const local = /^(file:\/\/|[A-Za-z]:[\\/]|\/).+/.test(u);
+  if (!scheme && !scp && !local) return 'that does not look like a git URL';
+  return '';
 }
 
 /**
@@ -218,6 +276,26 @@ function buildConfig(root) {
     cfg.integrationBranch = detectIntegrationBranch(root);
   }
   if (!cfg.owner) cfg.owner = defaultOwner(root);
+
+  // The repo owner and any pending "origin moved" announcement.
+  //
+  // Trust is the whole game here: a move is a redirect, and the registry is a git branch
+  // anyone with push can forge, so none of this is a cryptographic guarantee (there is no
+  // signing). What it IS: the announcement carries who made it, the move is only ever
+  // ACTED on when its announcer is the recorded owner, and applying it is always a human
+  // click on a URL shown in full. That is the real safety - this just decides what to show.
+  const owner = sharedOwner(root);
+  const move = validMove(sharedRemoteMove(root));
+  cfg.remoteMoveOwnerId = owner ? owner.ownerId || '' : '';
+  cfg.remoteMoveOwnerName = owner ? owner.ownerName || '' : '';
+  // An unclaimed registry lets anyone make the first announce (which claims ownership in
+  // the same record). Once the record carries an owner, only that machine is the owner.
+  cfg.isOwner = !cfg.remoteMoveOwnerId || cfg.owner === cfg.remoteMoveOwnerId;
+  cfg.remoteMove = move || null;
+  // Acted on only when the announcer is the recorded owner. A move announced by anyone
+  // else - a forged one, or a stale race - is carried for display reasoning but never
+  // trusted, so no banner and no set-url.
+  cfg.remoteMoveTrusted = !!(move && cfg.remoteMoveOwnerId && move.announcedBy === cfg.remoteMoveOwnerId);
   return cfg;
 }
 
@@ -235,6 +313,12 @@ module.exports = {
   invalidateConfig,
   DATA_DIR,
   SETTINGS_STORE_PATH,
+  OWNER_STORE_PATH,
+  REMOTE_MOVE_STORE_PATH,
+  sharedOwner,
+  sharedRemoteMove,
+  urlProblem,
+  validMove,
   sharedSettings,
   dataDir,
   configPath,

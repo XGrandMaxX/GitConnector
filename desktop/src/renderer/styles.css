@@ -994,3 +994,31 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .filelist li.metarow .fname { color: var(--text-dim); font-size: calc(11px * var(--fs)); }
 .filelist li.metarow .fico { opacity: 0.55; }
 .filelist li.metarow .code { opacity: 0.75; }
+
+/* The origin-moved banner: full width, under the header, on every view. Warm so it is
+   caught but not alarming; the owner-changed variant goes red because that is the one
+   that might be a takeover. */
+.reconnect-banner { display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+  background: var(--unsynced-bg); color: var(--unsynced-fg); border-bottom: 1px solid var(--unsynced-fg);
+  font-size: calc(12px * var(--fs)); }
+.reconnect-banner.danger { background: var(--lb-busy-bg); color: var(--red); border-bottom-color: var(--red); }
+.reconnect-banner .rb-body { flex: 1; min-width: 0; }
+.reconnect-banner .rb-title { font-weight: 600; }
+.reconnect-banner .rb-urls { opacity: 0.9; margin-top: 2px; }
+.reconnect-banner .rb-new { color: var(--accent); }
+.reconnect-banner .rb-full { font-family: var(--mono); font-size: calc(11px * var(--fs)); opacity: 0.75; }
+.reconnect-banner .rb-actions { display: flex; gap: 8px; flex: none; }
+.reconnect-banner .rb-actions .accent { background: var(--accent); color: #fff; border: none; padding: 3px 12px; border-radius: 6px; cursor: pointer; }
+.reconnect-banner .rb-actions .link { background: none; border: none; color: inherit; opacity: 0.8; cursor: pointer; }
+#move-row #btn-announce-move[disabled] { opacity: 0.5; cursor: not-allowed; }
+
+/* The event log, sharing the console panel. */
+.log-out { flex: 1; overflow: auto; padding: 4px 0; font-size: calc(11.5px * var(--fs)); }
+.log-empty { padding: 10px 12px; color: var(--text-faint); }
+.log-row { display: flex; gap: 10px; padding: 3px 12px; border-bottom: 1px solid var(--line); }
+.log-row .log-when { flex: none; width: 66px; color: var(--text-faint); font-size: calc(10px * var(--fs)); }
+.log-row .log-msg { flex: 1; min-width: 0; }
+.log-row.err .log-msg { color: var(--red); }
+.log-row.warn .log-msg { color: var(--gold); }
+.term-tab { opacity: 0.6; }
+.term-tab.active { opacity: 1; font-weight: 600; }

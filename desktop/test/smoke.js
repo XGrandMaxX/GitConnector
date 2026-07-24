@@ -113,6 +113,7 @@ let unstageCalls = 0;
 let stashPushCalls = 0;
 let installBuildCalls = 0; let lastInstallFile = null;
 let lastStashFiles = null;
+let setRemoteUrlCalls = [];
 contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
@@ -123,13 +124,18 @@ contextBridge.exposeInMainWorld('probe', {
   resetInstallBuild: () => { installBuildCalls = 0; },
   resetUnstageCalls: () => { unstageCalls = 0; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
+  // window.api is an immutable contextBridge proxy, so a test cannot spy on it - the stub
+  // records what it needs and hands it back through here.
+  setRemoteUrlCalls: () => setRemoteUrlCalls.slice(),
+  resetSetRemoteUrlCalls: () => { setRemoteUrlCalls = []; },
 });
 contextBridge.exposeInMainWorld('api', {
-  invoke: (ch) => {
+  invoke: (ch, payload) => {
     if (ch === 'lock:sync') syncCalls++;
     if (ch === 'git:fullFile') fullFileCalls++;
     if (ch === 'git:unstage') unstageCalls++;
     if (ch === 'git:stashPush') { stashPushCalls++; }
+    if (ch === 'git:setRemoteUrl') { setRemoteUrlCalls.push(payload && payload.url); }
     if (ch === 'update:installBuild') { installBuildCalls++; lastInstallFile = payload && payload.file; }
     if (ch === 'update:installBuild') return Promise.resolve({ ok: true, data: { ok: true } });
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
@@ -461,6 +467,91 @@ const DRIVE_FOCUS = `(async () => {
     return { text: li.textContent.replace(/\s+/g, ' ').trim(), title: li.title };
   });
   seen.stashSectionShown = !document.getElementById('sec-stashes').classList.contains('hidden');
+
+  // ---- the event log, the reconnect banner (self-contained, guarded) ----
+  try {
+    // Wipe any dismissal/owner keys a previous run persisted, or the banner starts hidden.
+    Object.keys(window.localStorage).filter(function (k) { return /^gc-(move-dismiss|owner-seen)/.test(k); })
+      .forEach(function (k) { window.localStorage.removeItem(k); });
+    window.localStorage.removeItem('gc-event-log');
+    eventLog.length = 0;
+    toast('a merge failed badly', 'err');
+    toast('Pulled', 'ok');
+    toast('Fetched', 'ok');
+    toast('a stash could not reapply', 'warn');
+    seen.logKeepsErrors = eventLog.some(function (e) { return /merge failed/.test(e.message); });
+    seen.logKeepsWarns = eventLog.some(function (e) { return /stash could not/.test(e.message); });
+    seen.logDropsRoutine = !eventLog.some(function (e) { return /Pulled|Fetched/.test(e.message); });
+    showLogTab(true);
+    seen.logRendered = document.querySelectorAll('#log-out .log-row').length;
+    showLogTab(false);
+
+    var mk = function (over) {
+      return Object.assign({
+        initialized: true, owner: 'bob#1', remote: 'origin',
+        isOwner: false, remoteMoveOwnerId: 'alice#9', remoteMoveOwnerName: 'alice',
+        remoteMove: { oldUrl: 'https://old.example.com/x.git', newUrl: 'https://new.example.com/x.git',
+          announcedBy: 'alice#9', announcedByName: 'alice', updatedAt: '2026-07-23T20:00:00Z' },
+        remoteMoveTrusted: true, originUrl: 'https://old.example.com/x.git',
+      }, over || {});
+    };
+    try { window.localStorage.setItem('gc-owner-seen:' + state.repo, 'alice#9'); } catch (e) {}
+    var rb = document.getElementById('reconnect-banner');
+    var link = function () { return document.querySelector('#reconnect-banner .rb-actions .link'); };
+
+    renderReconnect(mk());
+    seen.bannerOnMove = !rb.classList.contains('hidden');
+    renderReconnect(mk({ originUrl: 'https://new.example.com/x.git' }));
+    seen.bannerHiddenWhenApplied = rb.classList.contains('hidden');
+    renderReconnect(mk({ remoteMoveTrusted: false }));
+    seen.bannerHiddenUntrusted = rb.classList.contains('hidden');
+    renderReconnect(mk());
+    if (link()) link().click();
+    renderReconnect(mk());
+    seen.dismissSticks = rb.classList.contains('hidden');
+    var m2 = { oldUrl: 'https://old.example.com/x.git', newUrl: 'https://new.example.com/x.git',
+      announcedBy: 'alice#9', announcedByName: 'alice', updatedAt: '2026-07-24T09:00:00Z' };
+    renderReconnect(mk({ remoteMove: m2 }));
+    seen.newerReShows = !rb.classList.contains('hidden');
+    renderReconnect(mk({ remoteMoveOwnerId: 'mallory#7' }));
+    seen.ownerChangeIsRed = !rb.classList.contains('hidden') && rb.classList.contains('danger');
+    rb.classList.add('hidden');
+
+    // URL equality (mirrors engine sameUrl): scp and ssh-with-user spellings of one repo are
+    // equal (else the banner nags a teammate already on the new host); a trailing .GIT is
+    // case-insensitive and the host is case-insensitive (DNS); but the PATH is case-sensitive
+    // (self-hosted backends serve TeamA/x and teama/x as different repos - folding would hide
+    // a real move); and a different scheme stays a different endpoint.
+    seen.sameUrlScpVsSsh = sameUrlClient('git@h.com:o/r.git', 'ssh://git@h.com/o/r') === true;
+    seen.sameUrlDotGitCase = sameUrlClient('https://h.com/o/repo.GIT', 'https://h.com/o/repo') === true;
+    seen.sameUrlHostCase = sameUrlClient('https://H.COM/o/repo', 'https://h.com/o/repo') === true;
+    seen.sameUrlPathCase = sameUrlClient('https://h.com/o/Repo', 'https://h.com/o/repo') === false;
+    seen.sameUrlKeepsScheme = sameUrlClient('https://h.com/o/r', 'ssh://h.com/o/r') === false;
+  } catch (e) { seen.migrationError = String(e && e.message || e); }
+
+  // ---- reconnect applies the URL on screen, not a previous open's frozen one ----
+  // The confirm button is a static modal control. If openReconnect wired its onclick only
+  // after the awaited pre-flight, a click during a re-announced move's pre-flight would fire
+  // the handler left by the earlier open and repoint origin to the WRONG url. The handler
+  // is now wired synchronously, so the button always applies the url currently shown.
+  try {
+    window.probe.resetSetRemoteUrlCalls();
+    var mvA = { oldUrl: 'https://old.example.com/x.git', newUrl: 'https://a.example.com/x.git',
+      announcedBy: 'alice#9', updatedAt: '2026-07-24T09:00:00Z' };
+    var mvB = { oldUrl: 'https://old.example.com/x.git', newUrl: 'https://b.example.com/x.git',
+      announcedBy: 'alice#9', updatedAt: '2026-07-24T10:00:00Z' };
+    await openReconnect(mvA);                       // completes: button now wired to A
+    document.getElementById('reconnect-modal').classList.add('hidden'); // user cancels
+    var p = openReconnect(mvB);                      // re-announced move, pre-flight in flight
+    seen.reconnectShowsLatest = document.getElementById('reconnect-new').textContent === mvB.newUrl;
+    var go = document.getElementById('reconnect-go');
+    if (go && go.onclick) go.onclick();              // click DURING mvB's pre-flight window
+    await p;
+    var setUrlCalls = window.probe.setRemoteUrlCalls();
+    seen.reconnectAppliedShown = setUrlCalls.length > 0 && setUrlCalls[setUrlCalls.length - 1] === mvB.newUrl;
+    seen.reconnectNeverAppliedStale = setUrlCalls.indexOf(mvA.newUrl) === -1;
+    document.getElementById('reconnect-modal').classList.add('hidden');
+  } catch (e) { seen.reconnectApplyError = String(e && e.message || e); }
 
   // ---- Del is an unstage key ----
   // It used to open a dialog whose other button threw the work away for good, one key
@@ -879,6 +970,27 @@ app.whenReady().then(async () => {
   check('...and an entry made outside the app says so',
     (focusSeen.stashRows || []).length === 2 && /GitConnector|outside/i.test(focusSeen.stashRows[1].title),
     JSON.stringify(focusSeen.stashRows && focusSeen.stashRows[1]));
+
+  check('the migration/log block ran without error', !focusSeen.migrationError, focusSeen.migrationError || '');
+  check('the log keeps errors and warnings', focusSeen.logKeepsErrors === true && focusSeen.logKeepsWarns === true,
+    JSON.stringify({ err: focusSeen.logKeepsErrors, warn: focusSeen.logKeepsWarns }));
+  check('...and drops routine successes like Pulled/Fetched', focusSeen.logDropsRoutine === true);
+  check('...and renders them in the log tab', focusSeen.logRendered >= 2, String(focusSeen.logRendered));
+  check('a trusted move shows the reconnect banner', focusSeen.bannerOnMove === true);
+  check('...hidden once origin is already at the new URL', focusSeen.bannerHiddenWhenApplied === true);
+  check('...hidden when the move is not from the owner', focusSeen.bannerHiddenUntrusted === true);
+  check('...Dismiss keeps it hidden for that announcement', focusSeen.dismissSticks === true);
+  check('...but a newer announcement re-shows it', focusSeen.newerReShows === true);
+  check('an owner change is a red blocking notice', focusSeen.ownerChangeIsRed === true);
+  check('scp and ssh-with-user spellings of one repo compare equal', focusSeen.sameUrlScpVsSsh === true);
+  check('...a trailing .GIT is stripped case-insensitively', focusSeen.sameUrlDotGitCase === true);
+  check('...the host is case-insensitive', focusSeen.sameUrlHostCase === true);
+  check('...but the path is case-sensitive (self-hosted repos differ by case)', focusSeen.sameUrlPathCase === true);
+  check('...and a different scheme stays a different remote', focusSeen.sameUrlKeepsScheme === true);
+  check('the reconnect-apply block ran without error', !focusSeen.reconnectApplyError, focusSeen.reconnectApplyError || '');
+  check('reconnect shows the latest announced URL', focusSeen.reconnectShowsLatest === true);
+  check('...and confirming applies exactly that URL', focusSeen.reconnectAppliedShown === true);
+  check('...never a previous open\'s frozen URL', focusSeen.reconnectNeverAppliedStale === true);
 
   check('Del unstages a staged selection', focusSeen.delFromStaged === 1, JSON.stringify(focusSeen.delFromStaged));
   check('Del on an unstaged selection does nothing - there is nothing to take back',

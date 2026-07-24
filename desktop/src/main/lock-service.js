@@ -111,6 +111,9 @@ const LockService = {
   setConfig: (repo, key, value) => read('setConfig', repo, key, value),
   // The one setting that belongs to the team: it publishes and pushes.
   setIntegrationBranch: (repo, value) => net('setIntegrationBranch', repo, value),
+  // Announcing / withdrawing a remote move publishes and pushes, like the integration branch.
+  announceRemoteMove: (repo, url) => net('announceRemoteMove', repo, url),
+  clearRemoteMove: (repo) => net('clearRemoteMove', repo),
   handoffSend: (repo, files, toOwner, note) => net('handoffSend', repo, files, toOwner, note),
 };
 
@@ -127,6 +130,7 @@ const LANE_OF = {
   forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
   // Shared with the team: it publishes and pushes.
   setIntegrationBranch: 'net',
+  announceRemoteMove: 'net', clearRemoteMove: 'net',
   // Machine-local: one file write, so it must not queue behind the network.
   setConfig: 'read',
 };

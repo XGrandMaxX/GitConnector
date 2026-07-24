@@ -20,6 +20,17 @@
       </header>
       <div id="progress" class="progress hidden"><div class="bar"></div></div>
 
+      <!-- The repo owner announced that origin moved. Shown on every view so a teammate
+           never stares at a broken git - they see where it went and reconnect on a click.
+           Also carries the louder "the repo owner changed" notice. -->
+      <div id="reconnect-banner" class="reconnect-banner hidden">
+        <div class="rb-body">
+          <div class="rb-title"></div>
+          <div class="rb-urls"></div>
+        </div>
+        <div class="rb-actions"></div>
+      </div>
+
       <div id="body">
         <!-- Sidebar: per-repo tree -->
         <aside id="sidebar" class="hidden">
@@ -236,6 +247,12 @@
                   </select>
                   <button data-act="sync" class="accent" data-i18n="ui.syncNow">⟳ Sync now</button>
                 </span>
+                <!-- Owner-only: announce that origin has moved, so teammates get a banner
+                     and a reconnect button instead of a broken git. -->
+                <span class="policy-row" id="move-row">
+                  <button id="btn-announce-move" data-i18n="coord.announceMove">Announce origin moved…</button>
+                  <span id="move-status" class="integ-by"></span>
+                </span>
               </div>
               <!-- Full width, stacked. Three side-by-side columns left a third of the
                    window for a file path plus an owner id plus buttons, so all three
@@ -306,10 +323,16 @@
         <div class="term-head">
           <span data-i18n="ui.gitConsole">Git console</span>
           <span class="term-cwd" id="term-cwd"></span>
+          <button id="term-tab-console" class="link term-tab active" data-i18n="ui.gitConsole">Git console</button>
+          <button id="term-tab-log" class="link term-tab" data-i18n="ui.eventLog">Log</button>
+          <span class="spacer"></span>
           <button id="term-clear" class="link" data-i18n="ui.clear">Clear</button>
           <button id="term-hide" class="link" data-i18n="ui.hide">Hide</button>
         </div>
         <pre id="term-out" class="term-out"></pre>
+        <!-- The event log: the last 30 things worth remembering - errors, merges, version
+             updates - not the routine pulled/pushed/saved toasts that scroll past. -->
+        <div id="log-out" class="log-out hidden"></div>
         <div class="term-input">
           <span class="term-prompt">git</span>
           <input id="term-cmd" data-i18n-placeholder="ui.phTerm" type="text" spellcheck="false" autocomplete="off"
@@ -456,6 +479,41 @@
           <div class="modal-foot">
             <button id="branch-cancel" data-i18n="common.cancel">Cancel</button>
             <button id="branch-go" class="accent" data-i18n="ui.create">Create</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Owner announces origin has moved. -->
+      <div id="announce-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span data-i18n="announce.title">Announce that origin moved</span><span class="x" id="announce-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-hint" data-i18n="announce.intro">Tell the team origin has a new URL. Everyone gets a banner offering to reconnect - their git is never left broken. Do this while the OLD origin is still reachable: that is where the coordination data is published.</div>
+            <div class="set-row">
+              <label data-i18n="announce.newUrl">New origin URL</label>
+              <input id="announce-url" type="text" spellcheck="false" placeholder="https://gitlab.com/team/repo.git" />
+              <div id="announce-hint" class="set-hint"></div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button id="announce-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="announce-go" class="accent" data-i18n="announce.submit">Announce move</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- A teammate confirms reconnecting their own origin. Shows the exact URL. -->
+      <div id="reconnect-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span data-i18n="reconnect.confirmTitle">Reconnect origin</span><span class="x" id="reconnect-close">✕</span></div>
+          <div class="modal-body">
+            <div class="set-row"><label data-i18n="reconnect.old">Current origin</label><span id="reconnect-old" class="set-readonly"></span></div>
+            <div class="set-row"><label data-i18n="reconnect.new">New origin</label><span id="reconnect-new" class="set-readonly"></span></div>
+            <div id="reconnect-warn" class="set-hint"></div>
+          </div>
+          <div class="modal-foot">
+            <button id="reconnect-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="reconnect-go" class="accent" data-i18n="reconnect.button">Reconnect origin</button>
           </div>
         </div>
       </div>

@@ -716,6 +716,22 @@ async function main() {
   check('a version with no English block yields nothing',
     notesMod.compactNotes(['## 3.0.0', '', '- only russian', ''].join('\n'), '3.0.0') === '');
 
+  // A beta heading is a version too: the What's new panel is built from versionsIn(), and
+  // a build that is itself a beta must not skip its own section and show the last stable.
+  const withBeta = [
+    '## 0.18.0-beta.1', '',
+    '<!-- en', '- **Beta thing.** short', '-->', '',
+    '<!-- ru', '- **Бета.** ru prose', '-->', '',
+    '- **Beta thing.** the full english prose', '',
+    '## 0.17.3', '', '<!-- en', '- **Stable thing.** x', '-->', '',
+  ].join('\n');
+  check('a prerelease heading is listed as a version',
+    notesMod.versionsIn(withBeta)[0] === '0.18.0-beta.1', JSON.stringify(notesMod.versionsIn(withBeta)));
+  check('...and the panel carries its bullets',
+    notesMod.parseVersions(withBeta, 5)[0].items[0].title === 'Beta thing');
+  check('...and its short list still resolves',
+    notesMod.compactNotes(withBeta, '0.18.0-beta.1').includes('-Beta thing'));
+
   const longSection = ['## 2.0.0', '', '<!-- en'].concat(
     Array.from({ length: 12 }, (_, i) => '- **' + ('Item number ' + i).repeat(4) + '.** x'))
     .concat(['-->']).join('\n');
@@ -1970,6 +1986,105 @@ async function main() {
     git(rz, ['checkout', '-q', 'HEAD', '--', SC]);
     check('...while an ordinary restore asks nothing',
       (await gitSvc.stashConflicts(rz, st.sha, [SC])).length === 0);
+  }
+
+  console.log('\n[announcing that origin moved]');
+  {
+    const cfgMod = require('../../scripts/config');
+    const mbare = P.join(tmp, 'move-remote.git');
+    git(tmp, ['init', '-q', '--bare', '-b', 'dev', mbare]);
+    const mv = P.join(tmp, 'move-lead');
+    git(tmp, ['clone', '-q', mbare, mv]);
+    git(mv, ['config', 'user.email', 'lead@x']); git(mv, ['config', 'user.name', 'lead']);
+    fs.writeFileSync(P.join(mv, 'f.txt'), 'v\n'); git(mv, ['add', '-A']); git(mv, ['commit', '-qm', 's']); git(mv, ['push', '-q', 'origin', 'dev']);
+    const mvB = P.join(tmp, 'move-dev');
+    git(tmp, ['clone', '-q', mbare, mvB]);
+    git(mvB, ['config', 'user.email', 'dev@x']); git(mvB, ['config', 'user.name', 'dev']);
+    await LockService.init(mv); await LockService.init(mvB);
+    await LockService.sync(mv, 20000); await LockService.sync(mvB, 20000);
+    const NEW = 'https://gitlab.com/ashen-depths/ashen-swarm.git';
+    const rawMove = (repo) => git(repo, ['cat-file', '-p',
+      git(repo, ['rev-parse', 'refs/claude-connector/registry']) + ':settings/remote-move.json']);
+
+    const a = await LockService.announceRemoteMove(mv, NEW);
+    check('the owner can announce a move', a.ok === true, JSON.stringify(a).slice(0, 80));
+    await LockService.sync(mv, 20000); await LockService.sync(mvB, 20000);
+
+    await new Promise((r) => setTimeout(r, 550));
+    const cB = cfgMod.loadConfig(mvB);
+    check('a teammate sees the move as trusted', cB.remoteMoveTrusted === true && cB.remoteMove.newUrl === NEW,
+      JSON.stringify({ trusted: cB.remoteMoveTrusted, url: cB.remoteMove && cB.remoteMove.newUrl }));
+    check('...and is not the owner', cB.isOwner === false);
+    check('...and the owner is who announced it', cB.remoteMoveOwnerId === cfgMod.loadConfig(mv).owner);
+
+    // Owner and move live in ONE record: there is no separate owner.json for the union
+    // merge to split from the move on a tie (which would leave a move whose announcer is not
+    // the recorded owner - read as untrusted, and silently dropped for the whole team).
+    const treeOf = (repo) => git(repo, ['ls-tree', '-r', '--name-only',
+      git(repo, ['rev-parse', 'refs/claude-connector/registry'])]);
+    check('no separate owner.json is written', !/settings\/owner\.json/.test(treeOf(mv)), treeOf(mv));
+    const recA = JSON.parse(rawMove(mv));
+    check('the record binds owner and move together', recA.ownerId === recA.announcedBy && !!recA.ownerClaimedAt,
+      JSON.stringify({ owner: recA.ownerId, by: recA.announcedBy, claimed: recA.ownerClaimedAt }));
+
+    // A re-announce by the same owner updates the move but keeps the ORIGINAL claim time -
+    // ownership is claimed once, not re-set on every announce.
+    const NEW2 = 'https://gitlab.com/ashen-depths/ashen-swarm-moved.git';
+    const a2 = await LockService.announceRemoteMove(mv, NEW2);
+    check('the owner can re-announce a different URL', a2.ok === true, JSON.stringify(a2).slice(0, 80));
+    const recA2 = JSON.parse(rawMove(mv));
+    check('...re-announce keeps the original claim time', recA2.ownerClaimedAt === recA.ownerClaimedAt,
+      JSON.stringify({ before: recA.ownerClaimedAt, after: recA2.ownerClaimedAt }));
+    check('...and updates the move', recA2.newUrl === NEW2 && recA2.announcedBy === recA.ownerId);
+
+    const bad = await LockService.announceRemoteMove(mvB, 'https://evil.example.com/x.git');
+    check('a non-owner is refused', bad.ok === false && /only the repo owner/i.test(bad.error || ''),
+      JSON.stringify(bad).slice(0, 80));
+
+    await gitSvc.setRemoteUrl(mvB, 'origin', NEW);
+    check('reconnect repoints origin', git(mvB, ['remote', 'get-url', 'origin']) === NEW);
+    check('...and keeps the old remote', git(mvB, ['remote']).split('\n').some((n) => /origin-old/.test(n)));
+    await gitSvc.setRemoteUrl(mvB, 'origin', 'https://gitlab.com/ashen-depths/ashen-swarm-2.git');
+    const olds = git(mvB, ['remote']).split('\n').filter((n) => /origin-old/.test(n.trim()));
+    check('...a second move keeps BOTH old addresses', olds.length === 2, JSON.stringify(olds));
+
+    const cl = await LockService.clearRemoteMove(mv);
+    check('the owner can withdraw the announcement', cl.ok === true);
+    // The withdrawal is written and pushed by the owner; its propagation to teammates
+    // rides the same sync path the announce did (proved by the trusted-move check above).
+    check('...and the withdrawal is recorded', /"cleared"\s*:\s*true/.test(rawMove(mv)),
+      rawMove(mv).replace(/\s+/g, ' ').slice(0, 60));
+    const recCl = JSON.parse(rawMove(mv));
+    check('...and it keeps the owner so ownership persists between moves',
+      recCl.cleared === true && recCl.ownerId === recA.ownerId);
+
+    // The future-date guard is enforced on the MERGE path, not only on read: a shared
+    // settings record dated past the horizon must NOT win a union merge, or a bad clock (or
+    // a forged record) shrugs off every later retraction. Scoped to settings/, so lock
+    // records under locks/ keep the plain newest-wins they rely on.
+    {
+      const st = new eng.gitstore.GitStore(mv, cfgMod.loadConfig(mv));
+      const hashObj = (obj) => {
+        const f = P.join(tmp, 'blob-' + obj.tag);
+        fs.writeFileSync(f, JSON.stringify(obj));
+        return git(mv, ['hash-object', '-w', f]);
+      };
+      const eFut = { sha: hashObj({ updatedAt: new Date(Date.now() + 3600e3).toISOString(), tag: 'future' }), mode: '100644' };
+      const eReal = { sha: hashObj({ updatedAt: new Date().toISOString(), tag: 'real' }), mode: '100644' };
+      st._timeResolved = false;
+      const winS = st._resolveConflict('settings/remote-move.json', eFut, eReal, true);
+      check('a future-dated settings record loses to a real one on merge', winS.sha === eReal.sha);
+      // The clamp reads the local clock, so its answer is not stable across machines: flag it
+      // so reconcile re-examines rather than memoising a clock-dependent winner as final.
+      check('...and the clamp marks the result clock-dependent', st._timeResolved === true);
+      st._timeResolved = false;
+      const winL = st._resolveConflict('locks/deadbeef.json', eFut, eReal, true);
+      check('...but locks keep plain newest-wins - the guard is settings-only', winL.sha === eFut.sha);
+      check('...and a locks resolution is not flagged clock-dependent', st._timeResolved === false);
+    }
+
+    const nope = await LockService.announceRemoteMove(mv, 'not a url at all');
+    check('a non-URL cannot be announced', nope.ok === false);
   }
 
   console.log('\n[two git processes fetching the same ref]');

@@ -24,6 +24,63 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.0-beta.1
+
+<!-- short
+- **The owner can announce that origin moved.** Teammates get a banner and a one-click reconnect instead of a broken git.
+- **An event log in the console** keeps the last 30 things that mattered - errors, merges, updates - not the routine pulled/pushed.
+- **Better Pull errors**: local changes offer stash-and-pull; unrelated histories is explained, not dumped as raw git.
+-->
+
+<!-- ru
+- **Владелец репозитория может заранее объявить, что origin переехал.** Вкладка Coordination →
+  «Сообщить о переезде origin…». Объявление расходится по команде через тот же реестр, что и
+  замки, и каждый коллега вместо сломанного git видит плашку: старый адрес → новый, кто объявил,
+  и кнопку «Переподключить origin». Старый remote при этом сохраняется как origin-old - если у
+  кого-то была работа, отправленная только на старый адрес, она не потеряется.
+
+  Честно про безопасность: реестр - это git-ветка, и подписи в нём нет, так что тот, у кого есть
+  push в репозиторий, технически может подделать объявление. Поэтому переподключение - это ВСЕГДА
+  ваш осознанный клик по показанному целиком URL, никогда не автоматически; объявление принимается
+  к действию только если его сделал записанный владелец; а смена владельца показывается отдельным
+  красным предупреждением, которое надо подтвердить. Объявить переезд может только владелец
+  (первый, кто объявит, им и становится).
+
+- **Журнал событий в консоли.** Рядом с «Консоль git» появилась вкладка «Журнал»: последние 30
+  важных сообщений - ошибки, слияния, обновления версии - без рутинных «запулено / запушено /
+  настройки сохранены». Сохраняется между запусками.
+
+- **Понятнее ошибки Pull.** Если локальные изменения мешают слиянию - предложит отложить их в
+  stash, сделать Pull и вернуть. Если у веток нет общей истории («unrelated histories») - объяснит,
+  что репозиторий, скорее всего, пересоздали или он переехал, и НЕ будет сливать насильно.
+
+- Это beta: механика новая и трогает координацию, поэтому выложена как beta - автообновление её не
+  поставит, только вручную из «Другие сборки». Обкатаем - выпустим стабильно.
+-->
+
+- **The repo owner can announce that origin moved, in advance.** Coordination → "Announce origin
+  moved…". It travels to the team through the same registry the locks use, and each teammate sees a
+  banner - old address → new, who announced it, a "Reconnect origin" button - instead of a broken
+  git. The old remote is kept as origin-old, so work pushed only to the old address is not lost.
+
+  Honestly about security: the registry is a git branch and carries no signature, so anyone with
+  push could forge an announcement. So reconnecting is ALWAYS your explicit click on a URL shown in
+  full, never automatic; an announcement is acted on only when the recorded owner made it; and a
+  change of owner is a separate red notice you must acknowledge. Only the owner can announce a move
+  (whoever announces first becomes it).
+
+- **An event log in the console.** Next to "Git console" there is a "Log" tab: the last 30 things
+  worth remembering - errors, merges, version updates - without the routine pulled/pushed/saved
+  toasts. Kept across restarts.
+
+- **Clearer Pull errors.** Local changes blocking the merge now offer to stash them, pull, and bring
+  them back. Branches with no shared history ("unrelated histories") are explained - the repository
+  was likely re-created or moved - and never force-merged.
+
+- This is a beta: the mechanic is new and touches coordination, so it is published as beta -
+  auto-update will not install it; take it by hand from Other builds. Once it has been used for a
+  while it ships stable.
+
 ## 0.17.3
 
 <!-- short

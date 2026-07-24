@@ -11,7 +11,55 @@ const fs = require('fs');
 const path = require('path');
 const eng = require('./engine');
 const engine = eng.connector;
-const { loadConfig, isInitialized, saveConfig, dataDir, SETTINGS_STORE_PATH } = eng.config;
+const {
+  loadConfig, isInitialized, saveConfig, dataDir, SETTINGS_STORE_PATH,
+  REMOTE_MOVE_STORE_PATH, sharedOwner, sharedRemoteMove, urlProblem,
+} = eng.config;
+const { execFileSync } = require('child_process');
+
+/** The current fetch URL of a remote, or '' - read straight from git, not from a cache. */
+function currentRemoteUrl(repo, remote) {
+  try {
+    return execFileSync('git', ['remote', 'get-url', remote || 'origin'], {
+      cwd: repo, encoding: 'utf8', windowsHide: true,
+    }).trim();
+  } catch { return ''; }
+}
+
+/** A registry owner string ("name@machine#id") shown to a person as just the name. */
+function displayName(owner) {
+  return String(owner || '').split('@')[0].split('#')[0] || String(owner || '');
+}
+
+/**
+ * Two git URLs that address the same repository, compared as strings, differ over a
+ * trailing slash, a trailing .git, or scp-vs-ssh form. Normalise those away so an origin
+ * that is ALREADY at the new address is recognised and the banner does not nag.
+ */
+function sameUrl(a, b) {
+  return normUrl(a) === normUrl(b);
+}
+/**
+ * Canonical form of a git URL for equality only (not for use). scp `user@host:path` and
+ * `ssh://user@host/path` are the same remote, so both collapse to `ssh://host/path` - the
+ * userinfo is dropped from BOTH forms (an earlier version dropped it from scp but kept it on
+ * ssh://, so the two spellings of one GitHub/GitLab remote compared as different and the
+ * banner nagged a teammate already on the new host). Scheme is NOT unified: https and ssh
+ * are genuinely different endpoints. The trailing `.git` is stripped case-insensitively.
+ *
+ * Only the scheme+host is lowercased - DNS is case-insensitive, but the PATH is not: a
+ * self-hosted host on a case-sensitive filesystem serves `TeamA/project` and `teama/project`
+ * as DIFFERENT repositories, so folding path case would equate two different repos and block
+ * a legitimate case-only move. This must stay byte-identical to sameUrlClient in app.js.
+ */
+function normUrl(u) {
+  return String(u || '').trim()
+    .replace(/^[\w.-]+@([^:/]+):/, 'ssh://$1/') // scp user@host:path -> ssh://host/path
+    .replace(/^(ssh:\/\/)[^/@]+@/, '$1')        // ssh://user@host -> ssh://host
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '')
+    .replace(/^[a-z]+:\/\/[^/]+/i, (m) => m.toLowerCase()); // lowercase scheme+host only
+}
 const { GitStore } = eng.gitstore;
 const locks = eng.locks;
 const queue = eng.queue;
@@ -263,6 +311,17 @@ const core = {
       remote: cfg.remote,
       integrationBranchShared: !!cfg.integrationBranchShared,
       integrationBranchSetBy: cfg.integrationBranchSetBy || '',
+      // The repo owner and any pending "origin moved" announcement (see config.buildConfig).
+      // remoteMoveTrusted is the only one the banner acts on; the rest are for the owner-only
+      // announce control and the "owner changed" notice.
+      isOwner: !!cfg.isOwner,
+      remoteMoveOwnerId: cfg.remoteMoveOwnerId || '',
+      remoteMoveOwnerName: cfg.remoteMoveOwnerName || '',
+      remoteMove: cfg.remoteMove || null,
+      remoteMoveTrusted: !!cfg.remoteMoveTrusted,
+      // The origin URL as it stands on this machine, so the renderer can tell whether the
+      // move is already applied here without a round trip of its own.
+      originUrl: currentRemoteUrl(repo, cfg.remote),
       // What we are waiting for, with our place in each line.
       queue: queue.myEntries(store, cfg).map((r) => {
         const { holder, eligible } = queue.nextFor(store, cfg, r.path);
@@ -863,6 +922,98 @@ const core = {
     saveConfig(repo, local);
     storeCache.delete(repo);
     return { ok: true, pushed };
+  },
+
+  /**
+   * Announce that origin has moved to a new URL.
+   *
+   * A team fact, published the same all-or-nothing way as the integration branch: it
+   * reaches everyone through the registry or it does not happen. It has to be announced
+   * while the OLD origin is still reachable, because that is where the registry is pushed.
+   *
+   * Ownership: the first machine to announce claims it, IN THE SAME RECORD as the move, so
+   * the union merge can never split owner from move. After that only the owner may announce.
+   * This is advisory - anyone with push could forge the record - so the real protection is
+   * downstream: a move is only ever ACTED on when its announcer is the recorded owner, and
+   * only ever applied by a person clicking a button that shows the URL in full.
+   */
+  announceRemoteMove(repo, newUrlRaw) {
+    if (!isInitialized(repo)) core.init(repo);
+    const { cfg, store } = ctx(repo);
+    const newUrl = String(newUrlRaw || '').trim();
+    const bad = urlProblem(newUrl);
+    if (bad) return { ok: false, error: bad };
+
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    const owner = sharedOwner(repo);
+    if (owner && owner.ownerId && owner.ownerId !== cfg.owner) {
+      return { ok: false, error: `only the repo owner (${owner.ownerName || displayName(owner.ownerId)}) can announce a move.` };
+    }
+    const oldUrl = currentRemoteUrl(repo, cfg.remote);
+    if (sameUrl(oldUrl, newUrl)) return { ok: false, error: 'origin already points at that URL.' };
+
+    const now = new Date().toISOString();
+    // Keep the original claim time on a re-announce by the same owner; a first announce
+    // stamps it now. Owner and move go in ONE record, so they cannot land on opposite sides
+    // of a merge tie (which would make the move untrusted and silently ignored).
+    const prior = sharedRemoteMove(repo);
+    const claimedAt = (owner && owner.ownerId === cfg.owner && prior && prior.ownerClaimedAt) || now;
+    const record = {
+      ownerId: cfg.owner, ownerName: displayName(cfg.owner), ownerClaimedAt: claimedAt,
+      oldUrl, newUrl, announcedBy: cfg.owner, announcedByName: displayName(cfg.owner),
+      setAt: now, updatedAt: now,
+    };
+    const changes = [{ path: REMOTE_MOVE_STORE_PATH, content: JSON.stringify(record, null, 2) + '\n' }];
+
+    const beforeTip = store.localTip();
+    store.write(changes, `connector: origin moved -> ${newUrl} (by ${cfg.owner})`);
+    const pushed = store.push(cfg.hookNetTimeoutMs);
+    if (!pushed || pushed.ok !== true) {
+      store.resetLocal(beforeTip);
+      storeCache.delete(repo);
+      return {
+        ok: false,
+        pushed,
+        error: 'could not reach the current origin to tell the team, so nothing was announced. ' +
+          'A move has to be announced while the OLD origin is still reachable - that is where the ' +
+          'coordination data lives. Check the connection and try again.',
+      };
+    }
+    storeCache.delete(repo);
+    return { ok: true, oldUrl, newUrl };
+  },
+
+  /** Withdraw the announcement once everyone has reconnected. Owner only. */
+  clearRemoteMove(repo) {
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
+    const { cfg, store } = ctx(repo);
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    const owner = sharedOwner(repo);
+    if (owner && owner.ownerId && owner.ownerId !== cfg.owner) {
+      return { ok: false, error: `only the repo owner (${owner.ownerName || displayName(owner.ownerId)}) can withdraw it.` };
+    }
+    // Keep the owner half so ownership persists between moves; only the move is cleared.
+    const now = new Date().toISOString();
+    const prior = sharedRemoteMove(repo);
+    const record = {
+      ownerId: (owner && owner.ownerId) || cfg.owner,
+      ownerName: (owner && owner.ownerName) || displayName(cfg.owner),
+      ownerClaimedAt: (prior && prior.ownerClaimedAt) || now,
+      cleared: true, updatedAt: now,
+    };
+    const beforeTip = store.localTip();
+    store.write([{ path: REMOTE_MOVE_STORE_PATH, content: JSON.stringify(record, null, 2) + '\n' }],
+      `connector: origin move withdrawn (by ${cfg.owner})`);
+    const pushed = store.push(cfg.hookNetTimeoutMs);
+    if (!pushed || pushed.ok !== true) {
+      store.resetLocal(beforeTip);
+      storeCache.delete(repo);
+      return { ok: false, error: 'could not reach origin to tell the team; nothing changed.' };
+    }
+    storeCache.delete(repo);
+    return { ok: true };
   },
 
   /**

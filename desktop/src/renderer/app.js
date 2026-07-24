@@ -45,6 +45,61 @@ function toast(msg, type = '') {
   t.className = 'toast ' + type;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.add('hidden'), 3200);
+  // Anything shown in red or amber is worth keeping; a plain success toast is not.
+  if (type === 'err' || type === 'warn') logEvent(type, msg);
+}
+
+/**
+ * The event log: the last things worth remembering.
+ *
+ * Not the routine pulled/pushed/fetched/saved toasts - those scroll past and mean
+ * nothing an hour later. Errors, merges, version updates: the events you go looking for
+ * when something went wrong. Kept across restarts, capped at 30, newest first.
+ */
+const LOG_CAP = 30;
+let eventLog = [];
+try { eventLog = JSON.parse(localStorage.getItem('gc-event-log') || '[]') || []; } catch { eventLog = []; }
+function logEvent(level, message) {
+  const text = String(message || '').trim();
+  if (!text) return;
+  // Fold an identical repeat instead of filling the log with it.
+  const top = eventLog[0];
+  if (top && top.message === text && top.level === level) { top.count = (top.count || 1) + 1; top.at = Date.now(); }
+  else eventLog.unshift({ level, message: text, at: Date.now(), count: 1 });
+  if (eventLog.length > LOG_CAP) eventLog.length = LOG_CAP;
+  try { localStorage.setItem('gc-event-log', JSON.stringify(eventLog)); } catch { /* full or private mode */ }
+  if (logTabOpen) renderEventLog();
+  refreshLogCount();
+}
+function refreshLogCount() {
+  const b = $('term-tab-log');
+  if (b) b.textContent = t('ui.eventLog') + (eventLog.length ? ' (' + eventLog.length + ')' : '');
+}
+function shortWhenAgo(ms) {
+  const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  if (m < 1) return t('log.justNow');
+  if (m < 60) return t('log.minAgo', { n: m });
+  if (m < 60 * 24) return t('log.hAgo', { n: Math.round(m / 60) });
+  return t('log.dAgo', { n: Math.round(m / (60 * 24)) });
+}
+let logTabOpen = false;
+function renderEventLog() {
+  const ul = $('log-out');
+  if (!ul) return;
+  if (!eventLog.length) { ul.innerHTML = '<div class="log-empty">' + esc(t('log.empty')) + '</div>'; return; }
+  ul.innerHTML = eventLog.map((e) =>
+    '<div class="log-row ' + (e.level === 'err' ? 'err' : e.level === 'warn' ? 'warn' : 'info') + '">' +
+      '<span class="log-when">' + esc(shortWhenAgo(e.at)) + '</span>' +
+      '<span class="log-msg">' + esc(e.message) + (e.count > 1 ? ' \u00d7' + e.count : '') + '</span>' +
+    '</div>').join('');
+}
+function showLogTab(on) {
+  logTabOpen = on;
+  $('term-out').classList.toggle('hidden', on);
+  $('log-out').classList.toggle('hidden', !on);
+  $('term-tab-console').classList.toggle('active', !on);
+  $('term-tab-log').classList.toggle('active', on);
+  if (on) renderEventLog();
 }
 function esc(s) {
   return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -190,6 +245,7 @@ function applyLanguage(lang) {
   closeContextMenu();
   if (state.overview) {
     renderStatus(state.overview);
+  renderReconnect(state.overview.coordination);
     if (state.view === 'changes') renderChanges();
     if (state.view === 'coord') renderCoord();
   }
@@ -590,6 +646,7 @@ async function refreshActiveInner({ claim = true } = {}) {
   setPill('n-changes', changeCount, false);
   setPill('n-coord', coordination.initialized ? coordination.others.length : 0, true);
   renderStatus(state.overview);
+  renderReconnect(coordination);
   if (state.view === 'changes') renderChanges();
   if (state.view === 'coord') renderCoord();
   // A fetch or pull changes which commits are still unsynced. The history kept showing
@@ -1404,6 +1461,13 @@ function wireTerminal() {
   });
   $('term-clear').onclick = () => { $('term-out').innerHTML = ''; };
   $('term-hide').onclick = () => toggleTerminal(false);
+  $('term-tab-console').onclick = () => showLogTab(false);
+  $('term-tab-log').onclick = () => showLogTab(true);
+  refreshLogCount();
+  $('announce-close').onclick = () => $('announce-modal').classList.add('hidden');
+  $('announce-cancel').onclick = () => $('announce-modal').classList.add('hidden');
+  $('reconnect-close').onclick = () => $('reconnect-modal').classList.add('hidden');
+  $('reconnect-cancel').onclick = () => $('reconnect-modal').classList.add('hidden');
   $('btn-term').onclick = () => toggleTerminal();
   // Ctrl+` is the standard "toggle terminal" shortcut in editors.
   document.addEventListener('keydown', (e) => {
@@ -3510,6 +3574,176 @@ async function unlockAllMine() {
  * change - so the row badge has nothing to draw on and this is the only place the
  * person can be told at all.
  */
+/**
+ * The owner announced origin moved: show it on every view, never a broken git.
+ *
+ * Two things share this banner. The louder one first: if the recorded repo owner has
+ * CHANGED from the one this machine last saw, that is surfaced as a blocking notice and
+ * nothing else is shown or applied until it is acknowledged - an owner change is exactly
+ * what a takeover would look like, so it is never silent. Otherwise, a trusted move whose
+ * new URL this origin is not yet at gets the reconnect banner.
+ */
+function ownerSeenKey(repo) { return 'gc-owner-seen:' + repo; }
+function moveDismissKey(repo, url, at) { return 'gc-move-dismiss:' + repo + ':' + url + ':' + at; }
+
+function renderReconnect(c) {
+  const el = $('reconnect-banner');
+  if (!el || !c || !c.initialized) { if (el) el.classList.add('hidden'); return; }
+  const repo = state.repo;
+  const ownerId = c.remoteMoveOwnerId || '';
+
+  // Owner change: adopt the first one silently, shout about a later change.
+  let seen = '';
+  try { seen = localStorage.getItem(ownerSeenKey(repo)) || ''; } catch { seen = ''; }
+  if (ownerId && !seen) { try { localStorage.setItem(ownerSeenKey(repo), ownerId); } catch {} seen = ownerId; }
+  if (ownerId && seen && ownerId !== seen) {
+    el.classList.remove('hidden');
+    el.className = 'reconnect-banner danger';
+    el.querySelector('.rb-title').textContent = t('reconnect.ownerChanged', { from: shortOwner(seen), to: shortOwner(ownerId) });
+    el.querySelector('.rb-urls').textContent = t('reconnect.ownerChangedBody');
+    const acts = el.querySelector('.rb-actions'); acts.innerHTML = '';
+    const ack = document.createElement('button'); ack.className = 'accent'; ack.textContent = t('reconnect.ownerChangedAck');
+    ack.onclick = () => { try { localStorage.setItem(ownerSeenKey(repo), ownerId); } catch {} renderReconnect(state.overview && state.overview.coordination); };
+    acts.appendChild(ack);
+    return;
+  }
+
+  const move = c.remoteMoveTrusted ? c.remoteMove : null;
+  const already = move && sameUrlClient(c.originUrl, move.newUrl);
+  let dismissed = false;
+  try { dismissed = move && localStorage.getItem(moveDismissKey(repo, move.newUrl, move.updatedAt)) === '1'; } catch {}
+  if (!move || already || dismissed) { el.classList.add('hidden'); return; }
+
+  el.classList.remove('hidden');
+  el.className = 'reconnect-banner';
+  el.querySelector('.rb-title').textContent = t('reconnect.title', { who: move.announcedByName || shortOwner(move.announcedBy) });
+  // Host first, in full: the eye should land on WHERE it is being pointed.
+  el.querySelector('.rb-urls').innerHTML =
+    '<span class="rb-old">' + esc(hostOf(move.oldUrl)) + '</span> \u2192 ' +
+    '<b class="rb-new">' + esc(hostOf(move.newUrl)) + '</b><br>' +
+    '<span class="rb-full">' + esc(move.newUrl) + '</span>';
+  const acts = el.querySelector('.rb-actions'); acts.innerHTML = '';
+  const go = document.createElement('button'); go.className = 'accent'; go.textContent = t('reconnect.button');
+  go.onclick = () => openReconnect(move);
+  const no = document.createElement('button'); no.className = 'link'; no.textContent = t('reconnect.dismiss');
+  no.onclick = () => { try { localStorage.setItem(moveDismissKey(repo, move.newUrl, move.updatedAt), '1'); } catch {} el.classList.add('hidden'); };
+  acts.appendChild(go); acts.appendChild(no);
+}
+
+/** The move currently up in the banner, if any - so runPull knows whether to suppress. */
+function trustedActiveMove() {
+  const c = state.overview && state.overview.coordination;
+  if (!c || !c.remoteMoveTrusted || !c.remoteMove) return null;
+  if (sameUrlClient(c.originUrl, c.remoteMove.newUrl)) return null;
+  try {
+    if (localStorage.getItem(moveDismissKey(state.repo, c.remoteMove.newUrl, c.remoteMove.updatedAt)) === '1') return null;
+  } catch {}
+  return c.remoteMove;
+}
+
+function hostOf(url) {
+  const u = String(url || '');
+  const m = /^[a-z]+:\/\/([^/]+)/i.exec(u) || /^[^@]+@([^:]+):/.exec(u);
+  return m ? m[1] : u;
+}
+function sameUrlClient(a, b) {
+  // Must match normUrl in the engine (lock-core.js) byte-for-byte. scp `user@host:path` and
+  // `ssh://user@host/path` are one remote: drop the userinfo from BOTH so an origin already
+  // at the new address is recognised and the banner does not nag. Scheme is left alone. Only
+  // scheme+host is lowercased - the path is case-sensitive on self-hosted backends, so
+  // folding it would equate two different repos and hide a real move.
+  const norm = (u) => String(u || '').trim()
+    .replace(/^[\w.-]+@([^:/]+):/, 'ssh://$1/')
+    .replace(/^(ssh:\/\/)[^/@]+@/, '$1')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '')
+    .replace(/^[a-z]+:\/\/[^/]+/i, (m) => m.toLowerCase());
+  return norm(a) === norm(b);
+}
+
+/** Confirm before repointing this origin. The URL is FROZEN here. */
+async function openReconnect(move) {
+  const newUrl = move.newUrl;
+  const oldUrl = move.oldUrl || (state.overview && state.overview.coordination && state.overview.coordination.originUrl) || '';
+  $('reconnect-old').textContent = oldUrl;
+  $('reconnect-new').textContent = newUrl;
+  $('reconnect-warn').textContent = '';
+  // Wire the confirm button to THIS url synchronously, before any await. The button is a
+  // static modal control, so if the handler were installed only after the pre-flight
+  // awaited, a click during that window would fire the handler left by a PREVIOUS open -
+  // frozen to a different move - and repoint origin to a URL other than the one on screen.
+  // Setting the URL text and the handler together, before yielding, keeps them in lockstep.
+  $('reconnect-go').disabled = false;
+  $('reconnect-go').onclick = async () => {
+    $('reconnect-go').disabled = true;
+    const r = await invoke('git:setRemoteUrl', { repo: state.repo, name: (state.overview.coordination.remote || 'origin'), url: newUrl }).catch(() => null);
+    $('reconnect-go').disabled = false;
+    if (!r || !r.ok) { toast((r && r.stderr) || t('reconnect.failed'), 'err'); return; }
+    logEvent('info', t('reconnect.done', { url: newUrl }));
+    toast(t('reconnect.doneToast'), 'ok');
+    $('reconnect-modal').classList.add('hidden');
+    await refreshActive();
+  };
+  $('reconnect-modal').classList.remove('hidden');
+  focusField($('reconnect-cancel'));
+  // Pre-flight: is the new URL reachable, and does it carry the coordination branch? This
+  // only annotates a warning - it must not gate the button. A result that lands after the
+  // modal has moved on to a different URL is stale and is dropped.
+  const reg = await invoke('git:remoteHasRegistry', { repo: state.repo, url: newUrl }).catch(() => null);
+  if ($('reconnect-new').textContent !== newUrl) return;
+  if (reg && reg.ok === false) $('reconnect-warn').textContent = t('reconnect.unreachable');
+  else if (reg && reg.ok && !reg.hasRegistry) $('reconnect-warn').textContent = t('reconnect.noRegistry');
+}
+
+/** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
+function openAnnounce() {
+  $('announce-url').value = '';
+  $('announce-hint').textContent = '';
+  $('announce-modal').classList.remove('hidden');
+  focusField($('announce-url'));
+  $('announce-go').onclick = async () => {
+    const url = $('announce-url').value.trim();
+    $('announce-go').disabled = true;
+    $('announce-hint').textContent = t('announce.checking');
+    const test = await invoke('git:testRemote', { repo: state.repo, url }).catch(() => null);
+    if (!test || !test.ok) { $('announce-hint').textContent = (test && test.stderr) || t('announce.badUrl'); $('announce-go').disabled = false; return; }
+    const r = await invoke('lock:announceRemoteMove', { repo: state.repo, url }).catch(() => null);
+    $('announce-go').disabled = false;
+    if (!r || !r.ok) { $('announce-hint').textContent = (r && r.error) || t('announce.failed'); return; }
+    logEvent('info', t('announce.logged', { url }));
+    toast(t('announce.done'), 'ok');
+    $('announce-modal').classList.add('hidden');
+    await refreshActive();
+  };
+}
+
+/** The owner-only announce control in the Coordination bar. */
+function renderMoveControl(c) {
+  const row = $('move-row'); const btn = $('btn-announce-move'); const st = $('move-status');
+  if (!row || !c || !c.initialized) { if (row) row.classList.add('hidden'); return; }
+  row.classList.remove('hidden');
+  const isOwner = c.isOwner;
+  btn.disabled = !isOwner;
+  btn.title = isOwner ? '' : t('coord.announceOwnerOnly', { name: c.remoteMoveOwnerName || shortOwner(c.remoteMoveOwnerId) });
+  if (c.remoteMove && c.remoteMoveTrusted) {
+    st.textContent = t('coord.moveActive', { url: c.remoteMove.newUrl });
+    // The owner can withdraw once everyone has reconnected.
+    if (isOwner) { btn.textContent = t('coord.withdrawMove'); btn.disabled = false; btn.onclick = withdrawMove; return; }
+  } else {
+    st.textContent = isOwner ? '' : (c.remoteMoveOwnerName ? t('coord.ownerIs', { name: c.remoteMoveOwnerName }) : '');
+  }
+  btn.textContent = t('coord.announceMove');
+  btn.onclick = openAnnounce;
+}
+async function withdrawMove() {
+  if (!confirm(t('coord.withdrawConfirm'))) return;
+  const r = await invoke('lock:clearRemoteMove', { repo: state.repo }).catch(() => null);
+  if (!r || !r.ok) { toast((r && r.error) || t('announce.failed'), 'err'); return; }
+  logEvent('info', t('coord.moveWithdrawn'));
+  toast(t('coord.moveWithdrawnToast'), 'ok');
+  await refreshActive();
+}
+
 function renderStaleSection() {
   const sec = $('stale-section');
   if (!sec) return;
@@ -3549,6 +3783,7 @@ const MERGEABLE_EXT = ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py',
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   renderStaleSection();
+  renderMoveControl((state.overview && state.overview.coordination) || null);
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
@@ -4352,7 +4587,31 @@ async function runPull() {
   await withBusy(async () => {
     const r = await invoke('git:pull', { repo: state.repo, remote, branch, rebase, stash });
     if (r && r.ok === false) {
-      toast(r.stderr || r.error || 'Pull failed', 'err');
+      const err = String(r.stderr || r.error || '');
+      // Local changes block the merge. The app already has a stash option; offer to
+      // use it and retry rather than leaving the person with a wall of git text.
+      if (!stash && /would be overwritten by merge|commit your changes or stash/i.test(err)) {
+        logEvent('warn', t('pull.wouldOverwrite'));
+        if (confirm(t('pull.stashOffer'))) {
+          const r2 = await invoke('git:pull', { repo: state.repo, remote, branch, rebase, stash: true }).catch(() => null);
+          if (r2 && r2.ok !== false) {
+            toast(r2.stashConflict ? t('pull.stashedConflict') : t('pull.stashedOk'), r2.stashConflict ? 'warn' : 'ok');
+            await refreshActive(); return;
+          }
+          toast((r2 && (r2.stderr || r2.error)) || t('pull.failed'), 'err'); return;
+        }
+        return;
+      }
+      // No shared history. Never auto --allow-unrelated-histories: it fuses two
+      // unrelated trees and is almost always the wrong answer. Explain it instead -
+      // it usually means the repository was re-created or origin moved.
+      if (/refusing to merge unrelated histories/i.test(err)) {
+        logEvent('err', t('pull.unrelated'));
+        toast(t('pull.unrelatedToast'), 'err');
+        termWrite(err, 'err');
+        return;
+      }
+      toast(err || 'Pull failed', 'err');
       return;
     }
     // A stash that would not reapply is the one outcome the user MUST notice: the pull
