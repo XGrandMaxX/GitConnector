@@ -24,6 +24,63 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.1
+
+<!-- short
+- **The coordination branch is out of the commit history** - it was walked in through a stale remote HEAD.
+- **The commit detail no longer paints over the console**
+- **Git console and Log look like tabs now**, and Clear is hidden on the log tab.
+- **Right-click a remote branch**: check out, copy, or delete it from the server.
+- **Commit authors show their GitLab avatar**
+-->
+
+<!-- ru
+- **Ветка координации больше не показывается в истории коммитов.** Обход `--all` берёт и
+  `refs/remotes/*/HEAD`, а этот symref устаревает - и указывал прямо на `claude-connector`,
+  затаскивая реестр в граф с чёрного хода. Теперь исключены и remote-HEAD, и локальная
+  ветка с этим именем, а метка `origin/HEAD` не рисуется отдельным чипом («HEAD -> dev»
+  остаётся - она говорит, на какой вы ветке).
+
+- **Деталь коммита больше не наезжает на консоль.** При растянутой консоли панель детали
+  держала свою минимальную высоту и рисовалась ниже собственных границ, поверх консоли.
+  Теперь содержимое обрезается по границе вида - каждая панель внутри скроллится сама.
+
+- **Git console и Log стали вкладками, а не двумя ссылками рядом с Clear и Hide.** Заодно
+  убран дублирующийся заголовок, а **Clear скрыт на вкладке Log** - чистить там нечего.
+
+- **Правый клик по серверной ветке:** checkout, скопировать имя и «Удалить с сервера…».
+  Удаление спрашивает дважды, и второй вопрос называет репозиторий, из которого ветка
+  исчезнет. Ветку координации удалить нельзя - на ней держатся замки всей команды.
+
+- **У авторов коммитов появились аватарки из GitLab.** Буква-инициал рисуется сразу и
+  всегда, картинка подменяет её в том же кружке. Нет сети или адрес без аватарки - остаётся
+  буква. Картинки забираются в основном процессе, чтобы не ослаблять запрет на внешние
+  изображения в интерфейсе.
+-->
+
+- **The coordination branch is out of the commit history.** The walk excluded it, but `--all`
+  also takes `refs/remotes/*/HEAD`, and that symref goes stale - it pointed straight at
+  `claude-connector` and walked the registry back in through the side door. Remote HEAD
+  symrefs and a local branch of that name are excluded now, and `origin/HEAD` is no longer
+  drawn as a chip of its own ("HEAD -> dev" stays: that one says which branch you are on).
+
+- **The commit detail no longer paints over the console.** With the console dragged tall, the
+  detail pane kept its minimum height and simply drew past its own bottom edge, over the
+  panel below. Views clip their content now - every pane inside scrolls on its own.
+
+- **Git console and Log read as tabs**, not as two more links beside Clear and Hide, and the
+  panel stopped repeating the name of a tab next to it. **Clear is hidden on the log tab** -
+  it empties the git console and has nothing to act on there.
+
+- **Right-click a remote branch**: check it out, copy its name, or delete it from the server.
+  That last one asks twice, and the second question names the repository it is about to
+  vanish from. The coordination branch is refused - the team's claims live on it.
+
+- **Commit authors show the avatar GitLab knows them by.** The initial is drawn first and
+  always; a real picture replaces it in the same circle, so nothing moves when it lands. No
+  network, or an address with no picture, simply keeps the letter. The images are fetched in
+  the main process so the interface keeps its ban on loading anything external.
+
 ## 0.18.0
 
 <!-- short
