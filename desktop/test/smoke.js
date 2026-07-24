@@ -111,6 +111,10 @@ CANNED['app:whatsNew'].versions = [{
   version: '9.9.0-beta.1',
   items: [{ title: 'Something untested', body: 'shipped as a beta', highlight: false }],
 }].concat(CANNED['app:whatsNew'].versions || []);
+// One transparent pixel: enough to prove a real picture replaces the initial.
+CANNED['app:avatars'] = {
+  'grandmax@example.com': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+};
 let syncCalls = 0;
 let fullFileCalls = 0;
 let unstageCalls = 0;
@@ -591,6 +595,28 @@ const DRIVE_FOCUS = `(async () => {
     document.getElementById('reconnect-modal').classList.add('hidden');
   } catch (e) { seen.reconnectApplyError = String(e && e.message || e); }
 
+  // ---- avatars: initial first, real picture in place afterwards ----
+  try {
+    // The stub answers every request with the whole canned map, so the commit list above
+    // has already cached this one. Start from nothing, or "initial first" cannot be seen.
+    avatarCache.clear();
+    avatarAsked.clear();
+    var avHost = document.createElement('div');
+    avHost.innerHTML = avatarHTML('GrandMax', 'GrandMax@Example.com');
+    document.body.appendChild(avHost);
+    seen.avatarInitialFirst = !!avHost.querySelector('.avatar') && !avHost.querySelector('.avatar img');
+    await loadAvatars(['GrandMax@Example.com']);
+    seen.avatarSwappedIn = !!avHost.querySelector('.avatar.has-pic img');
+    // An address nobody has a picture for keeps its initial rather than going blank.
+    var avHost2 = document.createElement('div');
+    avHost2.innerHTML = avatarHTML('NeTBoyBot', 'nobody@example.com');
+    document.body.appendChild(avHost2);
+    await loadAvatars(['nobody@example.com']);
+    seen.avatarKeepsInitial = !avHost2.querySelector('img') &&
+      (avHost2.querySelector('.avatar').textContent || '').trim() === 'N';
+    avHost.remove(); avHost2.remove();
+  } catch (e) { seen.avatarError = String(e && e.message || e); }
+
   // ---- Del is an unstage key ----
   // It used to open a dialog whose other button threw the work away for good, one key
   // over from Backspace. Last in this driver: unstaging refreshes from the canned
@@ -1057,6 +1083,10 @@ app.whenReady().then(async () => {
   check('...the host is case-insensitive', focusSeen.sameUrlHostCase === true);
   check('...but the path is case-sensitive (self-hosted repos differ by case)', focusSeen.sameUrlPathCase === true);
   check('...and a different scheme stays a different remote', focusSeen.sameUrlKeepsScheme === true);
+  check('the avatar block ran without error', !focusSeen.avatarError, focusSeen.avatarError || '');
+  check('an author is drawn as an initial before any picture arrives', focusSeen.avatarInitialFirst === true);
+  check('...and a real avatar replaces it in place', focusSeen.avatarSwappedIn === true);
+  check('...while an author with no picture keeps the initial', focusSeen.avatarKeepsInitial === true);
   check('the reconnect-apply block ran without error', !focusSeen.reconnectApplyError, focusSeen.reconnectApplyError || '');
   check('reconnect shows the latest announced URL', focusSeen.reconnectShowsLatest === true);
   check('...and confirming applies exactly that URL', focusSeen.reconnectAppliedShown === true);

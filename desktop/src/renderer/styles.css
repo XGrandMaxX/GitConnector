@@ -423,7 +423,10 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .commit-table .c-msg.head { font-weight: 700; }
 .commit-table .col-author { width: 170px; }
 .commit-table .c-author .who { display: inline-flex; align-items: center; gap: 6px; overflow: hidden; }
-.avatar { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: calc(10px * var(--fs)); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; text-transform: uppercase; }
+.avatar { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: calc(10px * var(--fs)); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; text-transform: uppercase; overflow: hidden; }
+/* A real picture replaces the initial in the same circle, so nothing shifts when it lands. */
+.avatar.has-pic { background: none !important; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .commit-table .c-author .an { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
 .commit-table .col-sha { width: 100px; }
 .commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); }

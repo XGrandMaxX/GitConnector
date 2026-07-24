@@ -2877,9 +2877,47 @@ function hashHue(s) {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return h;
 }
-function avatarHTML(author) {
+/**
+ * The picture GitLab shows for an author, once it is known.
+ *
+ * The coloured initial is drawn first and always: it needs nothing, it is never wrong, and
+ * the list must not wait on a network call to show who wrote a commit. Real avatars arrive
+ * afterwards and replace it in place. Anyone without one - or on a machine with no way to
+ * reach GitLab - simply keeps the initial.
+ */
+const avatarCache = new Map(); // lowercased email -> data: URI
+const avatarAsked = new Set();
+
+function avatarHTML(author, email) {
+  const key = String(email || '').trim().toLowerCase();
   const color = AVATAR_COLORS[hashHue(author || '?') % AVATAR_COLORS.length];
-  return `<span class="avatar" style="background:${color}">${esc((author || '?').trim()[0] || '?')}</span>`;
+  const at = key ? ` data-av="${esc(key)}"` : '';
+  const pic = key && avatarCache.get(key);
+  if (pic) return `<span class="avatar has-pic"${at}><img src="${esc(pic)}" alt="" /></span>`;
+  return `<span class="avatar"${at} style="background:${color}">${esc((author || '?').trim()[0] || '?')}</span>`;
+}
+
+/** Ask for the ones we have not asked about, then swap them in wherever they are drawn. */
+async function loadAvatars(emails) {
+  const want = [...new Set((emails || [])
+    .map((e) => String(e || '').trim().toLowerCase())
+    .filter((e) => e && !avatarCache.has(e) && !avatarAsked.has(e)))];
+  if (!want.length) return;
+  for (const e of want) avatarAsked.add(e);
+  const got = await invoke('app:avatars', { emails: want }).catch(() => null);
+  if (!got) return;
+  let any = false;
+  for (const [email, uri] of Object.entries(got)) {
+    if (!uri) continue;
+    avatarCache.set(email, uri);
+    any = true;
+    for (const el of document.querySelectorAll(`.avatar[data-av="${CSS.escape(email)}"]`)) {
+      el.classList.add('has-pic');
+      el.style.background = '';
+      el.innerHTML = `<img src="${esc(uri)}" alt="" />`;
+    }
+  }
+  return any;
 }
 /**
  * The chips on a commit row: which branches and tags point at it.
@@ -3116,7 +3154,7 @@ function commitRowEl(c, i, gw) {
   tr.innerHTML =
     `<td class="c-graph">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
     `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${esc(c.subject)}</span></td>` +
-    `<td class="c-author"><span class="who">${avatarHTML(c.author)}<span class="an">${esc(c.author)}</span></span></td>` +
+    `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}<span class="an">${esc(c.author)}</span></span></td>` +
     `<td class="c-sha">${syncDot(c)}${esc(c.short)}</td>` +
     `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
   // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
@@ -3154,6 +3192,9 @@ function renderCommitRows(force) {
   if (end < total) frag.appendChild(spacerRow(total - end));
   tb.innerHTML = '';
   tb.appendChild(frag);
+  // Only the rows actually on screen: scrolling a long history should not fetch a picture
+  // for every author who ever committed.
+  loadAvatars(state.commits.slice(start, end).map((c) => c && c.email));
 }
 
 /** Bring a commit into view by index, drawing its row if it is outside the window. */
@@ -3220,7 +3261,7 @@ async function renderCommitTab(c, files) {
     // Fork's order, which is what this panel is measured against: who and when, then the
     // identifying rows, then the message. The message last means it can run as long as it
     // likes without pushing anything the reader needs above it off the top.
-    `<div class="ci-head">${avatarHTML(det.author || c.author)}<div class="ci-who">` +
+    `<div class="ci-head">${avatarHTML(det.author || c.author, det.email || c.email)}<div class="ci-who">` +
       `<div><b>${esc(det.author || c.author)}</b> <span class="muted">${esc(det.email || '')}</span></div>` +
       `<div class="muted ci-when">${esc(when)}</div></div></div>` +
     (det.refs && det.refs.length ? `<div class="ci-row"><span class="ci-k">Refs</span><span class="ci-v">${reflabelHTML(det.refs)}</span></div>` : '') +
@@ -3228,6 +3269,7 @@ async function renderCommitTab(c, files) {
     (parents ? `<div class="ci-row"><span class="ci-k">Parents</span><span class="ci-v">${parents}</span></div>` : '') +
     `<div class="ci-subject">${esc(det.subject || c.subject)}</div>` +
     (det.body ? `<div class="ci-body">${esc(det.body)}</div>` : '');
+  loadAvatars([det.email || c.email]);
   for (const a of info.querySelectorAll('.plink')) {
     a.onclick = () => {
       const p = state.commits.find((x) => x.sha === a.dataset.sha);

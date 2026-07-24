@@ -378,6 +378,7 @@ async function pollActiveRepo() {
 
 app.whenReady().then(() => {
   appSettings.init(app.getPath('userData'));
+  require('./avatars').init(app.getPath('userData'));
   // Keep the OS "launch at login" entry in step with the setting on every start, so the
   // default-on takes effect on the first packaged run and a later change is honoured.
   applyAutoStart(appSettings.get().autoStart !== false);
@@ -494,6 +495,12 @@ app.whenReady().then(() => {
   ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('app:version', () => ({ ok: true, data: app.getVersion() }));
+  // Avatars are fetched here, never in the renderer: its CSP allows images from 'self' and
+  // data: only, and that is worth keeping. Failure is silent - the interface keeps initials.
+  ipcMain.handle('app:avatars', async (_e, { emails, size } = {}) => {
+    try { return { ok: true, data: await require('./avatars').forEmails(emails, size || 48) }; }
+    catch { return { ok: true, data: {} }; }
+  });
   ipcMain.handle('update:builds', () => updater.builds().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:installBuild', (_e, { file } = {}) =>
     updater.installBuild(file).then((d) => ({ ok: true, data: d })));
