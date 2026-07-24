@@ -706,6 +706,10 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .wn-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
 .wn-num { font-weight: 700; font-size: calc(14px * var(--fs)); }
 .wn-now { font-size: calc(10px * var(--fs)); font-weight: 600; color: var(--green); border: 1px solid var(--green); border-radius: 999px; padding: 1px 7px; }
+/* Red, same as the builds list: wherever a beta is named it has to say it is untested,
+   or a changelog entry reads exactly like a stable one. */
+.wn-num.beta { color: var(--red); }
+.wn-beta { font-size: calc(10px * var(--fs)); font-weight: 600; color: var(--red); border: 1px solid var(--red); border-radius: 999px; padding: 1px 7px; }
 .wn-item { display: flex; gap: 8px; padding: 5px 0; }
 .wn-mark { flex: none; width: 16px; text-align: center; color: var(--text-faint); }
 .wn-item.big .wn-mark { color: var(--gold); }
@@ -1015,12 +1019,16 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 #move-row #btn-announce-move[disabled] { opacity: 0.5; cursor: not-allowed; }
 
 /* The event log, sharing the console panel. */
-.log-out { flex: 1; overflow: auto; padding: 4px 0; font-size: calc(11.5px * var(--fs)); }
+.log-out { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; font-size: calc(11.5px * var(--fs)); }
 .log-empty { padding: 10px 12px; color: var(--text-faint); }
-.log-row { display: flex; gap: 10px; padding: 3px 12px; border-bottom: 1px solid var(--line); }
+/* align-items keeps a wrapped message top-aligned with its time instead of centred. */
+.log-row { display: flex; gap: 10px; padding: 3px 12px; border-bottom: 1px solid var(--line); align-items: flex-start; }
 .log-row .log-when { flex: none; width: 66px; color: var(--text-faint); font-size: calc(10px * var(--fs)); }
-.log-row .log-msg { flex: 1; min-width: 0; }
-.log-row.err .log-msg { color: var(--red); }
-.log-row.warn .log-msg { color: var(--gold); }
+/* `anywhere`, not `break-word`: a logged URL has no spaces to break at, and only `anywhere`
+   also shrinks the item's MIN-CONTENT width. Without it the flex item collapsed to zero and
+   the text spilled out of a 15px-tall row, so the next entry painted straight over it. */
+.log-row .log-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.log-row.log-err .log-msg { color: var(--red); }
+.log-row.log-warn .log-msg { color: var(--gold); }
 .term-tab { opacity: 0.6; }
 .term-tab.active { opacity: 1; font-weight: 600; }

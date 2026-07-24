@@ -473,7 +473,11 @@
               <input id="branch-name" type="text" placeholder="feature/my-change" spellcheck="false" />
               <div id="branch-hint" class="set-hint"></div>
             </div>
-            <div class="set-row"><label data-i18n="ui.startingFrom">Starting from</label><span id="branch-from" class="set-readonly"></span></div>
+            <div class="set-row">
+              <label data-i18n="ui.startingFrom">Starting from</label>
+              <span id="branch-from" class="set-readonly"></span>
+              <div id="branch-from-repo" class="set-hint"></div>
+            </div>
             <label class="set-check"><input type="checkbox" id="branch-checkout" checked /> <span data-i18n="ui.switchAfterCreate">Switch to it after creating</span></label>
           </div>
           <div class="modal-foot">

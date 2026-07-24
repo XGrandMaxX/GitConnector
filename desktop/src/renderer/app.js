@@ -88,7 +88,10 @@ function renderEventLog() {
   if (!ul) return;
   if (!eventLog.length) { ul.innerHTML = '<div class="log-empty">' + esc(t('log.empty')) + '</div>'; return; }
   ul.innerHTML = eventLog.map((e) =>
-    '<div class="log-row ' + (e.level === 'err' ? 'err' : e.level === 'warn' ? 'warn' : 'info') + '">' +
+    // Namespaced level classes. A bare "info" collided with the global .info badge - the
+    // little round (!) - which is display:inline-flex, 15px square and flex:none, so an
+    // info row became that badge: its text spilled out and the next row painted over it.
+    '<div class="log-row ' + (e.level === 'err' ? 'log-err' : e.level === 'warn' ? 'log-warn' : 'log-info') + '">' +
       '<span class="log-when">' + esc(shortWhenAgo(e.at)) + '</span>' +
       '<span class="log-msg">' + esc(e.message) + (e.count > 1 ? ' \u00d7' + e.count : '') + '</span>' +
     '</div>').join('');
@@ -1283,8 +1286,13 @@ async function openWhatsNew() {
     const list = ru && v.itemsRu && v.itemsRu.length ? v.itemsRu : v.items;
     const big = list.filter((i) => i.highlight);
     const rest = list.filter((i) => !i.highlight);
+    // A prerelease tag is what makes a build a beta - the same test the release pipeline
+    // uses to pick its channel. Marked wherever the version is named, or an untested build
+    // reads exactly like a stable one in the changelog.
+    const beta = /-/.test(String(v.version || ''));
     return '<div class="wn-ver">' +
-      '<div class="wn-head"><span class="wn-num">' + esc(v.version) + '</span>' +
+      '<div class="wn-head"><span class="wn-num' + (beta ? ' beta' : '') + '">' + esc(v.version) + '</span>' +
+        (beta ? '<span class="wn-beta">beta</span>' : '') +
         (v.version === current ? '<span class="wn-now">' + esc(t('wn.installed')) + '</span>' : '') + '</div>' +
       (big.length
         ? '<div class="wn-big-band"><div class="wn-band-title">Speed and optimisation</div>' +
@@ -1293,7 +1301,10 @@ async function openWhatsNew() {
       rest.map(item).join('') +
     '</div>';
   }).join('');
-  note.textContent = current ? t('wn.installedVersion', { v: current }) : '';
+  note.innerHTML = current
+    ? esc(t('wn.installedVersion', { v: current })) +
+      (/-/.test(String(current)) ? ' <span class="wn-beta">beta</span>' : '')
+    : '';
 }
 function closeWhatsNew() { $('whatsnew-modal').classList.add('hidden'); }
 
@@ -1308,6 +1319,29 @@ function closeWhatsNew() { $('whatsnew-modal').classList.add('hidden'); }
  *   which is what the "+ New" button means; the branch context menu passes the branch it
  *   was opened on, so "New branch" on dev starts from dev without switching to it first.
  */
+/**
+ * Which repository a starting point belongs to, as {remote, url}, or null.
+ *
+ * A local branch answers with the remote it tracks - that is the repository the new branch
+ * will end up pushed to - and falls back to the coordination remote when it tracks nothing
+ * yet. A remote branch names its remote outright. Checked in that order because a local
+ * branch may perfectly well be called feature/x, and splitting on the first slash would
+ * otherwise read "feature" as a remote.
+ */
+function startPointRepo(ref) {
+  const b = state.branches || {};
+  const urls = b.remoteUrls || {};
+  const named = (remote) => (remote && urls[remote] ? { remote, url: urls[remote] } : null);
+  const local = (b.local || []).find((x) => x.name === ref);
+  if (local || ref === 'HEAD' || !ref.includes('/')) {
+    const up = local && local.upstream;
+    const tracked = up && up.includes('/') ? up.slice(0, up.indexOf('/')) : '';
+    return named(tracked) ||
+      named((state.overview && state.overview.coordination && state.overview.coordination.remote) || 'origin');
+  }
+  return named(ref.slice(0, ref.indexOf('/')));
+}
+
 function openBranchDialog(from) {
   if (!state.repo) return;
   // Only a string is a branch. Wiring this straight onto a button hands it the click
@@ -1318,6 +1352,10 @@ function openBranchDialog(from) {
   const cur = base || (state.overview && state.overview.branch && state.overview.branch.branch) || 'HEAD';
   $('branch-modal').dataset.from = base;
   $('branch-from').textContent = cur;
+  // Which repository that starting point is from, spelled out: "dev" alone does not say
+  // whether the branch about to be made belongs to the work repo or somebody's fork.
+  const src = startPointRepo(cur);
+  $('branch-from-repo').textContent = src ? t('tip.remoteRepoUrl', { remote: src.remote, url: src.url }) : '';
   $('branch-name').value = '';
   $('branch-checkout').checked = true;
   $('branch-hint').textContent = '';

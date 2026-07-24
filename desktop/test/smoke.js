@@ -106,6 +106,10 @@ CANNED['app:whatsNew'].versions = [{
     { title: 'Something got faster', body: 'measured', highlight: true },
     { title: 'Something got fixed', body: 'also measured', highlight: false },
   ],
+}, {
+  // A prerelease alongside it: the panel has to mark this one and leave 9.9.9 alone.
+  version: '9.9.0-beta.1',
+  items: [{ title: 'Something untested', body: 'shipped as a beta', highlight: false }],
 }].concat(CANNED['app:whatsNew'].versions || []);
 let syncCalls = 0;
 let fullFileCalls = 0;
@@ -193,6 +197,15 @@ const DRIVE_FOCUS = `(async () => {
   const vs = (wn && wn.data && wn.data.versions) || [];
   seen.wnExpectedBig = vs.reduce((n, v) => n + v.items.filter((i) => i.highlight).length, 0);
   seen.wnBigRendered = document.querySelectorAll('#whatsnew-body .wn-item.big').length;
+  // A beta has to say so wherever it is named, or its entry reads like a stable release.
+  const headOf = (num) => Array.from(document.querySelectorAll('#whatsnew-body .wn-ver'))
+    .find((h) => { const n = h.querySelector('.wn-num'); return n && n.textContent.trim() === num; });
+  const betaHead = headOf('9.9.0-beta.1');
+  const stableHead = headOf('9.9.9');
+  seen.wnBetaBadged = !!(betaHead && betaHead.querySelector('.wn-beta') &&
+    betaHead.querySelector('.wn-num').classList.contains('beta'));
+  seen.wnStableUnbadged = !!(stableHead && !stableHead.querySelector('.wn-beta') &&
+    !stableHead.querySelector('.wn-num').classList.contains('beta'));
   closeWhatsNew();
 
   // Coordination keeps itself current: opening the tab syncs at once rather than
@@ -484,6 +497,25 @@ const DRIVE_FOCUS = `(async () => {
     seen.logDropsRoutine = !eventLog.some(function (e) { return /Pulled|Fetched/.test(e.message); });
     showLogTab(true);
     seen.logRendered = document.querySelectorAll('#log-out .log-row').length;
+
+    // Rows must not paint on top of one another. An info row once carried a bare "info"
+    // class, which matched the global round (!) badge rule - inline-flex, 15px square,
+    // flex:none - so the row became a badge, a long URL spilled out of it and the next
+    // entry was drawn over the top. Measured, because it is a layout bug: nothing throws.
+    document.querySelector('.term-wrap').classList.remove('hidden');
+    eventLog.length = 0;
+    logEvent('info', 'Announce origin move to https://gitlab.com/ashen-depths/ashen-swarm.git');
+    logEvent('err', 'could not reach origin to tell the team; nothing changed.');
+    showLogTab(true);
+    var lrows = Array.from(document.querySelectorAll('#log-out .log-row')).map(function (r) {
+      var b = r.getBoundingClientRect();
+      var m = r.querySelector('.log-msg').getBoundingClientRect();
+      return { top: b.top, h: b.height, w: b.width, mh: m.height, mw: m.width };
+    });
+    seen.logRowCount = lrows.length;
+    seen.logRowsFullWidth = lrows.length === 2 && lrows.every(function (r) { return r.w > 200 && r.mw > 100; });
+    seen.logRowsNoOverlap = lrows.length === 2 && lrows[1].top >= lrows[0].top + lrows[0].mh;
+    document.querySelector('.term-wrap').classList.add('hidden');
     showLogTab(false);
 
     var mk = function (over) {
@@ -767,8 +799,11 @@ const DRIVE = `(() => {
       { name: 'UI_Update_#5', current: true, ahead: 1, behind: 0, upstream: 'origin/dev' },
       { name: 'dev', current: false, ahead: 0, behind: 2, upstream: 'origin/dev' },
     ],
-    remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
-    remoteUrls: { origin: 'https://gitlab.com/XGrandMaxX/ashenswarm.git' },
+    remote: [{ name: 'origin/dev' }, { name: 'origin/main' }, { name: 'personal/main' }],
+    remoteUrls: {
+      origin: 'https://gitlab.com/XGrandMaxX/ashenswarm.git',
+      personal: 'https://gitlab.com/someone/fork.git',
+    },
   });
   out.branchRows = document.querySelectorAll('#side-branches li').length;
   // Hovering a remote branch reveals which repository its remote points at.
@@ -802,6 +837,13 @@ const DRIVE = `(() => {
   // New branch from the menu must start from THAT branch, not from HEAD.
   openBranchDialog('dev');
   out.branchFromField = (document.getElementById('branch-from').textContent || '').trim();
+  // ...and it says which repository that starting point belongs to. "dev" on its own does
+  // not tell you whether the new branch lands in the work repo or in somebody's fork.
+  out.branchFromRepo = (document.getElementById('branch-from-repo').textContent || '').trim();
+  closeBranchDialog();
+  // A remote branch names its own remote, not the one the current branch tracks.
+  openBranchDialog('personal/main');
+  out.branchFromRepoRemote = (document.getElementById('branch-from-repo').textContent || '').trim();
   closeBranchDialog();
 
   // ...and from the "+ New" button it must start from HEAD. Driven by a real click,
@@ -902,6 +944,12 @@ app.whenReady().then(async () => {
   check('New branch from the + button starts from the current branch',
     out.branchFromButton === 'dev' && out.branchFromDataset === '',
     JSON.stringify({ shown: out.branchFromButton, sentToGit: out.branchFromDataset }));
+  check('...and says which repository the starting point is from',
+    /origin/.test(out.branchFromRepo) && out.branchFromRepo.includes('https://gitlab.com/XGrandMaxX/ashenswarm.git'),
+    JSON.stringify(out.branchFromRepo));
+  check('...a remote branch names ITS remote, not the tracked one',
+    /personal/.test(out.branchFromRepoRemote) && out.branchFromRepoRemote.includes('https://gitlab.com/someone/fork.git'),
+    JSON.stringify(out.branchFromRepoRemote));
   check('a branch with no upstream still shows what is waiting on the shared branch',
     focusSeen.behindBadge === '3' && focusSeen.behindGlow === true,
     JSON.stringify({ badge: focusSeen.behindBadge, glow: focusSeen.behindGlow }));
@@ -983,6 +1031,10 @@ app.whenReady().then(async () => {
     JSON.stringify({ err: focusSeen.logKeepsErrors, warn: focusSeen.logKeepsWarns }));
   check('...and drops routine successes like Pulled/Fetched', focusSeen.logDropsRoutine === true);
   check('...and renders them in the log tab', focusSeen.logRendered >= 2, String(focusSeen.logRendered));
+  check('...a log row spans the panel instead of collapsing to a badge',
+    focusSeen.logRowsFullWidth === true, JSON.stringify({ rows: focusSeen.logRowCount }));
+  check('...and a long URL never makes one row paint over the next',
+    focusSeen.logRowsNoOverlap === true, JSON.stringify({ rows: focusSeen.logRowCount }));
   check('a trusted move shows the reconnect banner', focusSeen.bannerOnMove === true);
   check('...hidden once origin is already at the new URL', focusSeen.bannerHiddenWhenApplied === true);
   check('...hidden when the move is not from the owner', focusSeen.bannerHiddenUntrusted === true);
@@ -1054,14 +1106,18 @@ app.whenReady().then(async () => {
     Math.abs(focusSeen.fsCompact / focusSeen.fsNormal - 0.85) < 0.02 &&
     Math.abs(focusSeen.fsSmall / focusSeen.fsNormal - 0.75) < 0.02,
     JSON.stringify({ normal: focusSeen && focusSeen.fsNormal, compact: focusSeen && focusSeen.fsCompact, small: focusSeen && focusSeen.fsSmall }));
+  // The panel carries the last five real versions; the fixture prepends two synthetic ones
+  // (a stable and a beta), so seven is the ceiling - more would mean it stopped trimming.
   check('clicking the brand lists recent versions',
-    focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 6 && focusSeen.wnItems > 0,
+    focusSeen && focusSeen.wnVersions >= 1 && focusSeen.wnVersions <= 7 && focusSeen.wnItems > 0,
     JSON.stringify({ versions: focusSeen && focusSeen.wnVersions, items: focusSeen && focusSeen.wnItems, text: focusSeen && focusSeen.wnEmptyText }));
   check('speed and optimisation items are set apart',
     focusSeen && focusSeen.wnBigRendered === focusSeen.wnExpectedBig &&
     focusSeen.wnBigOutsideBand === 0 &&
     (focusSeen.wnExpectedBig > 0 ? focusSeen.wnBands > 0 : focusSeen.wnBands === 0),
     JSON.stringify({ expected: focusSeen && focusSeen.wnExpectedBig, rendered: focusSeen && focusSeen.wnBigRendered, bands: focusSeen && focusSeen.wnBands, stray: focusSeen && focusSeen.wnBigOutsideBand }));
+  check('a beta version in What\'s new is marked as one', focusSeen.wnBetaBadged === true);
+  check('...and a stable one is not', focusSeen.wnStableUnbadged === true);
   check('a dialog opened while the window had no focus takes the caret when it returns',
     focusSeen.branchWhileUnfocused !== 'branch-name' && focusSeen.branchAfterWindowFocus === 'branch-name',
     JSON.stringify({ during: focusSeen.branchWhileUnfocused, after: focusSeen.branchAfterWindowFocus }));
