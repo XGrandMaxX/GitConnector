@@ -24,6 +24,26 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.0-beta.2
+
+<!-- short
+- **Hover a remote branch to see its repository URL** - and tell origin from origin-old after a move.
+-->
+
+<!-- ru
+- **Наведи на серверную ветку - увидишь URL её репозитория.** В боковой панели ветки
+  показаны как `<remote>/<ветка>`, но не было видно, куда этот remote смотрит - а после
+  переезда origin их может быть два, origin и origin-old, на вид одинаковых, но ведущих в
+  разные репозитории. Теперь при наведении видно fetch-URL remote'а, к какому репозиторию
+  относится ветка - без диалогов.
+-->
+
+- **Hover a remote branch to see its repository URL.** The sidebar lists remote branches as
+  `<remote>/<branch>`, but nothing said where the remote points - and after an origin move
+  there can be two, origin and origin-old, that look alike and lead to different
+  repositories. Hovering a remote branch now shows its remote's fetch URL, so which repo it
+  belongs to is a glance away.
+
 ## 0.18.0-beta.1
 
 <!-- short
