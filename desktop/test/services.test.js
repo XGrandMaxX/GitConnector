@@ -739,6 +739,26 @@ async function main() {
   check('a long list is cut at a line boundary, never mid-sentence',
     capped.length <= notesMod.MAX_CHARS && !capped.endsWith('-'), capped.length + ' chars');
 
+  // ---- version numbers, prerelease included ------------------------------
+  // A beta ships as MAJOR.MINOR.PATCH-prerelease; sync-version must PARSE and ORDER it, or
+  // the release aborts at the version step (which is exactly how the first beta failed to
+  // ship) and the updater cannot compare it against the last published release.
+  console.log('\n[version parsing and ordering]');
+  const sv = require('../build/sync-version');
+  check('a plain version parses', sv.parse('0.18.0') && sv.parse('0.18.0').pre.length === 0);
+  const beta = sv.parse('0.18.0-beta.1');
+  check('a prerelease version parses', !!beta && beta.pre.join('.') === 'beta.1',
+    JSON.stringify(beta));
+  check('...and round-trips through fmt', sv.fmt(beta) === '0.18.0-beta.1');
+  check('garbage is rejected', sv.parse('not.a.version') === null && sv.parse('1.2') === null);
+  const order = (a, b) => sv.cmp(sv.parse(a), sv.parse(b));
+  check('a beta is higher than the last stable', order('0.18.0-beta.1', '0.17.3') === 1);
+  check('...but lower than its own final release', order('0.18.0-beta.1', '0.18.0') === -1);
+  check('...beta.10 is higher than beta.2 (numeric, not lexical)',
+    order('0.18.0-beta.10', '0.18.0-beta.2') === 1);
+  check('...rc outranks beta', order('0.18.0-rc.1', '0.18.0-beta.9') === 1);
+  check('...equal versions compare equal', order('0.18.0-beta.1', '0.18.0-beta.1') === 0);
+
   // ---- updater: the check that runs at startup ---------------------------
   // It has to fire ONCE. It is wired to the window's did-finish-load, and closing to the
   // tray and reopening builds a new window - so without a guard the offer would reappear
