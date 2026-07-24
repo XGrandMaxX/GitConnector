@@ -919,7 +919,12 @@ function renderSidebarBranchesFrom(b) {
     if (x.name.endsWith('/' + SYNC_BRANCH)) continue;
     const li = document.createElement('li');
     li.innerHTML = `<span class="bico">⬡</span><span class="bname">${esc(x.name)}</span>`;
-    li.title = t('tip.remoteBranchRow', { name: x.name });
+    // Hovering a remote branch also says which repository its remote points at - handy on its
+    // own, and after an origin move it tells origin from origin-old without opening a dialog.
+    const remoteName = x.name.slice(0, x.name.indexOf('/'));
+    const url = b.remoteUrls && b.remoteUrls[remoteName];
+    li.title = t('tip.remoteBranchRow', { name: x.name }) +
+      (url ? '\n' + t('tip.remoteRepoUrl', { remote: remoteName, url }) : '');
     li.onclick = () => checkoutRemote(x.name);
     br.appendChild(li);
   }

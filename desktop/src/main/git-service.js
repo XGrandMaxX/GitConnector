@@ -322,7 +322,17 @@ async function branches(repo) {
     '--format=%(refname:short)\t%(objectname:short)\t%(HEAD)\t%(upstream:short)',
     'refs/heads',
   ]);
-  const remoteRaw = await out(repo, ['for-each-ref', '--format=%(refname:short)\t%(objectname:short)', 'refs/remotes']);
+  const [remoteRaw, remoteVerbose] = await Promise.all([
+    out(repo, ['for-each-ref', '--format=%(refname:short)\t%(objectname:short)', 'refs/remotes']),
+    // The fetch URL of each remote, so the sidebar can say which repository a remote points
+    // at on hover - and after a migration, tell origin from origin-old at a glance.
+    out(repo, ['remote', '-v']),
+  ]);
+  const remoteUrls = {};
+  for (const line of (remoteVerbose || '').split('\n').filter(Boolean)) {
+    const [name, rest] = line.split('\t');
+    if (name && rest && !(name in remoteUrls)) remoteUrls[name] = rest.replace(/\s+\(\w+\)$/, '');
+  }
   // Compute per-branch ahead/behind in PARALLEL (was sequential -> slow with many branches).
   const local = await Promise.all(
     parse(localRaw).map(async ([name, sha, head, upstream]) => {
@@ -346,7 +356,7 @@ async function branches(repo) {
     // coordination registry branch: it is our own bookkeeping, nobody should check it
     // out or push to it, and `log` already excludes it from the graph.
     .filter((b) => b.name.includes('/') && !b.name.endsWith('/HEAD') && !b.name.endsWith('/claude-connector'));
-  return { local, remote };
+  return { local, remote, remoteUrls };
 }
 
 async function diff(repo, file, { staged = false, full = false } = {}) {

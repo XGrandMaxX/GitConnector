@@ -768,8 +768,12 @@ const DRIVE = `(() => {
       { name: 'dev', current: false, ahead: 0, behind: 2, upstream: 'origin/dev' },
     ],
     remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
+    remoteUrls: { origin: 'https://gitlab.com/XGrandMaxX/ashenswarm.git' },
   });
   out.branchRows = document.querySelectorAll('#side-branches li').length;
+  // Hovering a remote branch reveals which repository its remote points at.
+  var remoteRow = document.querySelector('#side-remotes li');
+  out.remoteRowTitle = remoteRow ? (remoteRow.title || '') : '';
   var devRow = Array.from(document.querySelectorAll('#side-branches li'))
     .filter(function (li) { return (li.textContent || '').indexOf('dev') >= 0; })[0];
   if (devRow) {
@@ -882,6 +886,9 @@ app.whenReady().then(async () => {
       JSON.stringify({ onOther: out.branchMenuVisible, onCurrent: out.currentMenuVisible }));
     check('right-clicking a local branch offers all five actions',
       want.every((w) => m.includes(w)), JSON.stringify(m));
+    check('a remote branch row names the repository its remote points at, on hover',
+      /origin/.test(out.remoteRowTitle) && out.remoteRowTitle.includes('https://gitlab.com/XGrandMaxX/ashenswarm.git'),
+      JSON.stringify(out.remoteRowTitle));
     const cur = out.currentBranchMenu || [];
     const off = (label) => (cur.find((i) => i.label === label) || {}).disabled;
     check('...and on the branch you are on, Checkout and Delete are refused',
