@@ -51,6 +51,14 @@ function applyAutoStart(enabled) {
   if (!app.isPackaged) return;
   try {
     app.setLoginItemSettings({ openAtLogin: !!enabled, path: process.execPath, args: ['--autostart'] });
+    // Read it back. Asking Windows for something is not the same as Windows having done it,
+    // and a setting that shows a tick while nothing is registered is worse than no setting:
+    // there is nothing to notice and nothing to investigate. Said out loud, it lands in the
+    // app's own log next to whatever else happened at startup.
+    const got = app.getLoginItemSettings({ path: process.execPath, args: ['--autostart'] });
+    if (!!got.openAtLogin !== !!enabled) {
+      console.log(`[autostart] asked for ${enabled ? 'on' : 'off'}, Windows reports ${got.openAtLogin ? 'on' : 'off'}`);
+    }
   } catch { /* a platform without login items - nothing to do */ }
 }
 let repoManager = null;
@@ -608,6 +616,8 @@ app.on('window-all-closed', () => {
  * ended with "close the application first" instead of just restarting.
  */
 let shuttingDown = false;
+// How long the polite shutdown gets before the process is ended outright.
+const EXIT_GRACE_MS = 1500;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -619,6 +629,23 @@ function shutdown() {
     try { tray.destroy(); } catch { /* ignore */ }
     tray = null;
   }
+  // ...and then leave, whatever the workers are doing.
+  //
+  // terminate() cannot interrupt a worker that is inside a SYNCHRONOUS call, and every git
+  // call is one: it only lands when the worker next returns to its event loop. A fetch
+  // against a remote that is not answering - a dropped VPN, a blocked host - sits there for
+  // the whole network timeout, and Electron will not exit while that thread is alive. So
+  // the process outlived its own quit: still in Task Manager with the window and tray icon
+  // gone, and the next update's installer found its files locked and gave up with "cannot
+  // delete the old application files". Both complaints, one cause.
+  //
+  // Nothing here is worth waiting for. The registry is a git branch: an interrupted fetch
+  // or push is exactly what the installer's force-kill already produces, and settings are
+  // written synchronously as they change. So the tidy path gets a moment, and then the
+  // process ends on its own terms rather than lingering into the next install.
+  setTimeout(() => {
+    try { app.exit(0); } catch { process.exit(0); }
+  }, EXIT_GRACE_MS);
 }
 app.on('before-quit', shutdown);
 app.on('will-quit', shutdown);

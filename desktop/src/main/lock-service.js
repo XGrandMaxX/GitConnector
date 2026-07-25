@@ -49,6 +49,10 @@ function ensureWorker(lane) {
   w.on('exit', () => {
     LANES[lane] = null;
   });
+  // A worker is a servant, never a reason for the app to be alive: unref'd, it still takes
+  // messages and answers them, but it no longer holds the process open on its own. The app
+  // stays running because a window and a tray icon say so, which is the truth.
+  try { w.unref(); } catch { /* older runtimes: the quit deadline covers it */ }
   LANES[lane] = w;
   return w;
 }

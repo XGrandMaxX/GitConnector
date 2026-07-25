@@ -19,6 +19,46 @@
 Var /GLOBAL myPid
 Var /GLOBAL tries
 
+; Removing the old version: retry, never give up on the whole update.
+;
+; The stock step moves every file aside one by one (a rename, so it can put them back if
+; something goes wrong) and ABORTS THE ENTIRE UPDATE the moment a single file will not
+; budge - the uninstaller exits 2 and the installer shows "Cannot delete old application
+; files ... : 2". One transient lock and the update is refused.
+;
+; And a transient lock is ordinary. Windows keeps an executable image mapped for a moment
+; after the process ends, and Defender then reads the freshly closed binaries - 75 MB of
+; them - before letting go. The app itself is dealt with (see above), so what is left is
+; someone else's timing, and the answer to someone else's timing is to wait and try again,
+; not to send the person back to the installer they just ran.
+;
+; So: delete, and if anything survives, wait and delete again for about ten seconds.
+; Anything still held after that is handed to Windows to remove at the next restart, and
+; the new version installs over the top - an update that completes beats one that refuses.
+; A register rather than a named Var on purpose: this macro is only compiled into the
+; UNINSTALLER, and electron-builder builds the two halves in separate passes with warnings
+; treated as errors - so a Var declared here would be "declared but never used" in the
+; installer pass and fail the build outright.
+!macro customRemoveFiles
+  Push $R9
+  StrCpy $R9 0
+  gc_rm_loop:
+    ClearErrors
+    RMDir /r "$INSTDIR"
+    ${ifNot} ${FileExists} "$INSTDIR\*.*"
+      Goto gc_rm_done
+    ${endif}
+    Sleep 700
+    IntOp $R9 $R9 + 1
+    ${if} $R9 < 15
+      Goto gc_rm_loop
+    ${endif}
+    DetailPrint "Some old files are still in use - they will be removed on the next restart."
+    RMDir /r /REBOOTOK "$INSTDIR"
+  gc_rm_done:
+  Pop $R9
+!macroend
+
 !macro customCheckAppRunning
   ${GetProcessInfo} 0 $myPid $1 $2 $3 $4
   ; $3 is our own image name when the installer IS the app (the updater relaunch path).
