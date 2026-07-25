@@ -576,8 +576,10 @@
       <div id="toast" class="toast hidden"></div>
 
       <!-- Settings (GitConnector-only; never touches git config or Fork) -->
+      <!-- wide: two columns of settings need the room. At the standard 440px the cells came
+           out at 186px, which is narrower than the controls inside them. -->
       <div id="settings-modal" class="modal-backdrop hidden">
-        <div class="modal">
+        <div class="modal wide">
           <div class="modal-head"><span data-i18n="ui.settings">Settings</span><span class="x" id="set-close">✕</span></div>
           <div class="modal-body">
             <div class="set-grid">

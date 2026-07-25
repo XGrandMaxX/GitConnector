@@ -753,6 +753,20 @@ const DRIVE = `(() => {
   // ---- Ctrl+F over the history ----
   (function () {
     var set = function (v) { document.getElementById('csearch-input').value = v; applyCommitSearch(); };
+    var pressCtrlF = function (key) {
+      document.dispatchEvent(new KeyboardEvent('keydown',
+        { key: key, code: 'KeyF', ctrlKey: true, bubbles: true, cancelable: true }));
+      return !document.getElementById('commit-search').classList.contains('hidden');
+    };
+    // The actual shortcut, both layouts. On a Russian layout the physical F key TYPES "а",
+    // so a check against e.key opened nothing at all for those users - and calling
+    // openCommitSearch() directly, as the rest of this block does, never notices.
+    closeCommitSearch();
+    out.searchCtrlFRussian = pressCtrlF('а');
+    closeCommitSearch();
+    out.searchCtrlFLatin = pressCtrlF('f');
+    closeCommitSearch();
+
     openCommitSearch();
     out.searchOpens = !document.getElementById('commit-search').classList.contains('hidden');
     // A subject that matches exactly one commit.
@@ -950,6 +964,15 @@ const DRIVE = `(() => {
       if (r.width && r.right > mr.right + 0.5) spill++;
     });
     out.settingsSpill = spill;
+    // ...and nothing may hang out of its own grid cell either: that is not a clipped edge,
+    // it is one column drawn on top of the next. The text-size control overhung by 61px.
+    var cellSpill = 0;
+    m.querySelectorAll('.set-grid .seg').forEach(function (el) {
+      var p = el.parentElement; if (!p) return;
+      var r = el.getBoundingClientRect(), pr = p.getBoundingClientRect();
+      if (r.width && pr.width && r.right > pr.right + 1) cellSpill++;
+    });
+    out.settingsCellSpill = cellSpill;
     m.classList.add('hidden');
     applyLanguage(prevLang);
   })();
@@ -1303,6 +1326,8 @@ app.whenReady().then(async () => {
   check('the commit subject is drawn', /commit subject number 0/.test(out.firstRowSubject || ''),
     JSON.stringify(out.firstRowSubject));
 
+  check('Ctrl+F opens the search on a Latin layout', out.searchCtrlFLatin === true);
+  check('...and on a Russian one, where the F key types "а"', out.searchCtrlFRussian === true);
   check('Ctrl+F opens a search over the history', out.searchOpens === true);
   check('...an exact query lands on one commit', out.searchExactCount === '1/1',
     JSON.stringify(out.searchExactCount));
@@ -1341,6 +1366,8 @@ app.whenReady().then(async () => {
   }
   check('Settings does not run off its right edge (Russian)', out.settingsSpill === 0,
     (out.settingsSpill || 0) + ' element(s) past the modal');
+  check('...and no control is drawn over the column beside it', out.settingsCellSpill === 0,
+    (out.settingsCellSpill || 0) + ' control(s) past their own cell');
 
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
   const realErrors = consoleErrors.filter((m) => !/Autofill|DevTools|Electron Security|Request Autofill/i.test(m));

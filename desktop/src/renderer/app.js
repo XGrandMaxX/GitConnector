@@ -1829,7 +1829,13 @@ function wireCommitTabs() {
   // Ctrl/Cmd+F opens the history search. Only there - it is a search OF the commit list, not
   // a global command - and Escape closes it from anywhere inside the view.
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F') && !e.shiftKey && !e.altKey) {
+    // e.code, not e.key: e.key is what the key TYPES, and on a Russian layout the F key
+    // types "а". Checking for "f" meant the shortcut simply did nothing for anyone not on
+    // a Latin layout - which is most of the people this is written for. e.code names the
+    // physical key and does not move with the layout; e.key stays as a fallback for the
+    // rare input stack that reports no code.
+    const isF = e.code === 'KeyF' || (!e.code && (e.key === 'f' || e.key === 'F'));
+    if ((e.ctrlKey || e.metaKey) && isF && !e.shiftKey && !e.altKey) {
       if (!$('setup-gate').classList.contains('hidden')) return;
       if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
       e.preventDefault();

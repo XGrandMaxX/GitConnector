@@ -654,7 +654,10 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* Fill the row instead of a fixed cap: the 260px limit clipped placeholders and long
    values in every dialog, regardless of how much space the window actually had. */
 .set-row input[type="text"], .set-row input:not([type]), .set-row select { width: 100%; }
-.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; width: fit-content; }
+/* wrap + max-width: the last line of defence. Whatever the column does, a segmented control
+   that cannot fit breaks onto a second row inside its own cell rather than being painted
+   across whatever sits beside it. */
+.seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; width: fit-content; }
 .seg button { border: none; border-radius: 0; padding: 6px 16px; background: var(--panel); color: var(--text-dim); }
 .seg button.active { background: var(--accent); color: #fff; }
 /* margin:0 on the box - the browser default left margin pushed every checkbox a few
@@ -948,12 +951,16 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* Settings used to be one column of full-width rows, so four small segmented controls
    took as much height as everything else put together. They pair up now; the fields that
    need the width - name, ignore list - stay full width outside the grid. */
-/* minmax(0, 1fr), not 1fr: a bare 1fr will not shrink below its content's min width, so the
-   longer-worded column (a segmented control plus a full sentence, and more so in Russian)
-   pushed the grid wider than the modal, which clips it - the right column ran off the edge. */
-.set-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 22px; }
+/* Two columns only while two columns FIT.
+   A fixed pair had to be wrong at one end or the other: at 1fr the grid grew wider than the
+   modal and the right column was clipped off the edge; forced to shrink, the cells went down
+   to 186px while the text-size control needs ~247px, so it hung 61px into its neighbour and
+   the two columns were drawn on top of each other. auto-fit asks the question the layout is
+   actually about - is there room for another column of usable width - and answers it at
+   whatever size the window happens to be, instead of at a viewport breakpoint that knows
+   nothing about how wide this dialog is. */
+.set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 22px; }
 .set-grid > * { min-width: 0; }
-@media (max-width: 560px) { .set-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* Builds available to install, newest first. Shown on request rather than always: most
    of the time the only interesting version is the one already running. */
