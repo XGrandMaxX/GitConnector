@@ -576,6 +576,20 @@
       <div id="toast" class="toast hidden"></div>
 
       <!-- Settings (GitConnector-only; never touches git config or Fork) -->
+      <!-- Confirmations, in the app's own dressing. A native confirm() is another program's
+           window: another font, another button order, and a title bar that says
+           "gitconnector-desktop" over a question about your own files. -->
+      <div id="confirm-modal" class="modal-backdrop hidden">
+        <div class="modal">
+          <div class="modal-head"><span id="confirm-title">Confirm</span><span class="x" id="confirm-x">✕</span></div>
+          <div class="modal-body"><div id="confirm-text" class="confirm-text"></div></div>
+          <div class="modal-foot">
+            <button id="confirm-no" data-i18n="common.cancel">Cancel</button>
+            <button id="confirm-yes" class="accent">OK</button>
+          </div>
+        </div>
+      </div>
+
       <!-- wide: two columns of settings need the room. At the standard 440px the cells came
            out at 186px, which is narrower than the controls inside them. -->
       <div id="settings-modal" class="modal-backdrop hidden">

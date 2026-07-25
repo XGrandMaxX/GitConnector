@@ -323,7 +323,7 @@ async function showBuilds() {
         go.onclick = async () => {
           // A beta is untested by definition, so it is never installed without a plain
           // warning first - it is the one thing in this list that might not work.
-          if (isBeta && !confirm(t('build.betaWarn', { version: b.version }))) return;
+          if (isBeta && !(await confirmDialog(t('build.betaWarn', { version: b.version }), { danger: true }))) return;
           go.disabled = true;
           go.textContent = t('ui.downloading');
           const res = await invoke('update:installBuild', { file: b.file }).catch(() => null);
@@ -488,7 +488,7 @@ async function closeRepoTab(r) {
 
 async function closeRepoTabs(list) {
   for (const r of list) repoModels.delete(r.path);
-  if (list.length > 1 && !confirm(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`)) return;
+  if (list.length > 1 && !(await confirmDialog(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`))) return;
   for (const r of list) await invoke('repos:remove', { path: r.path });
   if (list.some((r) => r.path === state.repo)) resetToEmpty();
   await loadRepos();
@@ -1053,7 +1053,7 @@ async function stashRestore(e, drop) {
   const clash = await invoke('git:stashConflicts', { repo: state.repo, sha: e.sha, files }).catch(() => []);
   if (clash && clash.length) {
     const names = clash.map((f) => f.split('/').pop()).join(', ');
-    if (!confirm(t('stash.clash', { files: names }))) return;
+    if (!(await confirmDialog(t('stash.clash', { files: names }), { danger: true }))) return;
   }
   await withBusy(async () => {
     const r = await invoke('git:stashRestore', { repo: state.repo, sha: e.sha, files, drop: drop === true }).catch(() => null);
@@ -1074,7 +1074,7 @@ async function stashDrop(e) {
   // then edited again the two differ, and only the newer one comes back on a restore - so
   // deleting the entry is the moment the other version stops existing anywhere.
   const alsoStaged = (e.staged || []).length ? String.fromCharCode(10, 10) + t('stash.alsoStaged', { files: (e.staged || []).join(', ') }) : '';
-  if (!confirm(t('stash.dropConfirm', { files: files.join(', ') || e.ref }) + alsoStaged)) return;
+  if (!(await confirmDialog(t('stash.dropConfirm', { files: files.join(', ') || e.ref }) + alsoStaged, { danger: true, ok: t('stash.drop') }))) return;
   await withBusy(async () => {
     const r = await invoke('git:stashDrop', { repo: state.repo, sha: e.sha }).catch(() => null);
     if (!r || !r.ok) return toast((r && r.stderr) || t('stash.failed'), 'err');
@@ -1178,7 +1178,7 @@ async function addRemote() {
 }
 async function checkoutRemote(remoteRef) {
   const local = remoteRef.includes('/') ? remoteRef.slice(remoteRef.indexOf('/') + 1) : remoteRef;
-  if (!confirm(`Check out remote branch "${remoteRef}"?\nThis creates/switches to a local tracking branch "${local}".`)) return;
+  if (!(await confirmDialog(`Check out remote branch "${remoteRef}"?\n\nThis creates/switches to a local tracking branch "${local}".`))) return;
   await withBusy(async () => {
     if (await gitMut('git:checkoutRemote', { repo: state.repo, remoteRef }, 'Checked out ' + remoteRef)) {
       await refreshActive();
@@ -1214,8 +1214,8 @@ function remoteBranchMenu(fullName, remoteName, url) {
 
 /** Two questions, because the branch does not come back and it is not only yours. */
 async function deleteRemoteBranchFlow(fullName, remoteName, short, url) {
-  if (!confirm(t('remote.deleteAsk1', { branch: short, remote: remoteName }))) return;
-  if (!confirm(t('remote.deleteAsk2', { branch: short, where: url || remoteName }))) return;
+  if (!(await confirmDialog(t('remote.deleteAsk1', { branch: short, remote: remoteName }), { danger: true }))) return;
+  if (!(await confirmDialog(t('remote.deleteAsk2', { branch: short, where: url || remoteName }), { danger: true, ok: t('remote.deleteOnServer') }))) return;
   await withBusy(async () => {
     const r = await invoke('git:deleteRemoteBranch',
       { repo: state.repo, remote: remoteName, branch: short }).catch(() => null);
@@ -1250,6 +1250,43 @@ function localBranchMenu(x) {
 }
 
 /** Clipboard write with the toast, since three menus want exactly this. */
+/**
+ * The app's own confirmation, in place of window.confirm.
+ *
+ * A native confirm() is a different program's window: a different font, a different button
+ * order, and a title bar reading "gitconnector-desktop" above a question about your own
+ * files. It also blocks the renderer outright, so everything behind it - the poll, a diff
+ * still painting - stops until it is answered.
+ *
+ * Returns a promise, so every call site awaits an answer instead of blocking for one. The
+ * safe button holds the focus: these are asked before deleting a branch, discarding work or
+ * dropping a stash, and Enter should never be the destructive one.
+ */
+let confirmResolve = null;
+function closeConfirm(answer) {
+  $('confirm-modal').classList.add('hidden');
+  const r = confirmResolve;
+  confirmResolve = null;
+  if (r) r(answer);
+}
+function confirmDialog(message, opts = {}) {
+  return new Promise((resolve) => {
+    // A second question while one is open answers the first as declined: whatever asked it
+    // is no longer the thing in front of the person.
+    if (confirmResolve) closeConfirm(false);
+    confirmResolve = resolve;
+    $('confirm-title').textContent = opts.title || t('common.confirmTitle');
+    $('confirm-text').textContent = String(message == null ? '' : message);
+    const yes = $('confirm-yes');
+    yes.textContent = opts.ok || t('common.ok');
+    yes.classList.toggle('danger', !!opts.danger);
+    yes.classList.toggle('accent', !opts.danger);
+    $('confirm-no').textContent = opts.cancel || t('common.cancel');
+    $('confirm-modal').classList.remove('hidden');
+    focusField($('confirm-no'));
+  });
+}
+
 function copyText(text, okMsg) {
   navigator.clipboard.writeText(text)
     .then(() => toast(okMsg || t('common.copied'), 'ok'))
@@ -1288,12 +1325,14 @@ async function renameBranchFromDialog() {
 }
 
 async function deleteLocalBranch(name) {
-  if (!confirm(`Delete LOCAL branch "${name}"? This does not touch the remote.`)) return;
+  if (!(await confirmDialog(`Delete LOCAL branch "${name}"?\n\nThis does not touch the remote.`,
+    { danger: true }))) return;
   await withBusy(async () => {
     let r = await invoke('git:deleteBranch', { repo: state.repo, name });
     if (r && r.ok === false) {
       if (/not fully merged|use the force|'-D'/i.test(r.stderr || '')) {
-        if (!confirm(`"${name}" is not fully merged. Force-delete anyway? Unmerged commits on it will be lost.`)) return;
+        if (!(await confirmDialog(`"${name}" is not fully merged.\n\nForce-delete anyway? Unmerged commits on it will be lost.`,
+          { danger: true }))) return;
         r = await invoke('git:deleteBranch', { repo: state.repo, name, force: true });
       }
       if (r && r.ok === false) { toast(r.stderr || 'delete failed', 'err'); return; }
@@ -2587,7 +2626,7 @@ async function rowAction(action, file, opts = {}) {
   }
   if (action === 'discard' && !opts.confirmed) {
     const what = files.length > 1 ? `${files.length} ${t('unit.fileMany')}` : one;
-    if (!confirm(t('discard.confirm', { what }))) return;
+    if (!(await confirmDialog(t('discard.confirm', { what }), { danger: true, ok: t('menu.discard') }))) return;
   }
   await withBusy(async () => {
     if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files: withMetaSiblings(files) }, `Staged${many}`);
@@ -4138,7 +4177,7 @@ function renderMoveControl(c) {
   btn.onclick = openAnnounce;
 }
 async function withdrawMove() {
-  if (!confirm(t('coord.withdrawConfirm'))) return;
+  if (!(await confirmDialog(t('coord.withdrawConfirm'), { danger: true }))) return;
   const r = await invoke('lock:clearRemoteMove', { repo: state.repo }).catch(() => null);
   if (!r || !r.ok) { toast((r && r.error) || t('announce.failed'), 'err'); return; }
   logEvent('info', t('coord.moveWithdrawn'));
@@ -4405,8 +4444,9 @@ function fillLockCol(id, items, emptyText) {
       btn.textContent = 'Force unlock';
       btn.className = 'danger';
       const fpath = it.forcePath || it.path;
-      btn.onclick = () => {
-        if (!confirm(`Force-unlock "${fpath}"? This clears someone else's lock so the file isn't blocked.`)) return;
+      btn.onclick = async () => {
+        if (!(await confirmDialog(`Force-unlock "${fpath}"?\n\nThis clears someone else's lock so the file isn't blocked.`,
+          { danger: true }))) return;
         li.remove();
         toast('Force-unlocked ' + fpath, 'ok');
         runRelease('lock:forceRelease', [fpath]);
@@ -4548,9 +4588,9 @@ async function renderTransfers() {
       ? 'You have your own uncommitted changes to this file. Taking theirs replaces yours, and yours are not recoverable.'
       : 'Write it into your working tree - it appears in Local Changes.';
     take.onclick = async () => {
-      if (t.conflict && !confirm(
+      if (t.conflict && !(await confirmDialog(
         `${t.path}\n\nYou have your own uncommitted changes to this file. Taking ${from}'s version ` +
-        'replaces them, and there is no copy of yours to go back to.\n\nTake theirs?')) return;
+        'replaces them, and there is no copy of yours to go back to.\n\nTake theirs?', { danger: true }))) return;
       take.disabled = true;
       const r = await invoke('lock:receive', { repo: state.repo, path: t.path, blob: t.blob, force: !!t.conflict });
       if (r && r.ok) toast(`${t.path.split('/').pop()} is in Local Changes now`, 'ok');
@@ -4618,8 +4658,9 @@ function renderRoster(members, others) {
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
     btn.className = 'danger';
-    btn.onclick = () => {
-      if (!confirm(`Release ALL ${o.count} lock(s) held by "${owner}"? Use when they have left the project or lost access.`)) return;
+    btn.onclick = async () => {
+      if (!(await confirmDialog(`Release ALL ${o.count} lock(s) held by "${owner}"?\n\nUse when they have left the project or lost access.`,
+        { danger: true }))) return;
       li.remove();
       toast(`Releasing all locks of ${owner}…`, 'ok');
       setBusy(true);
@@ -5012,7 +5053,7 @@ async function runPull() {
       // use it and retry rather than leaving the person with a wall of git text.
       if (!stash && /would be overwritten by merge|commit your changes or stash/i.test(err)) {
         logEvent('warn', t('pull.wouldOverwrite'));
-        if (confirm(t('pull.stashOffer'))) {
+        if (await confirmDialog(t('pull.stashOffer'))) {
           const r2 = await invoke('git:pull', { repo: state.repo, remote, branch, rebase, stash: true }).catch(() => null);
           if (r2 && r2.ok !== false) {
             toast(r2.stashConflict ? t('pull.stashedConflict') : t('pull.stashedOk'), r2.stashConflict ? 'warn' : 'ok');
@@ -5449,6 +5490,16 @@ function wire() {
     if (!$('ctx-menu').contains(e.target)) closeContextMenu();
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeContextMenu(); });
+  // The confirmation dialog. Escape and the ✕ decline, because a question you dismissed is
+  // not a question you answered yes to.
+  $('confirm-yes').onclick = () => closeConfirm(true);
+  $('confirm-no').onclick = () => closeConfirm(false);
+  $('confirm-x').onclick = () => closeConfirm(false);
+  document.addEventListener('keydown', (e) => {
+    if (!confirmResolve) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeConfirm(false); }
+    else if (e.key === 'Enter') { e.preventDefault(); closeConfirm(document.activeElement === $('confirm-yes')); }
+  });
   document.addEventListener('scroll', closeContextMenu, true);
   window.addEventListener('blur', closeContextMenu);
   window.addEventListener('resize', closeContextMenu);

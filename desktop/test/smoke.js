@@ -304,33 +304,38 @@ const DRIVE_FOCUS = `(async () => {
     .filter(function (li) { return !li.classList.contains('beta-row') && li.querySelector('button'); })[0];
   seen.betaIsRed = betaRow
     ? getComputedStyle(betaRow.querySelector('.build-tag.beta')).color : '(no beta row)';
-  var realConfirm = window.confirm;
-  var confirmText = null;
+  // The app asks with its own dialog now, not window.confirm - so the test answers that
+  // dialog the way a person would, by clicking one of its two buttons.
+  var dlgOpen = function () { return !document.getElementById('confirm-modal').classList.contains('hidden'); };
+  var dlgText = function () { return document.getElementById('confirm-text').textContent; };
+  var answer = function (yes) { document.getElementById(yes ? 'confirm-yes' : 'confirm-no').click(); };
 
   // Cancelling the warning must NOT install.
-  window.confirm = function (m) { confirmText = m; return false; };
   window.probe.resetInstallBuild();
   betaRow.querySelector('button').click();
   await frames(4);
+  seen.betaWarnShown = dlgOpen() ? dlgText() : null;
+  seen.betaWarnIsDanger = dlgOpen() && document.getElementById('confirm-yes').classList.contains('danger');
+  answer(false);
+  await frames(4);
   seen.betaCancelledInstalls = window.probe.installBuildCalls();
-  seen.betaWarnShown = confirmText;
 
   // Accepting it installs.
-  window.confirm = function () { return true; };
   window.probe.resetInstallBuild();
   betaRow.querySelector('button').click();
+  await frames(4);
+  answer(true);
   await frames(4);
   seen.betaAcceptedInstalls = window.probe.installBuildCalls();
 
   // A STABLE build installs with no warning at all.
-  var confirmedForStable = false;
-  window.confirm = function () { confirmedForStable = true; return true; };
   window.probe.resetInstallBuild();
   if (stableRow) stableRow.querySelector('button').click();
   await frames(4);
+  seen.stableAskedFirst = dlgOpen();
+  if (dlgOpen()) answer(true);
+  await frames(4);
   seen.stableInstalls = window.probe.installBuildCalls();
-  seen.stableAskedFirst = confirmedForStable;
-  window.confirm = realConfirm;
   closeSettings();
 
   setView('changes');
@@ -1269,6 +1274,8 @@ app.whenReady().then(async () => {
     JSON.stringify(focusSeen.betaAcceptedInstalls));
   check('a stable build installs with no warning', focusSeen.stableInstalls === 1 && focusSeen.stableAskedFirst === false,
     JSON.stringify({ installs: focusSeen.stableInstalls, asked: focusSeen.stableAskedFirst }));
+  check('...and the question is the app\'s own dialog, with a red confirm',
+    focusSeen.betaWarnIsDanger === true);
 
   check('Settings offers a way to see other builds',
     out.hasBuildsButton === true);

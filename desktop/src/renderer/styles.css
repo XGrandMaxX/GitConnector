@@ -110,6 +110,13 @@ body { font-family: var(--sans); font-size: calc(13px * var(--fs)); color: var(-
 button { font: inherit; font-size: calc(12px * var(--fs)); color: var(--text); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 4px 10px; cursor: pointer; }
 button:hover { background: var(--hover); }
 button.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* The confirming button when the answer destroys something. Red is the whole warning:
+   "Delete" and "Cancel" side by side in identical grey is how the wrong one gets clicked. */
+button.danger { background: var(--red); border-color: var(--red); color: #fff; }
+button.danger:hover { filter: brightness(1.1); }
+/* The question keeps the line breaks it was written with - several of these are a sentence,
+   a blank line, and then the consequence, which is the half people need to read. */
+.confirm-text { white-space: pre-wrap; line-height: 1.5; user-select: text; -webkit-user-select: text; }
 button.accent:hover { background: var(--accent-2); }
 button.link { background: none; border: none; color: var(--accent); padding: 0; font-size: calc(11px * var(--fs)); }
 button:disabled { opacity: .5; cursor: default; }
