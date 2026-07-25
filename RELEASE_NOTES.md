@@ -24,6 +24,35 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.6
+
+<!-- short
+- **Confirmations look like the app now**, not like a Windows message box - and the destructive button is red.
+-->
+
+<!-- ru
+- **Все подтверждения теперь в стиле приложения**, а не системные окна Windows. Раньше на
+  вопрос о ваших же файлах отвечало окно другой программы: другой шрифт, другой порядок
+  кнопок и заголовок «gitconnector-desktop». Оно ещё и подвешивало интерфейс, пока вы не
+  ответите.
+
+  Кнопка подтверждения красная, когда ответ что-то уничтожает - отмена изменений, удаление
+  стеша, удаление ветки локально или на сервере, снятие чужого замка: «Удалить» и «Отмена»
+  рядом одинаково серыми - это ровно то, как нажимают не ту. Фокус стоит на безопасной
+  кнопке, поэтому Enter никогда не является разрушительным ответом, а Esc и ✕ отказываются:
+  вопрос, который закрыли, - не вопрос, на который согласились.
+-->
+
+- **Confirmations are the app's own window now**, not a Windows message box. A question about
+  your files used to be asked by another program: another font, another button order, and a
+  title bar reading "gitconnector-desktop". It also froze the interface until answered.
+
+  The confirming button is red when the answer destroys something - discarding changes,
+  dropping a stash, deleting a branch locally or on the server, force-unlocking someone
+  else's file. "Delete" and "Cancel" side by side in identical grey is how the wrong one gets
+  clicked. Focus starts on the safe button, so Enter is never the destructive answer, and
+  Escape or ✕ decline.
+
 ## 0.18.5
 
 <!-- short
