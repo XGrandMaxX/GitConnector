@@ -24,6 +24,31 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.4
+
+<!-- short
+- **The log and the git console can be copied now** - select the text, or right-click a line.
+-->
+
+<!-- ru
+- **Из журнала и git-консоли теперь можно копировать.** Выделяйте текст мышью, или правый
+  клик по строке журнала - «Скопировать сообщение» / «Скопировать весь журнал». Выделение в
+  приложении запрещено намеренно, чтобы оно не ощущалось веб-страницей, но эти две панели
+  существуют ровно для того, чтобы их читать: ошибку git пересылают коллеге, а не
+  перепечатывают руками.
+
+- Удаление ветки, которую сервер держит как ветку по умолчанию, теперь объясняется одной
+  фразой вместо сырого вывода push - и подсказывает, где это поменять.
+-->
+
+- **The log and the git console can be copied.** Select the text, or right-click a logged line
+  for "Copy this message" / "Copy the whole log". Selection is switched off across the app on
+  purpose, so it does not feel like a web page - but these two panels exist to be read: a git
+  error is something you paste to a teammate, not something you retype.
+
+- Deleting a branch the server keeps as its default is explained in one sentence instead of
+  the raw push output, and says where to change it.
+
 ## 0.18.3
 
 <!-- short
