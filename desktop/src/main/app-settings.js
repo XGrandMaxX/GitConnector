@@ -47,6 +47,11 @@ function defaults() {
     layout: { sidebar: 224, leftPane: 0, commitBox: 0, term: 0 },
     // Whether the git console panel was left open.
     termOpen: false,
+    // The repository that was open last. Re-opened at startup so its shared state is fetched
+    // and shown at once - a teammate's lock made while the app was closed is visible on
+    // launch, instead of only after the repo is clicked (which is what left people thinking
+    // nothing had synced). Empty until a repo has been opened.
+    lastRepo: '',
     // Repositories where the coordination hook was removed by hand. It installs itself
     // everywhere else, but removing it has to STAY removed - an app that reinstates a
     // thing you deliberately deleted is not helping, and the second time it happens you

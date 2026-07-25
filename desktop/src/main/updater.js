@@ -386,6 +386,16 @@ function readableError(err) {
         (code ? ' - HTTP ' + code : ''),
     };
   }
+  // Chromium's own network stack, from electron-updater's check. A VPN routed through a
+  // system proxy that is not answering shows up here, which is a mystery as a raw net::
+  // code but is really "your proxy is down" - see it a lot on a VPN that set a proxy and
+  // then dropped. Kept distinct from a plain connectivity failure so the advice can differ.
+  const net = /\b(ERR_[A-Z_]+)/.exec(raw);
+  if (net) {
+    const c = net[1];
+    if (/PROXY/.test(c)) return { kind: 'proxy', where: '', text: 'could not reach the update server through the system proxy (' + c + ')' };
+    return { kind: 'network', where: '', text: 'could not reach the update server (' + c + ')' };
+  }
   // Anything else: a message that runs past a line is a document, not an error.
   return { kind: null, where: '', text: raw.length > 200 ? raw.slice(0, 197) + '...' : raw };
 }

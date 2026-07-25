@@ -956,6 +956,18 @@ const DRIVE = `(() => {
 
   setView('changes');
 
+  // ---- restore last repo on launch ----
+  (function () {
+    var savedRepos = state.repos, savedRepo = state.repo;
+    state.repos = [{ path: 'D:/Projects/DemoGame', name: 'DemoGame', exists: true }];
+    state.repo = null;
+    out.lastRepoPicked = (pickLastRepo({ lastRepo: 'D:/Projects/DemoGame' }) || {}).path;
+    out.lastRepoMissingIsNull = pickLastRepo({ lastRepo: 'D:/gone' }) === null;
+    state.repo = 'D:/already-open';
+    out.lastRepoSkipsWhenOpen = pickLastRepo({ lastRepo: 'D:/Projects/DemoGame' }) === null;
+    state.repos = savedRepos; state.repo = savedRepo;
+  })();
+
   out.errors = (window.__errors || []).slice(0, 5);
   return out;
 })()`;
@@ -1320,6 +1332,10 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('launch re-opens the last repository, so it syncs at once',
+    out.lastRepoPicked === 'D:/Projects/DemoGame', JSON.stringify(out.lastRepoPicked));
+  check('...but not one that is gone, or when a repo is already open',
+    out.lastRepoMissingIsNull === true && out.lastRepoSkipsWhenOpen === true);
   for (const d of out.dialogs || []) {
     check('dialog ' + d.id + ' opens and fits the window', d.ok, 'top=' + d.top + ' h=' + d.h);
   }

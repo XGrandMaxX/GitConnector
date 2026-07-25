@@ -409,6 +409,18 @@ async function loadRepos() {
   state.repos = await invoke('repos:list');
   renderTabs();
 }
+
+/**
+ * The repository to re-open at startup: the one that was active last time, if it is still in
+ * the list and still on disk. Null when none is remembered, one is already open, or it is
+ * gone - a pure lookup, so the boot path can decide whether to open it without any of
+ * selectRepo's side effects leaking into a test.
+ */
+function pickLastRepo(cfg) {
+  const last = cfg && cfg.lastRepo;
+  if (!last || state.repo) return null;
+  return (state.repos || []).find((x) => x.path === last && x.exists !== false) || null;
+}
 // Small host badges shown on each repo tab, based on the repo's origin remote.
 function hostIcon(host) {
   if (host === 'github')
@@ -4824,6 +4836,8 @@ function updateErrorText(st) {
   if (st.lastErrorKind === 'blocked') {
     return t('upd.blocked') + (st.lastErrorWhere ? ' (' + st.lastErrorWhere + ')' : '');
   }
+  if (st.lastErrorKind === 'proxy') return t('upd.proxy');
+  if (st.lastErrorKind === 'network') return t('upd.network');
   return st.lastError;
 }
 
@@ -5539,6 +5553,14 @@ loadAppSettings().then(() => {
 }); // apply theme ASAP
 wire();
 enforceGate(); // locked until Claude Code coordination is enabled
-loadRepos();
+// Open last time's repository on launch, so its shared state is fetched right away and a
+// lock a teammate made while the app was closed shows up on its own - rather than the app
+// sitting on nothing until a repo is clicked, which read as "it did not sync".
+loadRepos().then(async () => {
+  let cfg = appCfg;
+  try { cfg = await invoke('app:getSettings'); } catch { /* keep whatever loaded */ }
+  const r = pickLastRepo(cfg);
+  if (r) selectRepo(r);
+});
 // Show which version is running, next to the app name.
 invoke('app:version').then((v) => { if (v) $('brand-version').textContent = 'v' + v; }).catch(() => {});

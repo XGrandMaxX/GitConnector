@@ -783,9 +783,14 @@ async function main() {
       !/[<>]/.test(r.text) && !/DOCTYPE|<html/i.test(r.text), r.text);
     check('...and fits on a line', r.text.length <= 90, String(r.text.length));
 
-    const plain = readableError(new Error('net::ERR_INTERNET_DISCONNECTED'));
-    check('an ordinary error is passed through', plain.kind === null &&
-      /ERR_INTERNET_DISCONNECTED/.test(plain.text), JSON.stringify(plain));
+    const proxy = readableError(new Error('Error: net::ERR_PROXY_CONNECTION_FAILED\n    at SimpleURLLoaderWrapper'));
+    check('a dead system proxy is named as one', proxy.kind === 'proxy' &&
+      /proxy/i.test(proxy.text) && !/\n/.test(proxy.text), JSON.stringify(proxy));
+    const offline = readableError(new Error('net::ERR_INTERNET_DISCONNECTED'));
+    check('a connectivity failure is a network error', offline.kind === 'network' &&
+      /ERR_INTERNET_DISCONNECTED/.test(offline.text), JSON.stringify(offline));
+    const dns = readableError(new Error('net::ERR_NAME_NOT_RESOLVED'));
+    check('...as is a DNS failure', dns.kind === 'network', JSON.stringify(dns));
     const huge = readableError(new Error('x'.repeat(5000)));
     check('...and a runaway one is cut short', huge.text.length <= 200, String(huge.text.length));
   }

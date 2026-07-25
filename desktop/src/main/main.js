@@ -462,6 +462,9 @@ app.whenReady().then(() => {
   ipcMain.on('app:setActiveRepo', (_e, repo) => {
     const changed = repo !== activeRepo;
     activeRepo = repo;
+    // Remember it so the next launch re-opens it and syncs at once. Only a real repo -
+    // clearing the view to none must not erase which one to restore.
+    if (repo) { try { appSettings.set({ lastRepo: repo }); } catch { /* best effort */ } }
     // Sync THIS repo now rather than at the next tick.
     //
     // Opening or switching to a repo only moved this variable, so the first fetch of its
