@@ -319,6 +319,12 @@ const DRIVE_FOCUS = `(async () => {
   await frames(4);
   seen.betaWarnShown = dlgOpen() ? dlgText() : null;
   seen.betaWarnIsDanger = dlgOpen() && document.getElementById('confirm-yes').classList.contains('danger');
+  // It is asked from inside Settings, so it has to paint ON TOP of Settings. At the shared
+  // backdrop layer it lost to whichever dialog came later in the markup, and the question
+  // sat behind the window that asked it.
+  var zOf = function (id) { return parseInt(getComputedStyle(document.getElementById(id)).zIndex, 10) || 0; };
+  seen.confirmAboveSettings = zOf('confirm-modal') > zOf('settings-modal');
+  seen.confirmAboveUpdate = zOf('confirm-modal') > zOf('update-modal');
   answer(false);
   await frames(4);
   seen.betaCancelledInstalls = window.probe.installBuildCalls();
@@ -1295,6 +1301,9 @@ app.whenReady().then(async () => {
     JSON.stringify({ installs: focusSeen.stableInstalls, asked: focusSeen.stableAskedFirst }));
   check('...and the question is the app\'s own dialog, with a red confirm',
     focusSeen.betaWarnIsDanger === true);
+  check('...drawn on top of the window that asked it, not behind it',
+    focusSeen.confirmAboveSettings === true && focusSeen.confirmAboveUpdate === true,
+    JSON.stringify({ overSettings: focusSeen.confirmAboveSettings, overUpdate: focusSeen.confirmAboveUpdate }));
 
   check('Settings offers a way to see other builds',
     out.hasBuildsButton === true);

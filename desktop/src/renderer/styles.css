@@ -636,6 +636,11 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* A new version is worth the whole screen once - it is the one moment the user has to
    make a decision. "Later" always dismisses it, so it is never a trap. */
 #update-modal { z-index: 95; background: var(--overlay); backdrop-filter: blur(2px); }
+/* Above every other dialog, including that one. A confirmation is always asked BY something
+   already on screen - the builds list inside Settings, the update dialog - so at the shared
+   backdrop layer it lost to whichever came later in the markup and the question was answered
+   blind, behind the window that asked it. */
+#confirm-modal { z-index: 96; }
 #update-modal .modal { width: min(680px, 82vw); max-height: 80vh; }
 #update-modal .modal-body { overflow-y: auto; }
 #update-modal .modal-head { font-size: calc(14px * var(--fs)); padding: 14px 16px; }

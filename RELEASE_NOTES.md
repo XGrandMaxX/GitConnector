@@ -24,6 +24,26 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.0-beta.2
+
+<!-- short
+- **A confirmation is drawn on top of the window that asked it**, not behind it.
+-->
+
+<!-- ru
+- **Подтверждение рисуется поверх окна, которое его задало.** Установка беты спрашивается
+  из «Других сборок» внутри Настроек, а окно вопроса стояло на том же слое, что и Настройки -
+  и проигрывало тому, что идёт позже в разметке. Вопрос оказывался за окном, которое его
+  задало. Теперь подтверждение выше любого другого окна: оно всегда чей-то вопрос, и
+  отвечать на него вслепую нельзя.
+-->
+
+- **A confirmation is drawn on top of the window that asked it.** Installing a beta is asked
+  from Other builds inside Settings, and the question sat on the same layer as Settings - so
+  it lost to whichever came later in the markup and ended up behind the window that asked it.
+  A confirmation now outranks every other dialog: it is always something else's question, and
+  it cannot be answered blind.
+
 ## 0.19.0-beta.1
 
 <!-- short
