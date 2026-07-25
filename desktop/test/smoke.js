@@ -119,6 +119,7 @@ let syncCalls = 0;
 let fullFileCalls = 0;
 let unstageCalls = 0;
 let stashPushCalls = 0;
+let pollNowCalls = 0;
 let installBuildCalls = 0; let lastInstallFile = null;
 let lastStashFiles = null;
 let setRemoteUrlCalls = [];
@@ -131,6 +132,7 @@ contextBridge.exposeInMainWorld('probe', {
   fullFileCalls: () => fullFileCalls,
   unstageCalls: () => unstageCalls,
   stashPushCalls: () => stashPushCalls,
+  pollNowCalls: () => pollNowCalls,
   installBuildCalls: () => installBuildCalls,
   resetInstallBuild: () => { installBuildCalls = 0; },
   resetUnstageCalls: () => { unstageCalls = 0; },
@@ -161,6 +163,7 @@ contextBridge.exposeInMainWorld('api', {
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
   },
   on: () => () => {},
+  pollNow: () => { pollNowCalls++; },
   setActiveRepo: () => {},
   pickFolder: () => Promise.resolve({ ok: true, data: null }),
 });
@@ -493,6 +496,10 @@ const DRIVE_FOCUS = `(async () => {
   if (stashItem) stashItem.action();
   await frames(6);
   seen.stashPushed = window.probe.stashPushCalls();
+  // Stashing must ask for a lock sync at once: the file on disk goes back to the shared
+  // version, so the claim has to be re-derived rather than read off a working tree that
+  // now looks untouched. Without it the row sat there with no lock badge.
+  seen.stashAskedForSync = window.probe.pollNowCalls() > 0;
 
   // The list shows what is inside each entry, not the raw git line.
   renderStashes((await window.api.invoke('git:stashList')).data);
@@ -1190,6 +1197,8 @@ app.whenReady().then(async () => {
   check('Stash is offered on an unstaged row and not on a staged one',
     focusSeen.stashInUnstaged === 1 && focusSeen.stashInStaged === 0,
     JSON.stringify({ unstaged: focusSeen.stashInUnstaged, staged: focusSeen.stashInStaged }));
+  check('...and stashing asks for a lock sync at once, so no row sits there unlocked',
+    focusSeen.stashAskedForSync === true);
   check('...and choosing it asks git to stash that file',
     focusSeen.stashPushed === 1, JSON.stringify(focusSeen.stashPushed));
   check('the stash list names the file rather than the raw git line',

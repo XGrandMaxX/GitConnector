@@ -1036,6 +1036,15 @@ async function stashFiles(files) {
     clearPicked();
     await refreshActive({ claim: false });
     await renderSidebarExtras();
+    // Ask for a lock sync straight away, the way opening Coordination does.
+    //
+    // Stashing moves work somewhere the ordinary "is this file still being edited?" reading
+    // cannot see - the file on disk goes back to the shared version while the change lives
+    // on in the stash - so the claim's state has to be re-derived rather than inferred from
+    // a working tree that now looks untouched. Waiting for the next tick showed the file
+    // with no lock badge for a few seconds, which is exactly the moment someone else looks
+    // and decides it is free. Pressing "Sync locks" fixed it by hand; this does it for you.
+    try { if (window.api.pollNow) window.api.pollNow(); } catch { /* older main process */ }
   });
 }
 

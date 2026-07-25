@@ -24,6 +24,30 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.7
+
+<!-- short
+- **Stashing a locked file no longer leaves the row without its lock badge** - it syncs the locks at once.
+-->
+
+<!-- ru
+- **После отправки изменения в стеш строка файла больше не остаётся без бейджа замка.**
+  Стеш уводит работу туда, где обычная проверка «этот файл ещё редактируют?» её не видит:
+  на диске возвращается общая версия, а изменение живёт в стеше. Состояние замка из такого
+  рабочего дерева не вычитывается - его нужно пересобрать. Раньше это ждало следующего
+  тика опроса, и несколько секунд файл выглядел незанятым - ровно тот момент, когда коллега
+  смотрит и решает, что файл свободен. Кнопка «Sync locks» это чинила руками; теперь стеш
+  делает это сам.
+-->
+
+- **Stashing a locked file no longer leaves its row without a lock badge.** A stash moves the
+  work somewhere the ordinary "is this file still being edited?" reading cannot see: the
+  shared version goes back on disk while the change lives on in the stash. The claim has to
+  be re-derived rather than inferred from a working tree that now looks untouched. That used
+  to wait for the next poll, so for a few seconds the file looked unlocked - which is exactly
+  the moment someone else looks and decides it is free. "Sync locks" fixed it by hand; the
+  stash does it for you now.
+
 ## 0.18.6
 
 <!-- short
