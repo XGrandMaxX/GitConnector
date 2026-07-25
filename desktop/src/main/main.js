@@ -511,16 +511,6 @@ app.whenReady().then(() => {
   ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
   ipcMain.handle('app:version', () => ({ ok: true, data: app.getVersion() }));
-  // Handing the delivered folder to the client. Kept out of the lock workers: it is a file
-  // copy against someone's Drive folder, and it must never sit in front of a lock sync.
-  ipcMain.handle('delivery:plan', (_e, { repo, dest, prefix } = {}) => {
-    try { return { ok: true, data: require('./delivery').plan(repo, { dest, prefix }) }; }
-    catch (e) { return { ok: true, data: { ok: false, error: String((e && e.message) || e) } }; }
-  });
-  ipcMain.handle('delivery:run', (_e, { repo, dest, prefix } = {}) => {
-    try { return { ok: true, data: require('./delivery').run(repo, { dest, prefix }) }; }
-    catch (e) { return { ok: true, data: { ok: false, error: String((e && e.message) || e) } }; }
-  });
   // Avatars are fetched here, never in the renderer: its CSP allows images from 'self' and
   // data: only, and that is worth keeping. Failure is silent - the interface keeps initials.
   ipcMain.handle('app:avatars', async (_e, { emails, size } = {}) => {

@@ -52,9 +52,6 @@ function defaults() {
     // launch, instead of only after the repo is clicked (which is what left people thinking
     // nothing had synced). Empty until a repo has been opened.
     lastRepo: '',
-    // Where each repository's delivered folder is mirrored for the client, keyed by repo
-    // path: two projects on one machine hand over to two different Drive folders.
-    deliveryDest: {},
     // Repositories where the coordination hook was removed by hand. It installs itself
     // everywhere else, but removing it has to STAY removed - an app that reinstates a
     // thing you deliberately deleted is not helping, and the second time it happens you

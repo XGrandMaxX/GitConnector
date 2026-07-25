@@ -910,16 +910,6 @@ const DRIVE = `(() => {
   // ---- Coordination ----
   setView('coord');
   out.coordVisible = !document.getElementById('view-coord').classList.contains('hidden');
-  // Handing the folder to the client lives here, and it must not offer to do it with no
-  // destination set: the whole operation writes into somebody else's Drive folder.
-  out.deliverRowPresent = !!document.getElementById('deliver-row') && !!document.getElementById('btn-deliver');
-  (function () {
-    var d = document.getElementById('deliver-dest');
-    if (!d) return;
-    d.value = '';
-    document.getElementById('btn-deliver').click();
-    out.deliverRefusedWithoutDest = document.getElementById('confirm-modal').classList.contains('hidden');
-  })();
   var coordNav = document.querySelector('.nav-item[data-view="coord"] .ic');
   out.coordIconIsSvg = !!(coordNav && coordNav.querySelector('svg')) && !/🔒/.test(coordNav ? coordNav.textContent : '');
 
@@ -1469,8 +1459,6 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
-  check('Coordination offers the delivery to the client folder', out.deliverRowPresent === true);
-  check('...and asks nothing when no destination is set', out.deliverRefusedWithoutDest === true);
   check('staging an asset takes its .meta with it',
     out.metaPairsOnStage === 'Assets/Snd.wav|Assets/Snd.wav.meta', JSON.stringify(out.metaPairsOnStage));
   check('...for an untracked one too', out.metaPairsUntracked === 'Assets/New.png|Assets/New.png.meta',

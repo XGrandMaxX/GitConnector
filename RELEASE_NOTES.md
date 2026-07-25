@@ -24,22 +24,36 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
-## 0.19.0-beta.3
+## 0.19.0
 
 <!-- short
-- **The audio preview no longer sits under its own speed menu**, and a committed file's preview clears.
+- **Confirmations are drawn on top of the window that asked them**, not behind it.
+- **The audio preview no longer sits under its own speed menu.**
+- **A committed file no longer leaves its preview on screen.**
 -->
 
 <!-- ru
-- **Меню скорости у аудио больше не перекрывается интерфейсом.** Плеер стоял вплотную к
-  верху панели, и нативное меню скорости открывалось прямо в заголовок окна и кнопки. Теперь
-  плеер по центру панели - меню открывается в пределах панели.
+- **Подтверждение рисуется поверх окна, которое его задало.** Установка сборки
+  спрашивается из «Других сборок» внутри Настроек, а окно вопроса стояло на том же слое,
+  что и Настройки - и проигрывало тому, что идёт позже в разметке. Вопрос оказывался за
+  окном, которое его задало. Теперь подтверждение выше любого другого окна: оно всегда
+  чей-то вопрос, и отвечать на него вслепую нельзя.
 
-- **Превью закоммиченного файла больше не залипает.** Если выбрать файл, а потом закоммитить
-  (или отменить) его изменения, он уходит из всех списков - но рабочая копия цела на диске,
-  и превью продолжало его показывать рядом с «Нет локальных изменений». Теперь при уходе
-  файла из всех списков превью очищается.
+- **Меню скорости у аудио больше не перекрывается интерфейсом.** Плеер стоял вплотную к
+  верху панели, и нативное меню скорости открывалось прямо в заголовок окна и кнопки.
+  Теперь плеер по центру панели - меню открывается в её пределах.
+
+- **Превью закоммиченного файла больше не залипает.** Если выбрать файл, а потом
+  закоммитить (или отменить) его изменения, он уходит из всех списков - но рабочая копия
+  цела на диске, и превью продолжало его показывать рядом с «Нет локальных изменений».
+  Теперь при уходе файла из всех списков панель очищается.
 -->
+
+- **A confirmation is drawn on top of the window that asked it.** Installing a build is
+  asked from Other builds inside Settings, and the question sat on the same layer as
+  Settings - so it lost to whichever came later in the markup and ended up behind the window
+  that asked it. A confirmation now outranks every other dialog: it is always something
+  else's question, and it cannot be answered blind.
 
 - **The audio speed menu is no longer covered by the interface.** The player sat against the
   top of the pane, and its native playback-speed menu opened straight into the window's title
@@ -49,89 +63,6 @@ why you would restart now", not "this mentions performance".
   its change, and it leaves every list - but its working copy is unchanged and still on disk,
   so the preview kept drawing it beside "No local changes". A file that leaves every list now
   clears the pane.
-
-## 0.19.0-beta.2
-
-<!-- short
-- **A confirmation is drawn on top of the window that asked it**, not behind it.
--->
-
-<!-- ru
-- **Подтверждение рисуется поверх окна, которое его задало.** Установка беты спрашивается
-  из «Других сборок» внутри Настроек, а окно вопроса стояло на том же слое, что и Настройки -
-  и проигрывало тому, что идёт позже в разметке. Вопрос оказывался за окном, которое его
-  задало. Теперь подтверждение выше любого другого окна: оно всегда чей-то вопрос, и
-  отвечать на него вслепую нельзя.
--->
-
-- **A confirmation is drawn on top of the window that asked it.** Installing a beta is asked
-  from Other builds inside Settings, and the question sat on the same layer as Settings - so
-  it lost to whichever came later in the markup and ended up behind the window that asked it.
-  A confirmation now outranks every other dialog: it is always something else's question, and
-  it cannot be answered blind.
-
-## 0.19.0-beta.1
-
-<!-- short
-- **Deliver _Project to the client's folder** from Coordination - one click, with a note saying which commit it holds.
--->
-
-<!-- ru
-- **Выгрузка `_Project` в папку заказчика — прямо из вкладки Coordination.** Укажите папку
-  `_Project` на диске заказчика (папка Google Drive на этой машине, сетевой диск - любой
-  путь), и кнопка «Выгрузить…» приводит её в соответствие с коммитом.
-
-  Как это устроено и почему именно так:
-
-  - **Поставка называет коммит, а не время.** В корень кладутся `_SYNC.txt` (человеку) и
-    `_sync.json` (машине): какой коммит внутри, дата этого коммита с часовым поясом, ветка,
-    когда выгружено, и последние 10 коммитов списком. Это снимает ежедневный спор: «всё,
-    что сдано после даты коммита выше, сюда ещё не доехало» - проверяемо, и не зависит от
-    того, когда скрипт доработал.
-
-  - **Выгрузка невозможна из незакоммиченного.** Если в выгружаемой папке есть
-    неотправленные изменения, кнопка откажет: поставка называет коммит, значит и делаться
-    должна из коммита. Иначе заказчику уедет чей-то незаконченный эксперимент, и потом не
-    докажешь, что там было.
-
-  - **Удаления настоящие.** Файл, удалённый в git, удаляется и у заказчика - иначе он
-    месяцами «внедряет» то, чего давно нет. Сколько будет удалено, показывается до начала,
-    и кнопка подтверждения становится красной.
-
-  - **Считается по git, а не сравнением файлов.** 377 МБ и ~3000 файлов сравнивать хэшами
-    каждый день - это минуты диска ради ответа, который git уже знает. Прошлая поставка
-    оставляет свой список, поэтому разница считается мгновенно и точно.
-
-  - Пустые папки после удалений убираются, недостающие создаются.
-
-- Это beta: механика пишет и удаляет в чужой папке, поэтому выложена бетой - автообновление
-  её не поставит, ставится вручную из «Другие сборки».
--->
-
-- **Deliver `_Project` to the client's folder, from the Coordination tab.** Point it at the
-  client's `_Project` folder - a Google Drive folder on this machine, a network share, any
-  path - and "Deliver…" brings it in line with a commit.
-
-  - **A delivery names a commit, not a clock.** `_SYNC.txt` (for a person) and `_sync.json`
-    (for a script) go in at the root: which commit is inside, that commit's date with its
-    timezone, the branch, when it was exported, and the last ten commits listed. That settles
-    the daily argument - "anything delivered after the commit date above has not reached this
-    folder yet" - and does not depend on when the copy happened to finish.
-
-  - **It refuses to run from uncommitted work.** A delivery names a commit, so it has to be
-    made from one; otherwise somebody's half-finished experiment ships as an official
-    hand-over and there is no way afterwards to prove what was in it.
-
-  - **Deletions are real.** A file removed in git is removed from the client's folder too -
-    a mirror that only ever grows leaves them integrating work that no longer exists. The
-    count is shown before anything happens and the confirm button turns red.
-
-  - **The plan comes from git, not from comparing files.** Hashing 377 MB across ~3000 files
-    every day is minutes of disk for an answer git already has; the previous delivery leaves
-    its own file list, so the difference is two maps compared in memory.
-
-- This is a beta: it writes into and deletes from somebody else's folder, so it is published
-  as beta - auto-update will not install it; take it by hand from Other builds.
 
 ## 0.18.7
 
