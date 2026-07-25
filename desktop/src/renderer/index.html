@@ -267,6 +267,15 @@
                   <button id="btn-announce-move" data-i18n="coord.announceMove">Announce origin moved…</button>
                   <span id="move-status" class="integ-by"></span>
                 </span>
+                <!-- Handing the folder over to the client. A mirror, not a share: one way,
+                     from a commit, with a note saying which commit it holds. -->
+                <span class="policy-row" id="deliver-row">
+                  <label for="deliver-dest" data-i18n="deliver.dest">Client folder</label>
+                  <input id="deliver-dest" type="text" spellcheck="false"
+                         data-i18n-placeholder="deliver.destPh" placeholder="G:\My Drive\DemoGame\_Project" />
+                  <button id="btn-deliver" data-i18n="deliver.go">Deliver…</button>
+                  <span id="deliver-status" class="integ-by"></span>
+                </span>
               </div>
               <!-- Full width, stacked. Three side-by-side columns left a third of the
                    window for a file path plus an owner id plus buttons, so all three

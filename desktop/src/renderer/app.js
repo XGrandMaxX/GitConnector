@@ -4145,6 +4145,73 @@ async function openReconnect(move) {
   else if (reg && reg.ok && !reg.hasRegistry) $('reconnect-warn').textContent = t('reconnect.noRegistry');
 }
 
+/**
+ * Hand the delivered folder over to the client.
+ *
+ * A mirror, not a share: one way, made from a commit, and it says which commit it holds so
+ * nobody has to argue with a calendar about whether today's work "should" be in there.
+ * Deletions are real - a folder that only ever grows keeps the client integrating assets
+ * that were removed months ago - so they are counted out loud before anything happens.
+ */
+function deliveryDestFor(repo) {
+  const all = (appCfg && appCfg.deliveryDest) || {};
+  return all[repo] || '';
+}
+function renderDeliverRow() {
+  const row = $('deliver-row');
+  if (!row) return;
+  $('deliver-dest').value = deliveryDestFor(state.repo);
+  $('deliver-status').textContent = '';
+}
+async function saveDeliveryDest(dest) {
+  const all = Object.assign({}, (appCfg && appCfg.deliveryDest) || {});
+  all[state.repo] = dest;
+  appCfg = await invoke('app:setSettings', { deliveryDest: all }).catch(() => appCfg);
+}
+async function runDelivery() {
+  const dest = $('deliver-dest').value.trim();
+  if (!state.repo) return;
+  if (!dest) { toast(t('deliver.needDest'), 'err'); return; }
+  await saveDeliveryDest(dest);
+  const st = $('deliver-status');
+  st.textContent = t('deliver.checking');
+  const p = await invoke('delivery:plan', { repo: state.repo, dest }).catch(() => null);
+  if (!p || p.ok === false) { st.textContent = ''; toast((p && p.error) || t('deliver.failed'), 'err'); return; }
+  if (p.dirty && p.dirty.length) {
+    st.textContent = '';
+    toast(t('deliver.dirty', { n: p.dirty.length }), 'err');
+    return;
+  }
+  const nothing = !p.add.length && !p.change.length && !p.remove.length;
+  if (nothing) {
+    st.textContent = t('deliver.upToDate', { commit: p.commitShort });
+    toast(t('deliver.upToDate', { commit: p.commitShort }), 'ok');
+    return;
+  }
+  st.textContent = '';
+  // Deleting from somebody else's Drive is not something to do quietly, so the count is
+  // named before it happens - and the button turns red when there is anything to remove.
+  const ok = await confirmDialog(
+    t('deliver.confirm', { commit: p.commitShort, date: (p.commitDate || '').slice(0, 16).replace('T', ' ') }) +
+    '\n\n' + t('deliver.counts', { add: p.add.length, change: p.change.length, remove: p.remove.length }) +
+    (p.remove.length ? '\n\n' + t('deliver.removeWarn') : ''),
+    { ok: t('deliver.go'), danger: p.remove.length > 0 });
+  if (!ok) return;
+  await withBusy(async () => {
+    st.textContent = t('deliver.working');
+    const r = await invoke('delivery:run', { repo: state.repo, dest }).catch(() => null);
+    if (!r || r.ok === false) {
+      st.textContent = '';
+      toast((r && (r.message || r.error)) || t('deliver.failed'), 'err');
+      return;
+    }
+    const line = t('deliver.done', { written: r.written, deleted: r.deleted, commit: r.commitShort });
+    st.textContent = line;
+    logEvent('info', line);
+    toast(line, 'ok');
+  });
+}
+
 /** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
 function openAnnounce() {
   $('announce-url').value = '';
@@ -4234,6 +4301,7 @@ async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   renderStaleSection();
   renderMoveControl((state.overview && state.overview.coordination) || null);
+  renderDeliverRow();
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
@@ -5397,6 +5465,8 @@ function wire() {
   for (const btn of document.querySelectorAll('#view-coord [data-act="sync"]')) btn.onclick = () => toolbar('sync');
   $('integration-select').onchange = (e) => setIntegrationBranch(e.target.value);
   $('btn-unlock-all').onclick = unlockAllMine;
+  $('btn-deliver').onclick = runDelivery;
+  $('deliver-dest').onchange = (e) => saveDeliveryDest(e.target.value.trim());
   $('btn-commit').onclick = doCommit;
   // Ticking Amend makes an empty stage committable, so the button has to be told.
   $("amend").onchange = () => renderChanges();
