@@ -531,6 +531,15 @@ const DRIVE_FOCUS = `(async () => {
     seen.logRowCount = lrows.length;
     seen.logRowsFullWidth = lrows.length === 2 && lrows.every(function (r) { return r.w > 200 && r.mw > 100; });
     seen.logRowsNoOverlap = lrows.length === 2 && lrows[1].top >= lrows[0].top + lrows[0].mh;
+    // Both panels must be selectable: the body forbids selection, and a git error you
+    // cannot copy is a git error you retype into a chat by hand.
+    seen.logSelectable = getComputedStyle(document.getElementById('log-out')).userSelect;
+    seen.consoleSelectable = getComputedStyle(document.getElementById('term-out')).userSelect;
+    // ...and a right-click offers to take one line, or all of them.
+    var lrow = document.querySelector('#log-out .log-row');
+    if (lrow) lrow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+    seen.logMenu = Array.from(document.querySelectorAll('#ctx-menu .ctx-label')).map(function (n) { return n.textContent; });
+    closeContextMenu();
     // Clear empties the git console; on the log tab it has nothing to act on.
     seen.clearHiddenOnLog = document.getElementById('term-clear').classList.contains('hidden');
     // The tabs must not read as two more actions next to Clear and Hide.
@@ -1196,6 +1205,11 @@ app.whenReady().then(async () => {
     focusSeen.logRowsFullWidth === true, JSON.stringify({ rows: focusSeen.logRowCount }));
   check('...and a long URL never makes one row paint over the next',
     focusSeen.logRowsNoOverlap === true, JSON.stringify({ rows: focusSeen.logRowCount }));
+  check('log and console text can be selected and copied',
+    focusSeen.logSelectable === 'text' && focusSeen.consoleSelectable === 'text',
+    JSON.stringify({ log: focusSeen.logSelectable, console: focusSeen.consoleSelectable }));
+  check('...and right-clicking a line offers to copy it, or all of it',
+    (focusSeen.logMenu || []).length === 2, JSON.stringify(focusSeen.logMenu));
   check('the console tabs read as tabs, not as two more actions',
     focusSeen.tabsAreSegmented === true);
   check('...Clear is gone on the log tab and back on the console',

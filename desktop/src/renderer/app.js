@@ -1559,6 +1559,26 @@ function wireTerminal() {
   $('term-hide').onclick = () => toggleTerminal(false);
   $('term-tab-console').onclick = () => showLogTab(false);
   $('term-tab-log').onclick = () => showLogTab(true);
+  // Right-click a logged line to take it with you. Selecting the text works too, but the
+  // thing people actually want is the one message - and dragging across a wrapped line to
+  // get it is fiddly enough that it is worth one click instead. Delegated, because the rows
+  // are rebuilt from scratch on every render.
+  $('log-out').addEventListener('contextmenu', (e) => {
+    const row = e.target.closest && e.target.closest('.log-row');
+    e.preventDefault();
+    e.stopPropagation();
+    const items = [];
+    if (row) {
+      const msg = (row.querySelector('.log-msg') || {}).textContent || '';
+      items.push({ label: t('log.copyOne'), action: () => copyText(msg.trim(), t('log.copied')) });
+    }
+    items.push({
+      label: t('log.copyAll'),
+      action: () => copyText(eventLog.map((x) =>
+        `${shortWhenAgo(x.at)}\t${x.message}${x.count > 1 ? ' ×' + x.count : ''}`).join('\n'), t('log.copied')),
+    });
+    openContextMenu(e.clientX, e.clientY, items);
+  });
   refreshLogCount();
   $('announce-close').onclick = () => $('announce-modal').classList.add('hidden');
   $('announce-cancel').onclick = () => $('announce-modal').classList.add('hidden');

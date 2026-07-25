@@ -322,7 +322,10 @@ textarea { resize: none; }
 .term-head { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar); font-size: calc(12px * var(--fs)); font-weight: 600; }
 .term-cwd { font-weight: 400; font-size: calc(11px * var(--fs)); color: var(--text-faint); margin-left: auto; font-family: var(--mono); }
 .term-head .link { margin-left: 10px; }
-.term-out { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: calc(12px * var(--fs)); line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+/* Selectable, both of them. The body forbids selection so the app does not feel like a web
+   page, but these two panels exist to be READ - a git error and a logged failure are things
+   you paste into a message to a teammate, and neither could be copied at all. */
+.term-out { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: calc(12px * var(--fs)); line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: var(--text); user-select: text; -webkit-user-select: text; cursor: text; }
 .term-out .cmd { color: var(--accent); }
 .term-out .err { color: var(--red); }
 .term-out .ok { color: var(--text-dim); }
@@ -1072,7 +1075,7 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 #move-row #btn-announce-move[disabled] { opacity: 0.5; cursor: not-allowed; }
 
 /* The event log, sharing the console panel. */
-.log-out { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; font-size: calc(11.5px * var(--fs)); }
+.log-out { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; font-size: calc(11.5px * var(--fs)); user-select: text; -webkit-user-select: text; cursor: text; }
 .log-empty { padding: 10px 12px; color: var(--text-faint); }
 /* align-items keeps a wrapped message top-aligned with its time instead of centred. */
 .log-row { display: flex; gap: 10px; padding: 3px 12px; border-bottom: 1px solid var(--line); align-items: flex-start; }

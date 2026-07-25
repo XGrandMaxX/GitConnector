@@ -22,6 +22,9 @@ const BUNDLES = {
   en: {
     'ui.eventLog': 'Log',
     'log.empty': 'Nothing logged yet.',
+    'log.copyOne': 'Copy this message',
+    'log.copyAll': 'Copy the whole log',
+    'log.copied': 'Copied',
     'log.justNow': 'now',
     'log.minAgo': '{n} min',
     'log.hAgo': '{n} h',
@@ -400,6 +403,9 @@ const BUNDLES = {
   ru: {
     'ui.eventLog': 'Журнал',
     'log.empty': 'Пока пусто.',
+    'log.copyOne': 'Скопировать сообщение',
+    'log.copyAll': 'Скопировать весь журнал',
+    'log.copied': 'Скопировано',
     'log.justNow': 'сейчас',
     'log.minAgo': '{n} мин',
     'log.hAgo': '{n} ч',

@@ -747,7 +747,16 @@ async function deleteRemoteBranch(repo, remote, branch) {
       'team\'s file claims on, not project history. Deleting it from the server would wipe ' +
       'every claim the team holds. It is not removed from here.' };
   }
-  return runGitMut(repo, ['push', r, '--delete', name]);
+  const res = await runGitMut(repo, ['push', r, '--delete', name]);
+  // The server's refusal, said once instead of as a wall of push output. A default branch is
+  // the common one - it is what "main" usually is - and the raw answer buries that sentence
+  // between a pre-receive hook line and a failed-to-push line.
+  if (res && res.ok === false && /default branch of a project cannot be deleted/i.test(res.stderr || '')) {
+    return { ...res, stderr: `"${name}" is the default branch of that repository, so the server ` +
+      'will not let it be deleted. Point the project at a different default branch first ' +
+      '(on GitLab: Settings > Repository > Branch defaults), or leave it where it is.' };
+  }
+  return res;
 }
 
 /**
