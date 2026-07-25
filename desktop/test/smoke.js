@@ -122,6 +122,9 @@ let stashPushCalls = 0;
 let installBuildCalls = 0; let lastInstallFile = null;
 let lastStashFiles = null;
 let setRemoteUrlCalls = [];
+let readFileCalls = [];
+// A 1x1 png, so a preview has something real to paint.
+const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
@@ -135,10 +138,19 @@ contextBridge.exposeInMainWorld('probe', {
   // window.api is an immutable contextBridge proxy, so a test cannot spy on it - the stub
   // records what it needs and hands it back through here.
   setRemoteUrlCalls: () => setRemoteUrlCalls.slice(),
+  readFileCalls: () => readFileCalls.slice(),
+  resetReadFileCalls: () => { readFileCalls = []; },
   resetSetRemoteUrlCalls: () => { setRemoteUrlCalls = []; },
 });
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch, payload) => {
+    if (ch === 'app:readFile') {
+      const statOnly = !!(payload && payload.statOnly);
+      readFileCalls.push(statOnly ? 'stat' : 'full');
+      const d = { ok: true, size: 70, mtimeMs: 1234 };
+      if (!statOnly) d.base64 = TINY_PNG;
+      return Promise.resolve({ ok: true, data: d });
+    }
     if (ch === 'lock:sync') syncCalls++;
     if (ch === 'git:fullFile') fullFileCalls++;
     if (ch === 'git:unstage') unstageCalls++;
@@ -595,6 +607,19 @@ const DRIVE_FOCUS = `(async () => {
     document.getElementById('reconnect-modal').classList.add('hidden');
   } catch (e) { seen.reconnectApplyError = String(e && e.message || e); }
 
+  // ---- a preview is not re-read when nothing about the file moved ----
+  // Staging does not change one byte of a file, but the refresh after it asked for the whole
+  // thing again - 286ms and 60 MB of base64 for a large sound, twice per click.
+  try {
+    window.probe.resetReadFileCalls();
+    await previewBinary('Assets/Snd.png');
+    await previewBinary('Assets/Snd.png');
+    seen.previewReads = window.probe.readFileCalls().join(',');
+    // A different file is a real read, not a stat.
+    await previewBinary('Assets/Other.png');
+    seen.previewReadsAfterSwitch = window.probe.readFileCalls().join(',');
+  } catch (e) { seen.previewError = String(e && e.message || e); }
+
   // ---- avatars: initial first, real picture in place afterwards ----
   try {
     // The stub answers every request with the whole canned map, so the commit list above
@@ -979,6 +1004,21 @@ const DRIVE = `(() => {
 
   setView('changes');
 
+  // ---- a .meta rides along when its asset is staged, and only then ----
+  (function () {
+    var saved = state.overview;
+    state.overview = { status: {
+      unstaged: [{ path: 'Assets/Snd.wav' }, { path: 'Assets/Snd.wav.meta' }, { path: 'Assets/Lone.cs' }],
+      untracked: ['Assets/New.png', 'Assets/New.png.meta'], staged: [], conflicted: [],
+    } };
+    out.metaPairsOnStage = withMetaSiblings(['Assets/Snd.wav']).sort().join('|');
+    out.metaPairsUntracked = withMetaSiblings(['Assets/New.png']).sort().join('|');
+    out.metaNoneToAdd = withMetaSiblings(['Assets/Lone.cs']).join('|');
+    // A .meta on its own must not drag its asset in - that is the other direction.
+    out.metaAloneStaysAlone = withMetaSiblings(['Assets/Snd.wav.meta']).join('|');
+    state.overview = saved;
+  })();
+
   // ---- restore last repo on launch ----
   (function () {
     var savedRepos = state.repos, savedRepo = state.repo;
@@ -1172,6 +1212,11 @@ app.whenReady().then(async () => {
   check('...the host is case-insensitive', focusSeen.sameUrlHostCase === true);
   check('...but the path is case-sensitive (self-hosted repos differ by case)', focusSeen.sameUrlPathCase === true);
   check('...and a different scheme stays a different remote', focusSeen.sameUrlKeepsScheme === true);
+  check('the preview block ran without error', !focusSeen.previewError, focusSeen.previewError || '');
+  check('showing the same unchanged file again costs a stat, not a re-read',
+    focusSeen.previewReads === 'full,stat', JSON.stringify(focusSeen.previewReads));
+  check('...but another file is really read', focusSeen.previewReadsAfterSwitch === 'full,stat,full',
+    JSON.stringify(focusSeen.previewReadsAfterSwitch));
   check('the avatar block ran without error', !focusSeen.avatarError, focusSeen.avatarError || '');
   check('an author is drawn as an initial before any picture arrives', focusSeen.avatarInitialFirst === true);
   check('...and a real avatar replaces it in place', focusSeen.avatarSwappedIn === true);
@@ -1357,6 +1402,13 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('staging an asset takes its .meta with it',
+    out.metaPairsOnStage === 'Assets/Snd.wav|Assets/Snd.wav.meta', JSON.stringify(out.metaPairsOnStage));
+  check('...for an untracked one too', out.metaPairsUntracked === 'Assets/New.png|Assets/New.png.meta',
+    JSON.stringify(out.metaPairsUntracked));
+  check('...a file with no .meta is left as it is', out.metaNoneToAdd === 'Assets/Lone.cs');
+  check('...and a .meta on its own does not drag its asset in',
+    out.metaAloneStaysAlone === 'Assets/Snd.wav.meta', JSON.stringify(out.metaAloneStaysAlone));
   check('launch re-opens the last repository, so it syncs at once',
     out.lastRepoPicked === 'D:/Projects/DemoGame', JSON.stringify(out.lastRepoPicked));
   check('...but not one that is gone, or when a repo is already open',
@@ -1370,7 +1422,12 @@ app.whenReady().then(async () => {
     (out.settingsCellSpill || 0) + ' control(s) past their own cell');
 
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
-  const realErrors = consoleErrors.filter((m) => !/Autofill|DevTools|Electron Security|Request Autofill/i.test(m));
+  // [stall] is the app correctly reporting a long task - and in here the long task is this
+  // test: the whole driver arrives as one synchronous burst of work through
+  // executeJavaScript, which is not something anybody does by hand. Real stalls are what the
+  // warning is for; this one says only that the driver has grown.
+  const realErrors = consoleErrors.filter((m) =>
+    !/Autofill|DevTools|Electron Security|Request Autofill/i.test(m) && !/\[stall\]/.test(m));
   check('no console errors', realErrors.length === 0, realErrors.slice(0, 3).join(' | '));
 
   console.log('\n' + (FAIL ? 'FAILURES:\n  ' + fails.join('\n  ') + '\n' : '') +

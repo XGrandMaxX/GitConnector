@@ -425,16 +425,21 @@ app.whenReady().then(() => {
   // Read a working-tree file for the preview pane. Capped, because the point is to SHOW
   // the file - a 200 MB video is not going to be shown, and reading it would only stall
   // the app to produce something unusable.
-  ipcMain.handle('app:readFile', (_e, { path: p, max = 24 * 1024 * 1024 } = {}) => {
+  ipcMain.handle('app:readFile', (_e, { path: p, max = 24 * 1024 * 1024, statOnly = false } = {}) => {
     try {
       const fsx = require("fs");
       const st = fsx.statSync(p);
+      // "Has this changed?" costs a stat; "show me it again" costs the whole file, encoded,
+      // and then sent across the process boundary as a string a third larger again. A 46 MB
+      // sound measured 286 ms against 0 for the stat - and staging a file, which does not
+      // touch its contents at all, was paying that twice over.
+      if (statOnly) return { ok: true, data: { ok: true, size: st.size, mtimeMs: st.mtimeMs } };
       // Always a successful ENVELOPE, with the answer inside it. A missing file is an
       // ordinary state here - a deleted file has no working copy - and reporting that as
       // a transport failure made the generic wrapper raise a red error toast for it, over
       // a pane that had already recovered by reading the file from HEAD.
       if (st.size > max) return { ok: true, data: { ok: false, tooBig: true, size: st.size } };
-      return { ok: true, data: { ok: true, size: st.size, base64: fsx.readFileSync(p).toString("base64") } };
+      return { ok: true, data: { ok: true, size: st.size, mtimeMs: st.mtimeMs, base64: fsx.readFileSync(p).toString("base64") } };
     } catch (e) {
       return { ok: true, data: { ok: false, error: String(e.message || e) } };
     }

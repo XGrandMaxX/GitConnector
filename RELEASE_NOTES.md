@@ -31,6 +31,7 @@ why you would restart now", not "this mentions performance".
 - **The app no longer lingers in Task Manager** after it is closed - which is what broke updates.
 - **An update is no longer refused** because one old file was busy for a moment.
 - **Settings no longer draws its two columns over each other.**
+- **Staging an asset takes its .meta with it**, and big audio files stage without the wait.
 -->
 
 <!-- ru
@@ -56,6 +57,18 @@ why you would restart now", not "this mentions performance".
 - **Настройки больше не рисуют две колонки друг на друге.** Колонки сжимались до 186px, а
   переключателю размера текста нужно 247 - он и залезал на соседнюю. Теперь колонок столько,
   сколько реально помещается, окно настроек шире, а на узком окне всё встаёт в одну колонку.
+
+- **При переносе ассета в Stage его `.meta` едет следом.** Unity пишет `.meta` рядом с каждым
+  ассетом, и коммит со спрайтом, но без его `.meta` - это то, что придётся чинить следующему.
+  Обратно НЕ работает: Unstage - это когда вы что-то вынимаете обратно, часто именно чтобы
+  разделить коммит, и услужливая рука, вытаскивающая `.meta` следом, отменяла бы ваше решение,
+  а не выполняла его.
+
+- **Большие аудиофайлы больше не тормозят при Stage/Unstage.** У `.wav` есть превью, и после
+  каждого переноса файл перечитывался целиком и кодировался в base64 - для 46 МБ это 286 мс
+  впустую (плюс строка на треть больше через границу процессов), причём дважды на один клик.
+  Перенос файла не меняет в нём ни байта, поэтому теперь сначала задаётся дешёвый вопрос
+  «файл вообще менялся?» - это `stat`, 0 мс. Изменившийся файл по-прежнему перерисуется.
 
 - Галочка «Запускать при старте системы» теперь перечитывается у Windows после установки:
   галочка при незарегистрированном автозапуске хуже, чем отсутствие настройки.
@@ -85,6 +98,18 @@ why you would restart now", not "this mentions performance".
   186px while the text-size control needs 247, so it hung into its neighbour. There are as
   many columns as actually fit now, the dialog is wider, and a narrow window puts everything
   in one column.
+
+- **Staging an asset takes its .meta with it.** Unity writes a .meta beside every asset, and a
+  commit with the sprite but not its .meta is one the next person has to fix. It does NOT work
+  the other way: unstaging is where you take something back out, often precisely to split a
+  commit, and a helpful hand pulling the .meta out with it would be undoing a decision rather
+  than following one.
+
+- **Large audio files no longer drag on Stage and Unstage.** A .wav has a preview, and every
+  move re-read the whole file and re-encoded it - 286 ms of nothing for a 46 MB sound, plus a
+  string a third larger again across the process boundary, twice per click. Staging changes
+  no byte of a file, so the cheap question is asked first: has it changed at all? That is a
+  stat, and it costs nothing. A file that really did change still repaints.
 
 - The launch-at-login setting is read back from Windows after it is applied: a tick in
   Settings while nothing is registered is worse than no setting at all.

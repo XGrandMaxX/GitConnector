@@ -2522,6 +2522,31 @@ function renderChanges() {
 }
 // The signature of the diff currently on screen, so an unchanged one is not re-fetched.
 let shownDiffSig = null;
+/**
+ * The same set, plus the .meta of anything in it that has one waiting to be staged.
+ *
+ * Unity writes a .meta beside every asset and the two belong together: a commit with the
+ * sprite but not its .meta is one the next person has to fix. Staging is where that pairing
+ * is obvious - you are saying "this change goes in" - so the .meta goes with it.
+ *
+ * Deliberately one-way. Unstaging is where you take something back out, often precisely to
+ * split a commit, and a helpful hand pulling the .meta out with it would be undoing a
+ * decision rather than following one. The stage direction guesses; the unstage direction
+ * does exactly what it is told.
+ */
+function withMetaSiblings(files) {
+  const st = (state.overview && state.overview.status) || {};
+  const stageable = new Set([...(st.unstaged || []), ...(st.untracked || [])]
+    .map((f) => (typeof f === 'string' ? f : f.path)));
+  const out = new Set(files);
+  for (const f of files) {
+    if (f.endsWith('.meta')) continue; // its asset is not implied by it
+    const meta = f + '.meta';
+    if (stageable.has(meta)) out.add(meta);
+  }
+  return [...out];
+}
+
 /** `file` may be one path or several - every action here works on a set. */
 async function rowAction(action, file, opts = {}) {
   const files = Array.isArray(file) ? file : [file];
@@ -2545,7 +2570,7 @@ async function rowAction(action, file, opts = {}) {
     if (!confirm(t('discard.confirm', { what }))) return;
   }
   await withBusy(async () => {
-    if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files }, `Staged${many}`);
+    if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files: withMetaSiblings(files) }, `Staged${many}`);
     else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
     else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
     clearPicked();
@@ -2586,13 +2611,27 @@ function fmtBytes(n) {
  * why the same picture appeared twice, one under the other. Only the newest may paint.
  */
 let previewSeq = 0;
+// What the pane is showing now, and the file it was made from. Staging a file does not
+// change one byte of it, but the refresh that follows asked for the whole thing again -
+// read, base64-encoded, and pushed across to the renderer. On a 46 MB sound that is 286 ms
+// of doing nothing, twice, for a click that moves a row from one list to the other. That is
+// what "audio files are slow to stage" was.
+let painted = null; // { file, size, mtimeMs }
 
 async function previewBinary(file) {
   const ext = file.toLowerCase().split('.').pop();
   const mime = PREVIEW_MIME[ext];
   const pane = $('diff');
   if (!mime) return false;
+  // Ask the cheap question first: a stat is free, and if nothing moved the picture already
+  // on screen is the right one. Keyed on size AND mtime, so a file that really did change -
+  // re-imported audio, an edited sprite - still repaints.
+  if (painted && painted.file === file) {
+    const st = await invoke('app:readFile', { path: absPath(file), statOnly: true }).catch(() => null);
+    if (st && st.ok && st.size === painted.size && st.mtimeMs === painted.mtimeMs) return true;
+  }
   const seq = ++previewSeq;
+  painted = null; // whatever was there is about to be replaced
   pane.textContent = '';
   // A deleted file is not on disk. Reading it from HEAD shows the version being removed,
   // which is both the only thing there is to show and the thing worth seeing - you are
@@ -2653,6 +2692,9 @@ async function previewBinary(file) {
   if (seq !== previewSeq) return true;
   pane.textContent = '';
   pane.appendChild(wrap);
+  // Remember what this was made from, so the next refresh can skip it. Not for a file read
+  // out of HEAD: there is no working copy to compare a stat against.
+  painted = deleted ? null : { file, size: r.size, mtimeMs: r.mtimeMs };
   return true;
 }
 
@@ -5527,7 +5569,7 @@ function wire() {
       ? [...picked.unstaged]
       : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
     if (files.length) {
-      await gitMut('git:stage', { repo: state.repo, files });
+      await gitMut('git:stage', { repo: state.repo, files: withMetaSiblings(files) });
       clearPicked();
       state.selected = null;
       await refreshActive({ claim: false });
