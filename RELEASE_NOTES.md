@@ -24,6 +24,62 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.2
+
+<!-- short
+- **Ctrl+F searches the whole commit history** - highlights matches and near matches, does not filter.
+- **Launch opens last time's repo**, so a lock made while the app was closed shows up on its own.
+- **Settings no longer runs off its right edge**, and the Coordination icon is a drawn glyph.
+- **Clearer update errors** for a VPN proxy or lost connection.
+-->
+
+<!-- ru
+- **Ctrl+F ищет по всей истории коммитов.** Строка появляется поверх списка справа. Не
+  фильтрует, а подсвечивает: ключевые слова золотым прямо в тексте, совпавшие коммиты
+  подняты, остальные приглушены, счётчик и ↑↓ для перехода. Есть слой «похожие» (~) для
+  полузабытого сообщения - подпоследовательность или слово с опечаткой; переключается.
+  Ищет по теме, автору, e-mail и SHA.
+
+- **При запуске открывается последний репозиторий.** Раньше приложение рисовало вкладки и
+  ждало: активного репозитория не было, а фоновая синхронизация тянет реестр замков только
+  для активного - поэтому замок, сделанный коллегой пока приложение было закрыто, не
+  появлялся, пока не кликнешь репозиторий вручную. Теперь последний открытый репозиторий
+  открывается сам, синхронизация идёт сразу, и чужой замок виден с первого обновления.
+  Работает и из трея.
+
+- **Настройки больше не уезжают за правый край.** Двухколоночная сетка не сжималась, и на
+  русском (он длиннее) правая колонка вылезала за окно.
+
+- **Иконка вкладки Coordination** - теперь нарисованный значок, наследует цвет соседних и
+  меняется с темой, а не цветная эмодзи-наклейка.
+
+- **Понятнее ошибки обновления.** VPN через мёртвый системный прокси показывался как сырой
+  `net::ERR_PROXY_CONNECTION_FAILED` со стектрейсом - теперь это одна фраза с указанием на
+  настройки прокси. Потеря соединения тоже названа по-человечески.
+-->
+
+- **Ctrl+F searches the whole commit history.** A find bar floats over the list, top-right.
+  It highlights rather than filters - keywords marked in gold in the text, matched commits
+  lifted, the rest dimmed, with a count and up/down to step. A "similar" layer (~) catches
+  the half-remembered message - a subsequence, or a word a typo away - and toggles off. It
+  searches the subject, author, email and SHA.
+
+- **Launch re-opens the repository you had open last.** The app used to paint the tabs and
+  wait: nothing was the active repo, and the background sync only fetches the shared lock
+  registry for the active one - so a lock a teammate made while the app was closed did not
+  appear until you clicked a repo by hand. Now it opens on its own, syncs at once, and that
+  lock is on screen within the first sync. Works from the tray too.
+
+- **Settings no longer runs off its right edge.** The two-column grid would not shrink, so
+  the wordier column - worse in Russian - pushed past the window and was clipped.
+
+- **The Coordination tab icon** is a drawn glyph now: it takes the dimmed colour of the icons
+  beside it and turns with the theme, instead of a coloured emoji sticker.
+
+- **Clearer update errors.** A VPN routed through a dead system proxy showed a raw
+  `net::ERR_PROXY_CONNECTION_FAILED` with a stack; it now reads as one sentence pointing at
+  the proxy settings. A lost connection is named as one too.
+
 ## 0.18.1
 
 <!-- short
