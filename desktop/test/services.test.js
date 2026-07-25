@@ -2094,6 +2094,35 @@ async function main() {
     check('...and a remote HEAD is never drawn as a ref of its own',
       !rows.some((c) => (c.refs || []).some((r) => /\/HEAD$/.test(r))));
 
+    // The registry fetch must leave nothing behind for the next `git pull` to merge.
+    //
+    // Reported as "pull fails all the time": pull merges the FIRST entry in FETCH_HEAD, and
+    // a plain background fetch wrote ours - the orphan registry - at the top of it. The
+    // person's branch was a clean fast-forward behind origin; the failure was our poll, eight
+    // seconds earlier. Here the whole sequence runs: fetch the way the engine does, then pull
+    // the way the app does.
+    {
+      const other = P.join(tmp, 'reg-clone-2');
+      git(tmp, ['clone', '-q', rbare, other]);
+      git(other, ['config', 'user.email', 'o@x']); git(other, ['config', 'user.name', 'o']);
+      fs.writeFileSync(P.join(other, 'f.txt'), 'v2\n');
+      git(other, ['commit', '-qam', 'ahead']); git(other, ['push', '-q', 'origin', 'main']);
+
+      const st2 = eng.locks.attachIndex(new eng.gitstore.GitStore(rc, cfgMod.loadConfig(rc)));
+      st2.fetch(20000);
+      const fhPath = P.join(rc, '.git', 'FETCH_HEAD');
+      const fh = fs.existsSync(fhPath) ? fs.readFileSync(fhPath, 'utf8') : '';
+      const mergeable = fh.split('\n').filter(Boolean).filter((l) => !/not-for-merge/.test(l));
+      check('a registry fetch leaves nothing for pull to merge',
+        !mergeable.some((l) => /claude-connector/.test(l)),
+        fh.replace(/\s+/g, ' ').slice(0, 130) || '(no FETCH_HEAD)');
+
+      const pulled = await gitSvc.pull(rc, { remote: 'origin', branch: 'main' });
+      check('...so the pull right after it succeeds',
+        pulled && pulled.ok !== false && !/unrelated histories/i.test(pulled.stderr || ''),
+        JSON.stringify(pulled && (pulled.stderr || pulled.stdout || '')).slice(0, 120));
+    }
+
     // Deleting a branch on the server is offered from the sidebar now, so the one branch
     // that must never go that way is refused before git is asked: it carries the team's
     // claims, and removing it from the server would take the whole team's coordination.

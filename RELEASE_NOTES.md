@@ -24,6 +24,50 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.5
+
+<!-- short
+- **Pull no longer fails with "unrelated histories"** - the background sync was hijacking it. Measured on a real repository.
+-->
+
+<!-- ru
+- **Pull больше не падает с «refusing to merge unrelated histories».** Это была наша вина, а
+  не состояние вашего репозитория.
+
+  `git pull` сливает ПЕРВУЮ запись в файле `.git/FETCH_HEAD`, а фоновая синхронизация замков
+  писала туда свою ветку координации - orphan-ветку, у которой по определению нет общей
+  истории ни с чем. Прочитано прямо из живого репозитория во время жалобы:
+
+      6c8080c1  branch 'claude-connector' ...
+      152ddd99  branch 'dev' ...
+
+  Ветка координации первой, и ни одна не помечена «не для слияния». При этом локальная ветка
+  была обычным fast-forward позади origin - то есть каждый неудавшийся pull был этим файлом,
+  записанным нами за восемь секунд до нажатия кнопки. Отсюда и «возникает очень часто»: это
+  гонка с опросом, а не поломка репозитория.
+
+  Теперь фоновая синхронизация вообще не трогает `FETCH_HEAD` - ей нужны только
+  remote-ветки, а этот файл она никогда не читала.
+-->
+
+- **Pull no longer fails with "refusing to merge unrelated histories".** That was ours, not
+  the state of your repository.
+
+  `git pull` merges the FIRST entry in `.git/FETCH_HEAD`, and the background lock sync was
+  writing the coordination branch into it - an orphan branch, which by definition shares no
+  history with anything. Read straight out of a live repository mid-complaint:
+
+      6c8080c1  branch 'claude-connector' ...
+      152ddd99  branch 'dev' ...
+
+  The registry first, neither marked not-for-merge. The branch itself was a clean
+  fast-forward behind origin - so every failed pull was this file, written by us eight
+  seconds before the button was pressed. Hence "it happens all the time": a race with a
+  poll, not a broken repository.
+
+  The background sync no longer touches `FETCH_HEAD` at all. It only ever wanted the
+  remote-tracking refs, and it never read that file.
+
 ## 0.18.4
 
 <!-- short

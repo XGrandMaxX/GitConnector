@@ -25,6 +25,35 @@ const { runGit, gitOut, runGitBuffer } = require('./util');
 // mtime check below is unavailable. Long enough to cover one burst of reads.
 const SNAPSHOT_TTL_MS = 300;
 
+/**
+ * A fetch that leaves FETCH_HEAD alone.
+ *
+ * FETCH_HEAD is a side effect this store never reads - it wants remote-tracking refs and
+ * nothing else - but leaving one behind hijacks the person's next `git pull`. Pull merges
+ * the FIRST entry in FETCH_HEAD, and ours is the coordination registry: an orphan branch
+ * with no ancestor in common with anything, so the merge is refused as "unrelated
+ * histories". Read straight out of a real repository mid-complaint:
+ *
+ *     6c8080c1  branch 'claude-connector' of .../ashen-swarm
+ *     152ddd99  branch 'dev' of .../ashen-swarm
+ *
+ * Neither marked not-for-merge, the registry first. The person's own branch was a clean
+ * fast-forward behind origin; every failed pull was this file, written by us, eight seconds
+ * before they pressed the button. Hence "it happens all the time" - it is a race with a
+ * poll, not a state of their repository.
+ *
+ * --no-write-fetch-head arrived in git 2.29. Older git is told once and then not asked again.
+ */
+let writesFetchHead = true;
+function runFetch(argv, opts) {
+  if (writesFetchHead) {
+    const r = runGit(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', ...argv], opts);
+    if (r.ok || !/unknown option|unrecognized option|not a git command/i.test(r.stderr || '')) return r;
+    writesFetchHead = false; // this git is too old for it; stop paying for the attempt
+  }
+  return runGit(['fetch', '--quiet', '--no-tags', ...argv], opts);
+}
+
 const COMMIT_IDENTITY = {
   GIT_AUTHOR_NAME: 'claude-connector',
   GIT_AUTHOR_EMAIL: 'connector@claude.invalid',
@@ -103,14 +132,14 @@ class GitStore {
     // fetched history, and on a repository that tags releases that is real extra
     // negotiation and objects on every poll. The registry has no tags to miss.
     if (integ) {
-      let both = runGit(['fetch', '--quiet', '--no-tags', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      let both = runFetch([this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
       // A lost ref race is not a reason to give up on the combined form. It used to be
       // read as "the combined fetch failed", which sent the pass down the fallback path
       // and spent TWO more fetches on work the first one had already done - a race
       // costing three round trips instead of one, on a poll that runs every eight
       // seconds. One retry first; only a real failure falls through.
       if (!both.ok && /incorrect old value provided|cannot lock ref|failed to lock/i.test(both.stderr || '')) {
-        both = runGit(['fetch', '--quiet', '--no-tags', this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+        both = runFetch([this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
       }
       if (both.ok) return true;
       // A branch that does not exist on the remote yet fails the whole combined fetch,
@@ -118,13 +147,13 @@ class GitStore {
     }
     let any = false;
     const one = (refspec) => {
-      let r = runGit(['fetch', '--quiet', '--no-tags', this.remote, refspec], { cwd: this.root, timeoutMs: t });
+      let r = runFetch([this.remote, refspec], { cwd: this.root, timeoutMs: t });
       // Somebody else moved the same remote-tracking ref between git reading it and
       // writing it. Somebody else is the desktop app's Fetch button, or a Claude Code
       // hook in its own process - nothing an in-process lock can reach. Nothing is
       // damaged either way; the loser simply read a stale value. One more go.
       if (!r.ok && /incorrect old value provided|cannot lock ref|failed to lock/i.test(r.stderr || '')) {
-        r = runGit(['fetch', '--quiet', '--no-tags', this.remote, refspec], { cwd: this.root, timeoutMs: t });
+        r = runFetch([this.remote, refspec], { cwd: this.root, timeoutMs: t });
       }
       if (r.ok) any = true;
       return r.ok;
