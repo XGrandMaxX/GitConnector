@@ -2577,16 +2577,39 @@ function renderChanges() {
   const emptyU = $('empty-unstaged');
   if (emptyS) emptyS.classList.toggle('hidden', status.staged.length > 0);
   if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
-  // Re-open the selected file's diff only when something about IT changed.
-  //
-  // This runs on every poll and after every stage, and it used to re-fetch the open diff
-  // unconditionally - so staging file A re-diffed whatever was open, which for a Unity
-  // .asset is megabytes of git output produced and thrown away. The diff depends on the
-  // file, which list it is in, and its status letter; when none of those moved, the diff
-  // on screen is still correct and there is nothing to do.
-  if (state.selected && diffSigFor(state.selected.file, state.selected.staged) !== shownDiffSig) {
+  // A file that left every list is no longer a change to show. Committing it, discarding it,
+  // or unstaging-then-committing all take it out of staged AND unstaged - but its working
+  // copy is unchanged and still on disk, so a preview would happily keep drawing it. That is
+  // how an audio player stayed on screen with "No local changes" beside it: the file was
+  // committed, the preview never heard. Clear the selection and the pane instead.
+  if (state.selected && !fileStillListed(state.selected.file)) {
+    clearFilePreview();
+  } else if (state.selected && diffSigFor(state.selected.file, state.selected.staged) !== shownDiffSig) {
+    // Re-open the selected file's diff only when something about IT changed. This runs on
+    // every poll and after every stage; re-fetching the open diff unconditionally meant
+    // staging file A re-diffed whatever was open - megabytes of git output for a .asset.
     selectFile(state.selected.file, state.selected.staged, true);
   }
+}
+
+/** Is the given path still somewhere in the change lists (staged, unstaged, or new)? */
+function fileStillListed(file) {
+  const st = (state.overview && state.overview.status) || {};
+  const has = (arr) => (arr || []).some((f) => (typeof f === 'string' ? f : f.path) === file);
+  return has(st.staged) || has(st.unstaged) || has(st.untracked) || has(st.conflicted);
+}
+
+/** Forget the selected file and empty the pane it was drawn in. */
+function clearFilePreview() {
+  state.selected = null;
+  shownDiffSig = null;
+  previewSeq++;   // cancel any preview still reading from disk
+  painted = null; // and drop the "this file is already shown" memo
+  const pane = $('diff');
+  if (pane) pane.innerHTML = '';
+  const head = $('diff-head');
+  if (head) head.textContent = '';
+  updateDiffModeBtn();
 }
 // The signature of the diff currently on screen, so an unchanged one is not re-fetched.
 let shownDiffSig = null;

@@ -950,7 +950,13 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* --- binary preview ---------------------------------------------------------
    A picture shown instead of printed. The checkerboard sits behind it so
    transparency reads as transparency and not as whatever colour the theme is. */
-.preview { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px; }
+/* Centre it in the pane, vertically too. An audio player jammed against the top had its
+   native playback-speed menu open straight into the window's title bar and the OS window
+   buttons - the menu is placed by the browser relative to the control, and with no room
+   above it collided with the chrome. Sitting in the middle of the pane, it has room to open
+   either way; it also just looks finished instead of pinned to a corner. box-sizing so the
+   padding does not push it past 100% and start the pane scrolling. */
+.preview { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; min-height: 100%; box-sizing: border-box; }
 .preview img, .preview video { max-width: 100%; max-height: 62vh; object-fit: contain; border: 1px solid var(--line-2); border-radius: var(--radius); }
 .preview img.checker {
   background-color: #ffffff;

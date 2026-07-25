@@ -24,6 +24,32 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.0-beta.3
+
+<!-- short
+- **The audio preview no longer sits under its own speed menu**, and a committed file's preview clears.
+-->
+
+<!-- ru
+- **Меню скорости у аудио больше не перекрывается интерфейсом.** Плеер стоял вплотную к
+  верху панели, и нативное меню скорости открывалось прямо в заголовок окна и кнопки. Теперь
+  плеер по центру панели - меню открывается в пределах панели.
+
+- **Превью закоммиченного файла больше не залипает.** Если выбрать файл, а потом закоммитить
+  (или отменить) его изменения, он уходит из всех списков - но рабочая копия цела на диске,
+  и превью продолжало его показывать рядом с «Нет локальных изменений». Теперь при уходе
+  файла из всех списков превью очищается.
+-->
+
+- **The audio speed menu is no longer covered by the interface.** The player sat against the
+  top of the pane, and its native playback-speed menu opened straight into the window's title
+  bar and buttons. It is centred in the pane now, so the menu has room to open.
+
+- **A committed file's preview no longer lingers.** Select a file, then commit (or discard)
+  its change, and it leaves every list - but its working copy is unchanged and still on disk,
+  so the preview kept drawing it beside "No local changes". A file that leaves every list now
+  clears the pane.
+
 ## 0.19.0-beta.2
 
 <!-- short

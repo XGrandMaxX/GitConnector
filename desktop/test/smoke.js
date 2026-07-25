@@ -645,6 +645,21 @@ const DRIVE_FOCUS = `(async () => {
     // A different file is a real read, not a stat.
     await previewBinary('Assets/Other.png');
     seen.previewReadsAfterSwitch = window.probe.readFileCalls().join(',');
+
+    // A previewed file that leaves every change list - committed, discarded - must not keep
+    // its preview on screen. Its working copy is unchanged and still on disk, so the preview
+    // would gladly redraw it beside "No local changes".
+    var savedOv = state.overview;
+    state.overview = { status: { staged: [], unstaged: [{ path: 'Assets/Snd.png' }], untracked: [], conflicted: [] }, refsSig: 'x' };
+    await selectFile('Assets/Snd.png', false, false);
+    seen.previewShownWhileListed = !!document.querySelector('#diff .preview') && state.selected !== null;
+    // Now it is committed away: gone from every list.
+    state.overview = { status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, refsSig: 'x' };
+    renderChanges();
+    seen.previewClearedAfterCommit = state.selected === null &&
+      !document.querySelector('#diff .preview') && document.getElementById('diff-head').textContent === '';
+    state.overview = savedOv;
+    if (savedOv) renderChanges();
   } catch (e) { seen.previewError = String(e && e.message || e); }
 
   // ---- avatars: initial first, real picture in place afterwards ----
@@ -1261,6 +1276,9 @@ app.whenReady().then(async () => {
     focusSeen.previewReads === 'full,stat', JSON.stringify(focusSeen.previewReads));
   check('...but another file is really read', focusSeen.previewReadsAfterSwitch === 'full,stat,full',
     JSON.stringify(focusSeen.previewReadsAfterSwitch));
+  check('a previewed file shows while it is a change', focusSeen.previewShownWhileListed === true);
+  check('...and its preview is dropped once it leaves every list (committed/discarded)',
+    focusSeen.previewClearedAfterCommit === true);
   check('the avatar block ran without error', !focusSeen.avatarError, focusSeen.avatarError || '');
   check('an author is drawn as an initial before any picture arrives', focusSeen.avatarInitialFirst === true);
   check('...and a real avatar replaces it in place', focusSeen.avatarSwappedIn === true);
