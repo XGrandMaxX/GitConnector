@@ -24,6 +24,71 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.18.3
+
+<!-- short
+- **Ctrl+F now works on a Russian keyboard** - it was checking the letter the key types, not the key.
+- **The app no longer lingers in Task Manager** after it is closed - which is what broke updates.
+- **An update is no longer refused** because one old file was busy for a moment.
+- **Settings no longer draws its two columns over each other.**
+-->
+
+<!-- ru
+- **Ctrl+F в списке коммитов заработал на русской раскладке.** Проверялась буква, которую
+  клавиша ПЕЧАТАЕТ, а на русской раскладке та же клавиша печатает «а» - то есть поиск ждал
+  того, чего эта раскладка выдать не может, и открывался только в латинице. Теперь читается
+  физическая клавиша, раскладка больше ни при чём.
+
+- **Приложение больше не остаётся в диспетчере задач после закрытия.** Все git-вызовы в
+  координационных потоках синхронные, а прервать поток внутри синхронного кода нельзя -
+  fetch к неотвечающему серверу (упавший VPN, заблокированный хост) держал его весь таймаут,
+  и Electron не мог выйти. Окно и трей исчезали, процесс оставался. Теперь у завершения есть
+  предел: аккуратному пути даётся момент, дальше процесс уходит сам. Ждать было нечего -
+  реестр это git-ветка, а прерванный fetch и так случался при обновлении.
+
+- **Обновление больше не отменяется из-за одного занятого файла.** Именно тот зависший
+  процесс и держал файлы, из-за чего появлялось «Не удалось удалить старые файлы приложения».
+  Вдобавок Windows держит образ ещё момент после выхода, а антивирус потом читает 75 МБ
+  свежезакрытых файлов - и штатный деинсталлятор прерывал ВСЁ обновление из-за одного такого.
+  Теперь около десяти секунд повторов, а остаток отдаётся Windows на удаление при следующей
+  перезагрузке.
+
+- **Настройки больше не рисуют две колонки друг на друге.** Колонки сжимались до 186px, а
+  переключателю размера текста нужно 247 - он и залезал на соседнюю. Теперь колонок столько,
+  сколько реально помещается, окно настроек шире, а на узком окне всё встаёт в одну колонку.
+
+- Галочка «Запускать при старте системы» теперь перечитывается у Windows после установки:
+  галочка при незарегистрированном автозапуске хуже, чем отсутствие настройки.
+-->
+
+- **Ctrl+F in the commit list now works on a Russian keyboard.** It tested the letter the key
+  TYPES, and on that layout the same key types "а" - so the search was waiting for something
+  the layout cannot produce, and opened only for whoever happened to be in Latin. It reads the
+  physical key now, and the layout no longer matters.
+
+- **The app no longer lingers in Task Manager after it is closed.** Every git call in the
+  coordination threads is synchronous, and a thread inside synchronous code cannot be
+  interrupted - a fetch against a remote that is not answering (a dropped VPN, a blocked host)
+  held it for the whole timeout and Electron could not exit. The window and the tray icon
+  went; the process stayed. Shutdown has a deadline now: the tidy path gets a moment, then the
+  process ends on its own terms. Nothing was worth waiting for - the registry is a git branch,
+  and an interrupted fetch is what an update already produced.
+
+- **An update is no longer refused because one old file was busy.** That lingering process was
+  itself holding the files, which is where "Cannot delete old application files" came from.
+  On top of that Windows keeps an image mapped for a moment after exit and an antivirus then
+  reads 75 MB of freshly closed binaries - and the stock uninstaller aborted the WHOLE update
+  over a single one. It retries for about ten seconds now, and hands anything still held to
+  Windows to remove at the next restart.
+
+- **Settings no longer draws its two columns over each other.** The columns were shrinking to
+  186px while the text-size control needs 247, so it hung into its neighbour. There are as
+  many columns as actually fit now, the dialog is wider, and a narrow window puts everything
+  in one column.
+
+- The launch-at-login setting is read back from Windows after it is applied: a tick in
+  Settings while nothing is registered is worse than no setting at all.
+
 ## 0.18.2
 
 <!-- short
