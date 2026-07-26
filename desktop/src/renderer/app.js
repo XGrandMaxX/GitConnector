@@ -5687,6 +5687,13 @@ function wire() {
       await refreshActive({ claim: false });
     }
   };
+  // The server refused to take our claims. Loud, because the failure mode is silence: locks
+  // stop reaching anybody and the screen still looks like a working coordination tool.
+  window.api.on('coord:pushRefused', ({ protectedBranch, detail } = {}) => {
+    const msg = protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
+    toast(msg, 'err');
+    logEvent('err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
+  });
   window.api.on('repo:changed', ({ repo }) => {
     if (repo === state.repo) refreshActive();
   });

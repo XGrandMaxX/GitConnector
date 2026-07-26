@@ -24,6 +24,46 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.1
+
+<!-- short
+- **The app now says when the server refuses your locks** instead of failing in silence.
+-->
+
+<!-- ru
+- **Приложение больше не молчит, когда сервер отказывается принимать ваши замки.**
+
+  Найдено на живом проекте: после переезда origin на новом репозитории ветка
+  `claude-connector` оказалась защищённой, а GitLab запрещает force-push в защищённую ветку.
+  Реестр - это один перекатываемый коммит, он всегда идёт force-push'ем, поэтому **каждая**
+  публикация замков отклонялась. Двое суток. Молча.
+
+  Снаружи это выглядело так: коллега работает весь день, а в команде числится «активен 3 дня
+  назад»; его замков не видно; «Sync locks» не помогает. Экран при этом выглядит как
+  работающая координация - и ей продолжают верить.
+
+  Теперь такой отказ выводится заметно и с готовым решением: снять защиту с ветки
+  `claude-connector` (GitLab: Settings → Repository → Protected branches) или разрешить для
+  неё force push. Сообщение показывается один раз за запуск на репозиторий - предупреждение
+  каждые восемь секунд просто учатся закрывать.
+-->
+
+- **The app says when the server refuses your locks**, instead of failing in silence.
+
+  Found on a live project: after origin moved, the coordination branch on the new repository
+  was protected, and GitLab denies a force push to a protected branch. The registry is a
+  single rolling commit that can only be force-pushed, so **every** publish was rejected. For
+  two days. Silently.
+
+  What that looked like from outside: a teammate working all day showing as "active 3 days
+  ago", his locks nowhere to be seen, and "Sync locks" changing nothing - over a screen that
+  still looked like a working coordination tool.
+
+  The refusal is now surfaced with the fix in it: unprotect the `claude-connector` branch
+  (GitLab: Settings → Repository → Protected branches), or allow force push on it. Said once
+  per repository per run - a warning repeated every eight seconds is one people learn to
+  dismiss.
+
 ## 0.19.0
 
 <!-- short

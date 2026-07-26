@@ -303,6 +303,34 @@ function noteNetResult(repo, r) {
   netHealth.set(repo, h);
 }
 
+/**
+ * The server refusing our claims, said out loud.
+ *
+ * A coordination tool that has quietly stopped coordinating is worse than one that is
+ * plainly off: everybody keeps trusting an empty screen. This is not hypothetical - after a
+ * repository moved, the new project had the coordination branch protected, GitLab denies a
+ * force push to a protected branch, and the registry is a rolling orphan commit that can
+ * only be force-pushed. So every publish failed, in silence, for two days. Locks stopped
+ * reaching anyone, a teammate who was working all along read as "active 3 days ago", and the
+ * only clue was that nothing ever changed.
+ *
+ * Said once per repository per run, not once per poll: a warning repeated every eight
+ * seconds is one people learn to click away.
+ */
+const pushRefused = new Set();
+function notePushRefused(repo, r) {
+  const p = r && r.pushed;
+  const refused = p && p.ok === false && (p.reason === 'rejected' || p.reason === 'exhausted-retries');
+  if (!refused) { pushRefused.delete(repo); return; }
+  if (pushRefused.has(repo)) return;
+  pushRefused.add(repo);
+  const detail = String((p && p.detail) || '');
+  const protectedBranch = /protected branch|pre-receive hook declined/i.test(detail);
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('coord:pushRefused', { repo, protectedBranch, detail: detail.slice(0, 400) });
+  }
+}
+
 let polling = false;
 let pollAgain = false;
 // Watch the working tree of whichever repo is on screen, so a save in Rider or Unity
@@ -340,6 +368,7 @@ async function pollActiveRepo() {
       const r = await LockService.sync(repo, 4000);
       granted = (r && r.granted) || [];
       noteNetResult(repo, r);
+      notePushRefused(repo, r);
     }
     const summary = await LockService.summary(repo);
     // Is anyone waiting on anything right now - us on a file, or a teammate on us? That is
