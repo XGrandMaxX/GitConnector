@@ -1631,8 +1631,6 @@ function wireTerminal() {
     openContextMenu(e.clientX, e.clientY, items);
   });
   refreshLogCount();
-  $('announce-close').onclick = () => $('announce-modal').classList.add('hidden');
-  $('announce-cancel').onclick = () => $('announce-modal').classList.add('hidden');
   $('reconnect-close').onclick = () => $('reconnect-modal').classList.add('hidden');
   $('reconnect-cancel').onclick = () => $('reconnect-modal').classList.add('hidden');
   $('btn-term').onclick = () => toggleTerminal();
@@ -4266,59 +4264,35 @@ function fmtTokens(n) {
 }
 
 /**
- * What this AI connector is costing - the working repository first, the plan limit alongside.
+ * What this AI connector has actually cost on the working repository - real tokens, nothing
+ * invented.
  *
- * WHERE. In the title bar. A lock is a fact about one file; this is a budget, and a budget
- * only does its job if you see it without going to look - the point is noticing at 80%.
+ * NO PERCENTAGE OF A LIMIT, AND NOTHING TO SET. The plan allowance is not published as a token
+ * count - Claude Code shows it live but writes it nowhere on disk - so a "% of limit" could
+ * only ever come from a number typed in by hand. That control was confusing and easy to get
+ * wrong, so it is gone: this shows the measured token spend and only that. If the allowance
+ * ever becomes readable locally, a real percentage can come back then.
  *
- * TWO NUMBERS, BOTH WANTED. The chip's figure is THIS REPOSITORY's spend this week, because
- * "how much is this project costing me" is the question. The ring is the percentage of the
- * weekly PLAN limit, because "how close am I to the wall" is the other question. The panel
- * spells both out and adds the repo's share of the account.
+ * SCOPED TO THIS REPOSITORY. Only this repo's own Claude Code chats are read; other projects
+ * are never counted. Weekly means since the reset (a fixed weekday/time, adjustable below);
+ * five-hour is a rolling window.
  *
- * THE PLAN % NEEDS ONE NUMBER FROM YOU, ONCE. The allowance is not published as a token count
- * - Claude Code shows it as a live percentage but writes it nowhere on disk - so it cannot be
- * read here. So calibration: you type the weekly % Claude Code shows, ONE time, and the
- * ceiling is fixed from what was measured since the reset. It persists until you change it;
- * it is not a slider to nudge every visit. Until it is set, the ring shows the repo's share
- * of your own usage instead - honest, and needs no setup.
- *
- * FRESH TOKENS ONLY. Input, output and cache writes. Cache reads are the same context handed
- * back on every turn - 66 M against 6.6 M fresh here - so counting them would drown the bar.
+ * FRESH TOKENS in the headline - input, output and cache writes. Cache reads are the same
+ * context handed back every turn and far larger, so they are named separately, not summed in.
  *
  * ONE CHIP PER CONNECTOR, drawn from a list the main process returns; a second connector is
  * an entry in connectors.js, not a change here.
  */
 const DEFAULT_RESET = { dow: 3, min: 17 * 60 + 59 };
-const usageRecal = {}; // id -> show the calibration input again even though it is already set
 
 function usageKey(id, what) { return 'gc-usage-' + what + '-' + id; }
 
-function capOf(id) {
-  let v = 0;
-  try { v = parseFloat(localStorage.getItem(usageKey(id, 'cap')) || ''); } catch { v = 0; }
-  return v > 0 ? v : 0;
-}
-function isCalibrated(id) { return capOf(id) > 0; }
 function resetOf(id) {
   let raw = '';
   try { raw = localStorage.getItem(usageKey(id, 'reset')) || ''; } catch { raw = ''; }
   const m = /^(\d)\|(\d{1,4})$/.exec(raw);
   return m ? { dow: +m[1], min: +m[2] } : { dow: DEFAULT_RESET.dow, min: DEFAULT_RESET.min };
 }
-
-/** Green while there is room, amber once it is worth knowing, red near the ceiling. */
-function usageLevel(pct) { return pct >= 90 ? 'hot' : pct >= 65 ? 'warn' : 'ok'; }
-
-/**
- * This repository's weekly spend as a % of the plan limit, or null until calibrated.
- *
- * The limit is really one account-wide pool, but everything shown here is scoped to this one
- * repository (the team asked to see only what this project costs). So this reads as "this
- * project alone has used N% of your weekly allowance" - the rest of the pool, spent on other
- * projects, is deliberately not counted.
- */
-function planPct(u) { const c = capOf(u.id); return c > 0 ? (u.week.fresh / c) * 100 : null; }
 
 /** "6d 17h" / "3h 47m" - the same shape Claude Code uses for its own reset countdown. */
 function fmtLeft(ms) {
@@ -4357,25 +4331,13 @@ function paintUsageChips(list) {
   host.innerHTML = '';
   if (!state.usage.length) { closeUsagePop(); return; }
   for (const u of state.usage) {
-    // Everything is this repository. Number = its tokens this week; ring = its % of the plan
-    // limit once calibrated, otherwise a hollow neutral ring (there is no honest % to draw
-    // before then, and the tokens carry the meaning on their own).
-    const cal = isCalibrated(u.id);
-    const pct = cal ? Math.min(999, Math.round(planPct(u))) : 0;
-    const lvl = cal ? usageLevel(pct) : 'neutral';
-    const C = 47.1; // circumference of the r=7.5 ring
+    // This repository's real token spend this week - the whole of it. No ring, because a ring
+    // implies a fraction of something, and there is no honest denominator to draw it against.
     const b = document.createElement('button');
-    b.className = 'usage-chip lvl-' + lvl;
+    b.className = 'usage-chip';
     b.dataset.id = u.id;
-    b.title = t(cal ? 'usage.chipTipCal' : 'usage.chipTip',
-      { name: u.label, used: fmtTokens(u.week.fresh), pct: pct });
+    b.title = t('usage.chipTip', { name: u.label, used: fmtTokens(u.week.fresh) });
     b.innerHTML = connectorIcon(u.id) +
-      '<svg class="uc-ring" viewBox="0 0 20 20" aria-hidden="true">' +
-        '<circle class="uc-trk" cx="10" cy="10" r="7.5" fill="none" stroke-width="3"/>' +
-        '<circle class="uc-arc" cx="10" cy="10" r="7.5" fill="none" stroke-width="3" ' +
-          'stroke-linecap="round" transform="rotate(-90 10 10)" stroke-dasharray="' + C +
-          '" stroke-dashoffset="' + (C * (1 - Math.min(1, pct / 100))).toFixed(1) + '"/>' +
-      '</svg>' +
       '<span class="uc-sub">' + esc(fmtTokens(u.week.fresh)) + '</span>';
     b.onclick = (e) => { e.stopPropagation(); toggleUsagePop(u.id); };
     host.appendChild(b);
@@ -4387,101 +4349,51 @@ function currentUsage() {
   return (state.usage || []).find((u) => u.id === state.usagePopFor) || null;
 }
 
-function bar(p, cls) {
-  return '<div class="up-bar"><i class="' + cls + '" style="width:' +
-    Math.max(p > 0 ? 1 : 0, Math.min(100, p)).toFixed(1) + '%"></i></div>';
-}
-
 function paintUsagePop() {
   const u = currentUsage();
   const pop = $('usage-pop');
   if (!u) { pop.classList.add('hidden'); return; }
-  const cal = isCalibrated(u.id);
-  const pPct = planPct(u);   // this repo's % of the weekly limit, or null until calibrated
-  const cap = capOf(u.id);
-  const fivePct = cal && cap > 0 ? (u.five.fresh / cap) * 100 : null;
   const r = resetOf(u.id);
   const hh = String(Math.floor(r.min / 60)).padStart(2, '0') + ':' + String(r.min % 60).padStart(2, '0');
-  const showCal = !cal || usageRecal[u.id];
-  // Weekday names come from the platform in the app's own language rather than eight more
+  // Weekday names come from the platform in the app's own language rather than seven more
   // translation keys. 2024-01-07 was a Sunday, so +i lands on weekday i.
   let days = '';
   for (let i = 0; i < 7; i++) {
     const nm = new Date(2024, 0, 7 + i).toLocaleDateString(window.i18n.getLanguage() === 'ru' ? 'ru-RU' : 'en-GB', { weekday: 'short' });
     days += '<option value="' + i + '"' + (i === r.dow ? ' selected' : '') + '>' + esc(nm) + '</option>';
   }
-  const pctTag = (p) => p == null ? '<span class="up-dim">' + esc(t('usage.setToSee')) + '</span>'
-    : '<b class="up-pct lvl-' + usageLevel(p) + '">' + Math.min(999, Math.round(p)) + '%</b>';
 
   pop.innerHTML =
     '<div class="up-head">' + connectorIcon(u.id) +
       '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
       '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
 
-    // Everything below is THIS repository alone - other projects are never counted.
-    // 1) Weekly: the big token figure, and its share of the plan limit once calibrated.
+    // Everything below is THIS repository's real spend - other projects are never counted,
+    // and no figure is derived from a limit the app cannot read.
     '<div class="up-sec">' +
       '<div class="up-line"><span class="up-lbl">' + esc(t('usage.weekLbl')) + '</span>' +
         '<span class="up-left">' + esc(t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) + '</span>' +
-        pctTag(pPct) + '</div>' +
-      bar(pPct == null ? 0 : pPct, pPct == null ? 'plain' : 'lvl-' + usageLevel(pPct)) +
-      '<div class="up-sub"><b class="up-big">' + esc(fmtTokens(u.week.fresh)) + '</b>' +
-        (cap > 0 ? ' / ' + esc(fmtTokens(cap)) : '') + ' · ' + esc(t('usage.onThisRepo')) + '</div>' +
+        '<b class="up-big">' + esc(fmtTokens(u.week.fresh)) + '</b></div>' +
+      '<div class="up-sub">' + esc(t('usage.onThisRepo')) + '</div>' +
     '</div>' +
 
-    // 2) Last five hours, same repo.
     '<div class="up-sec">' +
       '<div class="up-line"><span class="up-lbl">' + esc(t('usage.fiveLbl')) + '</span>' +
-        pctTag(fivePct) + '</div>' +
-      bar(fivePct == null ? 0 : fivePct, fivePct == null ? 'plain' : 'lvl-' + usageLevel(fivePct)) +
-      '<div class="up-sub">' + esc(fmtTokens(u.five.fresh)) +
-        ' · <span title="' + esc(t('usage.cachedTip')) + '">' +
-        esc(t('usage.cached', { n: fmtTokens(u.week.cached) })) + '</span></div>' +
+        '<b class="up-big">' + esc(fmtTokens(u.five.fresh)) + '</b></div>' +
+      '<div class="up-sub" title="' + esc(t('usage.cachedTip')) + '">' +
+        esc(t('usage.cached', { n: fmtTokens(u.week.cached) })) + '</div>' +
     '</div>' +
 
-    // 3) One-time setup: the reset boundary, and calibrating the plan %.
     '<div class="up-setup">' +
       '<div class="up-f"><span>' + esc(t('usage.resetLbl')) + '</span>' +
         '<select id="up-dow">' + days + '</select>' +
         '<input id="up-time" type="time" value="' + hh + '" /></div>' +
-      (showCal
-        ? (cal ? '' : '<div class="up-cal-hint">' + esc(t('usage.calPrompt')) + '</div>') +
-          '<div class="up-f"><span>' + esc(t('usage.calLbl')) + '</span>' +
-            '<span class="up-step"><button id="up-cal-dn" type="button" tabindex="-1">−</button>' +
-            '<input id="up-cal" type="number" min="1" max="99" step="1" placeholder="%" ' +
-              'value="' + (cal ? Math.max(1, Math.round(pPct)) : '') + '" />' +
-            '<button id="up-cal-up" type="button" tabindex="-1">+</button></span>' +
-            '<button id="up-cal-ok" class="up-ok">' + esc(t('usage.save')) + '</button></div>'
-        : '<div class="up-cal-done">✓ ' + esc(t('usage.calDone')) +
-            ' · <a id="up-recal" href="#">' + esc(t('usage.change')) + '</a></div>') +
     '</div>' +
     '<div class="up-note">' + esc(t('usage.note')) + '</div>';
 
   pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
   pop.querySelector('#up-dow').onchange = () => saveReset(u.id);
   pop.querySelector('#up-time').onchange = () => saveReset(u.id);
-
-  const recal = pop.querySelector('#up-recal');
-  if (recal) recal.onclick = (e) => { e.preventDefault(); e.stopPropagation(); usageRecal[u.id] = true; paintUsagePop(); };
-
-  // Calibration is a deliberate one-time action, committed by the button - NOT live on every
-  // keystroke. Doing it live was the "arrows feel broken" bug: each step re-rendered the whole
-  // panel out from under the cursor. Now the steppers only change the number; Save commits.
-  const calInput = pop.querySelector('#up-cal');
-  if (calInput) {
-    const clamp = () => { calInput.value = String(Math.max(1, Math.min(99, parseInt(calInput.value, 10) || 0))); };
-    const commit = () => {
-      const p = parseFloat(calInput.value);
-      if (!(p > 0) || !u.week.fresh) return;
-      try { localStorage.setItem(usageKey(u.id, 'cap'), String(Math.round(u.week.fresh / (p / 100)))); } catch {}
-      usageRecal[u.id] = false;
-      renderClaudeUsage().catch(() => {});
-    };
-    pop.querySelector('#up-cal-dn').onclick = (e) => { e.stopPropagation(); calInput.value = String((parseInt(calInput.value, 10) || 1) - 1); clamp(); };
-    pop.querySelector('#up-cal-up').onclick = (e) => { e.stopPropagation(); calInput.value = String((parseInt(calInput.value, 10) || 0) + 1); clamp(); };
-    pop.querySelector('#up-cal-ok').onclick = (e) => { e.stopPropagation(); commit(); };
-    calInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } };
-  }
 }
 
 function saveReset(id) {
@@ -4511,54 +4423,9 @@ function toggleUsagePop(id) {
   pop.classList.remove('hidden');
 }
 
-/** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
-function openAnnounce() {
-  $('announce-url').value = '';
-  $('announce-hint').textContent = '';
-  $('announce-modal').classList.remove('hidden');
-  focusField($('announce-url'));
-  $('announce-go').onclick = async () => {
-    const url = $('announce-url').value.trim();
-    $('announce-go').disabled = true;
-    $('announce-hint').textContent = t('announce.checking');
-    const test = await invoke('git:testRemote', { repo: state.repo, url }).catch(() => null);
-    if (!test || !test.ok) { $('announce-hint').textContent = (test && test.stderr) || t('announce.badUrl'); $('announce-go').disabled = false; return; }
-    const r = await invoke('lock:announceRemoteMove', { repo: state.repo, url }).catch(() => null);
-    $('announce-go').disabled = false;
-    if (!r || !r.ok) { $('announce-hint').textContent = (r && r.error) || t('announce.failed'); return; }
-    logEvent('info', t('announce.logged', { url }));
-    toast(t('announce.done'), 'ok');
-    $('announce-modal').classList.add('hidden');
-    await refreshActive();
-  };
-}
-
-/** The owner-only announce control in the Coordination bar. */
-function renderMoveControl(c) {
-  const row = $('move-row'); const btn = $('btn-announce-move'); const st = $('move-status');
-  if (!row || !c || !c.initialized) { if (row) row.classList.add('hidden'); return; }
-  row.classList.remove('hidden');
-  const isOwner = c.isOwner;
-  btn.disabled = !isOwner;
-  btn.title = isOwner ? '' : t('coord.announceOwnerOnly', { name: c.remoteMoveOwnerName || shortOwner(c.remoteMoveOwnerId) });
-  if (c.remoteMove && c.remoteMoveTrusted) {
-    st.textContent = t('coord.moveActive', { url: c.remoteMove.newUrl });
-    // The owner can withdraw once everyone has reconnected.
-    if (isOwner) { btn.textContent = t('coord.withdrawMove'); btn.disabled = false; btn.onclick = withdrawMove; return; }
-  } else {
-    st.textContent = isOwner ? '' : (c.remoteMoveOwnerName ? t('coord.ownerIs', { name: c.remoteMoveOwnerName }) : '');
-  }
-  btn.textContent = t('coord.announceMove');
-  btn.onclick = openAnnounce;
-}
-async function withdrawMove() {
-  if (!(await confirmDialog(t('coord.withdrawConfirm'), { danger: true }))) return;
-  const r = await invoke('lock:clearRemoteMove', { repo: state.repo }).catch(() => null);
-  if (!r || !r.ok) { toast((r && r.error) || t('announce.failed'), 'err'); return; }
-  logEvent('info', t('coord.moveWithdrawn'));
-  toast(t('coord.moveWithdrawnToast'), 'ok');
-  await refreshActive();
-}
+// The origin-move announce/withdraw control that used to live in the Coordination bar has
+// been removed: the team has migrated to the new origin, so there is nothing left to announce
+// or retract. The reconnect banner is kept as a safety net for anyone not yet moved over.
 
 function renderStaleSection() {
   const sec = $('stale-section');
@@ -4599,7 +4466,6 @@ const MERGEABLE_EXT = ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py',
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   renderStaleSection();
-  renderMoveControl((state.overview && state.overview.coordination) || null);
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {

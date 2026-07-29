@@ -24,6 +24,33 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.9
+
+<!-- short
+- **The usage meter shows real tokens only - no hand-set percentage** - and the finished origin-move control is gone from Coordination.
+-->
+
+<!-- ru
+- **Счётчик расхода больше не просит ничего вводить.** Поле «Claude Code за неделю» (ручная
+  калибровка процента) убрано целиком: лимит тарифа локально не прочитать, а выдуманный
+  процент только путал. Теперь показываются **настоящие токены** - за неделю и за 5 часов по
+  этому репозиторию, плюс кэш отдельной строкой. Регулируется только день сброса недели.
+
+- **Из Coordination убрана кнопка объявления/отмены переезда origin.** Команда уже перешла на
+  новый репозиторий, так что объявлять и отменять нечего. Плашка для переподключения у тех,
+  кто ещё не переехал, остаётся.
+-->
+
+- **The usage meter no longer asks you to enter anything.** The "Claude Code shows weekly"
+  field (the manual percentage calibration) is gone entirely: the plan limit is not readable
+  locally, and a made-up percentage only confused. It now shows **real tokens** - this week
+  and the last five hours for this repository, with cache re-reads on their own line. Only the
+  weekly-reset day stays adjustable.
+
+- **The origin-move announce/withdraw control is removed from Coordination.** The team has
+  already moved to the new repository, so there is nothing left to announce or retract. The
+  reconnect banner for anyone not yet moved over stays.
+
 ## 0.19.8
 
 <!-- short

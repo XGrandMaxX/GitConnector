@@ -271,12 +271,6 @@
                   </select>
                   <button data-act="sync" class="accent" data-i18n="ui.syncNow">⟳ Sync now</button>
                 </span>
-                <!-- Owner-only: announce that origin has moved, so teammates get a banner
-                     and a reconnect button instead of a broken git. -->
-                <span class="policy-row" id="move-row">
-                  <button id="btn-announce-move" data-i18n="coord.announceMove">Announce origin moved…</button>
-                  <span id="move-status" class="integ-by"></span>
-                </span>
               </div>
               <!-- Full width, stacked. Three side-by-side columns left a third of the
                    window for a file path plus an owner id plus buttons, so all three
@@ -508,26 +502,6 @@
           <div class="modal-foot">
             <button id="branch-cancel" data-i18n="common.cancel">Cancel</button>
             <button id="branch-go" class="accent" data-i18n="ui.create">Create</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Owner announces origin has moved. -->
-      <div id="announce-modal" class="modal-backdrop hidden">
-        <div class="modal">
-          <div class="modal-head"><span data-i18n="announce.title">Announce that origin moved</span><span class="x" id="announce-close">✕</span></div>
-          <div class="modal-body">
-            <div class="set-hint" data-i18n="announce.intro">Tell the team origin has a new URL. Everyone gets a banner offering to reconnect - their git is never left broken. Do this while the OLD origin is still reachable: that is where the coordination data is published.</div>
-            <div class="set-hint warn" data-i18n="announce.oldBuilds">Only builds from 0.18.0-beta.1 onwards show that banner. Anyone on an older build will not be told - tell them yourself, or have them update first. Everything else (locks, claims, the shared branch) keeps working between versions either way.</div>
-            <div class="set-row">
-              <label data-i18n="announce.newUrl">New origin URL</label>
-              <input id="announce-url" type="text" spellcheck="false" placeholder="https://gitlab.com/team/repo.git" />
-              <div id="announce-hint" class="set-hint"></div>
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button id="announce-cancel" data-i18n="common.cancel">Cancel</button>
-            <button id="announce-go" class="accent" data-i18n="announce.submit">Announce move</button>
           </div>
         </div>
       </div>

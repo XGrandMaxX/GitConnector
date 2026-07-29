@@ -940,8 +940,8 @@ const DRIVE = `(() => {
     out.splitKeepsGap = !!host.querySelector('.sd-gap');
   })();
   // ---- the AI budget chip + panel in the title bar ----
-  // What the user actually asked for: the working repository's spend, always automatic, plus
-  // the plan % which needs one deliberate one-time calibration (not a slider nudged live).
+  // Real token spend on the open repository, shown automatically. No percentage of a plan
+  // limit (that limit is not readable), and nothing to calibrate or set by hand.
   (function () {
     var HOUR = 3600000;
     // This repository only - week and five are its OWN spend, no account total anywhere.
@@ -949,16 +949,14 @@ const DRIVE = `(() => {
       week: { fresh: 40000000, cached: 1050000000 },
       five: { fresh: 3000000, cached: 90000000 },
       resetAt: 0, now: 0, nextResetAt: 6 * 24 * HOUR + 17 * HOUR }];
-    try { localStorage.removeItem('gc-usage-cap-claude'); } catch (e) {}
 
-    // UNCALIBRATED: chip is useful with zero setup - this repo's tokens as the headline, ring
-    // neutral (no honest % to draw yet), never a red/amber danger colour.
     paintUsageChips(U);
     var chip = document.querySelector('#usage-chips [data-id="claude"]');
     out.usageShown = !!chip;
     out.usageHasIcon = !!(chip && chip.querySelector('.uc-ico'));
     out.usageChipRepoTokens = chip && chip.querySelector('.uc-sub').textContent; // 40.0M
-    out.usageNeutralBeforeCal = !!(chip && chip.classList.contains('lvl-neutral'));
+    // No ring anywhere - a ring implies a fraction of a limit that cannot be read.
+    out.usageNoRing = !(chip && chip.querySelector('.uc-ring'));
 
     // Zero is the right answer at the start of every week; hiding the chip there is how it
     // went missing for a teammate entirely.
@@ -971,53 +969,25 @@ const DRIVE = `(() => {
     toggleUsagePop('claude');
     var pop = document.getElementById('usage-pop');
     out.usagePopOpen = !!(pop && !pop.classList.contains('hidden'));
-    // The weekly figure is this repo's own tokens, front and centre.
-    out.usageRepoBig = /40\\.0M/.test((pop.querySelector('.up-big') || {}).textContent || '');
-    // The panel names the repository, and never an account total or other project.
+    // Week and five-hour token figures, both this repo's own.
+    var bigs = Array.prototype.map.call(pop.querySelectorAll('.up-big'), function (e) { return e.textContent; });
+    out.usageWeekBig = bigs.indexOf('40.0M') >= 0;
+    out.usageFiveBig = bigs.indexOf('3.0M') >= 0;
     out.usageNamesRepo = /on this repository|этом репозитории/.test(pop.textContent || '');
     out.usageCacheNamed = /1\\.05B/.test(pop.textContent || '');
     out.usageResetShown = Array.prototype.some.call(pop.querySelectorAll('.up-left'),
       function (e) { return /\\dd|\\dh|reset|сброс/.test(e.textContent || ''); });
-    // Before calibration there is no invented plan %, and a prompt to set it once is shown.
-    out.usageNoFakePlanPct = !pop.querySelector('.up-pct');
-    out.usageCalPromptShown = !!pop.querySelector('.up-cal-hint');
 
-    // CALIBRATE: the steppers only move the number; nothing commits until OK. (Live-committing
-    // on each keystroke re-rendered the panel under the cursor - the "arrows feel broken" bug.)
-    var dn = document.getElementById('up-cal-dn'), up = document.getElementById('up-cal-up');
-    var okBtn = document.getElementById('up-cal-ok');
-    out.usageHasSteppers = !!(dn && up && okBtn);
-    document.getElementById('up-cal').value = '9';
-    up.click(); up.click(); // -> 11, and NOTHING stored yet
-    out.usageStepperMoves = document.getElementById('up-cal').value === '11';
-    var capMidStep = null;
-    try { capMidStep = localStorage.getItem('gc-usage-cap-claude'); } catch (e) {}
-    out.usageNoCommitBeforeOk = (capMidStep === null);
-    // OK commits: ceiling = this repo's week / (pct/100) = 40M / 0.10 = 400M.
-    document.getElementById('up-cal').value = '10';
-    okBtn.click();
-    try { out.usageCalibratedCap = localStorage.getItem('gc-usage-cap-claude'); } catch (e) {}
-
-    // CALIBRATED: chip ring becomes the plan % (40M / 400M = 10%); panel collapses calibration
-    // to a done state with a "change" link.
-    paintUsageChips(U);
-    chip = document.querySelector('#usage-chips [data-id="claude"]');
-    out.usagePlanRingCalibrated = !chip.classList.contains('lvl-neutral');
-    toggleUsagePop('claude'); toggleUsagePop('claude'); // reopen
-    pop = document.getElementById('usage-pop');
-    // The weekly plan row is the first .up-pct; textContent-concatenation makes a bare regex
-    // ambiguous, so read the element.
-    out.usagePlanPctShown = (pop.querySelectorAll('.up-pct')[0] || {}).textContent === '10%';
-    out.usageCalDoneShown = !!pop.querySelector('.up-cal-done') && !pop.querySelector('#up-cal');
-    out.usageCanRecalibrate = !!pop.querySelector('#up-recal');
-    // "change" brings the input back without wiping what is stored.
-    pop.querySelector('#up-recal').click();
-    out.usageRecalReopens = !!document.getElementById('up-cal');
+    // The whole point of this change: no percentage VALUE anywhere (the note may say the word
+    // "%", but never a figure like "10%"), and no calibration control to get wrong.
+    out.usageNoPercentAnywhere = !/\\d\\s*%/.test(pop.textContent || '');
+    out.usageNoCalInput = !pop.querySelector('#up-cal') && !pop.querySelector('.up-step')
+      && !pop.querySelector('.up-ok') && !pop.querySelector('.up-cal-hint');
+    out.usageResetControl = !!pop.querySelector('#up-dow') && !!pop.querySelector('#up-time');
 
     var evt = new MouseEvent('click', { bubbles: true });
     document.body.dispatchEvent(evt);
     out.usagePopClosesOnAway = !!(pop && pop.classList.contains('hidden'));
-    try { localStorage.removeItem('gc-usage-cap-claude'); } catch (e) {}
     try { localStorage.removeItem('gc-usage-reset-claude'); } catch (e) {}
   })();
 
@@ -1572,28 +1542,19 @@ app.whenReady().then(async () => {
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
   check('the AI budget is on screen without opening anything', out.usageShown === true);
   check('...carrying the connector\'s own mark', out.usageHasIcon === true);
-  check('...with THIS repo\'s spend as the headline', out.usageChipRepoTokens === '40.0M',
+  check('...with THIS repo\'s real token spend as the figure', out.usageChipRepoTokens === '40.0M',
     JSON.stringify(out.usageChipRepoTokens));
-  check('...neutral before calibration, not a red/amber danger reading', out.usageNeutralBeforeCal === true);
+  check('...and no ring implying a fraction of an unknowable limit', out.usageNoRing === true);
   check('...still shown at 0 spend, the state right after every weekly reset', out.usageShownAtZero === true);
   check('the detail opens on a click', out.usagePopOpen === true);
-  check('...leading with the repository\'s own token figure', out.usageRepoBig === true);
+  check('...showing this week\'s tokens', out.usageWeekBig === true);
+  check('...and the last five hours', out.usageFiveBig === true);
   check('...scoped to this repository, not an account-wide total', out.usageNamesRepo === true);
-  check('...cache re-reads are named, not counted into the bars', out.usageCacheNamed === true);
+  check('...cache re-reads named separately', out.usageCacheNamed === true);
   check('...and how long is left of the period', out.usageResetShown === true);
-  check('no plan % is invented before you calibrate', out.usageNoFakePlanPct === true);
-  check('...instead a one-time prompt to set it is shown', out.usageCalPromptShown === true);
-  check('calibration has real +/- buttons and an OK, not the tiny native spinner', out.usageHasSteppers === true);
-  check('...the steppers move the number', out.usageStepperMoves === true);
-  check('...but nothing commits until OK is pressed (the "arrows feel broken" fix)',
-    out.usageNoCommitBeforeOk === true);
-  check('...OK pins the ceiling from this repo\'s spend and the reported %',
-    out.usageCalibratedCap === '400000000', JSON.stringify(out.usageCalibratedCap));
-  check('once calibrated the ring becomes the real plan %', out.usagePlanRingCalibrated === true);
-  check('...the panel shows that %', out.usagePlanPctShown === true);
-  check('...and collapses calibration to a done state you can reopen',
-    out.usageCalDoneShown === true && out.usageCanRecalibrate === true && out.usageRecalReopens === true,
-    JSON.stringify({ done: out.usageCalDoneShown, can: out.usageCanRecalibrate, reopen: out.usageRecalReopens }));
+  check('NO percentage of a plan limit is shown anywhere', out.usageNoPercentAnywhere === true);
+  check('...and there is nothing to calibrate or set by hand', out.usageNoCalInput === true);
+  check('...only the weekly reset stays adjustable', out.usageResetControl === true);
   check('...clicking away closes it', out.usagePopClosesOnAway === true);
   check('the "away" marker explains itself on hover', out.awayHasTip === true);
   check('...their change is drawn as a split, before beside after',
