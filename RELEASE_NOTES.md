@@ -24,6 +24,50 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.5
+
+<!-- short
+- **The Claude budget moved to the title bar and got a meter** - green, amber, red against a ceiling you set.
+-->
+
+<!-- ru
+- **Расход Claude переехал из Coordination в заголовок окна и стал шкалой.**
+
+  Слева от кнопок окна - кольцо и «72% · 72.0M / 100.0M». Цвет несёт смысл сам: зелёный пока
+  есть запас, жёлтый с 65%, красный с 90%. Это бюджет, а не факт о файле - его смысл в том,
+  чтобы заметить на 80%, а это работает только если он и так на экране.
+
+  По клику - разбор: полоса за 7 дней, полоса за 5 часов (она рисуется от того же потолка,
+  чтобы их можно было сравнивать глазом), перечитывания кэша отдельной строкой и поле
+  **потолка**.
+
+  **Потолок задаёте вы, и по умолчанию 100M.** Лимит тарифа не публикуется в токенах - он
+  выражен в часах работы и сообщениях - и на машине нигде не записан, так что приложение его
+  не знает и знать не может. Поэтому знаменатель ваш: это ваша оценка, показанная обратно
+  вам, а не цифра, которую приложение выдумало и подало как факт. Так и написано под полем.
+
+  Считается только своя машина - у транскриптов коллеги нет способа сюда попасть.
+-->
+
+- **The Claude budget moved out of Coordination into the title bar, and became a meter.**
+
+  A ring and "72% · 72.0M / 100.0M" sit left of the window buttons. The colour carries the
+  message on its own: green while there is room, amber from 65%, red from 90%. This is a
+  budget, not a fact about a file - the point of it is noticing at 80%, and that only happens
+  if it is already on screen.
+
+  Click it for the breakdown: a bar for 7 days, a bar for the last 5 hours (drawn against the
+  same ceiling so the two can be compared by eye), cache re-reads on their own line, and the
+  **ceiling** as a field.
+
+  **The ceiling is yours, and defaults to 100M.** The plan allowance is not published as a
+  token count - it is expressed in usage hours and messages - and nothing records it on this
+  machine, so the app does not know it and cannot. The denominator is therefore yours: your
+  estimate shown back to you, not a number the app invented and dressed up as fact. The note
+  under the field says exactly that.
+
+  Still this machine only - a teammate's transcripts have no route here.
+
 ## 0.19.4
 
 <!-- short

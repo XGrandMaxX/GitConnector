@@ -665,6 +665,9 @@ async function refreshActiveInner({ claim = true } = {}) {
   setPill('n-coord', coordination.initialized ? coordination.others.length : 0, true);
   renderStatus(state.overview);
   renderReconnect(coordination);
+  // Global, not per-view: the budget chip lives in the title bar and has to be right
+  // whichever view happens to be open.
+  renderClaudeUsage();
   if (state.view === 'changes') renderChanges();
   if (state.view === 'coord') renderCoord();
   // A fetch or pull changes which commits are still unsynced. The history kept showing
@@ -4263,31 +4266,101 @@ function fmtTokens(n) {
 }
 
 /**
- * Claude's spend on this project, beside the files it has been editing.
+ * How much of the week's budget Claude has used on this project.
  *
- * Fresh tokens only in the headline - input, output and cache writes. Cache reads are the
- * same context handed back every turn and dwarf everything else (measured here: 42 M fresh
- * against 1.7 B re-read), so adding them in produces a number that looks like a catastrophe
- * and answers nothing. They are named separately in the tooltip instead.
+ * WHERE. In the title bar, not in Coordination. A lock is a fact about one file; this is a
+ * budget, and a budget only does its job if you can see it without going to look for it -
+ * the point is to notice at 80%, not to find out afterwards.
  *
- * No percentage of any limit. Claude Code keeps no local record of the account's weekly or
- * five-hour allowance, so a percentage would need a denominator invented here - and a wrong
- * one is worse than none, because people would plan around it.
+ * THE CEILING IS YOURS. Anthropic does not publish the plan allowance as a token count, and
+ * Claude Code keeps no local record of it, so nothing here can discover it. The number is a
+ * field you set (default 100 M, which is what Max looks like from the outside) - so the
+ * percentage is your estimate shown back to you, never one this app invented and dressed up
+ * as fact. The note under it says so.
+ *
+ * FRESH TOKENS ONLY. Input, output and cache writes. Cache reads are the same context handed
+ * back on every turn - 1.05 B against 38.6 M here - so counting them would put the bar at
+ * 1000% and answer nothing. They are shown underneath, named, outside the bar.
  */
+const CAP_KEY = 'gc-usage-week-cap';
+const DEFAULT_CAP_M = 100;
+
+function weekCapM() {
+  let v = 0;
+  try { v = parseFloat(localStorage.getItem(CAP_KEY) || ''); } catch { v = 0; }
+  return v > 0 ? v : DEFAULT_CAP_M;
+}
+
+/** Green while there is room, amber once it is worth knowing, red near the ceiling. */
+function usageLevel(pct) { return pct >= 90 ? 'hot' : pct >= 65 ? 'warn' : 'ok'; }
+
 async function renderClaudeUsage() {
-  const el = $('claude-usage');
-  if (!el || !state.repo) return;
-  const u = await invoke('claude:usage', { repo: state.repo }).catch(() => null);
-  if (!u || !u.ok || (!u.lastWeek && !u.lastFiveHours)) { el.classList.add('hidden'); return; }
-  el.classList.remove('hidden');
-  el.innerHTML =
-    '<span class="cu-k">' + esc(t('usage.title')) + '</span>' +
-    '<span class="cu-v" title="' + esc(t('usage.fiveTip')) + '">' +
-      esc(t('usage.five', { n: fmtTokens(u.lastFiveHours) })) + '</span>' +
-    '<span class="cu-v" title="' + esc(t('usage.weekTip')) + '">' +
-      esc(t('usage.week', { n: fmtTokens(u.lastWeek) })) + '</span>' +
-    '<span class="cu-note" title="' + esc(t('usage.cachedTip')) + '">' +
-      esc(t('usage.cached', { n: fmtTokens(u.weekCached) })) + '</span>';
+  if (!$('usage-chip') || !state.repo) return;
+  paintUsageChip(await invoke('claude:usage', { repo: state.repo }).catch(() => null));
+}
+
+/** The painting half, kept separate from the fetch so it can be driven directly. */
+function paintUsageChip(u) {
+  const chip = $('usage-chip');
+  state.usage = u && u.ok ? u : null;
+  if (!state.usage || (!u.lastWeek && !u.lastFiveHours)) { chip.classList.add('hidden'); closeUsagePop(); return; }
+  chip.classList.remove('hidden');
+
+  const cap = weekCapM() * 1e6;
+  const pct = Math.min(999, Math.round((u.lastWeek / cap) * 100));
+  const lvl = usageLevel(pct);
+  chip.classList.remove('lvl-ok', 'lvl-warn', 'lvl-hot');
+  chip.classList.add('lvl-' + lvl);
+  chip.title = t('usage.chipTip', { used: fmtTokens(u.lastWeek), cap: fmtTokens(cap) });
+
+  // The ring is drawn as a dash gap on a circle: circumference 2*pi*7.5 = 47.1.
+  const C = 47.1;
+  const arc = $('usage-chip').querySelector('.uc-arc');
+  arc.setAttribute('stroke-dasharray', C.toFixed(1));
+  arc.setAttribute('stroke-dashoffset', (C * (1 - Math.min(1, pct / 100))).toFixed(1));
+  $('uc-pct').textContent = pct + '%';
+  $('uc-sub').textContent = fmtTokens(u.lastWeek) + ' / ' + fmtTokens(cap);
+
+  if (!$('usage-pop').classList.contains('hidden')) paintUsagePop();
+}
+
+function paintUsagePop() {
+  const u = state.usage;
+  if (!u) return;
+  const cap = weekCapM() * 1e6;
+  const pct = Math.min(100, (u.lastWeek / cap) * 100);
+  const fill = $('up-week-fill');
+  fill.style.width = pct.toFixed(1) + '%';
+  fill.className = 'lvl-' + usageLevel(pct);
+  $('up-week-num').textContent = fmtTokens(u.lastWeek) + ' / ' + fmtTokens(cap);
+
+  // The five-hour bar is drawn against the same weekly ceiling, so the two bars are
+  // comparable at a glance. Its own limit is not published either, so it is not invented.
+  const p5 = Math.min(100, (u.lastFiveHours / cap) * 100);
+  $('up-five-fill').style.width = Math.max(u.lastFiveHours ? 1 : 0, p5).toFixed(1) + '%';
+  $('up-five-num').textContent = fmtTokens(u.lastFiveHours);
+  $('up-cache').textContent = t('usage.cached', { n: fmtTokens(u.weekCached) });
+  $('up-cache').title = t('usage.cachedTip');
+  const cf = $('up-cap');
+  if (document.activeElement !== cf) cf.value = String(weekCapM());
+}
+
+function closeUsagePop() {
+  $('usage-pop').classList.add('hidden');
+  $('usage-chip').setAttribute('aria-expanded', 'false');
+}
+
+function toggleUsagePop() {
+  const pop = $('usage-pop');
+  if (!pop.classList.contains('hidden')) { closeUsagePop(); return; }
+  paintUsagePop();
+  // Anchored off the chip's real box rather than a hard-coded header height: the title bar
+  // grows with the text-size setting, and the window-controls overlay moves the right edge.
+  const r = $('usage-chip').getBoundingClientRect();
+  pop.style.top = Math.round(r.bottom + 6) + 'px';
+  pop.style.right = Math.max(6, Math.round(window.innerWidth - r.right)) + 'px';
+  pop.classList.remove('hidden');
+  $('usage-chip').setAttribute('aria-expanded', 'true');
 }
 
 /** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
@@ -4465,7 +4538,6 @@ async function renderCoord() {
   $('btn-unlock-all').classList.toggle('hidden', (c.mine || []).length < 2);
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
-  renderClaudeUsage();
   renderRoster(c.members || [], c.others || []);
   renderTransfers();
 }
@@ -5616,6 +5688,25 @@ function wire() {
   $('brand').onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openWhatsNew().catch(() => {}); }
   };
+  $('usage-chip').onclick = (e) => { e.stopPropagation(); toggleUsagePop(); };
+  $('up-close').onclick = closeUsagePop;
+  $('usage-pop').onclick = (e) => e.stopPropagation();
+  // Click-away and Escape, so the popover never becomes something you have to dismiss twice.
+  document.addEventListener('click', () => {
+    if (!$('usage-pop').classList.contains('hidden')) closeUsagePop();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('usage-pop').classList.contains('hidden')) closeUsagePop();
+  });
+  // Typing a new ceiling repaints at once - a budget you have to re-open to see is a budget
+  // you stop adjusting.
+  $('up-cap').oninput = () => {
+    const v = parseFloat($('up-cap').value);
+    try { localStorage.setItem(CAP_KEY, v > 0 ? String(v) : String(DEFAULT_CAP_M)); } catch {}
+    paintUsagePop();
+    renderClaudeUsage().catch(() => {});
+  };
+
   $('whatsnew-close').onclick = closeWhatsNew;
   $('whatsnew-ok').onclick = closeWhatsNew;
   $('whatsnew-modal').onclick = (e) => { if (e.target === $('whatsnew-modal')) closeWhatsNew(); };

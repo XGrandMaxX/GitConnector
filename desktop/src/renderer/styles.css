@@ -1130,10 +1130,58 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .split-diff .sd-none { background: var(--sidebar); }
 .split-diff .sd-gap td { color: var(--text-faint); background: var(--sidebar); padding: 2px 6px; }
 
-/* Claude's spend, sitting with the files it has been editing rather than in Settings. */
-.claude-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 6px 12px;
-  margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--sidebar); font-size: calc(11.5px * var(--fs)); }
-.claude-usage .cu-k { color: var(--text-dim); font-weight: 600; }
-.claude-usage .cu-v { color: var(--text); cursor: help; }
-.claude-usage .cu-note { color: var(--text-faint); cursor: help; margin-left: auto; }
+/* ===== Claude's weekly budget, in the title bar =====
+   It sits here and not in Coordination because it is a budget, not a fact about a file: the
+   point is noticing at 80%, which only happens if it is already on screen. */
+.usage-chip {
+  -webkit-app-region: no-drag;
+  display: flex; align-items: center; gap: 6px;
+  flex: none; margin-right: 8px; padding: 3px 8px 3px 5px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel); color: var(--text-dim);
+  font-size: calc(11px * var(--fs)); cursor: pointer; line-height: 1;
+}
+.usage-chip:hover { background: var(--hover); border-color: var(--line-2); }
+.uc-ring { width: 16px; height: 16px; flex: none; }
+.uc-trk { stroke: var(--line-2); }
+.uc-arc { transition: stroke-dashoffset .35s ease; }
+.uc-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
+.uc-sub { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+
+/* Green while there is room, amber once it is worth knowing, red near the ceiling. The
+   colour carries the message on its own - the numbers are for when you look closer. */
+.usage-chip.lvl-ok   .uc-arc { stroke: var(--green); } .usage-chip.lvl-ok   .uc-pct { color: var(--green); }
+.usage-chip.lvl-warn .uc-arc { stroke: var(--gold); }  .usage-chip.lvl-warn .uc-pct { color: var(--gold); }
+.usage-chip.lvl-hot  .uc-arc { stroke: var(--red); }   .usage-chip.lvl-hot  .uc-pct { color: var(--red); }
+.usage-chip.lvl-hot { border-color: var(--red); }
+
+.usage-pop {
+  position: absolute; top: 34px; right: 10px; z-index: 95; width: 330px;
+  padding: 12px 14px 11px; border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--tip-bg); color: var(--text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .45); font-size: calc(11.5px * var(--fs));
+}
+.up-head { display: flex; align-items: center; margin-bottom: 10px; font-weight: 600; }
+.up-head span { flex: 1; }
+.up-x { background: none; border: 0; color: var(--text-faint); cursor: pointer; font-size: 13px; padding: 0 2px; }
+.up-x:hover { color: var(--text); }
+.up-row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.up-lbl { width: 84px; flex: none; color: var(--text-dim); }
+.up-bar { flex: 1; height: 7px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.up-bar i { display: block; height: 100%; border-radius: 999px; transition: width .35s ease; }
+.up-bar i.lvl-ok { background: var(--green); }
+.up-bar i.lvl-warn { background: var(--gold); }
+.up-bar i.lvl-hot { background: var(--red); }
+/* The five-hour bar is drawn against the same ceiling so the two are comparable, but it is
+   not a limit of its own - a quieter colour keeps it from being read as one. */
+.up-bar-plain i { background: var(--accent); }
+.up-num { width: 96px; flex: none; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.up-cache { margin: 9px 0 10px; color: var(--text-faint); cursor: help; }
+.up-cap { display: flex; align-items: center; gap: 7px; padding-top: 9px; border-top: 1px solid var(--line); }
+.up-cap span { color: var(--text-dim); }
+.up-cap input {
+  width: 66px; padding: 3px 6px; border: 1px solid var(--line-2); border-radius: var(--radius);
+  background: var(--panel); color: var(--text); font: inherit; text-align: right;
+}
+.up-cap-u { color: var(--text-faint); }
+.up-note { margin-top: 8px; color: var(--text-faint); line-height: 1.45; }

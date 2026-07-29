@@ -87,6 +87,9 @@ const CANNED = {
       files: ['a.txt', 'b.txt'], ours: false },
   ],
   'repo:overview': { refsSig: 'x', status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, locks: {}, branch: { branch: 'dev', ahead: 0, behind: 0, upstream: null }, coordination: { initialized: false, mine: [], others: [], queue: [] } },
+  // 72 M of a 100 M ceiling: inside the amber band, so the colour thresholds get exercised.
+  'claude:usage': { ok: true, lastFiveHours: 3_000_000, lastWeek: 72_000_000,
+    fiveCached: 90_000_000, weekCached: 1_050_000_000, sessions: {} },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
 // produced renders, so a hand-written stub would test nothing.
@@ -934,6 +937,38 @@ const DRIVE = `(() => {
     out.splitHasBothSides = !!(host.querySelector('.sd-del') && host.querySelector('.sd-add'));
     out.splitKeepsGap = !!host.querySelector('.sd-gap');
   })();
+  // ---- Claude's weekly budget in the title bar ----
+  // The whole value of this thing is being readable at a glance without opening anything, so
+  // the checks are: is it visible, does it show the right share of the ceiling, is the colour
+  // carrying the message, and does changing the ceiling move it.
+  (function () {
+    try { localStorage.setItem('gc-usage-week-cap', '100'); } catch (e) {}
+    var U = { ok: true, lastFiveHours: 3000000, lastWeek: 72000000,
+      fiveCached: 90000000, weekCached: 1050000000, sessions: {} };
+    paintUsageChip(U);
+    var chip = document.getElementById('usage-chip');
+    out.usageShown = !!(chip && !chip.classList.contains('hidden'));
+    out.usagePct = (document.getElementById('uc-pct') || {}).textContent;
+    out.usageSub = (document.getElementById('uc-sub') || {}).textContent;
+    out.usageAmber = !!(chip && chip.classList.contains('lvl-warn'));
+    // The bar must never claim the cache re-reads as spend: 1.05 B against a 100 M ceiling
+    // would peg it at 1000% and say nothing.
+    toggleUsagePop();
+    var pop = document.getElementById('usage-pop');
+    out.usagePopOpen = !!(pop && !pop.classList.contains('hidden'));
+    out.usageBarPct = (document.getElementById('up-week-fill') || {}).style.width;
+    out.usageCacheNamed = /1\\.05B/.test((document.getElementById('up-cache') || {}).textContent || '');
+    // Raising the ceiling has to move the reading - otherwise the field is decoration.
+    try { localStorage.setItem('gc-usage-week-cap', '200'); } catch (e) {}
+    paintUsageChip(U);
+    out.usagePctAfterCap = (document.getElementById('uc-pct') || {}).textContent;
+    out.usageGreenAfterCap = !!(chip && chip.classList.contains('lvl-ok'));
+    var evt = new MouseEvent('click', { bubbles: true });
+    document.body.dispatchEvent(evt);
+    out.usagePopClosesOnAway = !!(pop && pop.classList.contains('hidden'));
+    try { localStorage.removeItem('gc-usage-week-cap'); } catch (e) {}
+  })();
+
   var coordNav = document.querySelector('.nav-item[data-view="coord"] .ic');
   out.coordIconIsSvg = !!(coordNav && coordNav.querySelector('svg')) && !/🔒/.test(coordNav ? coordNav.textContent : '');
 
@@ -1483,6 +1518,17 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('Claude\'s weekly spend is on screen without opening anything', out.usageShown === true);
+  check('...shown as a share of the ceiling you set', out.usagePct === '72%' && /72\.0M \/ 100\.0M/.test(out.usageSub || ''),
+    JSON.stringify({ pct: out.usagePct, sub: out.usageSub }));
+  check('...amber once it is worth knowing', out.usageAmber === true);
+  check('...the detail opens on a click', out.usagePopOpen === true && parseFloat(out.usageBarPct) === 72,
+    JSON.stringify({ open: out.usagePopOpen, bar: out.usageBarPct }));
+  check('...cache re-reads are named, not counted into the bar', out.usageCacheNamed === true);
+  check('...and raising the ceiling moves the reading',
+    out.usagePctAfterCap === '36%' && out.usageGreenAfterCap === true,
+    JSON.stringify({ pct: out.usagePctAfterCap, green: out.usageGreenAfterCap }));
+  check('...clicking away closes it', out.usagePopClosesOnAway === true);
   check('the "away" marker explains itself on hover', out.awayHasTip === true);
   check('...their change is drawn as a split, before beside after',
     out.splitHasBothSides === true && out.splitRows >= 4 && out.splitKeepsGap === true,
