@@ -24,6 +24,54 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.4
+
+<!-- short
+- **Coordination shows what Claude has spent on this project** - real tokens from its own transcripts, no invented limits.
+-->
+
+<!-- ru
+- **В Coordination, рядом с занятыми файлами, видно расход Claude на этом проекте:** за
+  последние 5 часов и за 7 дней.
+
+  Считается по транскриптам самого Claude Code (`~/.claude/projects/…`) - это настоящие
+  цифры, не оценка. В заголовке только **новые** токены: вход, выход и запись кэша.
+  Перечитывания кэша вынесены отдельно и намеренно: на этом проекте их 1.7 млрд против 42 млн
+  новых - если сложить, получится цифра, которая выглядит катастрофой и ни на один вопрос не
+  отвечает.
+
+  **Процентов от лимита здесь нет, и это осознанно.** Ни недельный, ни пятичасовой лимит
+  аккаунта нигде локально не записан - я проверял. Значит процент можно было бы построить
+  только на выдуманном знаменателе, а под такую цифру начинают планировать работу.
+
+  Показывается только **свой** расход: транскрипты коллеги лежат у него на диске, отсюда их
+  не видно. В подсказке так и написано, чтобы это не выглядело как «у коллеги нолик».
+
+  Файлы транскриптов большие (121 МБ на проект, до 32 МБ на сессию), поэтому целиком они не
+  перечитываются: они дописываются в конец, и читается только дописанное. Первый проход - 200
+  мс, дальше 0.
+-->
+
+- **Coordination shows what Claude has spent on this project**, beside the files it has been
+  editing: the last five hours and the last seven days.
+
+  Counted from Claude Code's own transcripts (`~/.claude/projects/…`) - real numbers, not an
+  estimate. The headline is **new** tokens only: input, output and cache writes. Cache
+  re-reads are kept separate on purpose: on this project they are 1.7 billion against 42
+  million new, and adding them in produces a figure that looks like a catastrophe and answers
+  nothing.
+
+  **There is no percentage of any limit, deliberately.** Neither the weekly nor the five-hour
+  allowance is recorded locally - I looked. A percentage would need a denominator invented
+  here, and that is a number people plan around.
+
+  Only **your own** spend is shown: a teammate's transcripts are on their disk. The tooltip
+  says so, rather than letting it read as "they used nothing".
+
+  Transcripts are large (121 MB for one project, 32 MB in a session), so they are never
+  re-read whole - they are append-only, and only what was appended is read. First pass 200 ms,
+  after that nothing.
+
 ## 0.19.3
 
 <!-- short

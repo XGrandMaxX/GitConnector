@@ -4253,6 +4253,43 @@ async function openLockedFile(l) {
 }
 function closeLockedFile() { $('locked-modal').classList.add('hidden'); }
 
+/** Short form for a token count: nobody reads 42189327. */
+function fmtTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M';
+  if (v >= 1e3) return Math.round(v / 1e3) + 'K';
+  return String(v);
+}
+
+/**
+ * Claude's spend on this project, beside the files it has been editing.
+ *
+ * Fresh tokens only in the headline - input, output and cache writes. Cache reads are the
+ * same context handed back every turn and dwarf everything else (measured here: 42 M fresh
+ * against 1.7 B re-read), so adding them in produces a number that looks like a catastrophe
+ * and answers nothing. They are named separately in the tooltip instead.
+ *
+ * No percentage of any limit. Claude Code keeps no local record of the account's weekly or
+ * five-hour allowance, so a percentage would need a denominator invented here - and a wrong
+ * one is worse than none, because people would plan around it.
+ */
+async function renderClaudeUsage() {
+  const el = $('claude-usage');
+  if (!el || !state.repo) return;
+  const u = await invoke('claude:usage', { repo: state.repo }).catch(() => null);
+  if (!u || !u.ok || (!u.lastWeek && !u.lastFiveHours)) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.innerHTML =
+    '<span class="cu-k">' + esc(t('usage.title')) + '</span>' +
+    '<span class="cu-v" title="' + esc(t('usage.fiveTip')) + '">' +
+      esc(t('usage.five', { n: fmtTokens(u.lastFiveHours) })) + '</span>' +
+    '<span class="cu-v" title="' + esc(t('usage.weekTip')) + '">' +
+      esc(t('usage.week', { n: fmtTokens(u.lastWeek) })) + '</span>' +
+    '<span class="cu-note" title="' + esc(t('usage.cachedTip')) + '">' +
+      esc(t('usage.cached', { n: fmtTokens(u.weekCached) })) + '</span>';
+}
+
 /** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
 function openAnnounce() {
   $('announce-url').value = '';
@@ -4428,6 +4465,7 @@ async function renderCoord() {
   $('btn-unlock-all').classList.toggle('hidden', (c.mine || []).length < 2);
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
+  renderClaudeUsage();
   renderRoster(c.members || [], c.others || []);
   renderTransfers();
 }

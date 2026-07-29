@@ -2667,6 +2667,55 @@ async function main() {
     check('...but a diverging one still is', readAt() !== backdated, readAt());
   }
 
+  // ── Claude spend, read from Claude Code's own transcripts ───────────────────────────────
+  // Two things can quietly go wrong here: counting cache re-reads as new spend (they are ~40x
+  // larger and would swamp the figure), and re-reading a 100 MB transcript on every refresh
+  // instead of only what was appended since.
+  {
+    const home = P.join(tmp, 'fakehome');
+    const prevUser = process.env.USERPROFILE, prevHome = process.env.HOME;
+    process.env.USERPROFILE = home; process.env.HOME = home;
+    const cu = require('../src/main/claude-usage');
+    const repo = P.join(tmp, 'ClaudeProj');
+    const dir = P.join(home, '.claude', 'projects', cu.slugFor(repo));
+    fs.mkdirSync(dir, { recursive: true });
+    const line = (ageMs, fresh, cached) => JSON.stringify({
+      timestamp: new Date(Date.now() - ageMs).toISOString(), sessionId: 's1',
+      message: { usage: { input_tokens: fresh, output_tokens: 0, cache_read_input_tokens: cached } },
+    }) + '\n';
+    const f = P.join(dir, 's1.jsonl');
+    fs.writeFileSync(f, line(60 * 1000, 100, 9000) + line(6 * 3600 * 1000, 50, 5000));
+
+    const a = cu.forRepo(repo);
+    check('claude usage: reads transcripts', a.ok === true, JSON.stringify(a));
+    check('claude usage: week counts both entries', a.lastWeek === 150, a.lastWeek);
+    check('claude usage: 5h window excludes the older one', a.lastFiveHours === 100, a.lastFiveHours);
+    check('claude usage: cache reads stay out of the headline', a.weekCached === 14000, a.weekCached);
+
+    // Appending must be picked up - and only the appended bytes read.
+    fs.appendFileSync(f, line(30 * 1000, 7, 0));
+    check('claude usage: picks up appended turns', cu.forRepo(repo).lastWeek === 157, 'append');
+    check('claude usage: no double counting on re-read', cu.forRepo(repo).lastWeek === 157, 'recount');
+
+    // A half-written last line must not be parsed, and must not be lost once completed.
+    const partial = JSON.stringify({ timestamp: new Date().toISOString(), sessionId: 's1',
+      message: { usage: { input_tokens: 999 } } });
+    fs.appendFileSync(f, partial.slice(0, 40));
+    check('claude usage: ignores a half-written line', cu.forRepo(repo).lastWeek === 157, 'partial');
+    fs.appendFileSync(f, partial.slice(40) + '\n');
+    check('claude usage: counts it once completed', cu.forRepo(repo).lastWeek === 1156, 'completed');
+
+    // A truncated or replaced file restarts, rather than reading from a stale offset into
+    // content that is no longer there.
+    fs.writeFileSync(f, line(60 * 1000, 3, 0));
+    check('claude usage: restarts on truncation', cu.forRepo(repo).lastWeek === 3, 'truncate');
+
+    check('claude usage: silent when the project has no transcripts',
+      cu.forRepo(P.join(tmp, 'NoSuchProj')).ok === false, 'missing');
+    if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+  }
+
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
   else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }

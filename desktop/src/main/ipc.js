@@ -178,6 +178,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:addRemote', ({ repo, name, url }) => gitSvc.addRemote(repo, name, url));
   handleMut('git:setRemoteUrl', ({ repo, name, url }) => gitSvc.setRemoteUrl(repo, name, url));
   handleMut('git:deleteRemoteBranch', ({ repo, remote, branch }) => gitSvc.deleteRemoteBranch(repo, remote, branch));
+  handle('claude:usage', ({ repo }) => require('./claude-usage').forRepo(repo));
   handle('git:lockedFileDiff', ({ repo, file, blob, ref }) => gitSvc.lockedFileDiff(repo, { file, blob, ref }));
   handle('git:remoteHasRegistry', ({ repo, url }) => gitSvc.remoteHasRegistry(repo, url));
   handle('git:testRemote', ({ repo, url }) => gitSvc.testRemote(repo, url));
