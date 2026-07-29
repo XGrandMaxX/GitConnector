@@ -1128,16 +1128,17 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .split-diff .sd-del { background: color-mix(in srgb, var(--red) 15%, transparent); }
 .split-diff .sd-add { background: color-mix(in srgb, var(--green) 15%, transparent); }
 .split-diff .sd-none { background: var(--sidebar); }
-.split-diff .sd-gap td { color: var(--text-faint); background: var(--sidebar); padding: 2px 6px; }
+
 /* ===== AI spend, in the title bar =====
    One chip per connector. It sits here and not in Coordination because it is a budget, not a
    fact about a file: the point is noticing at 80%, which only happens if it is already on
-   screen. Built by the renderer, so a second connector needs no markup. */
+   screen. The chip's number is THIS repo's weekly spend; the ring is the plan % once
+   calibrated, or the repo's share of your usage before then. Built by the renderer. */
 .usage-chips { display: flex; align-items: center; gap: 6px; flex: none; margin-right: 8px; }
 .usage-chip {
   -webkit-app-region: no-drag;
   display: flex; align-items: center; gap: 5px;
-  padding: 3px 9px 3px 6px;
+  padding: 3px 9px 3px 5px;
   border: 1px solid var(--line); border-radius: 999px;
   background: var(--panel); color: var(--text-dim);
   font-size: calc(11px * var(--fs)); cursor: pointer; line-height: 1;
@@ -1147,18 +1148,20 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .uc-ring { width: 15px; height: 15px; flex: none; }
 .uc-trk { stroke: var(--line-2); }
 .uc-arc { transition: stroke-dashoffset .35s ease; }
-.uc-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
-.uc-sub { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.uc-sub { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-/* Green while there is room, amber once it is worth knowing, red near the ceiling. The colour
-   carries the message on its own - the numbers are for when you look closer. */
-.usage-chip.lvl-ok   .uc-arc { stroke: var(--green); } .usage-chip.lvl-ok   .uc-pct { color: var(--green); }
-.usage-chip.lvl-warn .uc-arc { stroke: var(--gold); }  .usage-chip.lvl-warn .uc-pct { color: var(--gold); }
-.usage-chip.lvl-hot  .uc-arc { stroke: var(--red); }   .usage-chip.lvl-hot  .uc-pct { color: var(--red); }
+/* Green while there is room, amber once worth knowing, red near the ceiling - the colour
+   carries the message. Before calibration the ring is the repo's share, not a danger reading,
+   so it takes a neutral accent instead of the thresholds. */
+.usage-chip.lvl-ok      .uc-arc { stroke: var(--green); }
+.usage-chip.lvl-warn    .uc-arc { stroke: var(--gold); }
+.usage-chip.lvl-hot     .uc-arc { stroke: var(--red); }
 .usage-chip.lvl-hot { border-color: var(--red); }
+.usage-chip.lvl-neutral .uc-arc { stroke: var(--accent); }
 
 .usage-pop {
   position: absolute; z-index: 95; width: 340px;
+  max-height: calc(100vh - 64px); overflow-y: auto; overscroll-behavior: contain;
   padding: 12px 14px 11px; border: 1px solid var(--line-2); border-radius: 8px;
   background: var(--tip-bg); color: var(--text);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .45); font-size: calc(11.5px * var(--fs));
@@ -1167,53 +1170,57 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .up-head span { flex: 1; }
 .up-x { background: none; border: 0; color: var(--text-faint); cursor: pointer; font-size: 13px; padding: 0 2px; }
 .up-x:hover { color: var(--text); }
+
+/* Each block - the repo, the plan limit - is a section with a hairline between. */
+.up-sec { padding: 9px 0; border-top: 1px solid var(--line); }
+.up-sec:first-of-type { border-top: 0; padding-top: 0; }
 .up-line { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; }
-.up-line.up-gap { margin-top: 13px; }
 .up-lbl { color: var(--text-dim); }
 .up-left { flex: 1; color: var(--text-faint); font-size: calc(10.5px * var(--fs)); }
+.up-big { font-size: calc(15px * var(--fs)); font-weight: 700; font-variant-numeric: tabular-nums; }
 .up-pct { font-variant-numeric: tabular-nums; }
 .up-pct.lvl-ok { color: var(--green); } .up-pct.lvl-warn { color: var(--gold); } .up-pct.lvl-hot { color: var(--red); }
+.up-dim { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .up-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
 .up-bar i { display: block; height: 100%; border-radius: 999px; transition: width .35s ease; }
 .up-bar i.lvl-ok { background: var(--green); }
 .up-bar i.lvl-warn { background: var(--gold); }
 .up-bar i.lvl-hot { background: var(--red); }
-/* The five-hour bar is drawn against the weekly ceiling so the two are comparable by eye. It
-   is not a limit of its own, and a quieter colour keeps it from being read as one. */
 .up-bar i.plain { background: var(--accent); }
-.up-sub { margin-top: 5px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.up-facts { margin: 12px 0 11px; padding: 8px 10px; border-radius: var(--radius);
-  background: var(--panel); color: var(--text-faint); line-height: 1.65; }
-.up-fields { display: flex; flex-direction: column; gap: 7px; padding-top: 10px; border-top: 1px solid var(--line); }
-.up-fields label { display: flex; align-items: center; gap: 7px; }
-.up-fields label > span:first-child { flex: 1; color: var(--text-dim); }
-.up-fields select, .up-fields input {
+.up-gap { margin-top: 9px; }
+.up-sub { margin-top: 5px; color: var(--text-faint); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* One-time setup: reset boundary + calibrating the plan %. */
+.up-setup { padding: 10px 0 2px; border-top: 1px solid var(--line); }
+.up-f { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+.up-f > span:first-child { flex: 1; color: var(--text-dim); }
+.up-f select, .up-f input[type="time"] {
   padding: 3px 6px; border: 1px solid var(--line-2); border-radius: var(--radius);
   background: var(--panel); color: var(--text); font: inherit;
 }
-.up-fields input { width: 74px; text-align: right; }
-.up-cap-u { color: var(--text-faint); }
-.up-note { margin-top: 9px; color: var(--text-faint); line-height: 1.5; }
-
-/* The panel never runs past the window, and its text never runs past the panel. Both were
-   happening: the note is several lines long and simply overflowed the bottom edge. */
-.usage-pop { max-height: calc(100vh - 64px); overflow-y: auto; overscroll-behavior: contain; }
-.usage-pop .up-note, .usage-pop .up-facts { overflow-wrap: anywhere; }
+.up-cal-hint { margin-bottom: 7px; color: var(--gold); line-height: 1.45; }
+.up-cal-done { color: var(--green); }
+.up-cal-done a { color: var(--accent); cursor: pointer; }
 
 /* The native number spinner is two half-arrows about six pixels tall, stacked inside the
-   field - unusable for a value you nudge until it matches what another screen says. Own
-   buttons instead, at a size a mouse can hit. */
-.up-fields input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
-.up-fields input[type="number"]::-webkit-outer-spin-button,
-.up-fields input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+   field - unusable for a value you set. Own buttons instead, at a size a mouse can hit. */
+.up-f input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.up-f input[type="number"]::-webkit-outer-spin-button,
+.up-f input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .up-step { display: flex; align-items: stretch; }
-.up-step input { width: 44px; text-align: center; border-radius: 0; border-left: 0; border-right: 0; }
+.up-step input { width: 40px; text-align: center; border-radius: 0; border-left: 0; border-right: 0;
+  border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2);
+  background: var(--panel); color: var(--text); font: inherit; }
 .up-step button {
   width: 24px; padding: 0; border: 1px solid var(--line-2); background: var(--panel);
-  color: var(--text-dim); font: inherit; font-size: calc(13px * var(--fs)); line-height: 1;
-  cursor: pointer;
+  color: var(--text-dim); font: inherit; font-size: calc(13px * var(--fs)); line-height: 1; cursor: pointer;
 }
 .up-step button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
 .up-step button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
 .up-step button:hover { background: var(--hover); color: var(--text); }
-.up-step button:active { background: var(--sel); }
+.up-ok {
+  padding: 3px 12px; border: 1px solid var(--accent); border-radius: var(--radius);
+  background: var(--accent); color: #fff; font: inherit; cursor: pointer;
+}
+.up-ok:hover { background: var(--accent-2); }
+.up-note { margin-top: 9px; color: var(--text-faint); line-height: 1.5; overflow-wrap: anywhere; }

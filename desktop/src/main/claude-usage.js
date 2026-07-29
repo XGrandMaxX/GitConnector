@@ -1,29 +1,30 @@
 'use strict';
 
 /**
- * What Claude Code has spent, read from its own transcripts.
+ * What Claude Code has spent on ONE repository, read from its own transcripts.
  *
- * Claude Code writes one JSONL file per session under ~/.claude/projects/<slug>/, and every
- * assistant message in it carries a `usage` object. That is the only usage data on this
- * machine: the account's own limits are fetched live and written nowhere, so this module
- * measures spend and cannot read a ceiling. See the renderer for how the ceiling is arrived
- * at instead - the user calibrates it against the percentage Claude Code shows.
+ * Claude Code writes one JSONL file per session under ~/.claude/projects/<slug>/, one folder
+ * per project path, and every assistant message carries a `usage` object. That is the only
+ * usage data on this machine: the account's limits are fetched live and written nowhere, so
+ * this module measures spend and cannot read a ceiling. See the renderer for how the ceiling
+ * is arrived at - the user calibrates it once against the percentage Claude Code shows.
+ *
+ * SCOPED TO THE ONE REPOSITORY. Only this repo's project folder is read. The weekly allowance
+ * is really one account-wide pool, but the team asked to see what THIS project costs and
+ * nothing else - so other projects on the machine are never opened, never summed, never shown.
  *
  * THREE THINGS THIS GETS RIGHT, HAVING GOT THEM WRONG FIRST:
  *
  * 1. THE WINDOW IS NOT ROLLING. Anthropic's weekly allowance resets on a fixed weekday and
  *    time - "Resets Wed 5:59 PM" - and everything before that boundary has been forgiven. A
  *    rolling seven days keeps counting it, which is how this reported tens of millions while
- *    Claude Code reported 1%. Measured here: 68 M rolling, 6.5 M since the actual reset.
+ *    Claude Code reported 1%. Measured here: 120 M rolling, 6.6 M since the actual reset.
  *
- * 2. THE ALLOWANCE IS ACCOUNT-WIDE, NOT PER-PROJECT. Every project on this machine draws on
- *    the same pool, so the metered figure sums all of them and the open repository's share is
- *    reported beside it. Measured over one week: 68 M for this project against 116 M across
- *    all of them - metering only the open one understates by nearly half.
+ * 2. SCOPED TO THIS REPO ONLY (see above).
  *
  * 3. FRESH AND CACHED ARE SEPARATE. Fresh is input, output and cache writes. Cache reads are
- *    the same context handed back on every turn - 2.9 B against 116 M here - so folding them
- *    in would drown the figure.
+ *    the same context handed back on every turn - far larger - so folding them in would drown
+ *    the figure. They are reported separately and kept out of the bars.
  *
  * It is only ever THIS machine. A teammate's transcripts are on their disk.
  *
@@ -56,7 +57,7 @@ function projectDir(repoPath) {
   return path.join(projectsRoot(), slugFor(repoPath));
 }
 
-// file -> { size, slug, buckets: Map<bucketStart, {fresh, cached}> }
+// file -> { size, dir, buckets: Map<bucketStart, {fresh, cached}> }
 const seen = new Map();
 
 /**
@@ -130,12 +131,12 @@ function primeBackwards(fd, rec, size, cutoff) {
  * Truncation or replacement (size smaller than remembered) restarts that file rather than
  * trusting an offset into content that is no longer there.
  */
-function readTail(file, slug, cutoff) {
+function readTail(file, dir, cutoff) {
   let st;
   try { st = fs.statSync(file); } catch { return; }
   let rec = seen.get(file);
   const fresh = !rec || st.size < rec.size;
-  if (fresh) rec = { size: 0, slug, buckets: new Map() };
+  if (fresh) rec = { size: 0, dir, buckets: new Map() };
   if (!fresh && st.size === rec.size) { seen.set(file, rec); return; }
 
   try {
@@ -162,27 +163,27 @@ function readTail(file, slug, cutoff) {
   seen.set(file, rec);
 }
 
-/** Every project on this machine - the allowance is one pool, not one per repository. */
-function scanAll(now, cutoff) {
-  let projects = [];
-  try { projects = fs.readdirSync(projectsRoot()); } catch { return false; }
-  let any = false;
-  for (const slug of projects) {
-    const dir = path.join(projectsRoot(), slug);
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
-    for (const f of files) {
-      const full = path.join(dir, f);
-      // A file untouched since before the window cannot hold anything inside it - and on a
-      // first pass that is most of them.
-      let st;
-      try { st = fs.statSync(full); } catch { continue; }
-      if (now - st.mtimeMs > WEEK && !seen.has(full)) continue;
-      readTail(full, slug, cutoff);
-      any = true;
-    }
+/**
+ * ONE project's transcripts - the repository on screen, nothing else.
+ *
+ * Claude Code files each session under a folder named for the project's path, so this repo's
+ * chats and no others live in projectDir(repoPath). Scoping to that folder is the whole point:
+ * the team wants to see what THIS project costs, not a machine-wide total that folds in every
+ * other thing Claude Code has been used for.
+ */
+function scanRepo(dir, now, cutoff) {
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { return false; }
+  for (const f of files) {
+    const full = path.join(dir, f);
+    // A file untouched since before the window cannot hold anything inside it - and on a first
+    // pass that is most of them.
+    let st;
+    try { st = fs.statSync(full); } catch { continue; }
+    if (now - st.mtimeMs > WEEK && !seen.has(full)) continue;
+    readTail(full, dir, cutoff);
   }
-  return any;
+  return true;
 }
 
 /**
@@ -203,32 +204,36 @@ function lastReset(now, dow, min) {
 }
 
 /**
- * @param repoPath  the repository on screen, so its own share can be reported
+ * Spend on ONE repository since the weekly reset, and in the last five hours.
+ *
+ * Everything here is scoped to this repository's own chats. The weekly allowance is really
+ * one account-wide pool, but the team asked to see only what this project costs - so the
+ * figures, and the percentage the renderer derives from them, are this repo alone. A wide
+ * account total would answer a question nobody asked and hide the one they did.
+ *
+ * @param repoPath  the repository on screen
  * @param resetDow  weekday the weekly allowance resets on (0=Sun), default Wednesday
  * @param resetMin  minutes past midnight of that reset, default 17:59
  */
 function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   const now = Date.now();
-  const slug = slugFor(repoPath);
+  const dir = projectDir(repoPath);
   const from = lastReset(now, Number.isFinite(resetDow) ? resetDow : 3,
     Number.isFinite(resetMin) ? resetMin : 17 * 60 + 59);
   const fiveFrom = now - 5 * HOUR;
-  if (!scanAll(now, from)) return { ok: false, reason: 'no-transcripts' };
+  if (!scanRepo(dir, now, from)) return { ok: false, reason: 'no-transcripts' };
 
-  const week = { fresh: 0, cached: 0 };    // every project, since the reset
-  const repo = { fresh: 0, cached: 0 };    // the open repository's share of that
-  const five = { fresh: 0, cached: 0 };    // every project, last five hours
-  for (const rec of seen.values()) {
-    const mine = rec.slug === slug;
+  const week = { fresh: 0, cached: 0 };
+  const five = { fresh: 0, cached: 0 };
+  for (const [file, rec] of seen) {
+    // seen is process-global; only this repo's files count toward this repo's figures.
+    if (rec.dir !== dir) continue;
     for (const [slot, b] of rec.buckets) {
-      if (slot >= from) {
-        week.fresh += b.fresh; week.cached += b.cached;
-        if (mine) { repo.fresh += b.fresh; repo.cached += b.cached; }
-      }
+      if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; }
       if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; }
     }
   }
-  return { ok: true, week, repo, five, resetAt: from, nextResetAt: from + WEEK, now };
+  return { ok: true, week, five, resetAt: from, nextResetAt: from + WEEK, now };
 }
 
 module.exports = { forRepo, slugFor, projectDir, tokensOf, lastReset };

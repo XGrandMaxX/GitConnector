@@ -2687,45 +2687,47 @@ async function main() {
     }) + '\n';
     const f = P.join(dir, 's1.jsonl');
     fs.writeFileSync(f, line(60 * 1000, 100, 9000) + line(6 * 3600 * 1000, 50, 5000));
-    // A second project, to prove the allowance is treated as one account-wide pool. Metering
-    // only the open repository understated the real figure by nearly half.
+    // A second project on the same machine. The team asked to see ONLY the repository they
+    // work in, so this must never be counted - the whole point of scoping to one folder.
     const other = P.join(home, '.claude', 'projects', cu.slugFor(P.join(tmp, 'OtherProj')));
     fs.mkdirSync(other, { recursive: true });
     fs.writeFileSync(P.join(other, 'o1.jsonl'), line(90 * 1000, 500, 0));
 
     const a = cu.forRepo(repo, RESET);
     check('claude usage: reads transcripts', a.ok === true, JSON.stringify(a));
-    check('claude usage: the period sums every project on the machine', a.week.fresh === 650, a.week.fresh);
-    check('claude usage: ...and breaks out the open repo\'s share', a.repo.fresh === 150, a.repo.fresh);
-    check('claude usage: 5h window excludes the older entry', a.five.fresh === 600, a.five.fresh);
+    check('claude usage: counts THIS repo only, not other projects', a.week.fresh === 150, a.week.fresh);
+    check('claude usage: 5h window excludes the older entry', a.five.fresh === 100, a.five.fresh);
     check('claude usage: cache reads stay out of the headline', a.week.cached === 14000, a.week.cached);
+    // A repo with no transcripts of its own reads as absent, even while others have plenty.
+    check('claude usage: an unused repo is not borrowing another\'s figures',
+      cu.forRepo(P.join(tmp, 'OtherProj'), RESET).week.fresh === 500, 'otherproj isolated');
 
     // The bug this was shipped with: a rolling seven days keeps counting spend the weekly
     // reset already forgave, which is how it read tens of millions against a reported 1%.
     const hourAgo = new Date(Date.now() - 3600 * 1000);
     const after = cu.forRepo(repo, { resetDow: hourAgo.getDay(), resetMin: hourAgo.getHours() * 60 + hourAgo.getMinutes() });
     check('claude usage: a reset forgets the spend that came before it',
-      after.week.fresh === 600, after.week.fresh);
+      after.week.fresh === 100, after.week.fresh);
     check('claude usage: ...and the period ends a week after that reset',
       after.nextResetAt - after.resetAt === 7 * 24 * 3600 * 1000, after.nextResetAt - after.resetAt);
 
     // Appending must be picked up - and only the appended bytes read.
     fs.appendFileSync(f, line(30 * 1000, 7, 0));
-    check('claude usage: picks up appended turns', cu.forRepo(repo, RESET).week.fresh === 657, 'append');
-    check('claude usage: no double counting on re-read', cu.forRepo(repo, RESET).week.fresh === 657, 'recount');
+    check('claude usage: picks up appended turns', cu.forRepo(repo, RESET).week.fresh === 157, 'append');
+    check('claude usage: no double counting on re-read', cu.forRepo(repo, RESET).week.fresh === 157, 'recount');
 
     // A half-written last line must not be parsed, and must not be lost once completed.
     const partial = JSON.stringify({ timestamp: new Date().toISOString(), sessionId: 's1',
       message: { usage: { input_tokens: 999 } } });
     fs.appendFileSync(f, partial.slice(0, 40));
-    check('claude usage: ignores a half-written line', cu.forRepo(repo, RESET).week.fresh === 657, 'partial');
+    check('claude usage: ignores a half-written line', cu.forRepo(repo, RESET).week.fresh === 157, 'partial');
     fs.appendFileSync(f, partial.slice(40) + '\n');
-    check('claude usage: counts it once completed', cu.forRepo(repo, RESET).week.fresh === 1656, 'completed');
+    check('claude usage: counts it once completed', cu.forRepo(repo, RESET).week.fresh === 1156, 'completed');
 
     // A truncated or replaced file restarts, rather than reading from a stale offset into
     // content that is no longer there.
     fs.writeFileSync(f, line(60 * 1000, 3, 0));
-    check('claude usage: restarts on truncation', cu.forRepo(repo, RESET).week.fresh === 503, 'truncate');
+    check('claude usage: restarts on truncation', cu.forRepo(repo, RESET).week.fresh === 3, 'truncate');
 
     // The reset boundary itself: a wall-clock weekday and time, never "seven days ago".
     const wed = cu.lastReset(Date.parse('2026-07-30T00:13:00'), 3, 17 * 60 + 59);

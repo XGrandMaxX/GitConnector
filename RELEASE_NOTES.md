@@ -24,6 +24,48 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.8
+
+<!-- short
+- **The usage meter now counts only the repository you are in** - not other projects - and the plan % is calibrated once, not nudged.
+-->
+
+<!-- ru
+- **Счётчик теперь считает только тот репозиторий, что открыт** - чаты Claude Code других
+  проектов больше не подмешиваются ни в токены, ни в процент. И токены, и % лимита - строго
+  по этому проекту.
+
+- **Процент лимита калибруется один раз, а не двигается каждый раз.** Стрелки «плохо
+  работали», потому что на каждый клик перерисовывалась вся панель. Теперь `−`/`+` меняют
+  только число, а пересчёт - по кнопке OK. После этого стоит галочка «Лимит откалиброван» и
+  ссылка «изменить»; трогать больше ничего не надо, пока не сменишь тариф.
+
+- **Панель переразбита.** Сверху - расход этого репозитория (крупные токены + % от недельного
+  лимита, если откалибровано), ниже - последние 5 часов, отдельной строкой кэш, затем разовая
+  настройка (день сброса + калибровка). До калибровки процент не выдумывается - показывается
+  подсказка, а кольцо в заголовке нейтральное.
+
+- Знак Claude - рядом с цифрой. Вся эта часть - список коннекторов: добавить второй
+  (например, ChatGPT) - это одна запись, без переделки интерфейса.
+-->
+
+- **The usage meter now counts only the repository you have open** - other projects' Claude
+  Code chats are no longer folded in, neither into the tokens nor the percentage. Both the
+  tokens and the % of limit are this project alone.
+
+- **The plan % is calibrated once, not nudged every time.** The arrows "felt broken" because
+  each click re-rendered the whole panel; now `−`/`+` only change the number and OK commits
+  it. After that it shows "Plan limit calibrated" with a "change" link - nothing to touch
+  again until your plan changes.
+
+- **The panel is reorganised.** This repository's spend on top (big token figure + % of the
+  weekly limit once calibrated), then the last 5 hours, cache on its own line, then a
+  one-time setup (reset day + calibration). Before calibration no percentage is invented - a
+  prompt is shown instead, and the title-bar ring stays neutral.
+
+- Claude's mark sits by the figure, and the area is a connector list: a second one - ChatGPT,
+  say - is a single entry, with no interface changes.
+
 ## 0.19.7
 
 <!-- short
