@@ -748,6 +748,7 @@ function buildPullArgs(opts = {}) {
  * a blob that only exists on their disk cannot be shown, and saying so plainly beats an
  * empty pane.
  */
+const LOCKED_DIFF_LIMIT = 400 * 1024;
 async function lockedFileDiff(repo, { file, blob, ref } = {}) {
   const id = String(blob || '').trim();
   if (!file || !/^[0-9a-f]{7,64}$/.test(id)) return { ok: false, reason: 'no-blob' };
@@ -757,12 +758,18 @@ async function lockedFileDiff(repo, { file, blob, ref } = {}) {
   const base = (await out(repo, ['rev-parse', '--verify', '--quiet', 'HEAD:' + file])) || '';
   if (!base) {
     // New file on their side: show it whole rather than nothing.
-    const text = await out(repo, ['cat-file', 'blob', id]);
-    return { ok: true, added: true, text: text || '' };
+    const text = (await out(repo, ['cat-file', 'blob', id])) || '';
+    if (text.length > LOCKED_DIFF_LIMIT) return { ok: true, tooBig: true, bytes: text.length };
+    return { ok: true, added: true, text };
   }
   if (base === id) return { ok: true, same: true, text: '' };
   const d = await runGit(repo, ['diff', '--no-color', base, id]);
-  return { ok: true, text: (d && d.stdout) || '' };
+  const text = (d && d.stdout) || '';
+  // The same rule the ordinary diff pane uses, for the same reason: past this size the
+  // content is embedded data, and half a megabyte of it answers "what changed here" no
+  // better than the number does - only slower, and it takes the window down with it.
+  if (text.length > LOCKED_DIFF_LIMIT) return { ok: true, tooBig: true, bytes: text.length };
+  return { ok: true, text };
 }
 
 async function deleteRemoteBranch(repo, remote, branch) {

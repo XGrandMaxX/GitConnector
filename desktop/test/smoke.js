@@ -926,6 +926,13 @@ const DRIVE = `(() => {
     window.__openedLocked = false;
     if (row) row.click();
     out.lockedRowOpens = window.__openedLocked === true;
+    // Their change is drawn side by side: before on the left, after on the right, aligned
+    // line for line. A unified diff makes the reader rebuild the before-state in their head.
+    var host = document.createElement('div');
+    renderSplitDiff(host, ['@@ -1,3 +1,3 @@', ' ctx', '-was here', '+is here now', ' ctx2'].join('\\n'));
+    out.splitRows = host.querySelectorAll('table.split-diff tr').length;
+    out.splitHasBothSides = !!(host.querySelector('.sd-del') && host.querySelector('.sd-add'));
+    out.splitKeepsGap = !!host.querySelector('.sd-gap');
   })();
   var coordNav = document.querySelector('.nav-item[data-view="coord"] .ic');
   out.coordIconIsSvg = !!(coordNav && coordNav.querySelector('svg')) && !/🔒/.test(coordNav ? coordNav.textContent : '');
@@ -1477,6 +1484,9 @@ app.whenReady().then(async () => {
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
   check('the "away" marker explains itself on hover', out.awayHasTip === true);
+  check('...their change is drawn as a split, before beside after',
+    out.splitHasBothSides === true && out.splitRows >= 4 && out.splitKeepsGap === true,
+    JSON.stringify({ rows: out.splitRows, sides: out.splitHasBothSides, gap: out.splitKeepsGap }));
   check('...and a file held by somebody else can be opened to read', 
     out.lockedRowReadable === true && out.lockedRowOpens === true,
     JSON.stringify({ readable: out.lockedRowReadable, opens: out.lockedRowOpens }));

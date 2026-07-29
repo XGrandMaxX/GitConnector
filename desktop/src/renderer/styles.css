@@ -1118,3 +1118,14 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .lock-items li.readable { cursor: pointer; }
 .lock-items li.readable:hover { background: var(--hover); }
 .locked-diff { max-height: 60vh; background: transparent; }
+
+/* Their change beside what it replaced. A table, because two independently wrapping columns
+   have to stay line-for-line aligned - which is the entire point of a split view. */
+.split-diff { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: calc(12px * var(--fs)); line-height: 1.5; }
+.split-diff td { vertical-align: top; padding: 0 6px; }
+.split-diff .sd-n { width: 1%; text-align: right; color: var(--text-faint); user-select: none; white-space: nowrap; }
+.split-diff .sd-t { width: 49%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.split-diff .sd-del { background: color-mix(in srgb, var(--red) 15%, transparent); }
+.split-diff .sd-add { background: color-mix(in srgb, var(--green) 15%, transparent); }
+.split-diff .sd-none { background: var(--sidebar); }
+.split-diff .sd-gap td { color: var(--text-faint); background: var(--sidebar); padding: 2px 6px; }

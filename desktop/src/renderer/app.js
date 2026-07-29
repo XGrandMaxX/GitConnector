@@ -4179,6 +4179,51 @@ async function openReconnect(move) {
  * still only on their disk is genuinely unavailable, and the dialog says so rather than
  * showing an empty pane and letting it look broken.
  */
+/**
+ * A unified diff drawn as two columns: what the file was, and what they have made of it.
+ *
+ * Reading somebody else's change is a different job from reading your own. In your own you
+ * already know what was there; in theirs you do not, and a unified diff makes you rebuild
+ * the before-state in your head from the minus lines. Side by side, the question people
+ * actually have - "is their change anywhere near mine" - is answered by looking.
+ *
+ * Hunks are kept as hunks: the gaps between them carry a marker rather than being closed up,
+ * so it stays obvious that the two columns are not the whole file.
+ */
+function renderSplitDiff(host, text) {
+  const rows = [];
+  let ln = 0; let rn = 0;
+  const pend = { del: [], add: [] };
+  const flush = () => {
+    const n = Math.max(pend.del.length, pend.add.length);
+    for (let i = 0; i < n; i++) {
+      rows.push({ kind: 'change', l: pend.del[i] || null, r: pend.add[i] || null });
+    }
+    pend.del = []; pend.add = [];
+  };
+  for (const raw of String(text || '').split('\n')) {
+    if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(raw)) continue;
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (m) { flush(); ln = +m[1]; rn = +m[2]; rows.push({ kind: 'gap', text: raw }); continue; }
+    if (raw.startsWith('-')) { pend.del.push({ n: ln++, text: raw.slice(1) }); continue; }
+    if (raw.startsWith('+')) { pend.add.push({ n: rn++, text: raw.slice(1) }); continue; }
+    flush();
+    if (raw.startsWith('\\')) continue; // "\ No newline at end of file"
+    rows.push({ kind: 'same', l: { n: ln++, text: raw.slice(1) }, r: { n: rn++, text: raw.slice(1) } });
+  }
+  flush();
+  const cell = (c, side) => c
+    ? `<td class="sd-n">${c.n}</td><td class="sd-t ${side}">${esc(c.text)}</td>`
+    : '<td class="sd-n"></td><td class="sd-t sd-none"></td>';
+  const html = rows.map((r) => {
+    if (r.kind === 'gap') return `<tr class="sd-gap"><td colspan="4">${esc(r.text)}</td></tr>`;
+    const cls = r.kind === 'change' ? 'sd-change' : '';
+    return `<tr class="${cls}">${cell(r.l, r.l && r.kind === 'change' ? 'sd-del' : '')}` +
+      `${cell(r.r, r.r && r.kind === 'change' ? 'sd-add' : '')}</tr>`;
+  }).join('');
+  host.innerHTML = `<table class="split-diff"><tbody>${html}</tbody></table>`;
+}
+
 async function openLockedFile(l) {
   const modal = $('locked-modal');
   $('locked-title').textContent = l.path.split('/').pop();
@@ -4197,8 +4242,14 @@ async function openLockedFile(l) {
     return;
   }
   if (r.same) { body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(t('lock.sameAsHere'))}</div></div>`; return; }
+  if (r.tooBig) {
+    body.innerHTML = '<div class="bin-note centred">' +
+      `<div class="bd-title">${esc(t('lock.tooBig', { size: fmtBytes(r.bytes) }))}</div>` +
+      `<div class="muted">${esc(t('lock.tooBigWhy'))}</div></div>`;
+    return;
+  }
   body.textContent = '';
-  renderDiff(body, r.added ? r.text.split('\n').map((x) => '+' + x).join('\n') : r.text, null);
+  renderSplitDiff(body, r.added ? r.text.split('\n').map((x) => '+' + x).join('\n') : r.text);
 }
 function closeLockedFile() { $('locked-modal').classList.add('hidden'); }
 

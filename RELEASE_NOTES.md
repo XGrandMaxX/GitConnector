@@ -24,6 +24,34 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.3
+
+<!-- short
+- **A teammate's change is shown side by side** - before beside after - and an oversized one is refused with its size.
+-->
+
+<!-- ru
+- **Изменение коллеги показывается сплитом: слева было, справа стало,** строка напротив
+  строки. Читать чужую правку - другая задача, чем свою: в своей вы и так помните, что было,
+  а в чужой нет, и по unified-диффу приходится восстанавливать «до» в голове. Рядом - вопрос
+  «их правка вообще близко к моей?» решается взглядом. Пропуски между кусками помечены, чтобы
+  было видно: это не весь файл.
+
+- **К этой панели применяются те же правила больших текстов**, что и везде: если дифф больше
+  400 КБ, он не рисуется - вместо него размер и объяснение. В файле такого размера правка -
+  это в основном встроенные данные, а не строки, которые кто-то писал.
+-->
+
+- **A teammate's change is shown side by side** - what the file was on the left, what they
+  have made of it on the right, line against line. Reading someone else's change is a
+  different job from reading your own: in your own you remember what was there, in theirs you
+  do not, and a unified diff makes you rebuild the before-state in your head. Gaps between
+  hunks are marked, so it stays obvious this is not the whole file.
+
+- **The same large-text rules apply here as everywhere else**: past 400 KB of diff it is not
+  drawn, and the size is given instead. In a file that big the change is mostly embedded
+  data, not lines anybody wrote.
+
 ## 0.19.2
 
 <!-- short
