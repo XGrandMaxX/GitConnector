@@ -1,0 +1,50 @@
+'use strict';
+
+/**
+ * AI connectors - the things whose spend GitConnector reports.
+ *
+ * There is one today, Claude Code, and the shape here exists so the second one costs an entry
+ * rather than a rewrite. A connector is:
+ *
+ *   { id, label, read(repoPath, opts) -> { ok, week, five, repo, resetAt, nextResetAt } }
+ *
+ * `week` and `five` are `{ fresh, cached }` token counts; `repo` is the open repository's
+ * share of `week`. Everything downstream - the IPC payload, the title-bar chips, the
+ * calibration - is written against that shape and not against Claude, so adding, say, a
+ * ChatGPT reader means writing one `read` and listing it below.
+ *
+ * Whatever the source, the same two rules hold and are the reason for the shape:
+ *  - the allowance resets on a wall-clock boundary, not on a rolling window;
+ *  - the allowance is per ACCOUNT, so `week` sums every project on the machine and `repo` is
+ *    only ever a breakdown of it.
+ */
+
+const claude = require('./claude-usage');
+
+const CONNECTORS = [
+  {
+    id: 'claude',
+    label: 'Claude Code',
+    read: (repoPath, opts) => claude.forRepo(repoPath, opts),
+  },
+];
+
+/**
+ * Every connector that has something to report, in listing order.
+ *
+ * A connector that is simply not installed on this machine returns `ok:false` and is dropped -
+ * an empty meter for a tool you do not use is noise. A connector that IS installed but has
+ * spent nothing since the reset is kept: zero is the answer at the start of every week, and
+ * hiding it there is what makes the reading look broken.
+ */
+function usageAll(repoPath, opts) {
+  const out = [];
+  for (const c of CONNECTORS) {
+    let u = null;
+    try { u = c.read(repoPath, opts); } catch { u = null; }
+    if (u && u.ok) out.push(Object.assign({ id: c.id, label: c.label }, u));
+  }
+  return { connectors: out };
+}
+
+module.exports = { usageAll, CONNECTORS };

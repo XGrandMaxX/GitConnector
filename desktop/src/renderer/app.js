@@ -4266,101 +4266,202 @@ function fmtTokens(n) {
 }
 
 /**
- * How much of the week's budget Claude has used on this project.
+ * How much of the account's AI allowance has been spent this period.
  *
- * WHERE. In the title bar, not in Coordination. A lock is a fact about one file; this is a
- * budget, and a budget only does its job if you can see it without going to look for it -
- * the point is to notice at 80%, not to find out afterwards.
+ * WHERE. In the title bar. A lock is a fact about one file; this is a budget, and a budget
+ * only does its job if you see it without going to look - the point is noticing at 80%.
  *
- * THE CEILING IS YOURS. Anthropic does not publish the plan allowance as a token count, and
- * Claude Code keeps no local record of it, so nothing here can discover it. The number is a
- * field you set (default 100 M, which is what Max looks like from the outside) - so the
- * percentage is your estimate shown back to you, never one this app invented and dressed up
- * as fact. The note under it says so.
+ * ONE CHIP PER CONNECTOR. Claude Code is the only one today. Nothing below is written against
+ * Claude specifically: the main process returns a list, this draws the list, and the settings
+ * are keyed by connector id, so a second reader is an entry in connectors.js.
+ *
+ * NEVER HIDDEN WHEN THERE IS DATA. It used to hide itself at zero, which meant it vanished
+ * for everybody right after a weekly reset - the exact moment the reading is 0% and correct.
+ * Now it hides only when the connector is not installed at all.
+ *
+ * THE CEILING. The plan allowance is not published as a token count - it is expressed in
+ * usage hours and messages - and nothing records it on this machine, so it cannot be read.
+ * Instead of inventing one, the panel CALIBRATES: you type the percentage Claude Code itself
+ * shows, and the ceiling is derived from what has actually been measured since the reset.
+ * That turns the denominator from a guess into an observation.
  *
  * FRESH TOKENS ONLY. Input, output and cache writes. Cache reads are the same context handed
- * back on every turn - 1.05 B against 38.6 M here - so counting them would put the bar at
- * 1000% and answer nothing. They are shown underneath, named, outside the bar.
+ * back on every turn - 66 M against 6.6 M fresh here - so counting them would drown the bar.
  */
-const CAP_KEY = 'gc-usage-week-cap';
-const DEFAULT_CAP_M = 100;
+const DEFAULT_CAP = 600e6;
+const DEFAULT_RESET = { dow: 3, min: 17 * 60 + 59 };
 
-function weekCapM() {
+function usageKey(id, what) { return 'gc-usage-' + what + '-' + id; }
+
+function capOf(id) {
   let v = 0;
-  try { v = parseFloat(localStorage.getItem(CAP_KEY) || ''); } catch { v = 0; }
-  return v > 0 ? v : DEFAULT_CAP_M;
+  try { v = parseFloat(localStorage.getItem(usageKey(id, 'cap')) || ''); } catch { v = 0; }
+  return v > 0 ? v : DEFAULT_CAP;
+}
+function isCalibrated(id) {
+  try { return !!localStorage.getItem(usageKey(id, 'cap')); } catch { return false; }
+}
+function resetOf(id) {
+  let raw = '';
+  try { raw = localStorage.getItem(usageKey(id, 'reset')) || ''; } catch { raw = ''; }
+  const m = /^(\d)\|(\d{1,4})$/.exec(raw);
+  return m ? { dow: +m[1], min: +m[2] } : { dow: DEFAULT_RESET.dow, min: DEFAULT_RESET.min };
 }
 
 /** Green while there is room, amber once it is worth knowing, red near the ceiling. */
 function usageLevel(pct) { return pct >= 90 ? 'hot' : pct >= 65 ? 'warn' : 'ok'; }
 
-async function renderClaudeUsage() {
-  if (!$('usage-chip') || !state.repo) return;
-  paintUsageChip(await invoke('claude:usage', { repo: state.repo }).catch(() => null));
+/** "6d 17h" / "3h 47m" - the same shape Claude Code uses for its own reset countdown. */
+function fmtLeft(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  if (d) return t('usage.dh', { d: d, h: h });
+  if (h) return t('usage.hm', { h: h, m: mm });
+  return t('usage.m', { m: mm });
 }
 
-/** The painting half, kept separate from the fetch so it can be driven directly. */
-function paintUsageChip(u) {
-  const chip = $('usage-chip');
-  state.usage = u && u.ok ? u : null;
-  if (!state.usage || (!u.lastWeek && !u.lastFiveHours)) { chip.classList.add('hidden'); closeUsagePop(); return; }
-  chip.classList.remove('hidden');
+/** Claude's mark, so the chip says whose budget it is at a glance. */
+function connectorIcon(id) {
+  if (id !== 'claude') return '';
+  let spokes = '';
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6;
+    spokes += '<line x1="' + (8 + 2.6 * Math.sin(a)).toFixed(2) + '" y1="' + (8 - 2.6 * Math.cos(a)).toFixed(2) +
+      '" x2="' + (8 + 6.6 * Math.sin(a)).toFixed(2) + '" y2="' + (8 - 6.6 * Math.cos(a)).toFixed(2) + '"/>';
+  }
+  return '<svg class="uc-ico" viewBox="0 0 16 16" aria-hidden="true" stroke="#d97757" ' +
+    'stroke-width="1.7" stroke-linecap="round">' + spokes + '</svg>';
+}
 
-  const cap = weekCapM() * 1e6;
-  const pct = Math.min(999, Math.round((u.lastWeek / cap) * 100));
-  const lvl = usageLevel(pct);
-  chip.classList.remove('lvl-ok', 'lvl-warn', 'lvl-hot');
-  chip.classList.add('lvl-' + lvl);
-  chip.title = t('usage.chipTip', { used: fmtTokens(u.lastWeek), cap: fmtTokens(cap) });
+async function renderClaudeUsage() {
+  if (!$('usage-chips') || !state.repo) return;
+  const r = resetOf('claude');
+  const res = await invoke('ai:usage', { repo: state.repo, resetDow: r.dow, resetMin: r.min })
+    .catch(() => null);
+  paintUsageChips(res && res.connectors ? res.connectors : []);
+}
 
-  // The ring is drawn as a dash gap on a circle: circumference 2*pi*7.5 = 47.1.
-  const C = 47.1;
-  const arc = $('usage-chip').querySelector('.uc-arc');
-  arc.setAttribute('stroke-dasharray', C.toFixed(1));
-  arc.setAttribute('stroke-dashoffset', (C * (1 - Math.min(1, pct / 100))).toFixed(1));
-  $('uc-pct').textContent = pct + '%';
-  $('uc-sub').textContent = fmtTokens(u.lastWeek) + ' / ' + fmtTokens(cap);
-
+/** The painting half, kept apart from the fetch so it can be driven directly. */
+function paintUsageChips(list) {
+  state.usage = list || [];
+  const host = $('usage-chips');
+  host.innerHTML = '';
+  if (!state.usage.length) { closeUsagePop(); return; }
+  for (const u of state.usage) {
+    const cap = capOf(u.id);
+    const pct = Math.min(999, Math.round((u.week.fresh / cap) * 100));
+    const C = 47.1; // circumference of the r=7.5 ring
+    const b = document.createElement('button');
+    b.className = 'usage-chip lvl-' + usageLevel(pct);
+    b.dataset.id = u.id;
+    b.title = t('usage.chipTip', { name: u.label, used: fmtTokens(u.week.fresh), cap: fmtTokens(cap) });
+    b.innerHTML = connectorIcon(u.id) +
+      '<svg class="uc-ring" viewBox="0 0 20 20" aria-hidden="true">' +
+        '<circle class="uc-trk" cx="10" cy="10" r="7.5" fill="none" stroke-width="3"/>' +
+        '<circle class="uc-arc" cx="10" cy="10" r="7.5" fill="none" stroke-width="3" ' +
+          'stroke-linecap="round" transform="rotate(-90 10 10)" stroke-dasharray="' + C +
+          '" stroke-dashoffset="' + (C * (1 - Math.min(1, pct / 100))).toFixed(1) + '"/>' +
+      '</svg>' +
+      '<span class="uc-pct">' + pct + '%</span>' +
+      '<span class="uc-sub">' + esc(fmtTokens(u.week.fresh)) + '</span>';
+    b.onclick = (e) => { e.stopPropagation(); toggleUsagePop(u.id); };
+    host.appendChild(b);
+  }
   if (!$('usage-pop').classList.contains('hidden')) paintUsagePop();
 }
 
-function paintUsagePop() {
-  const u = state.usage;
-  if (!u) return;
-  const cap = weekCapM() * 1e6;
-  const pct = Math.min(100, (u.lastWeek / cap) * 100);
-  const fill = $('up-week-fill');
-  fill.style.width = pct.toFixed(1) + '%';
-  fill.className = 'lvl-' + usageLevel(pct);
-  $('up-week-num').textContent = fmtTokens(u.lastWeek) + ' / ' + fmtTokens(cap);
+function currentUsage() {
+  return (state.usage || []).find((u) => u.id === state.usagePopFor) || null;
+}
 
-  // The five-hour bar is drawn against the same weekly ceiling, so the two bars are
-  // comparable at a glance. Its own limit is not published either, so it is not invented.
-  const p5 = Math.min(100, (u.lastFiveHours / cap) * 100);
-  $('up-five-fill').style.width = Math.max(u.lastFiveHours ? 1 : 0, p5).toFixed(1) + '%';
-  $('up-five-num').textContent = fmtTokens(u.lastFiveHours);
-  $('up-cache').textContent = t('usage.cached', { n: fmtTokens(u.weekCached) });
-  $('up-cache').title = t('usage.cachedTip');
-  const cf = $('up-cap');
-  if (document.activeElement !== cf) cf.value = String(weekCapM());
+function paintUsagePop() {
+  const u = currentUsage();
+  const pop = $('usage-pop');
+  if (!u) { pop.classList.add('hidden'); return; }
+  const cap = capOf(u.id);
+  const pct = (u.week.fresh / cap) * 100;
+  const r = resetOf(u.id);
+  const hh = String(Math.floor(r.min / 60)).padStart(2, '0') + ':' + String(r.min % 60).padStart(2, '0');
+  // Weekday names come from the platform in the app's own language rather than eight more
+  // translation keys. 2024-01-07 was a Sunday, so +i lands on weekday i.
+  let days = '';
+  for (let i = 0; i < 7; i++) {
+    const nm = new Date(2024, 0, 7 + i).toLocaleDateString(window.i18n.getLanguage() === "ru" ? 'ru-RU' : 'en-GB', { weekday: 'short' });
+    days += '<option value="' + i + '"' + (i === r.dow ? ' selected' : '') + '>' + esc(nm) + '</option>';
+  }
+  const bar = (p, cls) => '<div class="up-bar"><i class="' + cls + '" style="width:' +
+    Math.max(p > 0 ? 1 : 0, Math.min(100, p)).toFixed(1) + '%"></i></div>';
+
+  pop.innerHTML =
+    '<div class="up-head">' + connectorIcon(u.id) + '<span>' + esc(u.label) + '</span>' +
+      '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
+
+    '<div class="up-line"><span class="up-lbl">' + esc(t('usage.weekLbl')) + '</span>' +
+      '<span class="up-left">' + esc(t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) + '</span>' +
+      '<b class="up-pct lvl-' + usageLevel(pct) + '">' + Math.min(999, Math.round(pct)) + '%</b></div>' +
+    bar(pct, 'lvl-' + usageLevel(pct)) +
+    '<div class="up-sub">' + esc(fmtTokens(u.week.fresh)) + ' / ' + esc(fmtTokens(cap)) +
+      (isCalibrated(u.id) ? '' : ' · ' + esc(t('usage.uncal'))) + '</div>' +
+
+    '<div class="up-line up-gap"><span class="up-lbl">' + esc(t('usage.fiveLbl')) + '</span>' +
+      '<b class="up-pct">' + esc(fmtTokens(u.five.fresh)) + '</b></div>' +
+    bar((u.five.fresh / cap) * 100, 'plain') +
+
+    '<div class="up-facts">' +
+      '<div>' + esc(t('usage.repoShare', { n: fmtTokens(u.repo.fresh) })) + '</div>' +
+      '<div title="' + esc(t('usage.cachedTip')) + '">' +
+        esc(t('usage.cached', { n: fmtTokens(u.week.cached) })) + '</div>' +
+    '</div>' +
+
+    '<div class="up-fields">' +
+      '<label><span>' + esc(t('usage.resetLbl')) + '</span>' +
+        '<select id="up-dow">' + days + '</select>' +
+        '<input id="up-time" type="time" value="' + hh + '" /></label>' +
+      '<label><span>' + esc(t('usage.calLbl')) + '</span>' +
+        '<input id="up-cal" type="number" min="1" max="99" step="1" placeholder="%" />' +
+        '<span class="up-cap-u">%</span></label>' +
+    '</div>' +
+    '<div class="up-note">' + esc(t('usage.note')) + '</div>';
+
+  pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
+  pop.querySelector('#up-dow').onchange = () => saveReset(u.id);
+  pop.querySelector('#up-time').onchange = () => saveReset(u.id);
+  // Calibration: you type what Claude Code says, and the ceiling follows from what was
+  // actually measured since the reset. Below 5% the rounding makes it a coin toss - 1% could
+  // be anything from 0.5 to 1.49 - so that is said rather than silently obeyed.
+  pop.querySelector('#up-cal').onchange = () => {
+    const p = parseFloat(pop.querySelector('#up-cal').value);
+    if (!(p > 0) || !u.week.fresh) return;
+    try { localStorage.setItem(usageKey(u.id, 'cap'), String(Math.round(u.week.fresh / (p / 100)))); } catch {}
+    renderClaudeUsage().catch(() => {});
+  };
+}
+
+function saveReset(id) {
+  const dow = parseInt($('usage-pop').querySelector('#up-dow').value, 10) || 0;
+  const m = /^(\d{1,2}):(\d{2})$/.exec($('usage-pop').querySelector('#up-time').value || '');
+  const min = m ? (+m[1] * 60 + +m[2]) : DEFAULT_RESET.min;
+  try { localStorage.setItem(usageKey(id, 'reset'), dow + '|' + min); } catch {}
+  renderClaudeUsage().catch(() => {});
 }
 
 function closeUsagePop() {
+  state.usagePopFor = null;
   $('usage-pop').classList.add('hidden');
-  $('usage-chip').setAttribute('aria-expanded', 'false');
 }
 
-function toggleUsagePop() {
+function toggleUsagePop(id) {
   const pop = $('usage-pop');
-  if (!pop.classList.contains('hidden')) { closeUsagePop(); return; }
+  if (state.usagePopFor === id) { closeUsagePop(); return; }
+  state.usagePopFor = id;
   paintUsagePop();
   // Anchored off the chip's real box rather than a hard-coded header height: the title bar
   // grows with the text-size setting, and the window-controls overlay moves the right edge.
-  const r = $('usage-chip').getBoundingClientRect();
+  const chip = $('usage-chips').querySelector('[data-id="' + id + '"]');
+  const r = (chip || $('usage-chips')).getBoundingClientRect();
   pop.style.top = Math.round(r.bottom + 6) + 'px';
   pop.style.right = Math.max(6, Math.round(window.innerWidth - r.right)) + 'px';
   pop.classList.remove('hidden');
-  $('usage-chip').setAttribute('aria-expanded', 'true');
 }
 
 /** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
@@ -5688,24 +5789,15 @@ function wire() {
   $('brand').onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openWhatsNew().catch(() => {}); }
   };
-  $('usage-chip').onclick = (e) => { e.stopPropagation(); toggleUsagePop(); };
-  $('up-close').onclick = closeUsagePop;
+  // Chips are rebuilt on every refresh, so their handlers are attached as they are made.
   $('usage-pop').onclick = (e) => e.stopPropagation();
-  // Click-away and Escape, so the popover never becomes something you have to dismiss twice.
+  // Click-away and Escape, so the panel never becomes something you dismiss twice.
   document.addEventListener('click', () => {
     if (!$('usage-pop').classList.contains('hidden')) closeUsagePop();
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('usage-pop').classList.contains('hidden')) closeUsagePop();
   });
-  // Typing a new ceiling repaints at once - a budget you have to re-open to see is a budget
-  // you stop adjusting.
-  $('up-cap').oninput = () => {
-    const v = parseFloat($('up-cap').value);
-    try { localStorage.setItem(CAP_KEY, v > 0 ? String(v) : String(DEFAULT_CAP_M)); } catch {}
-    paintUsagePop();
-    renderClaudeUsage().catch(() => {});
-  };
 
   $('whatsnew-close').onclick = closeWhatsNew;
   $('whatsnew-ok').onclick = closeWhatsNew;

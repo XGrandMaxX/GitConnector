@@ -18,46 +18,16 @@
         <button id="btn-add" class="tab-add" title="Add repository folder" data-i18n-title="tip.addRepo">＋</button>
         <div class="spacer"></div>
 
-        <!-- What Claude has spent on this project. It lives in the title bar rather than in
-             Coordination because it is not a fact about a file - it is a budget, and a budget
-             is only useful if you can see it without going to look for it. -->
-        <button id="usage-chip" class="usage-chip hidden" aria-haspopup="dialog" aria-expanded="false">
-          <svg class="uc-ring" viewBox="0 0 20 20" aria-hidden="true">
-            <circle class="uc-trk" cx="10" cy="10" r="7.5" fill="none" stroke-width="3"/>
-            <circle class="uc-arc" cx="10" cy="10" r="7.5" fill="none" stroke-width="3"
-                    stroke-linecap="round" transform="rotate(-90 10 10)"/>
-          </svg>
-          <span class="uc-pct" id="uc-pct"></span>
-          <span class="uc-sub" id="uc-sub"></span>
-        </button>
+        <!-- One chip per AI connector whose spend can be read on this machine. It lives in
+             the title bar rather than in Coordination because it is not a fact about a file -
+             it is a budget, and a budget is only useful if you see it without going to look.
+             Built by the renderer from whatever the connector list returns. -->
+        <div id="usage-chips" class="usage-chips"></div>
       </header>
 
-      <!-- The detail behind the chip. Opened on click, not on hover: it carries a field you
-           have to be able to reach with the mouse. -->
-      <div id="usage-pop" class="usage-pop hidden" role="dialog" aria-labelledby="up-title">
-        <div class="up-head"><span id="up-title" data-i18n="usage.title">Claude on this project</span>
-          <button id="up-close" class="up-x" title="Close" >✕</button></div>
-
-        <div class="up-row">
-          <div class="up-lbl" data-i18n="usage.weekLbl">Last 7 days</div>
-          <div class="up-bar"><i id="up-week-fill"></i></div>
-          <div class="up-num" id="up-week-num"></div>
-        </div>
-        <div class="up-row">
-          <div class="up-lbl" data-i18n="usage.fiveLbl">Last 5 hours</div>
-          <div class="up-bar up-bar-plain"><i id="up-five-fill"></i></div>
-          <div class="up-num" id="up-five-num"></div>
-        </div>
-
-        <div class="up-cache" id="up-cache"></div>
-
-        <label class="up-cap">
-          <span data-i18n="usage.capLbl">Weekly ceiling</span>
-          <input id="up-cap" type="number" min="1" max="100000" step="1" />
-          <span class="up-cap-u">M</span>
-        </label>
-        <div class="up-note" data-i18n="usage.note"></div>
-      </div>
+      <!-- The detail behind a chip. Opened on click, not hover: it carries fields you have to
+           be able to reach with the mouse. Contents are drawn per connector. -->
+      <div id="usage-pop" class="usage-pop hidden" role="dialog"></div>
       <div id="progress" class="progress hidden"><div class="bar"></div></div>
 
       <!-- The repo owner announced that origin moved. Shown on every view so a teammate

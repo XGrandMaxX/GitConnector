@@ -88,8 +88,9 @@ const CANNED = {
   ],
   'repo:overview': { refsSig: 'x', status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, locks: {}, branch: { branch: 'dev', ahead: 0, behind: 0, upstream: null }, coordination: { initialized: false, mine: [], others: [], queue: [] } },
   // 72 M of a 100 M ceiling: inside the amber band, so the colour thresholds get exercised.
-  'claude:usage': { ok: true, lastFiveHours: 3_000_000, lastWeek: 72_000_000,
-    fiveCached: 90_000_000, weekCached: 1_050_000_000, sessions: {} },
+  'ai:usage': { connectors: [{ id: 'claude', label: 'Claude Code',
+    week: { fresh: 72_000_000, cached: 1_050_000_000 }, repo: { fresh: 40_000_000, cached: 0 },
+    five: { fresh: 3_000_000, cached: 90_000_000 }, resetAt: 0, nextResetAt: 0, now: 0, ok: true }] },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
 // produced renders, so a hand-written stub would test nothing.
@@ -942,31 +943,55 @@ const DRIVE = `(() => {
   // the checks are: is it visible, does it show the right share of the ceiling, is the colour
   // carrying the message, and does changing the ceiling move it.
   (function () {
-    try { localStorage.setItem('gc-usage-week-cap', '100'); } catch (e) {}
-    var U = { ok: true, lastFiveHours: 3000000, lastWeek: 72000000,
-      fiveCached: 90000000, weekCached: 1050000000, sessions: {} };
-    paintUsageChip(U);
-    var chip = document.getElementById('usage-chip');
-    out.usageShown = !!(chip && !chip.classList.contains('hidden'));
-    out.usagePct = (document.getElementById('uc-pct') || {}).textContent;
-    out.usageSub = (document.getElementById('uc-sub') || {}).textContent;
+    var HOUR = 3600000;
+    var U = [{ id: 'claude', label: 'Claude Code', ok: true,
+      week: { fresh: 72000000, cached: 1050000000 },
+      repo: { fresh: 40000000, cached: 0 },
+      five: { fresh: 3000000, cached: 90000000 },
+      resetAt: 0, now: 0, nextResetAt: 6 * 24 * HOUR + 17 * HOUR }];
+    try { localStorage.setItem('gc-usage-cap-claude', '100000000'); } catch (e) {}
+    paintUsageChips(U);
+    var chip = document.querySelector('#usage-chips [data-id="claude"]');
+    out.usageShown = !!chip;
+    out.usageHasIcon = !!(chip && chip.querySelector('.uc-ico'));
+    out.usagePct = chip && chip.querySelector('.uc-pct').textContent;
     out.usageAmber = !!(chip && chip.classList.contains('lvl-warn'));
-    // The bar must never claim the cache re-reads as spend: 1.05 B against a 100 M ceiling
-    // would peg it at 1000% and say nothing.
-    toggleUsagePop();
+
+    // Zero is the right answer at the start of every week. Hiding the chip there is how it
+    // went missing for a teammate entirely.
+    paintUsageChips([{ id: 'claude', label: 'Claude Code', ok: true,
+      week: { fresh: 0, cached: 0 }, repo: { fresh: 0, cached: 0 }, five: { fresh: 0, cached: 0 },
+      resetAt: 0, now: 0, nextResetAt: HOUR }]);
+    out.usageShownAtZero = !!document.querySelector('#usage-chips [data-id="claude"]');
+    out.usagePctAtZero = (document.querySelector('#usage-chips .uc-pct') || {}).textContent;
+    paintUsageChips(U);
+    chip = document.querySelector('#usage-chips [data-id="claude"]');
+
+    toggleUsagePop('claude');
     var pop = document.getElementById('usage-pop');
     out.usagePopOpen = !!(pop && !pop.classList.contains('hidden'));
-    out.usageBarPct = (document.getElementById('up-week-fill') || {}).style.width;
-    out.usageCacheNamed = /1\\.05B/.test((document.getElementById('up-cache') || {}).textContent || '');
-    // Raising the ceiling has to move the reading - otherwise the field is decoration.
-    try { localStorage.setItem('gc-usage-week-cap', '200'); } catch (e) {}
-    paintUsageChip(U);
-    out.usagePctAfterCap = (document.getElementById('uc-pct') || {}).textContent;
-    out.usageGreenAfterCap = !!(chip && chip.classList.contains('lvl-ok'));
+    out.usageBarPct = (pop.querySelector('.up-bar i') || {}).style.width;
+    // The bar must never claim cache re-reads as spend: 1.05 B against a 100 M ceiling would
+    // peg it at 1000% and say nothing.
+    out.usageCacheNamed = /1\\.05B/.test(pop.textContent || '');
+    out.usageRepoShare = /40\\.0M/.test(pop.textContent || '');
+    out.usageResetShown = /6/.test((pop.querySelector('.up-left') || {}).textContent || '');
+
+    // Calibration is the whole point of the panel: you type what Claude Code reports and the
+    // ceiling follows from what was measured, instead of being guessed.
+    var cal = document.getElementById('up-cal');
+    cal.value = '9';
+    cal.onchange();
+    out.usageCalibratedCap = null;
+    try { out.usageCalibratedCap = localStorage.getItem('gc-usage-cap-claude'); } catch (e) {}
+    paintUsageChips(U);
+    out.usagePctAfterCal = (document.querySelector('#usage-chips .uc-pct') || {}).textContent;
+
     var evt = new MouseEvent('click', { bubbles: true });
     document.body.dispatchEvent(evt);
     out.usagePopClosesOnAway = !!(pop && pop.classList.contains('hidden'));
-    try { localStorage.removeItem('gc-usage-week-cap'); } catch (e) {}
+    try { localStorage.removeItem('gc-usage-cap-claude'); } catch (e) {}
+    try { localStorage.removeItem('gc-usage-reset-claude'); } catch (e) {}
   })();
 
   var coordNav = document.querySelector('.nav-item[data-view="coord"] .ic');
@@ -1518,16 +1543,21 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
-  check('Claude\'s weekly spend is on screen without opening anything', out.usageShown === true);
-  check('...shown as a share of the ceiling you set', out.usagePct === '72%' && /72\.0M \/ 100\.0M/.test(out.usageSub || ''),
-    JSON.stringify({ pct: out.usagePct, sub: out.usageSub }));
+  check('the AI budget is on screen without opening anything', out.usageShown === true);
+  check('...carrying the connector\'s own mark', out.usageHasIcon === true);
+  check('...as a share of the ceiling', out.usagePct === '72%', JSON.stringify(out.usagePct));
   check('...amber once it is worth knowing', out.usageAmber === true);
+  check('...still shown at 0%, the reading right after every weekly reset',
+    out.usageShownAtZero === true && out.usagePctAtZero === '0%',
+    JSON.stringify({ shown: out.usageShownAtZero, pct: out.usagePctAtZero }));
   check('...the detail opens on a click', out.usagePopOpen === true && parseFloat(out.usageBarPct) === 72,
     JSON.stringify({ open: out.usagePopOpen, bar: out.usageBarPct }));
   check('...cache re-reads are named, not counted into the bar', out.usageCacheNamed === true);
-  check('...and raising the ceiling moves the reading',
-    out.usagePctAfterCap === '36%' && out.usageGreenAfterCap === true,
-    JSON.stringify({ pct: out.usagePctAfterCap, green: out.usageGreenAfterCap }));
+  check('...this repository\'s own share is broken out of the account total', out.usageRepoShare === true);
+  check('...and how long is left of the period', out.usageResetShown === true);
+  check('calibrating from the percentage Claude Code reports sets the ceiling',
+    out.usageCalibratedCap === '800000000' && out.usagePctAfterCal === '9%',
+    JSON.stringify({ cap: out.usageCalibratedCap, pct: out.usagePctAfterCal }));
   check('...clicking away closes it', out.usagePopClosesOnAway === true);
   check('the "away" marker explains itself on hover', out.awayHasTip === true);
   check('...their change is drawn as a split, before beside after',

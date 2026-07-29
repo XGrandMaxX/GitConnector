@@ -24,6 +24,68 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.6
+
+<!-- short
+- **The usage meter was measuring the wrong thing.** Fixed, and it now calibrates against the real figure.
+-->
+
+<!-- ru
+- **Счётчик расхода считал не то.** Он показывал десятки миллионов там, где сам Claude Code
+  показывает 1%. Три причины, все исправлены:
+
+  1. **Окно было скользящим.** Недельный лимит сбрасывается в конкретный день и час («Resets
+     Wed 5:59 PM»), и всё, что было до этой границы, уже прощено. «Последние 7 дней»
+     продолжали это считать. Замерено на этой машине: 120M скользящим окном против **6.6M с
+     реального сброса**. Теперь окно - от сброса; день и время задаются в панели.
+  2. **Считался только открытый репозиторий.** Лимит один на аккаунт, а не на проект. Теперь
+     суммируются все проекты машины, а доля открытого репозитория показана отдельной строкой.
+  3. **Потолок был выдуман.** Вместо этого - **калибровка**: выставляете день сброса как в
+     Claude Code и вписываете процент, который он показывает; потолок считается из того, что
+     реально измерено с этого сброса. Калибровать лучше на 10% и выше - на 1% одно только
+     округление даёт разброс втрое.
+
+- **Плашка больше не исчезает на нуле.** Она пряталась, когда расход равен нулю, - то есть
+  ровно после недельного сброса, когда 0% и есть правильный ответ. Именно поэтому её не видел
+  коллега. Теперь она скрыта только если коннектора на машине нет вообще.
+
+- **Рядом с числом - знак Claude,** и вся эта часть переписана как **список коннекторов**:
+  IPC отдаёт список, интерфейс рисует список, настройки лежат по id коннектора. Добавить
+  второй (например, ChatGPT) - это одна запись в `connectors.js` и одна функция чтения,
+  без правок интерфейса.
+
+- Первый проход стал **90 мс вместо 2.5 с**: транскрипты дописываются в конец, поэтому файл
+  читается с конца назад ровно до границы периода, а не целиком (121 МБ на проект).
+-->
+
+- **The usage meter was measuring the wrong thing.** It read tens of millions where Claude
+  Code itself reports 1%. Three causes, all fixed:
+
+  1. **The window was rolling.** The weekly allowance resets at a fixed weekday and time
+     ("Resets Wed 5:59 PM"), and everything before that boundary has been forgiven. "Last 7
+     days" kept counting it. Measured on this machine: 120M rolling against **6.6M since the
+     real reset**. The window now starts at the reset; the day and time are set in the panel.
+  2. **Only the open repository was counted.** The allowance is one pool per account, not per
+     project. All projects on the machine are now summed, with the open repository's share
+     broken out beside it.
+  3. **The ceiling was invented.** Instead there is **calibration**: set the reset to what
+     Claude Code shows, type the percentage it reports, and the ceiling is derived from what
+     was actually measured since that reset. Calibrate at 10% or more - at 1% the rounding
+     alone is a threefold spread.
+
+- **The chip no longer disappears at zero.** It hid itself when spend was zero - which is
+  exactly the state right after a weekly reset, when 0% is the correct answer. That is why a
+  teammate could not see it at all. It now hides only when the connector is absent entirely.
+
+- **Claude's mark sits beside the figure**, and this whole area is now a **list of
+  connectors**: the IPC returns a list, the interface draws the list, settings are keyed by
+  connector id. Adding a second one - ChatGPT, say - is an entry in `connectors.js` and one
+  read function, with no interface changes.
+
+- The first pass is **90 ms instead of 2.5 s**: transcripts are append-only, so each file is
+  read backwards from the end only as far as the period boundary, rather than whole (121 MB
+  for one project).
+
 ## 0.19.5
 
 <!-- short
