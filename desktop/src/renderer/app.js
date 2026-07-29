@@ -4168,6 +4168,40 @@ async function openReconnect(move) {
   else if (reg && reg.ok && !reg.hasRegistry) $('reconnect-warn').textContent = t('reconnect.noRegistry');
 }
 
+/**
+ * Read what a teammate is doing to a file they hold.
+ *
+ * A claim tells you a file is busy. It does not tell you whether their change is anywhere
+ * near the part you wanted, which is the only thing that decides between waiting, asking, or
+ * working elsewhere - so this shows the change itself when it can be read.
+ *
+ * It can be read once they have pushed it somewhere this clone has fetched. Work that is
+ * still only on their disk is genuinely unavailable, and the dialog says so rather than
+ * showing an empty pane and letting it look broken.
+ */
+async function openLockedFile(l) {
+  const modal = $('locked-modal');
+  $('locked-title').textContent = l.path.split('/').pop();
+  $('locked-sub').textContent = t('lock.heldBy', { who: shortOwner(l.owner), branch: l.branch || '?' });
+  const body = $('locked-body');
+  body.textContent = t('diff.loadingFull');
+  modal.classList.remove('hidden');
+  focusField($('locked-close'));
+  const r = await invoke('git:lockedFileDiff',
+    { repo: state.repo, file: l.path, blob: l.divergedBlob, ref: l.workBranch }).catch(() => null);
+  if (!r || r.ok === false) {
+    const why = r && r.reason === 'not-fetched'
+      ? t('lock.notFetched', { ref: (r.ref || l.workBranch || '?') })
+      : t('lock.noWorkYet');
+    body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(why)}</div></div>`;
+    return;
+  }
+  if (r.same) { body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(t('lock.sameAsHere'))}</div></div>`; return; }
+  body.textContent = '';
+  renderDiff(body, r.added ? r.text.split('\n').map((x) => '+' + x).join('\n') : r.text, null);
+}
+function closeLockedFile() { $('locked-modal').classList.add('hidden'); }
+
 /** Owner-only: announce a move. Non-owners never reach this (button is disabled). */
 function openAnnounce() {
   $('announce-url').value = '';
@@ -4313,8 +4347,16 @@ async function renderCoord() {
       `on ${l.branch}`,
     ].join(' · '),
     who: `${l.away ? '⚠ away' : ''}${l.stale ? ' stale' : ''}`.trim(),
+    // "away" on its own says nothing: it is the app's word for "their machine has not
+    // checked in lately", not a judgement about the person or a hint that the file is free.
+    whoTip: [
+      l.away ? t('lock.awayTip', { when: l.lastSeen ? shortWhenAgo(Date.parse(l.lastSeen)) : '?' }) : '',
+      l.stale ? t('lock.staleTip') : '',
+    ].filter(Boolean).join('\n\n'),
     force: true,
     forcePath: l.path,
+    // Reading what they are doing to it turns "wait for it" from a guess into a decision.
+    onOpen: () => openLockedFile(l),
     actions: [queued.has(l.path)
       ? { label: t('menu.leaveQueue'), title: 'Give up your place in line for this file.', onClick: () => queueAction('lock:dequeue', l.path) }
       : { label: t('menu.wait'), title: 'Join the line. The file is claimed for you automatically when it frees.', onClick: () => queueAction('lock:enqueue', l.path) }],
@@ -4446,6 +4488,11 @@ function fillLockCol(id, items, emptyText) {
   for (const it of nestMeta(items)) {
     const li = document.createElement('li');
     if (it.nested) li.classList.add('nested');
+    if (it.onOpen) {
+      li.classList.add('readable');
+      li.title = t('lock.openHint');
+      li.onclick = (e) => { if (!e.target.closest('button')) it.onOpen(); };
+    }
     const { dir, name } = splitPath(it.path);
     const meta = [dir, it.note].filter(Boolean).join(' ');
     li.innerHTML =
@@ -4454,8 +4501,9 @@ function fillLockCol(id, items, emptyText) {
       (meta ? `<span class="lock-dir" title="${esc(it.path)}"><bdi>${esc(meta)}</bdi></span>` : '') +
       `</span>` +
       (it.owner
-        ? `<span class="who"><span class="owner-chip" title="${esc(it.owner)}">${esc(shortOwner(it.owner))}</span>${it.who ? esc(it.who) : ''}</span>`
-        : `<span class="who">${esc(it.who || '')}</span>`);
+        ? `<span class="who"><span class="owner-chip" title="${esc(it.owner)}">${esc(shortOwner(it.owner))}</span>` +
+          (it.who ? `<span title="${esc(it.whoTip || '')}">${esc(it.who)}</span>` : '') + '</span>'
+        : `<span class="who" title="${esc(it.whoTip || '')}">${esc(it.who || '')}</span>`);
     // Generic extra buttons (Hand off, Wait for it, Leave queue, ...).
     for (const a of it.actions || []) {
       const btn = document.createElement('button');
@@ -5524,6 +5572,8 @@ function wire() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeContextMenu(); });
   // The confirmation dialog. Escape and the ✕ decline, because a question you dismissed is
   // not a question you answered yes to.
+  $('locked-x').onclick = closeLockedFile;
+  $('locked-close').onclick = closeLockedFile;
   $('confirm-yes').onclick = () => closeConfirm(true);
   $('confirm-no').onclick = () => closeConfirm(false);
   $('confirm-x').onclick = () => closeConfirm(false);

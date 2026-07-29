@@ -910,6 +910,23 @@ const DRIVE = `(() => {
   // ---- Coordination ----
   setView('coord');
   out.coordVisible = !document.getElementById('view-coord').classList.contains('hidden');
+  // "away" on its own tells nobody anything, and a held file you cannot look inside makes
+  // "wait for it" a guess. Both are checked on a real row.
+  (function () {
+    fillLockCol('locks-others', [{
+      path: 'Assets/Fonts/A.asset', owner: 'NeTBoyBot#1', note: 'whole file · on dev',
+      who: '⚠ away', whoTip: 'their app has not checked in', force: true,
+      onOpen: function () { window.__openedLocked = true; },
+      actions: [],
+    }], 'none');
+    var row = document.querySelector('#locks-others li');
+    var badge = row && row.querySelector('.who span[title]:not(.owner-chip)');
+    out.awayHasTip = !!(badge && (badge.getAttribute('title') || '').length > 10);
+    out.lockedRowReadable = !!(row && row.classList.contains('readable'));
+    window.__openedLocked = false;
+    if (row) row.click();
+    out.lockedRowOpens = window.__openedLocked === true;
+  })();
   var coordNav = document.querySelector('.nav-item[data-view="coord"] .ic');
   out.coordIconIsSvg = !!(coordNav && coordNav.querySelector('svg')) && !/🔒/.test(coordNav ? coordNav.textContent : '');
 
@@ -1459,6 +1476,10 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('the "away" marker explains itself on hover', out.awayHasTip === true);
+  check('...and a file held by somebody else can be opened to read', 
+    out.lockedRowReadable === true && out.lockedRowOpens === true,
+    JSON.stringify({ readable: out.lockedRowReadable, opens: out.lockedRowOpens }));
   check('staging an asset takes its .meta with it',
     out.metaPairsOnStage === 'Assets/Snd.wav|Assets/Snd.wav.meta', JSON.stringify(out.metaPairsOnStage));
   check('...for an untracked one too', out.metaPairsUntracked === 'Assets/New.png|Assets/New.png.meta',

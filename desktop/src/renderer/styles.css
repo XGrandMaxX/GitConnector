@@ -1112,3 +1112,9 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   font-size: calc(11px * var(--fs)); font-weight: 500; cursor: pointer; }
 .term-tab:hover { color: var(--text); background: var(--hover); }
 .term-tab.active { background: var(--accent); color: #fff; font-weight: 600; }
+
+/* A held file you can look inside. The cursor is the only affordance that says so, since
+   the row already carries its own buttons and must not start looking like one. */
+.lock-items li.readable { cursor: pointer; }
+.lock-items li.readable:hover { background: var(--hover); }
+.locked-diff { max-height: 60vh; background: transparent; }

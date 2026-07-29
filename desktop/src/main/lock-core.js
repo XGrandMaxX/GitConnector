@@ -364,6 +364,14 @@ const core = {
           regions: l.regions || null,
           stale: locks.isExpired(l, cfg.ttlHours),
           away: Date.now() - Date.parse(l.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000,
+          // How long since their app last said anything, so the interface can name the gap
+          // instead of only flagging it.
+          lastSeen: l.updatedAt || '',
+          // What their work produced, and where it lives. Carried so the file can be READ
+          // from here when they have pushed it somewhere - a claim you can look inside is
+          // the difference between "wait for it" and knowing whether you need to.
+          divergedBlob: l.divergedBlob || '',
+          workBranch: l.workBranch || '',
         })),
       deferred: deferred.pending(repo),
       members: core._members(store, cfg),

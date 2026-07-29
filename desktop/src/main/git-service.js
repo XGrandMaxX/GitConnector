@@ -738,6 +738,33 @@ function buildPullArgs(opts = {}) {
  * coordination with it. Nobody reaches for that on purpose, which is exactly why it has to
  * be impossible by accident.
  */
+
+/**
+ * The diff between the shared branch's version of a file and a teammate's version of it.
+ *
+ * A claim says somebody is editing a file; it does not say what they are doing to it, and
+ * "wait for it" is a much easier decision when you can see whether their change is near
+ * yours. Their work is only readable once it is pushed somewhere this clone has fetched -
+ * a blob that only exists on their disk cannot be shown, and saying so plainly beats an
+ * empty pane.
+ */
+async function lockedFileDiff(repo, { file, blob, ref } = {}) {
+  const id = String(blob || '').trim();
+  if (!file || !/^[0-9a-f]{7,64}$/.test(id)) return { ok: false, reason: 'no-blob' };
+  // Do we actually have their object? Only if their branch reached us.
+  const have = await out(repo, ['cat-file', '-e', id + '^{blob}']);
+  if (have === null) return { ok: false, reason: 'not-fetched', ref: ref || '' };
+  const base = (await out(repo, ['rev-parse', '--verify', '--quiet', 'HEAD:' + file])) || '';
+  if (!base) {
+    // New file on their side: show it whole rather than nothing.
+    const text = await out(repo, ['cat-file', 'blob', id]);
+    return { ok: true, added: true, text: text || '' };
+  }
+  if (base === id) return { ok: true, same: true, text: '' };
+  const d = await runGit(repo, ['diff', '--no-color', base, id]);
+  return { ok: true, text: (d && d.stdout) || '' };
+}
+
 async function deleteRemoteBranch(repo, remote, branch) {
   const r = String(remote || '').trim();
   const name = String(branch || '').replace(new RegExp('^' + r + '/'), '').trim();
@@ -1411,6 +1438,7 @@ module.exports = {
   addRemote,
   setRemoteUrl,
   deleteRemoteBranch,
+  lockedFileDiff,
   remoteHasRegistry,
   testRemote,
   remoteNameProblem,

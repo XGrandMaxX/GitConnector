@@ -24,6 +24,42 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.2
+
+<!-- short
+- **"away" explains itself on hover**, and a file somebody else holds can be opened to read their change.
+-->
+
+<!-- ru
+- **Пометка «away» теперь объясняет себя при наведении.** Слово само по себе не говорило
+  ничего. В подсказке: их приложение давно не выходило на связь (и когда именно в последний
+  раз), это говорит только о молчании их машины - замок в силе и файл по-прежнему за ними.
+  По этому и решают: подождать, написать им или снять принудительно. У «stale» подсказка
+  своя: замок истёк, и снимать его здесь безопасно.
+
+- **Файл, занятый коллегой, можно открыть и прочитать его изменения.** Клик по строке в
+  «Locked by others» показывает их правку в отдельной панели. Замок говорит, что файл занят,
+  но не говорит, рядом ли их изменение с тем местом, которое нужно вам - а это и есть
+  единственное, что решает между «подожду», «напишу» и «займусь другим».
+
+  Читается, когда их работа уже где-то на сервере и эта копия её забрала. Если работа пока
+  только у них на диске, так и написано - вместо пустой панели, которая выглядит как поломка.
+-->
+
+- **The "away" marker explains itself on hover.** The word alone said nothing. The tooltip
+  now does: their app has not checked in for a while (and when it last did), which only means
+  their machine is quiet - the claim stands and the file is still theirs. That is what you
+  decide on: wait, ask them, or force-unlock. "stale" has its own note: the claim has expired
+  and clearing it here is safe.
+
+- **A file somebody else holds can be opened to read their change.** Clicking a row in Locked
+  by others shows their diff in a panel. A claim says a file is busy; it does not say whether
+  their change is anywhere near the part you wanted, which is the only thing that decides
+  between waiting, asking, and working elsewhere.
+
+  Readable once their work is on the server and this clone has fetched it. Work still only on
+  their disk is genuinely unavailable, and it says so instead of showing an empty pane.
+
 ## 0.19.1
 
 <!-- short
