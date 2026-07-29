@@ -977,15 +977,36 @@ const DRIVE = `(() => {
     out.usageRepoShare = /40\\.0M/.test(pop.textContent || '');
     out.usageResetShown = /6/.test((pop.querySelector('.up-left') || {}).textContent || '');
 
-    // Calibration is the whole point of the panel: you type what Claude Code reports and the
-    // ceiling follows from what was measured, instead of being guessed.
+    // Calibration is the whole point of the panel: you set it to what Claude Code reports and
+    // the ceiling follows from what was measured, instead of being guessed. The field opens
+    // showing the app's current belief (72%), so calibrating is nudging, not inventing.
     var cal = document.getElementById('up-cal');
+    out.usageCalStartsAtBelief = cal.value === '72';
     cal.value = '9';
     cal.onchange();
     out.usageCalibratedCap = null;
     try { out.usageCalibratedCap = localStorage.getItem('gc-usage-cap-claude'); } catch (e) {}
     paintUsageChips(U);
     out.usagePctAfterCal = (document.querySelector('#usage-chips .uc-pct') || {}).textContent;
+
+    // The native spinner is too small to hit, so the steppers are their own buttons. One
+    // click of + has to move the value AND re-calibrate the ceiling from it - the arrows
+    // "not working" was the whole complaint.
+    toggleUsagePop('claude'); toggleUsagePop('claude'); // reopen fresh so cal shows 9%
+    var dn = document.getElementById('up-cal-dn'), up = document.getElementById('up-cal-up');
+    out.usageHasSteppers = !!(dn && up);
+    var before = document.getElementById('up-cal').value;
+    up.click();
+    var afterUp = document.getElementById('up-cal').value;
+    out.usageStepperMoves = (parseInt(afterUp, 10) === parseInt(before, 10) + 1);
+    var capAfterStep = null;
+    try { capAfterStep = localStorage.getItem('gc-usage-cap-claude'); } catch (e) {}
+    // 40M repo of a fresh ceiling derived from "the app believes 72%": stepping to 10% must
+    // have rewritten the stored ceiling, not left it where the 9% commit put it.
+    out.usageStepperRecalibrates = capAfterStep !== out.usageCalibratedCap;
+    // Never below 1 or above 99, whatever gets clicked.
+    document.getElementById('up-cal').value = '1'; dn.click();
+    out.usageStepperFloor = parseInt(document.getElementById('up-cal').value, 10) >= 1;
 
     var evt = new MouseEvent('click', { bubbles: true });
     document.body.dispatchEvent(evt);
@@ -1555,9 +1576,15 @@ app.whenReady().then(async () => {
   check('...cache re-reads are named, not counted into the bar', out.usageCacheNamed === true);
   check('...this repository\'s own share is broken out of the account total', out.usageRepoShare === true);
   check('...and how long is left of the period', out.usageResetShown === true);
+  check('the calibration field opens on what the app currently believes', out.usageCalStartsAtBelief === true,
+    JSON.stringify(out.usageCalStartsAtBelief));
   check('calibrating from the percentage Claude Code reports sets the ceiling',
     out.usageCalibratedCap === '800000000' && out.usagePctAfterCal === '9%',
     JSON.stringify({ cap: out.usageCalibratedCap, pct: out.usagePctAfterCal }));
+  check('the percentage has its own +/- buttons, not the tiny native spinner', out.usageHasSteppers === true);
+  check('...one click moves the value by one', out.usageStepperMoves === true);
+  check('...and re-derives the ceiling from it', out.usageStepperRecalibrates === true);
+  check('...and never steps below 1%', out.usageStepperFloor === true);
   check('...clicking away closes it', out.usagePopClosesOnAway === true);
   check('the "away" marker explains itself on hover', out.awayHasTip === true);
   check('...their change is drawn as a split, before beside after',

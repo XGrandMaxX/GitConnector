@@ -24,6 +24,34 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.7
+
+<!-- short
+- **The usage panel's percentage is easier to set, and its text no longer runs off the edge.**
+-->
+
+<!-- ru
+- **Процент в панели расхода теперь удобно поднимать,** а подсказка не уезжает за край.
+
+  Родные стрелочки у числового поля - две половинки высотой пикселей в шесть - заменены на
+  свои кнопки `−` и `+` нормального размера: один клик двигает на 1 и сразу пересчитывает
+  потолок. Поле открывается на том проценте, который приложение считает сейчас, так что задача
+  - подогнать под Claude Code, а не придумать с нуля.
+
+  Сама панель больше не вылезает: высота ограничена окном со скроллом, длинный текст переносится,
+  а подсказка стала на одно предложение короче.
+-->
+
+- **The usage panel's percentage is easier to set, and its text stays inside the panel.**
+
+  The native number arrows - two half-height slivers about six pixels tall - are replaced with
+  real `−` and `+` buttons: one click moves by one and re-derives the ceiling at once. The
+  field opens on the percentage the app currently believes, so the task is to match Claude
+  Code, not to invent a figure.
+
+  The panel no longer spills past the window: its height is capped to the viewport with a
+  scroll, long text wraps, and the note is a sentence shorter.
+
 ## 0.19.6
 
 <!-- short

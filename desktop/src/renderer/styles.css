@@ -1194,3 +1194,26 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .up-fields input { width: 74px; text-align: right; }
 .up-cap-u { color: var(--text-faint); }
 .up-note { margin-top: 9px; color: var(--text-faint); line-height: 1.5; }
+
+/* The panel never runs past the window, and its text never runs past the panel. Both were
+   happening: the note is several lines long and simply overflowed the bottom edge. */
+.usage-pop { max-height: calc(100vh - 64px); overflow-y: auto; overscroll-behavior: contain; }
+.usage-pop .up-note, .usage-pop .up-facts { overflow-wrap: anywhere; }
+
+/* The native number spinner is two half-arrows about six pixels tall, stacked inside the
+   field - unusable for a value you nudge until it matches what another screen says. Own
+   buttons instead, at a size a mouse can hit. */
+.up-fields input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.up-fields input[type="number"]::-webkit-outer-spin-button,
+.up-fields input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.up-step { display: flex; align-items: stretch; }
+.up-step input { width: 44px; text-align: center; border-radius: 0; border-left: 0; border-right: 0; }
+.up-step button {
+  width: 24px; padding: 0; border: 1px solid var(--line-2); background: var(--panel);
+  color: var(--text-dim); font: inherit; font-size: calc(13px * var(--fs)); line-height: 1;
+  cursor: pointer;
+}
+.up-step button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.up-step button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.up-step button:hover { background: var(--hover); color: var(--text); }
+.up-step button:active { background: var(--sel); }

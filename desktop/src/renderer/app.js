@@ -4417,8 +4417,14 @@ function paintUsagePop() {
       '<label><span>' + esc(t('usage.resetLbl')) + '</span>' +
         '<select id="up-dow">' + days + '</select>' +
         '<input id="up-time" type="time" value="' + hh + '" /></label>' +
+      // The native number spinner is two 6-pixel half-arrows stacked inside the field. It is
+      // the wrong control for a value you nudge until it matches another screen, so the
+      // steppers are their own buttons at a size a mouse can actually hit.
       '<label><span>' + esc(t('usage.calLbl')) + '</span>' +
-        '<input id="up-cal" type="number" min="1" max="99" step="1" placeholder="%" />' +
+        '<span class="up-step"><button id="up-cal-dn" type="button" tabindex="-1">−</button>' +
+        '<input id="up-cal" type="number" min="1" max="99" step="1" ' +
+          'value="' + Math.max(1, Math.min(99, Math.round(pct))) + '" />' +
+        '<button id="up-cal-up" type="button" tabindex="-1">+</button></span>' +
         '<span class="up-cap-u">%</span></label>' +
     '</div>' +
     '<div class="up-note">' + esc(t('usage.note')) + '</div>';
@@ -4426,15 +4432,23 @@ function paintUsagePop() {
   pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
   pop.querySelector('#up-dow').onchange = () => saveReset(u.id);
   pop.querySelector('#up-time').onchange = () => saveReset(u.id);
-  // Calibration: you type what Claude Code says, and the ceiling follows from what was
-  // actually measured since the reset. Below 5% the rounding makes it a coin toss - 1% could
-  // be anything from 0.5 to 1.49 - so that is said rather than silently obeyed.
-  pop.querySelector('#up-cal').onchange = () => {
-    const p = parseFloat(pop.querySelector('#up-cal').value);
+  // Calibration: you set this to what Claude Code says, and the ceiling follows from what was
+  // actually measured since the reset. It opens showing what this app currently believes, so
+  // the job is to nudge it until the two screens agree rather than to invent a figure.
+  const cal = pop.querySelector('#up-cal');
+  const commitCal = () => {
+    const p = parseFloat(cal.value);
     if (!(p > 0) || !u.week.fresh) return;
     try { localStorage.setItem(usageKey(u.id, 'cap'), String(Math.round(u.week.fresh / (p / 100)))); } catch {}
     renderClaudeUsage().catch(() => {});
   };
+  cal.onchange = commitCal;
+  const step = (by) => {
+    cal.value = String(Math.max(1, Math.min(99, (parseFloat(cal.value) || 0) + by)));
+    commitCal();
+  };
+  pop.querySelector('#up-cal-dn').onclick = (e) => { e.stopPropagation(); step(-1); };
+  pop.querySelector('#up-cal-up').onclick = (e) => { e.stopPropagation(); step(1); };
 }
 
 function saveReset(id) {
