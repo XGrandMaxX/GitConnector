@@ -945,7 +945,7 @@ const DRIVE = `(() => {
   (function () {
     var HOUR = 3600000;
     // This repository only - week and five are its OWN spend, no account total anywhere.
-    var U = [{ id: 'claude', label: 'Claude Code', ok: true,
+    var U = [{ id: 'claude', label: 'Claude Code', ok: true, files: 1,
       week: { fresh: 40000000, cached: 1050000000 },
       five: { fresh: 3000000, cached: 90000000 },
       resetAt: 0, now: 0, nextResetAt: 6 * 24 * HOUR + 17 * HOUR }];
@@ -960,10 +960,27 @@ const DRIVE = `(() => {
 
     // Zero is the right answer at the start of every week; hiding the chip there is how it
     // went missing for a teammate entirely.
-    paintUsageChips([{ id: 'claude', label: 'Claude Code', ok: true,
+    paintUsageChips([{ id: 'claude', label: 'Claude Code', ok: true, files: 1,
       week: { fresh: 0, cached: 0 }, five: { fresh: 0, cached: 0 },
       resetAt: 0, now: 0, nextResetAt: HOUR }]);
     out.usageShownAtZero = !!document.querySelector('#usage-chips [data-id="claude"]');
+
+    // Claude Code present, but no chats for THIS repository: the chip must stay (greyed) and
+    // explain itself, naming the folder it looked in. Vanishing reads as "it is broken".
+    paintUsageChips([{ id: 'claude', label: 'Claude Code', ok: true, files: 0,
+      week: { fresh: 0, cached: 0 }, five: { fresh: 0, cached: 0 },
+      searched: 'C:/Users/DemoUser/.claude/projects/D--UnityWork-DemoGame',
+      resetAt: 0, now: 0, nextResetAt: HOUR }]);
+    var emptyChip = document.querySelector('#usage-chips [data-id="claude"]');
+    out.usageEmptyChipShown = !!emptyChip;
+    out.usageEmptyChipGreyed = !!(emptyChip && emptyChip.classList.contains('empty'));
+    out.usageEmptyChipTip = !!(emptyChip && (emptyChip.getAttribute('title') || '').length > 20);
+    toggleUsagePop('claude');
+    var ep = document.getElementById('usage-pop');
+    out.usageEmptyExplains = !!ep.querySelector('.up-empty');
+    out.usageEmptyNamesPath = /D--UnityWork-DemoGame/.test(ep.textContent || '');
+    toggleUsagePop('claude'); // close
+
     paintUsageChips(U);
 
     toggleUsagePop('claude');
@@ -1546,6 +1563,13 @@ app.whenReady().then(async () => {
     JSON.stringify(out.usageChipRepoTokens));
   check('...and no ring implying a fraction of an unknowable limit', out.usageNoRing === true);
   check('...still shown at 0 spend, the state right after every weekly reset', out.usageShownAtZero === true);
+  check('with no chats for this repo the chip stays instead of vanishing',
+    out.usageEmptyChipShown === true && out.usageEmptyChipGreyed === true,
+    JSON.stringify({ shown: out.usageEmptyChipShown, greyed: out.usageEmptyChipGreyed }));
+  check('...and says why on hover', out.usageEmptyChipTip === true);
+  check('...and the panel explains it, naming the folder it looked in',
+    out.usageEmptyExplains === true && out.usageEmptyNamesPath === true,
+    JSON.stringify({ explains: out.usageEmptyExplains, path: out.usageEmptyNamesPath }));
   check('the detail opens on a click', out.usagePopOpen === true);
   check('...showing this week\'s tokens', out.usageWeekBig === true);
   check('...and the last five hours', out.usageFiveBig === true);

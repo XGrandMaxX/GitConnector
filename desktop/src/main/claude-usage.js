@@ -46,7 +46,7 @@ const CHUNK = 2 * 1024 * 1024;
 
 /** Claude Code's folder name for a project path: every non-alphanumeric run becomes a dash. */
 function slugFor(repoPath) {
-  return String(repoPath || '').replace(/[^a-zA-Z0-9]/g, '-');
+  return String(repoPath || '').replace(/[\\/]+$/, '').replace(/[^a-zA-Z0-9]/g, '-');
 }
 
 function projectsRoot() {
@@ -55,6 +55,43 @@ function projectsRoot() {
 
 function projectDir(repoPath) {
   return path.join(projectsRoot(), slugFor(repoPath));
+}
+
+/** Compare paths the way Windows does: separator-agnostic, case-insensitive, no trailing sep. */
+function normPath(s) {
+  return String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** Is `cwd` the repository itself, or somewhere inside it? */
+function insideRepo(cwd, repoPath) {
+  const a = normPath(cwd), b = normPath(repoPath);
+  return !!a && !!b && (a === b || a.startsWith(b + '/'));
+}
+
+/**
+ * Every project folder that could hold this repository's chats.
+ *
+ * Not just the exact slug. Claude Code names a folder after the directory it was STARTED in,
+ * so running it from a subfolder of the project - routine in Unity - creates a separate
+ * folder like `D--UnityWork-VampireLike-Assets--Project-...-UIEffects`. Matching only the
+ * exact slug misses those completely, which is how a teammate saw no panel at all.
+ *
+ * The slug is also lossy (every separator becomes the same dash) and Windows paths differ in
+ * case between machines, so this is only a cheap way to narrow the candidates - the caller
+ * confirms each file against the `cwd` recorded in the transcript itself.
+ */
+function dirsFor(repoPath) {
+  let names = [];
+  try { names = fs.readdirSync(projectsRoot()); } catch { return []; }
+  const want = slugFor(repoPath).toLowerCase();
+  if (!want) return [];
+  const out = [];
+  for (const n of names) {
+    const low = n.toLowerCase();
+    // The trailing dash matters: it keeps sibling "App-Other" out of "App".
+    if (low === want || low.startsWith(want + '-')) out.push(path.join(projectsRoot(), n));
+  }
+  return out;
 }
 
 // file -> { size, dir, buckets: Map<bucketStart, {fresh, cached}> }
@@ -84,6 +121,9 @@ function addLines(rec, text) {
     if (!line || line.indexOf('"usage"') < 0) continue;
     let j = null;
     try { j = JSON.parse(line); } catch { continue; }
+    // Every record carries the directory the session was started in. That is the authority on
+    // which project a transcript belongs to - the folder name is a lossy slug of it.
+    if (!rec.cwd && j.cwd) rec.cwd = j.cwd;
     const u = j && j.message && j.message.usage ? j.message.usage : (j && j.usage);
     const n = tokensOf(u);
     if (!n.fresh && !n.cached) continue;
@@ -171,19 +211,23 @@ function readTail(file, dir, cutoff) {
  * the team wants to see what THIS project costs, not a machine-wide total that folds in every
  * other thing Claude Code has been used for.
  */
-function scanRepo(dir, now, cutoff) {
-  let files = [];
-  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { return false; }
-  for (const f of files) {
-    const full = path.join(dir, f);
-    // A file untouched since before the window cannot hold anything inside it - and on a first
-    // pass that is most of them.
-    let st;
-    try { st = fs.statSync(full); } catch { continue; }
-    if (now - st.mtimeMs > WEEK && !seen.has(full)) continue;
-    readTail(full, dir, cutoff);
+function scanRepo(dirs, now, cutoff) {
+  const read = [];
+  for (const dir of dirs) {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+    for (const f of files) {
+      const full = path.join(dir, f);
+      // A file untouched since before the window cannot hold anything inside it - and on a
+      // first pass that is most of them.
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (now - st.mtimeMs > WEEK && !seen.has(full)) continue;
+      readTail(full, dir, cutoff);
+      read.push(full);
+    }
   }
-  return true;
+  return read;
 }
 
 /**
@@ -217,23 +261,40 @@ function lastReset(now, dow, min) {
  */
 function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   const now = Date.now();
-  const dir = projectDir(repoPath);
+  // Claude Code not installed, or never run at all: there is nothing to report and nothing to
+  // explain, so the connector is absent rather than empty.
+  let installed = true;
+  try { fs.readdirSync(projectsRoot()); } catch { installed = false; }
+  if (!installed) return { ok: false, reason: 'not-installed' };
+
+  const exact = projectDir(repoPath);
   const from = lastReset(now, Number.isFinite(resetDow) ? resetDow : 3,
     Number.isFinite(resetMin) ? resetMin : 17 * 60 + 59);
   const fiveFrom = now - 5 * HOUR;
-  if (!scanRepo(dir, now, from)) return { ok: false, reason: 'no-transcripts' };
+  const read = scanRepo(dirsFor(repoPath), now, from);
 
   const week = { fresh: 0, cached: 0 };
   const five = { fresh: 0, cached: 0 };
-  for (const [file, rec] of seen) {
-    // seen is process-global; only this repo's files count toward this repo's figures.
-    if (rec.dir !== dir) continue;
+  let files = 0;
+  for (const full of read) {
+    const rec = seen.get(full);
+    if (!rec) continue;
+    // The transcript's own cwd decides. Where it is unknown (a file with no parsed record
+    // yet), only the exactly-named folder is trusted - a prefix match without proof could be
+    // a different project whose path merely slugs the same way.
+    // normPath on the fallback too: Windows paths differ only in case between machines, and a
+    // case-sensitive compare here silently reported "no chats" for the same repository.
+    const mine = rec.cwd ? insideRepo(rec.cwd, repoPath) : normPath(rec.dir) === normPath(exact);
+    if (!mine) continue;
+    files++;
     for (const [slot, b] of rec.buckets) {
       if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; }
       if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; }
     }
   }
-  return { ok: true, week, five, resetAt: from, nextResetAt: from + WEEK, now };
+  // `files` is reported so the interface can say "Claude Code is here, but has never been used
+  // on this repository" instead of vanishing and looking broken.
+  return { ok: true, week, five, files, searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
 }
 
-module.exports = { forRepo, slugFor, projectDir, tokensOf, lastReset };
+module.exports = { forRepo, slugFor, projectDir, dirsFor, insideRepo, tokensOf, lastReset };

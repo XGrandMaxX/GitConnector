@@ -4333,12 +4333,18 @@ function paintUsageChips(list) {
   for (const u of state.usage) {
     // This repository's real token spend this week - the whole of it. No ring, because a ring
     // implies a fraction of something, and there is no honest denominator to draw it against.
+    //
+    // With no chats for this repository the chip stays, greyed, showing a dash. It used to
+    // disappear, which is indistinguishable from the feature being broken - exactly how a
+    // teammate ended up with no panel and no way to tell why. Now clicking it explains.
+    const empty = !u.files;
     const b = document.createElement('button');
-    b.className = 'usage-chip';
+    b.className = 'usage-chip' + (empty ? ' empty' : '');
     b.dataset.id = u.id;
-    b.title = t('usage.chipTip', { name: u.label, used: fmtTokens(u.week.fresh) });
+    b.title = t(empty ? 'usage.chipEmpty' : 'usage.chipTip',
+      { name: u.label, used: fmtTokens(u.week.fresh) });
     b.innerHTML = connectorIcon(u.id) +
-      '<span class="uc-sub">' + esc(fmtTokens(u.week.fresh)) + '</span>';
+      '<span class="uc-sub">' + (empty ? '—' : esc(fmtTokens(u.week.fresh))) + '</span>';
     b.onclick = (e) => { e.stopPropagation(); toggleUsagePop(u.id); };
     host.appendChild(b);
   }
@@ -4361,6 +4367,21 @@ function paintUsagePop() {
   for (let i = 0; i < 7; i++) {
     const nm = new Date(2024, 0, 7 + i).toLocaleDateString(window.i18n.getLanguage() === 'ru' ? 'ru-RU' : 'en-GB', { weekday: 'short' });
     days += '<option value="' + i + '"' + (i === r.dow ? ' selected' : '') + '>' + esc(nm) + '</option>';
+  }
+
+  // No chats for this repository on this machine. Say so, and say where it looked - silence
+  // here reads as a broken feature, and the answer ("you have not used Claude Code in this
+  // project, or you start it somewhere else") is not guessable.
+  if (!u.files) {
+    pop.innerHTML =
+      '<div class="up-head">' + connectorIcon(u.id) +
+        '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
+        '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
+      '<div class="up-empty">' + esc(t('usage.emptyTitle')) + '</div>' +
+      '<div class="up-note">' + esc(t('usage.emptyWhy')) + '</div>' +
+      '<div class="up-path">' + esc(u.searched || '') + '</div>';
+    pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
+    return;
   }
 
   pop.innerHTML =

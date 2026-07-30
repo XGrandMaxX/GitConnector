@@ -24,6 +24,44 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.19.10
+
+<!-- short
+- **Панель Claude находит чаты, запущенные из подпапок проекта** - и больше не исчезает молча, когда данных нет.
+-->
+
+<!-- ru
+- **Панель Claude не находила чаты, если Claude Code запускали из подпапки проекта.** Он
+  заводит отдельную папку под каждый каталог, из которого его стартовали (живой пример на
+  диске: `D--UnityWork-VampireLike-Assets--Project-...-UIEffects`), а искалось только точное
+  совпадение с корнем репозитория. Теперь принадлежность определяется по полю `cwd` внутри
+  самого транскрипта: сессии из **любой подпапки** проекта засчитываются, а чужой проект с
+  похожим именем - нет.
+
+- **Сравнение путей стало регистронезависимым.** На Windows один и тот же репозиторий на
+  разных машинах пишется по-разному, и из-за этого расход мог не находиться.
+
+- **Плашка больше не исчезает молча.** Если Claude Code установлен, но чатов по этому
+  репозиторию нет, чип остаётся - приглушённым, с прочерком. По нажатию панель объясняет
+  причину и показывает, в какой папке искали. Раньше отсутствие плашки было не отличить от
+  поломки - именно так это и выглядело у коллеги.
+-->
+
+- **The Claude panel missed chats started from a subfolder of the project.** Claude Code files
+  each session under the directory it was launched in (a real example on disk:
+  `D--UnityWork-VampireLike-Assets--Project-...-UIEffects`), while only an exact match on the
+  repository root was searched. Ownership is now decided by the `cwd` recorded inside the
+  transcript itself: sessions started **anywhere inside** the project count, and a different
+  project with a similar name does not.
+
+- **Path comparison is now case-insensitive.** On Windows the same repository is spelled
+  differently on different machines, which could hide the spend entirely.
+
+- **The chip no longer vanishes silently.** When Claude Code is installed but has no chats for
+  this repository, the chip stays - greyed, showing a dash - and clicking it explains why and
+  names the folder that was searched. An absent chip was indistinguishable from a broken
+  feature, which is exactly how it looked to a teammate.
+
 ## 0.19.9
 
 <!-- short

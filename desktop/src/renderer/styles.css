@@ -1173,3 +1173,14 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   background: var(--panel); color: var(--text); font: inherit;
 }
 .up-note { margin-top: 9px; color: var(--text-faint); line-height: 1.5; overflow-wrap: anywhere; }
+
+/* Claude Code is installed but this repository has no chats. The chip stays - greyed, with a
+   dash - because vanishing is indistinguishable from the feature being broken. */
+.usage-chip.empty { opacity: .55; }
+.usage-chip.empty .uc-sub { color: var(--text-faint); font-weight: 400; }
+.up-empty { margin: 2px 0 8px; color: var(--text); font-weight: 600; }
+.up-path {
+  margin-top: 8px; padding: 6px 8px; border-radius: var(--radius);
+  background: var(--panel); color: var(--text-faint);
+  font-family: var(--mono); font-size: calc(10.5px * var(--fs)); overflow-wrap: anywhere;
+}

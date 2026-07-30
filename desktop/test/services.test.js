@@ -2693,11 +2693,40 @@ async function main() {
     fs.mkdirSync(other, { recursive: true });
     fs.writeFileSync(P.join(other, 'o1.jsonl'), line(90 * 1000, 500, 0));
 
+    // Claude Code names a project folder after the directory it was STARTED in, so running it
+    // from a subfolder - routine in Unity - files the session somewhere else entirely. Those
+    // sessions are still this repository's spend, and missing them is why a teammate saw
+    // nothing at all. The transcript's own `cwd` is what settles it.
+    const subLine = (ageMs, fresh, cwd) => JSON.stringify({
+      timestamp: new Date(Date.now() - ageMs).toISOString(), sessionId: 's2', cwd,
+      message: { usage: { input_tokens: fresh, output_tokens: 0 } },
+    }) + '\n';
+    const subDir = P.join(home, '.claude', 'projects', cu.slugFor(P.join(repo, 'Assets', 'Scripts')));
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(P.join(subDir, 'sub.jsonl'), subLine(45 * 1000, 40, P.join(repo, 'Assets', 'Scripts')));
+    // A folder whose slug starts the same way but is a DIFFERENT project must stay out. Its
+    // cwd is the proof - the slug alone cannot tell these apart.
+    const impostor = P.join(home, '.claude', 'projects', cu.slugFor(repo + '-Other'));
+    fs.mkdirSync(impostor, { recursive: true });
+    fs.writeFileSync(P.join(impostor, 'i.jsonl'), subLine(45 * 1000, 999, repo + '-Other'));
+
     const a = cu.forRepo(repo, RESET);
     check('claude usage: reads transcripts', a.ok === true, JSON.stringify(a));
-    check('claude usage: counts THIS repo only, not other projects', a.week.fresh === 150, a.week.fresh);
-    check('claude usage: 5h window excludes the older entry', a.five.fresh === 100, a.five.fresh);
-    check('claude usage: cache reads stay out of the headline', a.week.cached === 14000, a.week.cached);
+    check('claude usage: counts sessions started in a SUBFOLDER of the repo',
+      a.week.fresh === 190, a.week.fresh);
+    check('claude usage: ...but not a different project that slugs alike',
+      a.week.fresh === 190, 'impostor excluded');
+    check('claude usage: reports how many transcripts matched', a.files === 2, a.files);
+    // Windows paths differ in case between machines; the same repo must still resolve.
+    check('claude usage: matches the project folder case-insensitively',
+      cu.forRepo(repo.toLowerCase(), RESET).week.fresh === 190, 'case');
+    fs.rmSync(subDir, { recursive: true, force: true });
+    fs.rmSync(impostor, { recursive: true, force: true });
+
+    const b0 = cu.forRepo(repo, RESET);
+    check('claude usage: counts THIS repo only, not other projects', b0.week.fresh === 150, b0.week.fresh);
+    check('claude usage: 5h window excludes the older entry', b0.five.fresh === 100, b0.five.fresh);
+    check('claude usage: cache reads stay out of the headline', b0.week.cached === 14000, b0.week.cached);
     // A repo with no transcripts of its own reads as absent, even while others have plenty.
     check('claude usage: an unused repo is not borrowing another\'s figures',
       cu.forRepo(P.join(tmp, 'OtherProj'), RESET).week.fresh === 500, 'otherproj isolated');
