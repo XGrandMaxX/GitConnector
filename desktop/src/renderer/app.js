@@ -4633,11 +4633,62 @@ async function toggleClaude() {
   });
 }
 
-/** The app is useless without the Claude Code coordination, so gate access on it. */
+/**
+ * One row per AI agent found on this machine, each connectable on its own.
+ *
+ * Several at once is the normal case, not an edge case: coordination is enforced by the hooks,
+ * so an agent left unconnected edits files without claiming them and teammates get no warning.
+ * An agent that is not installed at all is listed greyed rather than hidden - otherwise "where
+ * is ChatGPT?" has no answer on screen.
+ */
+async function renderSetupAgents() {
+  if (!$('setup-agents')) return [];
+  const list = (await invoke('agents:status').catch(() => null)) || [];
+  paintSetupAgents(list);
+  return list;
+}
+
+/** The painting half, kept apart from the fetch so it can be driven directly. */
+function paintSetupAgents(list) {
+  const host = $('setup-agents');
+  if (!host) return;
+  host.innerHTML = '';
+  for (const a of list) {
+    const row = document.createElement('div');
+    row.className = 'setup-agent' + (a.installed ? ' on' : '') + (a.detected ? '' : ' absent');
+    row.innerHTML = '<span class="sa-name">' + esc(a.label) + '</span>' +
+      '<span class="sa-state">' +
+      esc(a.installed ? t('setup.connected') : a.detected ? t('setup.found') : t('setup.notFound')) +
+      '</span>';
+    const b = document.createElement('button');
+    b.className = a.installed ? '' : 'accent';
+    b.textContent = a.installed ? t('setup.disconnect') : t('setup.connect');
+    b.disabled = !a.detected && !a.installed;
+    b.onclick = () => withBusy(async () => {
+      const r = await invoke(a.installed ? 'agents:uninstall' : 'agents:install', { id: a.id });
+      if (!r || r.ok === false) { toast((r && r.error) || t('setup.failed'), 'err'); return; }
+      toast(t(a.installed ? 'setup.disconnected' : 'setup.connectedToast', { name: a.label }), 'ok');
+      await renderSetupAgents();
+      await enforceGate();
+      renderClaudeUsage().catch(() => {});
+    });
+    row.appendChild(b);
+    host.appendChild(row);
+  }
+}
+
+/**
+ * The app cannot do its job with no agent wired up, so access is gated on having at least one.
+ * Any one is enough to continue - the rest can be connected later from this same screen.
+ */
 async function enforceGate() {
-  const installed = await refreshClaudeStatus();
-  $('setup-gate').classList.toggle('hidden', !!installed);
-  return installed;
+  const list = (await invoke('agents:status').catch(() => null));
+  // An error must not lock the user out of their own repositories.
+  const any = list ? list.some((a) => a.installed) : true;
+  $('setup-gate').classList.toggle('hidden', any);
+  if (!any) await renderSetupAgents();
+  await refreshClaudeStatus();
+  return any;
 }
 async function saveIgnore({ quiet = false } = {}) {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -5907,21 +5958,8 @@ function wire() {
       applyLanguage(b.dataset.lang); // live preview
     };
   }
-  $('setup-enable').onclick = async () => {
-    const btn = $('setup-enable');
-    btn.disabled = true;
-    btn.textContent = 'Enabling…';
-    try {
-      await invoke('claude:install');
-      await enforceGate();
-      toast('Claude Code coordination enabled', 'ok');
-    } catch (e) {
-      toast('Could not enable: ' + (e.message || e), 'err');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Enable Claude Code coordination';
-    }
-  };
+  // The single "Enable" button is gone: each agent connects from its own row, drawn by
+  // renderSetupAgents() when the gate is shown.
   $('policy-select').onchange = setPolicy;
   $('btn-stage').onclick = async () => {
     const files = picked.unstaged.size

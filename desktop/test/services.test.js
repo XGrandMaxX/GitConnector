@@ -2770,6 +2770,129 @@ async function main() {
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   }
 
+  // ── Codex (ChatGPT) spend, from its own rollout logs ───────────────────────────────────
+  // Its token maths differs from Claude's in two ways that are easy to get wrong: cached input
+  // is INCLUDED in input_tokens, and reasoning tokens are already part of output_tokens. And
+  // the per-turn figures must be summed, never the running total that sits beside them.
+  {
+    const home = P.join(tmp, 'codexhome');
+    const prevUser = process.env.USERPROFILE, prevHome = process.env.HOME;
+    process.env.USERPROFILE = home; process.env.HOME = home;
+    delete require.cache[require.resolve('../src/main/codex-usage')];
+    const cx = require('../src/main/codex-usage');
+
+    const t = cx.tokensOf({ input_tokens: 23188, cached_input_tokens: 14080, output_tokens: 195, reasoning_output_tokens: 0 });
+    check('codex: fresh input is input MINUS the cached part', t.fresh === 9303, t.fresh);
+    check('codex: ...and the cached part is reported apart', t.cached === 14080, t.cached);
+    check('codex: reasoning is not added twice on top of output',
+      cx.tokensOf({ input_tokens: 100, cached_input_tokens: 0, output_tokens: 818, reasoning_output_tokens: 239 }).fresh === 918,
+      'reasoning inside output');
+
+    const repo = P.join(tmp, 'CodexProj');
+    const day = P.join(home, '.codex', 'sessions', '2026', '07', '30');
+    fs.mkdirSync(day, { recursive: true });
+    const meta = (cwd) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta',
+      payload: { session_id: 's', cwd, filler: 'x'.repeat(20000) } }) + '\n'; // >16 KB, as real ones are
+    const turn = (ageMs, input, cached, output) => JSON.stringify({
+      timestamp: new Date(Date.now() - ageMs).toISOString(), type: 'event_msg',
+      payload: { type: 'token_count', info: {
+        total_token_usage: { input_tokens: 999999, cached_input_tokens: 0, output_tokens: 999999 },
+        last_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output },
+      } },
+    }) + '\n';
+    // Two turns in this repo, plus a session for a different project that must not be counted.
+    fs.writeFileSync(P.join(day, 'rollout-a.jsonl'),
+      meta(P.join(repo, 'src')) + turn(60 * 1000, 500, 200, 50) + turn(6 * 3600 * 1000, 300, 100, 20));
+    fs.writeFileSync(P.join(day, 'rollout-b.jsonl'), meta(P.join(tmp, 'Elsewhere')) + turn(60 * 1000, 9000, 0, 9000));
+
+    const from = Date.now() - 24 * 3600 * 1000;
+    const u = cx.forRepo(repo, from, Date.now());
+    check('codex: reads its rollout logs', u.ok === true, JSON.stringify(u).slice(0, 90));
+    // (500-200+50) + (300-100+20) = 350 + 220 = 570
+    check('codex: sums the PER-TURN figures, not the running total', u.week.fresh === 570, u.week.fresh);
+    check('codex: the 5h window excludes the older turn', u.five.fresh === 350, u.five.fresh);
+    check('codex: a session started in a SUBFOLDER counts', u.files === 1, u.files);
+    check('codex: another project on the same machine does not', u.week.fresh === 570, 'elsewhere excluded');
+    check('codex: the cwd is found even though the first line exceeds the head read',
+      u.files === 1, 'long session_meta parsed');
+    check('codex: a repo with no Codex sessions reads as empty, not broken',
+      cx.forRepo(P.join(tmp, 'NoCodexHere'), from, Date.now()).files === 0, 'empty');
+
+    if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    delete require.cache[require.resolve('../src/main/codex-usage')];
+  }
+
+  // ── Wiring the hooks into every AI agent, not just Claude ──────────────────────────────
+  // Coordination is only enforced by the hooks, so an agent left unwired edits files without
+  // claiming them and teammates get no warning. Both must install independently, and removing
+  // one must not pull the shared engine out from under the other.
+  {
+    const home = P.join(tmp, 'agenthome');
+    const prevUser = process.env.USERPROFILE, prevHome = process.env.HOME;
+    process.env.USERPROFILE = home; process.env.HOME = home;
+    delete require.cache[require.resolve('../src/main/agent-setup')];
+    const ag = require('../src/main/agent-setup');
+    fs.mkdirSync(P.join(home, '.claude'), { recursive: true });
+    fs.mkdirSync(P.join(home, '.codex'), { recursive: true });
+
+    const byId = (l, id) => l.find((x) => x.id === id);
+    let st = ag.statusAll();
+    check('agents: both are detected on a machine that has both', st.length === 2 &&
+      byId(st, 'claude').detected && byId(st, 'codex').detected, JSON.stringify(st.map((x) => x.id)));
+    check('agents: neither starts out connected',
+      !byId(st, 'claude').installed && !byId(st, 'codex').installed);
+
+    // A pre-existing config must survive: it is the user's own file.
+    fs.writeFileSync(P.join(home, '.claude', 'settings.json'),
+      JSON.stringify({ theme: 'dark', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } }));
+
+    check('agents: Claude connects', ag.installFor('claude').ok === true);
+    const cs = JSON.parse(fs.readFileSync(P.join(home, '.claude', 'settings.json'), 'utf8'));
+    check('agents: ...without discarding unrelated settings', cs.theme === 'dark', JSON.stringify(cs.theme));
+    check('agents: ...or the user\'s own hooks',
+      cs.hooks.Stop.some((e) => JSON.stringify(e).includes('echo mine')), JSON.stringify(cs.hooks.Stop));
+    check('agents: ...and backs the file up first',
+      fs.existsSync(P.join(home, '.claude', 'settings.json.gitconnector-bak')));
+    check('agents: ...connecting Claude does NOT connect Codex',
+      byId(ag.statusAll(), 'codex').installed === false);
+
+    check('agents: Codex connects too, alongside Claude', ag.installFor('codex').ok === true);
+    st = ag.statusAll();
+    check('agents: both can be connected at once',
+      byId(st, 'claude').installed && byId(st, 'codex').installed, JSON.stringify(st));
+    const cx = JSON.parse(fs.readFileSync(P.join(home, '.codex', 'hooks.json'), 'utf8'));
+    check('agents: Codex gets the same four hook events',
+      ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'].every((k) => cx.hooks[k]),
+      JSON.stringify(Object.keys(cx.hooks)));
+    check('agents: ...pointing at the shared engine', /gitconnector-engine/.test(JSON.stringify(cx.hooks)));
+    check('agents: the engine is on disk', fs.existsSync(P.join(home, '.claude', 'gitconnector-engine')));
+
+    // Disconnecting one must leave the other working - the engine is shared.
+    ag.uninstallFor('claude');
+    st = ag.statusAll();
+    check('agents: disconnecting Claude leaves Codex connected',
+      !byId(st, 'claude').installed && byId(st, 'codex').installed, JSON.stringify(st));
+    check('agents: ...and does NOT delete the engine Codex still runs',
+      fs.existsSync(P.join(home, '.claude', 'gitconnector-engine')), 'engine kept');
+    const cs2 = JSON.parse(fs.readFileSync(P.join(home, '.claude', 'settings.json'), 'utf8'));
+    check('agents: ...leaving the user\'s own hook untouched',
+      cs2.hooks.Stop.some((e) => JSON.stringify(e).includes('echo mine')), JSON.stringify(cs2.hooks));
+
+    ag.uninstallFor('codex');
+    check('agents: the last disconnect removes the engine',
+      !fs.existsSync(P.join(home, '.claude', 'gitconnector-engine')), 'engine gone');
+
+    // An agent that is not on the machine can be reported, never installed into.
+    fs.rmSync(P.join(home, '.codex'), { recursive: true, force: true });
+    check('agents: an absent agent reports itself absent',
+      byId(ag.statusAll(), 'codex').detected === false);
+
+    if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    delete require.cache[require.resolve('../src/main/agent-setup')];
+  }
+
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) { for (const f of fails) console.log('  - ' + f); process.exitCode = 1; console.log('workdir:', tmp); }
   else { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }

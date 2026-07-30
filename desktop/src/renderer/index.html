@@ -792,17 +792,20 @@
             editing the same files at the same time. While Claude works a task, it skips files
             that are already taken - and waits for them instead of burning tokens on conflicts.
           </p>
-          <p data-i18n="ui.setupIntro">To do that it must hook into Claude Code on this machine:</p>
+          <p data-i18n="ui.setupIntro">To do that it must hook into the AI agents on this machine:</p>
           <ul class="setup-list">
-            <li data-i18n="ui.setupPoint1">Before each edit, Claude checks the shared lock registry.</li>
-            <li>Busy file -> <span data-i18n="ui.setupPoint2">Claude defers it and moves on (no wasted work).</span></li>
-            <li data-i18n="ui.setupPoint3">Your edits are auto-claimed so teammates' Claude defers too.</li>
+            <li data-i18n="ui.setupPoint1">Before each edit, the agent checks the shared lock registry.</li>
+            <li>Busy file -> <span data-i18n="ui.setupPoint2">it defers and moves on (no wasted work).</span></li>
+            <li data-i18n="ui.setupPoint3">Your edits are auto-claimed so teammates' agents defer too.</li>
             <li data-i18n="ui.setupPoint4">Locks free themselves once your change is reverted or merged.</li>
           </ul>
-          <button id="setup-enable" class="accent big" data-i18n="ui.enableCoordination">Enable Claude Code coordination</button>
-          <p class="setup-note">
-            Adds hooks to <code>~/.claude/settings.json</code> (reversible, backed up). Nothing is
-            sent anywhere - the only network traffic is your normal git remote.
+          <!-- One row per agent found on this machine. Connecting several is the normal case,
+               not an edge case: an agent without the hooks edits files without claiming them,
+               so leaving one out is what quietly breaks coordination for everyone. -->
+          <div id="setup-agents" class="setup-agents"></div>
+          <p class="setup-note" data-i18n="ui.setupNote">
+            Adds hooks to each agent's own config (reversible, backed up). Nothing is sent
+            anywhere - the only network traffic is your normal git remote.
           </p>
         </div>
       </div>

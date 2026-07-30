@@ -20,12 +20,28 @@
  */
 
 const claude = require('./claude-usage');
+const codex = require('./codex-usage');
 
 const CONNECTORS = [
   {
     id: 'claude',
     label: 'Claude Code',
     read: (repoPath, opts) => claude.forRepo(repoPath, opts),
+  },
+  {
+    // Codex is the ChatGPT CLI. It keeps no weekly-reset concept of its own, so it is measured
+    // over the same period as Claude - one boundary for the whole panel is what makes the two
+    // figures comparable.
+    id: 'codex',
+    label: 'Codex (ChatGPT)',
+    read: (repoPath, opts) => {
+      const now = Date.now();
+      const from = claude.lastReset(now,
+        Number.isFinite(opts && opts.resetDow) ? opts.resetDow : 3,
+        Number.isFinite(opts && opts.resetMin) ? opts.resetMin : 17 * 60 + 59);
+      const u = codex.forRepo(repoPath, from, now);
+      return u.ok ? Object.assign(u, { resetAt: from, nextResetAt: from + 7 * 24 * 3600 * 1000, now }) : u;
+    },
   },
 ];
 

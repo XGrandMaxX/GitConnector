@@ -224,6 +224,10 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('claude:status', () => claudeSetup.status());
   handle('claude:install', () => claudeSetup.install());
   handle('claude:uninstall', () => claudeSetup.uninstall());
+  // Every agent on the machine, so the setup gate can offer each one and both can be on.
+  handle('agents:status', () => require('./agent-setup').statusAll());
+  handle('agents:install', ({ id }) => require('./agent-setup').installFor(id));
+  handle('agents:uninstall', ({ id }) => require('./agent-setup').uninstallFor(id));
 }
 
 module.exports = { registerIpc, mutationsInFlight };

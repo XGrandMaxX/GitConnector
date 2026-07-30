@@ -57,16 +57,9 @@ function projectDir(repoPath) {
   return path.join(projectsRoot(), slugFor(repoPath));
 }
 
-/** Compare paths the way Windows does: separator-agnostic, case-insensitive, no trailing sep. */
-function normPath(s) {
-  return String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-}
-
-/** Is `cwd` the repository itself, or somewhere inside it? */
-function insideRepo(cwd, repoPath) {
-  const a = normPath(cwd), b = normPath(repoPath);
-  return !!a && !!b && (a === b || a.startsWith(b + '/'));
-}
+// Shared with the Codex reader: both decide project ownership from a recorded cwd, and both
+// have to compare Windows paths the same way.
+const { normPath, insideRepo } = require('./usage-scope');
 
 /**
  * Every project folder that could hold this repository's chats.

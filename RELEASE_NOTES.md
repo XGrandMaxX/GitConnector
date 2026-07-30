@@ -24,6 +24,59 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.20.0
+
+<!-- short
+- **Два коннектора: Claude Code и Codex (ChatGPT)** - оба подключаются на старте и работают одновременно, у каждого свой счётчик расхода.
+-->
+
+<!-- ru
+- **Теперь коннекторов два: Claude Code и Codex (ChatGPT), и они работают одновременно.**
+  На стартовом экране больше нет одной кнопки «включить Claude» - есть список найденных на
+  машине агентов, каждый подключается отдельно. Агент, который не установлен, показан
+  приглушённым, а не спрятан: вопрос «а где ChatGPT?» имеет ответ прямо на экране.
+
+  Это не косметика. Локи держатся **хуками**: агент без хуков правит файлы, не занимая их, и
+  коллега об этом не узнаёт. Поэтому подключить надо каждого, кем пользуешься, и любой один
+  снимает «шлагбаум» - остальные можно добавить позже там же.
+
+- **У каждого коннектора свой счётчик расхода** в заголовке окна. Codex читается из его
+  собственных логов `~/.codex/sessions/…/rollout-*.jsonl`. Арифметика у него другая, и это
+  учтено: `cached_input_tokens` **входит** в `input_tokens` (иначе кэш считался бы дважды), а
+  reasoning уже входит в output. Складываются пооборотные `last_token_usage`, а не бегущий
+  итог рядом с ними - проверено на реальной сессии: сумма сходится с итогом до токена.
+
+- **Отключение одного агента не ломает второго.** Движок общий, поэтому он удаляется только
+  когда отключён последний. Свои хуки и настройки в конфиге агента не трогаются, файл
+  бэкапится перед первой правкой.
+
+- Первый проход по логам Codex - 83 мс: принадлежность определяется по дешёвому чтению
+  заголовка сессии, и целиком читаются только сессии этого репозитория (было 1.2 с).
+-->
+
+- **There are two connectors now - Claude Code and Codex (ChatGPT) - and they run at the same
+  time.** The start screen no longer has a single "enable Claude" button: it lists the agents
+  found on this machine, each connected on its own. An agent that is not installed is shown
+  greyed rather than hidden, so "where is ChatGPT?" has an answer on screen.
+
+  This is not cosmetic. Locks are enforced by the **hooks**: an agent without them edits files
+  without claiming them, and teammates get no warning. So connect each one you actually use.
+  Any single one lifts the gate; the rest can be added later from the same screen.
+
+- **Each connector has its own spend figure** in the title bar. Codex is read from its own
+  `~/.codex/sessions/…/rollout-*.jsonl`. Its arithmetic differs and that is handled:
+  `cached_input_tokens` is **included** in `input_tokens` (counting both would charge the cache
+  twice), and reasoning tokens are already part of output. The per-turn `last_token_usage` is
+  summed rather than the running total beside it - verified against a real session, where the
+  sum matches the final total exactly.
+
+- **Disconnecting one agent does not break the other.** The engine is shared, so it is removed
+  only when the last agent lets go of it. Your own hooks and settings in the agent's config are
+  left alone, and the file is backed up before it is first touched.
+
+- The first pass over Codex logs is 83 ms: ownership is decided by a cheap header read, and
+  only this repository's sessions are read through (it was 1.2 s).
+
 ## 0.19.10
 
 <!-- short

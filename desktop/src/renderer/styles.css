@@ -1184,3 +1184,16 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   background: var(--panel); color: var(--text-faint);
   font-family: var(--mono); font-size: calc(10.5px * var(--fs)); overflow-wrap: anywhere;
 }
+
+/* One row per AI agent on the setup gate. Connecting several is normal: an agent without the
+   hooks edits files without claiming them, so a missing one breaks coordination quietly. */
+.setup-agents { display: flex; flex-direction: column; gap: 8px; margin: 18px 0 14px; }
+.setup-agent {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--panel);
+}
+.setup-agent .sa-name { font-weight: 600; }
+.setup-agent .sa-state { flex: 1; color: var(--text-faint); font-size: calc(11px * var(--fs)); }
+.setup-agent.on { border-color: var(--green); }
+.setup-agent.on .sa-state { color: var(--green); }
+.setup-agent.absent { opacity: .55; }

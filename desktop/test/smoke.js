@@ -88,6 +88,11 @@ const CANNED = {
   ],
   'repo:overview': { refsSig: 'x', status: { staged: [], unstaged: [], untracked: [], conflicted: [] }, locks: {}, branch: { branch: 'dev', ahead: 0, behind: 0, upstream: null }, coordination: { initialized: false, mine: [], others: [], queue: [] } },
   // 72 M of a 100 M ceiling: inside the amber band, so the colour thresholds get exercised.
+  // Claude connected, Codex present but not yet connected - the state the picker exists for.
+  'agents:status': [
+    { id: 'claude', label: 'Claude Code', installed: true, detected: true },
+    { id: 'codex', label: 'Codex (ChatGPT)', installed: false, detected: true },
+  ],
   // This repository only - week and five are this repo's own spend, no account total.
   'ai:usage': { connectors: [{ id: 'claude', label: 'Claude Code', ok: true,
     week: { fresh: 40_000_000, cached: 1_050_000_000 },
@@ -939,6 +944,31 @@ const DRIVE = `(() => {
     out.splitHasBothSides = !!(host.querySelector('.sd-del') && host.querySelector('.sd-add'));
     out.splitKeepsGap = !!host.querySelector('.sd-gap');
   })();
+  // ---- the setup gate offers every agent, not just Claude ----
+  // Coordination is enforced by the hooks, so an agent left unconnected edits files without
+  // claiming them. The picker has to show each one and let them be connected independently.
+  (function () {
+    paintSetupAgents([
+      { id: 'claude', label: 'Claude Code', installed: true, detected: true },
+      { id: 'codex', label: 'Codex (ChatGPT)', installed: false, detected: true },
+      { id: 'ghost', label: 'Not Installed AI', installed: false, detected: false },
+    ]);
+    var rows = document.querySelectorAll('#setup-agents .setup-agent');
+    out.setupRows = rows.length;
+    out.setupNamesCodex = /Codex/.test(document.getElementById('setup-agents').textContent || '');
+    // The connected one is marked and offers to disconnect; the found-but-not-connected one
+    // offers to connect. Both must be actionable at the same time.
+    out.setupClaudeOn = rows[0] && rows[0].classList.contains('on');
+    out.setupClaudeBtn = rows[0] && rows[0].querySelector('button').textContent;
+    out.setupCodexOn = rows[1] && rows[1].classList.contains('on');
+    out.setupCodexBtn = rows[1] && rows[1].querySelector('button').textContent;
+    out.setupCodexEnabled = rows[1] && !rows[1].querySelector('button').disabled;
+    // An agent that is not on the machine is shown greyed rather than hidden, so "where is
+    // ChatGPT?" has an answer on screen instead of none.
+    out.setupGhostShown = !!rows[2] && rows[2].classList.contains('absent');
+    out.setupGhostDisabled = !!(rows[2] && rows[2].querySelector('button').disabled);
+  })();
+
   // ---- the AI budget chip + panel in the title bar ----
   // Real token spend on the open repository, shown automatically. No percentage of a plan
   // limit (that limit is not readable), and nothing to calibrate or set by hand.
@@ -1557,6 +1587,19 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('the setup gate lists every AI agent, not just Claude',
+    out.setupRows === 3 && out.setupNamesCodex === true,
+    JSON.stringify({ rows: out.setupRows, codex: out.setupNamesCodex }));
+  check('...the connected one is marked and can be disconnected',
+    out.setupClaudeOn === true && /Disconnect|Отключить/.test(out.setupClaudeBtn || ''),
+    JSON.stringify({ on: out.setupClaudeOn, btn: out.setupClaudeBtn }));
+  check('...a second agent can be connected alongside it, not instead of it',
+    out.setupCodexOn === false && out.setupCodexEnabled === true &&
+    /Connect|Подключить/.test(out.setupCodexBtn || ''),
+    JSON.stringify({ on: out.setupCodexOn, enabled: out.setupCodexEnabled, btn: out.setupCodexBtn }));
+  check('...and one that is not installed is shown greyed, not hidden',
+    out.setupGhostShown === true && out.setupGhostDisabled === true,
+    JSON.stringify({ shown: out.setupGhostShown, disabled: out.setupGhostDisabled }));
   check('the AI budget is on screen without opening anything', out.usageShown === true);
   check('...carrying the connector\'s own mark', out.usageHasIcon === true);
   check('...with THIS repo\'s real token spend as the figure', out.usageChipRepoTokens === '40.0M',
