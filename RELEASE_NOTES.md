@@ -24,6 +24,46 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.20.1
+
+<!-- short
+- **Коннекторы переехали в настройки, а стартовый экран можно пропустить** - GitConnector работает и без координации.
+-->
+
+<!-- ru
+- **Из Coordination убраны обе служебные строки.** «Claude Code integration» переехала в
+  **Настройки > ИИ-коннекторы** - отдельной панелью, вместе с Codex (ChatGPT). Это установка
+  на машину, а не настройка координации, и место ей рядом с остальными машинными
+  переключателями.
+
+- **«Warn outside this app» больше нет нигде.** Этот git-хук ставится сам, всем и молча -
+  теперь без тоста при установке. Переключатель только приглашал выключить единственное, что
+  ловит ошибку за пределами этого окна (в Fork или в терминале).
+
+- **Стартовый экран можно пропустить.** GitConnector - полноценный git-клиент сам по себе, так
+  что это приглашение, а не стена. Пропуск запоминается и больше не переспрашивает.
+
+- **Без коннекторов вкладка Coordination выключается, но не исчезает.** Она видна, приглушена
+  и объясняет причину при наведении; на клик - подсказка, что нужен коннектор. Пропавшая
+  вкладка не оставила бы дороги назад. Подключил агента в настройках - включилась сразу.
+-->
+
+- **Both service rows are gone from Coordination.** "Claude Code integration" has moved to
+  **Settings > AI connectors** - its own panel, alongside Codex (ChatGPT). It is a per-machine
+  install rather than a coordination setting, and it belongs with the other machine-level
+  switches.
+
+- **"Warn outside this app" is no longer shown anywhere.** That git hook installs itself, for
+  everyone, silently - now without a toast either. The toggle only invited people to switch off
+  the one thing that catches the mistake outside this window, in Fork or the terminal.
+
+- **The first-run screen can be skipped.** GitConnector is a working git client on its own, so
+  this is a prompt and not a wall. The choice is remembered rather than re-asked every launch.
+
+- **With no connector the Coordination tab switches off without disappearing.** It stays
+  visible, greyed, explains itself on hover, and says what is needed if clicked. A tab that
+  vanished would leave no way back to it. Connect an agent in Settings and it returns at once.
+
 ## 0.20.0
 
 <!-- short

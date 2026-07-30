@@ -269,6 +269,9 @@ function openSettings() {
   }
   $('build-list').classList.add('hidden');
   $('build-hint').classList.add('hidden');
+  // Connectors can be changed from another window or another agent's own config, so the rows
+  // are re-read each time Settings opens rather than trusted from the last paint.
+  renderSetupAgents().catch(() => {});
   for (const b of document.querySelectorAll('#channel-seg button')) {
     b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
   }
@@ -812,6 +815,9 @@ function setPill(id, n, warn) {
 
 // ---- Views ---------------------------------------------------------------
 function setView(view) {
+  // Coordination without a connector has nothing to enforce, so the tab refuses rather than
+  // opening onto controls that cannot do anything.
+  if (view === 'coord' && state.coordOn === false) { toast(t('coord.needsConnector'), 'warn'); return; }
   state.view = view;
   for (const it of document.querySelectorAll('.nav-item')) it.classList.toggle('active', it.dataset.view === view);
   for (const v of document.querySelectorAll('.view')) v.classList.add('hidden');
@@ -3890,58 +3896,7 @@ async function openTreeFile(path) {
  * its own pre-commit hook keeps it, because that hook might be the thing running their
  * tests.
  */
-async function refreshHookStatus() {
-  const el = $('hook-status');
-  const btn = $('btn-hook-toggle');
-  if (!el || !state.repo) return;
-  const st = await invoke('hooks:status', { repo: state.repo }).catch(() => null);
-  if (!st || !st.ok) { el.textContent = ''; btn.disabled = true; return; }
-  btn.disabled = false;
-  btn.title = '';
-  el.title = '';
-  if (st.state === 'installed') {
-    el.textContent = '· ' + t('coord.installed');
-    el.className = 'muted on';
-    btn.textContent = t('coord.remove');
-    btn.dataset.state = 'installed';
-  } else if (st.state === 'foreign') {
-    el.textContent = '· ' + t('coord.foreignHook');
-    el.className = 'muted off';
-    // Install would be refused, so offering it produces a guaranteed error toast.
-    btn.textContent = t('ui.install');
-    btn.disabled = true;
-    btn.title = t('tip.foreignHookKept');
-    btn.dataset.state = 'foreign';
-  } else if (st.state === 'elsewhere') {
-    el.textContent = '· ' + t('coord.hooksElsewhere', { path: st.hooksPath });
-    el.className = 'muted off';
-    el.title = st.error || '';
-    btn.textContent = t('ui.install');
-    btn.disabled = true;
-    btn.title = st.error || '';
-    btn.dataset.state = 'elsewhere';
-  } else {
-    el.textContent = '· ' + t('coord.notInstalled');
-    el.className = 'muted off';
-    btn.textContent = t('ui.install');
-    btn.dataset.state = 'absent';
-  }
-}
 
-async function toggleHook() {
-  const btn = $('btn-hook-toggle');
-  const installed = btn.dataset.state === 'installed';
-  btn.disabled = true;
-  try {
-    if (installed) await invoke('hooks:optOut', { repo: state.repo });
-    const r = await invoke(installed ? 'hooks:uninstall' : 'hooks:install', { repo: state.repo });
-    if (r && r.ok === false) toast(r.error || 'could not change the hook', 'err');
-    else toast(installed ? 'Hook removed' : 'Hook installed', 'ok');
-  } finally {
-    btn.disabled = false;
-    await refreshHookStatus();
-  }
-}
 
 
 /** One list, or the reason it could not be read - never an empty list standing in for both. */
@@ -4590,48 +4545,22 @@ async function refreshCoordSettings() {
   if (!state.repo) return;
   const text = await invoke('lock:rulesGet', { repo: state.repo });
   if (document.activeElement !== $('rules-text')) $('rules-text').value = text || '';
-  refreshClaudeStatus();
-  refreshHookStatus();
 }
 
 /**
- * Put the hook in place without being asked, and say so once.
+ * Put the commit guard in place without being asked, and without saying anything.
  *
- * It writes one file into .git/hooks, which is never pushed and never leaves this machine.
- * Announcing it matters more than asking: a thing that appeared silently is indistinguishable
- * from a thing that was always there, and the first time it blocks a commit the person
- * needs to already know what it is.
+ * It writes one file into .git/hooks, which is never pushed and never leaves this machine. It
+ * warns before a commit lands on a file somebody else has claimed - including from Fork or the
+ * terminal, where this app is not watching - never blocks on error, and `--no-verify` always
+ * skips it. There is no switch for it anywhere: everyone should have it, and a toggle only
+ * invited people to turn off the one thing that catches the mistake outside this window.
  */
 async function autoInstallHook() {
   if (!state.repo) return;
-  const r = await invoke('hooks:autoInstall', { repo: state.repo }).catch(() => null);
-  if (r && r.installed) {
-    toast('Commit guard installed - warns before you commit a file someone else has claimed', 'ok');
-  }
+  await invoke('hooks:autoInstall', { repo: state.repo }).catch(() => null);
 }
 
-async function refreshClaudeStatus() {
-  try {
-    const st = await invoke('claude:status');
-    const el = $('claude-status');
-    if (el) {
-      el.textContent = '· ' + (st.installed ? t('coord.enabled') : t('coord.notEnabled'));
-      el.className = 'muted ' + (st.installed ? 'on' : 'off');
-      $('btn-claude-toggle').textContent = st.installed ? t('ui.disable') : t('ui.enable');
-      $('btn-claude-toggle').dataset.installed = st.installed ? '1' : '';
-    }
-    return st.installed;
-  } catch { return true; /* don't lock the user out on error */ }
-}
-async function toggleClaude() {
-  const installed = $('btn-claude-toggle').dataset.installed === '1';
-  await withBusy(async () => {
-    await invoke(installed ? 'claude:uninstall' : 'claude:install');
-    toast(installed ? 'Claude Code integration disabled' : 'Claude Code integration enabled', 'ok');
-    await refreshClaudeStatus();
-    await enforceGate(); // disabling re-locks the app
-  });
-}
 
 /**
  * One row per AI agent found on this machine, each connectable on its own.
@@ -4642,15 +4571,24 @@ async function toggleClaude() {
  * is ChatGPT?" has no answer on screen.
  */
 async function renderSetupAgents() {
-  if (!$('setup-agents')) return [];
   const list = (await invoke('agents:status').catch(() => null)) || [];
   paintSetupAgents(list);
   return list;
 }
 
-/** The painting half, kept apart from the fetch so it can be driven directly. */
+/**
+ * The painting half, kept apart from the fetch so it can be driven directly.
+ *
+ * The same rows are drawn in two places - the first-run screen and Settings > AI connectors -
+ * because they are the same decision made at different moments, and keeping one implementation
+ * means the two can never drift into disagreeing about what is connected.
+ */
 function paintSetupAgents(list) {
-  const host = $('setup-agents');
+  for (const hostId of ['setup-agents', 'settings-agents']) paintAgentRows(hostId, list);
+}
+
+function paintAgentRows(hostId, list) {
+  const host = $(hostId);
   if (!host) return;
   host.innerHTML = '';
   for (const a of list) {
@@ -4677,18 +4615,41 @@ function paintSetupAgents(list) {
   }
 }
 
+const SKIP_KEY = 'gc-setup-skipped';
+function setupSkipped() {
+  try { return localStorage.getItem(SKIP_KEY) === '1'; } catch { return false; }
+}
+
 /**
- * The app cannot do its job with no agent wired up, so access is gated on having at least one.
- * Any one is enough to continue - the rest can be connected later from this same screen.
+ * The setup screen, and what happens when nothing is connected.
+ *
+ * With no agent wired up, coordination genuinely cannot work - the locks are enforced by each
+ * agent's hooks. But the rest of the app is a working git client, so this is a first-run
+ * prompt, not a wall: it can be skipped, and skipping simply switches the Coordination tab
+ * off rather than blocking the repository. The tab stays visible but disabled, because a
+ * feature that silently disappears is one nobody can find their way back to.
+ *
+ * Connecting an agent later, from Settings, turns it straight back on.
  */
 async function enforceGate() {
   const list = (await invoke('agents:status').catch(() => null));
   // An error must not lock the user out of their own repositories.
   const any = list ? list.some((a) => a.installed) : true;
-  $('setup-gate').classList.toggle('hidden', any);
+  $('setup-gate').classList.toggle('hidden', any || setupSkipped());
   if (!any) await renderSetupAgents();
-  await refreshClaudeStatus();
+  applyCoordAvailability(any);
   return any;
+}
+
+/** Coordination is only meaningful with a connector; without one it is visibly switched off. */
+function applyCoordAvailability(any) {
+  state.coordOn = !!any;
+  const nav = document.querySelector('.nav-item[data-view="coord"]');
+  if (!nav) return;
+  nav.classList.toggle('disabled', !any);
+  nav.title = any ? t('tip.coordination') : t('coord.needsConnector');
+  // Leaving someone stranded on a view that no longer works would be worse than moving them.
+  if (!any && state.view === "coord") setView("changes");
 }
 async function saveIgnore({ quiet = false } = {}) {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -5720,7 +5681,6 @@ function wire() {
   $("amend").onchange = () => renderChanges();
   $('btn-new-branch').onclick = () => openBranchDialog();
   $('btn-new-remote').onclick = openRemoteDialog;
-  $('btn-hook-toggle').onclick = toggleHook;
   $('rm-close').onclick = $('rm-cancel').onclick = () => $('remote-modal').classList.add('hidden');
   $('rm-test').onclick = testRemoteUrl;
   $('rm-go').onclick = addRemote;
@@ -5808,9 +5768,16 @@ function wire() {
   wireTerminal();
   $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);
   $('btn-rules-save').onclick = saveRules;
-  $('btn-claude-toggle').onclick = toggleClaude;
   // Settings modal
   $('btn-settings').onclick = openSettings;
+  // Skipping setup is a real choice, not a nag to be re-shown every launch: it is remembered,
+  // and Coordination simply stays off until a connector is added from Settings.
+  $('setup-skip').onclick = () => {
+    try { localStorage.setItem(SKIP_KEY, '1'); } catch {}
+    $('setup-gate').classList.add('hidden');
+    applyCoordAvailability(false);
+    toast(t('setup.skipped'), 'ok');
+  };
   $('set-close').onclick = closeSettings;
   $('set-cancel').onclick = closeSettings;
   $('set-save').onclick = saveSettings;

@@ -967,6 +967,25 @@ const DRIVE = `(() => {
     // ChatGPT?" has an answer on screen instead of none.
     out.setupGhostShown = !!rows[2] && rows[2].classList.contains('absent');
     out.setupGhostDisabled = !!(rows[2] && rows[2].querySelector('button').disabled);
+
+    // The same rows appear in Settings, so a connector can be added long after first run.
+    out.setupAlsoInSettings = document.querySelectorAll('#settings-agents .setup-agent').length === 3;
+    // The old Coordination controls are gone from that tab entirely: connector setup is a
+    // machine-level install, and the commit guard installs itself with no switch at all.
+    out.coordHasNoClaudeRow = !document.getElementById('btn-claude-toggle');
+    out.coordHasNoHookRow = !document.getElementById('btn-hook-toggle') && !document.getElementById('hook-status');
+
+    // With no connector the Coordination tab is visibly off and refuses to open - rather than
+    // vanishing, which would leave no way back to it.
+    applyCoordAvailability(false);
+    var coordNav2 = document.querySelector('.nav-item[data-view="coord"]');
+    out.coordDisabledOff = coordNav2.classList.contains('disabled');
+    out.coordTipExplains = (coordNav2.getAttribute('title') || '').length > 20;
+    setView('coord');
+    out.coordRefusesToOpen = state.view !== 'coord';
+    applyCoordAvailability(true);
+    out.coordEnabledBack = !coordNav2.classList.contains('disabled');
+    setView('changes');
   })();
 
   // ---- the AI budget chip + panel in the title bar ----
@@ -1600,6 +1619,15 @@ app.whenReady().then(async () => {
   check('...and one that is not installed is shown greyed, not hidden',
     out.setupGhostShown === true && out.setupGhostDisabled === true,
     JSON.stringify({ shown: out.setupGhostShown, disabled: out.setupGhostDisabled }));
+  check('the same connector rows are in Settings, so one can be added later',
+    out.setupAlsoInSettings === true);
+  check('connector setup is gone from the Coordination tab', out.coordHasNoClaudeRow === true);
+  check('...and so is the commit-guard switch (it installs itself)', out.coordHasNoHookRow === true);
+  check('with no connector the Coordination tab is visibly off, not hidden',
+    out.coordDisabledOff === true && out.coordTipExplains === true,
+    JSON.stringify({ off: out.coordDisabledOff, tip: out.coordTipExplains }));
+  check('...and refuses to open rather than showing dead controls', out.coordRefusesToOpen === true);
+  check('...and comes back the moment a connector is added', out.coordEnabledBack === true);
   check('the AI budget is on screen without opening anything', out.usageShown === true);
   check('...carrying the connector\'s own mark', out.usageHasIcon === true);
   check('...with THIS repo\'s real token spend as the figure', out.usageChipRepoTokens === '40.0M',

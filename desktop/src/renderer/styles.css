@@ -1197,3 +1197,18 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .setup-agent.on { border-color: var(--green); }
 .setup-agent.on .sa-state { color: var(--green); }
 .setup-agent.absent { opacity: .55; }
+
+/* Skipping setup is offered as plain text, not a second big button: it is the lesser path,
+   and making it look equal to connecting would push people down it by accident. */
+.link-btn {
+  display: inline-block; margin: 2px 0 10px; padding: 4px 2px;
+  background: none; border: 0; color: var(--text-dim);
+  font: inherit; text-decoration: underline; cursor: pointer;
+}
+.link-btn:hover { color: var(--text); }
+/* Coordination without a connector has nothing to enforce; the tab says so rather than
+   disappearing, which would leave no way back to it. */
+.nav-item.disabled { opacity: .45; cursor: not-allowed; }
+.nav-item.disabled:hover { background: none; }
+/* In Settings the connector rows sit in a normal setting row, so they lose the gate's margins. */
+.set-connectors .setup-agents { margin: 4px 0 0; }

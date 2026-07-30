@@ -236,24 +236,13 @@
                 you can release it by hand. <b data-i18n="ui.syncLocks">Sync locks</b> publishes your claims and picks up
                 others' - it never touches your code or branches.
               </div>
-              <div class="claude-row">
-                <div>
-                  <b data-i18n="ui.claudeIntegration">Claude Code integration</b> <span id="claude-status" class="muted"></span><br />
-                  <span class="muted" data-i18n="coord.claudeRequired">Required. Installs the coordination hooks into Claude Code on this machine - the app stays locked until it is enabled. Disabling re-locks the app.</span>
-                </div>
-                <button id="btn-claude-toggle">Enable</button>
-              </div>
+              <!-- Connector setup lives in Settings > AI connectors now: it is a per-machine
+                   install, not a coordination setting, and it belongs where the other
+                   machine-level switches are. The commit guard is installed automatically and
+                   has no switch at all. -->
               <div id="coord-warn" class="coord-warn hidden">
                 <span id="coord-warn-text"></span>
                 <button id="btn-fix-integration"></button>
-              </div>
-              <div class="claude-row">
-                <div>
-                  <b data-i18n="coord.warnOutside">Warn outside this app</b> <span id="hook-status" class="muted"></span>
-                  <span class="info" tabindex="0" title="Installs a pre-commit hook into this repository. It warns before you commit a file somebody else has claimed - including when you are working in Fork or the command line, where this app is not watching. It never blocks on error, and &quot;git commit --no-verify&quot; always skips it, so it guards against mistakes rather than preventing anything outright." data-i18n-title="tip.preCommitHook">!</span><br />
-                  <span class="muted" data-i18n="coord.warnOutsideDesc">Adds a git hook so a commit over someone else's claim is caught even in Fork or the terminal. Per machine - it is not pushed to anyone.</span>
-                </div>
-                <button id="btn-hook-toggle" data-i18n="ui.install">Install</button>
               </div>
               <div class="coord-bar">
                 <span id="coord-meta" class="coord-meta"></span>
@@ -637,6 +626,17 @@
               <textarea id="ignore-text" class="set-area" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
               <div class="set-hint" data-i18n="ui.autolockHint">One glob per line. Applies to the current project only; saved with Save.</div>
             </div>
+            <!-- AI connectors. A per-machine install, not a coordination setting, so it lives
+                 here with the other machine-level switches. Several can be on at once, and
+                 that is the normal case: locks are enforced by each agent's hooks, so an agent
+                 left unconnected edits files without claiming them. -->
+            <div class="set-row set-connectors">
+              <label><span data-i18n="ui.aiConnectors">AI connectors</span>
+                <span class="info" tabindex="0" data-i18n-title="tip.aiConnectors" title="GitConnector coordinates by hooking into the AI agents on this machine. An agent that is not connected still edits files, but without claiming them - so teammates get no warning. Connect every agent you actually use. Removing them all keeps the app working; only the Coordination tab switches off.">!</span>
+              </label>
+              <div id="settings-agents" class="setup-agents"></div>
+              <div class="set-hint" data-i18n="ui.aiConnectorsHint">Adds hooks to each agent's own config (reversible, backed up). Nothing is sent anywhere.</div>
+            </div>
             <div class="set-row">
               <label data-i18n="ui.version">Version</label>
               <div class="row-inline">
@@ -803,6 +803,10 @@
                not an edge case: an agent without the hooks edits files without claiming them,
                so leaving one out is what quietly breaks coordination for everyone. -->
           <div id="setup-agents" class="setup-agents"></div>
+          <!-- Skipping is allowed on purpose. GitConnector is a working git client on its own;
+               without a connector only Coordination is off, and saying so is better than
+               trapping someone behind a setup step they may not want yet. -->
+          <button id="setup-skip" class="link-btn" data-i18n="setup.skip">Skip - use GitConnector without coordination</button>
           <p class="setup-note" data-i18n="ui.setupNote">
             Adds hooks to each agent's own config (reversible, backed up). Nothing is sent
             anywhere - the only network traffic is your normal git remote.
