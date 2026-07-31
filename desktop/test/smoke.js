@@ -999,10 +999,22 @@ const DRIVE = `(() => {
       five: { fresh: 3000000, cached: 90000000 },
       resetAt: 0, now: 0, nextResetAt: 6 * 24 * HOUR + 17 * HOUR }];
 
+    // Two connectors at once: each must carry its OWN mark, since on a title bar the icon is
+    // the only thing anyone actually reads to tell them apart.
+    paintUsageChips([U[0], { id: 'codex', label: 'Codex (ChatGPT)', ok: true, files: 1,
+      week: { fresh: 5000000, cached: 0 }, five: { fresh: 0, cached: 0 },
+      resetAt: 0, now: 0, nextResetAt: HOUR }]);
+    var cc = document.querySelector('#usage-chips [data-id="claude"] .uc-ico');
+    var xx = document.querySelector('#usage-chips [data-id="codex"] .uc-ico');
+    out.bothChipsIcons = !!cc && !!xx;
+    out.iconsDiffer = !!cc && !!xx && cc.innerHTML !== xx.innerHTML &&
+      cc.getAttribute('stroke') !== xx.getAttribute('stroke');
+
     paintUsageChips(U);
     var chip = document.querySelector('#usage-chips [data-id="claude"]');
     out.usageShown = !!chip;
     out.usageHasIcon = !!(chip && chip.querySelector('.uc-ico'));
+    out.onlyConnectedShown = document.querySelectorAll('#usage-chips .usage-chip').length === 1;
     out.usageChipRepoTokens = chip && chip.querySelector('.uc-sub').textContent; // 40.0M
     // No ring anywhere - a ring implies a fraction of a limit that cannot be read.
     out.usageNoRing = !(chip && chip.querySelector('.uc-ring'));
@@ -1630,6 +1642,10 @@ app.whenReady().then(async () => {
   check('...and comes back the moment a connector is added', out.coordEnabledBack === true);
   check('the AI budget is on screen without opening anything', out.usageShown === true);
   check('...carrying the connector\'s own mark', out.usageHasIcon === true);
+  check('each connector has a mark of its own, in its own colour',
+    out.bothChipsIcons === true && out.iconsDiffer === true,
+    JSON.stringify({ both: out.bothChipsIcons, differ: out.iconsDiffer }));
+  check('...and a disconnected one leaves no chip behind', out.onlyConnectedShown === true);
   check('...with THIS repo\'s real token spend as the figure', out.usageChipRepoTokens === '40.0M',
     JSON.stringify(out.usageChipRepoTokens));
   check('...and no ring implying a fraction of an unknowable limit', out.usageNoRing === true);

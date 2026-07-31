@@ -4258,17 +4258,37 @@ function fmtLeft(ms) {
   return t('usage.m', { m: mm });
 }
 
-/** Claude's mark, so the chip says whose budget it is at a glance. */
+/**
+ * Each connector's own mark, so a chip says whose budget it is without being read.
+ *
+ * With more than one connector on screen the label is the only thing telling them apart, and a
+ * label is exactly what nobody reads on a title bar. Colour and shape do that work: Claude's
+ * burst in its orange, Codex's hexagon in ChatGPT green.
+ */
 function connectorIcon(id) {
-  if (id !== 'claude') return '';
-  let spokes = '';
-  for (let i = 0; i < 12; i++) {
-    const a = (i * Math.PI) / 6;
-    spokes += '<line x1="' + (8 + 2.6 * Math.sin(a)).toFixed(2) + '" y1="' + (8 - 2.6 * Math.cos(a)).toFixed(2) +
-      '" x2="' + (8 + 6.6 * Math.sin(a)).toFixed(2) + '" y2="' + (8 - 6.6 * Math.cos(a)).toFixed(2) + '"/>';
+  if (id === 'claude') {
+    let spokes = '';
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6;
+      spokes += '<line x1="' + (8 + 2.6 * Math.sin(a)).toFixed(2) + '" y1="' + (8 - 2.6 * Math.cos(a)).toFixed(2) +
+        '" x2="' + (8 + 6.6 * Math.sin(a)).toFixed(2) + '" y2="' + (8 - 6.6 * Math.cos(a)).toFixed(2) + '"/>';
+    }
+    return '<svg class="uc-ico" viewBox="0 0 16 16" aria-hidden="true" stroke="#d97757" ' +
+      'stroke-width="1.7" stroke-linecap="round">' + spokes + '</svg>';
   }
-  return '<svg class="uc-ico" viewBox="0 0 16 16" aria-hidden="true" stroke="#d97757" ' +
-    'stroke-width="1.7" stroke-linecap="round">' + spokes + '</svg>';
+  if (id === 'codex') {
+    // A hexagon ring, drawn from its six corners rather than a path literal so the geometry
+    // stays legible and adjustable.
+    let pts = '';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 2;
+      pts += (8 + 6.2 * Math.cos(a)).toFixed(2) + ',' + (8 + 6.2 * Math.sin(a)).toFixed(2) + ' ';
+    }
+    return '<svg class="uc-ico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="#10a37f" ' +
+      'stroke-width="1.6" stroke-linejoin="round"><polygon points="' + pts.trim() + '"/>' +
+      '<circle cx="8" cy="8" r="1.9"/></svg>';
+  }
+  return '';
 }
 
 async function renderClaudeUsage() {
@@ -4332,8 +4352,8 @@ function paintUsagePop() {
       '<div class="up-head">' + connectorIcon(u.id) +
         '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
         '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
-      '<div class="up-empty">' + esc(t('usage.emptyTitle')) + '</div>' +
-      '<div class="up-note">' + esc(t('usage.emptyWhy')) + '</div>' +
+      '<div class="up-empty">' + esc(t('usage.emptyTitle', { name: u.label })) + '</div>' +
+      '<div class="up-note">' + esc(t('usage.emptyWhy', { name: u.label })) + '</div>' +
       '<div class="up-path">' + esc(u.searched || '') + '</div>';
     pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
     return;
@@ -4365,7 +4385,7 @@ function paintUsagePop() {
         '<select id="up-dow">' + days + '</select>' +
         '<input id="up-time" type="time" value="' + hh + '" /></div>' +
     '</div>' +
-    '<div class="up-note">' + esc(t('usage.note')) + '</div>';
+    '<div class="up-note">' + esc(t('usage.note', { name: u.label })) + '</div>';
 
   pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
   pop.querySelector('#up-dow').onchange = () => saveReset(u.id);

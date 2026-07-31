@@ -24,6 +24,40 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.20.2
+
+<!-- short
+- **У Codex свой значок, и отключение коннектора сразу убирает его счётчик** - значения при этом не теряются.
+-->
+
+<!-- ru
+- **У Codex теперь свой значок** справа сверху - зелёный шестиугольник, рядом с оранжевой
+  звездой Claude. Когда коннекторов несколько, значок это единственное, что реально читают в
+  заголовке окна, поэтому каждый носит свой.
+
+- **Отключение коннектора в настройках сразу убирает его счётчик, включение - возвращает.**
+  Раньше счётчик оставался, потому что логи агента никуда не деваются и продолжали читаться -
+  выглядело так, будто переключатель ничего не сделал. Теперь показываются только подключённые
+  агенты. **Ничего не теряется:** цифры читаются из тех же логов заново, и при обратном
+  включении возвращаются ровно те же значения.
+
+- **Панель перестала называть чужим именем.** В окне Codex было написано «из логов самого
+  Claude Code» - теперь каждый текст называет своего агента.
+-->
+
+- **Codex has its own mark** in the title bar now - a green hexagon beside Claude's orange
+  burst. With more than one connector the icon is the only thing anyone actually reads up
+  there, so each carries its own.
+
+- **Disconnecting a connector in Settings removes its figure at once, and reconnecting brings
+  it back.** It used to stay put: the agent's logs remain on disk and were still being read, so
+  the switch looked like it had done nothing. Only connected agents are reported now. **Nothing
+  is lost** - the counts are read from those same logs again, and reconnecting restores exactly
+  the same figures.
+
+- **The panel no longer uses the wrong name.** The Codex window said "from Claude Code's own
+  logs"; every string now names its own agent.
+
 ## 0.20.1
 
 <!-- short

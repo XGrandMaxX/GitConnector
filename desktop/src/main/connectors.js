@@ -54,8 +54,16 @@ const CONNECTORS = [
  * hiding it there is what makes the reading look broken.
  */
 function usageAll(repoPath, opts) {
+  const setup = require('./agent-setup');
   const out = [];
   for (const c of CONNECTORS) {
+    // Only CONNECTED agents are reported. The logs stay on disk after an agent is
+    // disconnected, so reading them alone would keep its figure on screen and make the switch
+    // in Settings look like it did nothing. Nothing is deleted or forgotten either - the
+    // counts are read from those same logs again the moment it is reconnected.
+    let connected = false;
+    try { connected = !!setup.statusOf(c.id).installed; } catch { connected = false; }
+    if (!connected) continue;
     let u = null;
     try { u = c.read(repoPath, opts); } catch { u = null; }
     if (u && u.ok) out.push(Object.assign({ id: c.id, label: c.label }, u));

@@ -2823,6 +2823,60 @@ async function main() {
     delete require.cache[require.resolve('../src/main/codex-usage')];
   }
 
+  // ── Only CONNECTED agents are reported ─────────────────────────────────────────────────
+  // Disconnecting an agent in Settings must take its figure off the title bar at once. The
+  // logs stay on disk, so reading them alone would leave the number sitting there and make the
+  // switch look broken - and reconnecting must bring the same figure straight back, because
+  // nothing was deleted, only stopped being reported.
+  {
+    const home = P.join(tmp, 'connhome');
+    const prevUser = process.env.USERPROFILE, prevHome = process.env.HOME;
+    process.env.USERPROFILE = home; process.env.HOME = home;
+    for (const m of ['../src/main/connectors', '../src/main/agent-setup', '../src/main/claude-usage', '../src/main/codex-usage']) {
+      delete require.cache[require.resolve(m)];
+    }
+    const conn = require('../src/main/connectors');
+    const setup = require('../src/main/agent-setup');
+
+    const repo = P.join(tmp, 'ConnProj');
+    fs.mkdirSync(P.join(home, '.claude'), { recursive: true });
+    const day = P.join(home, '.codex', 'sessions', '2026', '07', '30');
+    fs.mkdirSync(day, { recursive: true });
+    const cdir = P.join(home, '.claude', 'projects', repo.replace(/[\\/]+$/, '').replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(cdir, { recursive: true });
+    fs.writeFileSync(P.join(cdir, 's.jsonl'), JSON.stringify({
+      timestamp: new Date().toISOString(), cwd: repo,
+      message: { usage: { input_tokens: 1000, output_tokens: 500 } },
+    }) + '\n');
+    fs.writeFileSync(P.join(day, 'r.jsonl'),
+      JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { cwd: repo } }) + '\n' +
+      JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count',
+        info: { last_token_usage: { input_tokens: 700, cached_input_tokens: 200, output_tokens: 100 } } } }) + '\n');
+
+    const yday = new Date(Date.now() - 36 * 3600 * 1000);
+    const opts = { resetDow: yday.getDay(), resetMin: 0 };
+    const shown = () => conn.usageAll(repo, opts).connectors.map((c) => c.id + '=' + c.week.fresh).join(',');
+
+    check('connectors: nothing is reported while nothing is connected', shown() === '', shown());
+    setup.installFor('claude');
+    check('connectors: connecting Claude puts exactly one figure up', shown() === 'claude=1500', shown());
+    setup.installFor('codex');
+    check('connectors: connecting Codex adds its own beside it', shown() === 'claude=1500,codex=600', shown());
+    setup.uninstallFor('codex');
+    check('connectors: disconnecting one removes only that one', shown() === 'claude=1500', shown());
+    setup.installFor('codex');
+    check('connectors: reconnecting restores the same figure, nothing was lost',
+      shown() === 'claude=1500,codex=600', shown());
+    setup.uninstallFor('claude'); setup.uninstallFor('codex');
+    check('connectors: with none connected the title bar is empty', shown() === '', shown());
+
+    if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    for (const m of ['../src/main/connectors', '../src/main/agent-setup', '../src/main/claude-usage', '../src/main/codex-usage']) {
+      delete require.cache[require.resolve(m)];
+    }
+  }
+
   // ── Wiring the hooks into every AI agent, not just Claude ──────────────────────────────
   // Coordination is only enforced by the hooks, so an agent left unwired edits files without
   // claiming them and teammates get no warning. Both must install independently, and removing
