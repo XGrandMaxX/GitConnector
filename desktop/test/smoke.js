@@ -969,6 +969,33 @@ const DRIVE = `(() => {
     out.nameEmpty = c('   ').state;
     // Nothing typed yet, and a name with no number at all, must not invent a suggestion.
     out.nameNoNumSuggest = c('Hotfix').suggestion;
+
+    // TYPOS. A slip of one or two letters makes a name that hides from every search for the
+    // real one - worse than an exact repeat, which is at least findable.
+    var typo1 = c('Arena updatea #3');       // one extra letter
+    out.typoState = typo1.state;
+    out.typoLike = typo1.like;
+    out.typoNear = typo1.near.join(',');     // still finds the series it belongs to
+    out.typoSuggest = typo1.suggestion;      // and the next free number in it
+    out.typo2State = c('Arena updatae #5').state;   // two slips
+    out.typoNoNumber = c('Hotfixx').state;          // a typo in a name with no number
+
+    // FALSE POSITIVES are the real risk here, so each of these must stay free:
+    // - a genuinely different series with a similar name
+    out.fpOtherSeries = c('Map update #7').state;
+    // - short names one edit apart are not typos of each other
+    out.fpShort = commitNameCheck('six', ['fix']).state;
+    // - a version series differing only in its number must not read as a typo of itself
+    out.fpVersions = commitNameCheck('release 0.20.5',
+      ['release 0.20.4', 'release 0.20.3', 'release 0.19.9']).state;
+    // - a longer, clearly different name
+    out.fpDifferent = c('Rewrite the atlas importer').state;
+    // - digits must match exactly: a typo is a slip of a LETTER, while a different digit is a
+    //   different version. Every false positive measured on a real 270-commit history was
+    //   this shape ("release 0.21.0" read as a typo of "release 0.20.4").
+    out.fpDigits = commitNameCheck('update 0.45.0', ['update 0.41.0', 'update 0.11.0']).state;
+    //   ...and the letters around identical digits are still checked.
+    out.typoWithDigits = commitNameCheck('updat 0.45.0', ['update 0.45.1']).state;
   })();
 
   // ---- the setup gate offers every agent, not just Claude ----
@@ -1689,6 +1716,22 @@ app.whenReady().then(async () => {
   check('...an empty field says nothing at all', out.nameEmpty === 'empty', out.nameEmpty);
   check('...and a name with no number gets no invented suggestion',
     out.nameNoNumSuggest === null, JSON.stringify(out.nameNoNumSuggest));
+  check('a one-letter slip is caught and named',
+    out.typoState === 'similar' && /Arena Update/.test(out.typoLike || ''),
+    JSON.stringify({ state: out.typoState, like: out.typoLike }));
+  check('...it still finds the series it belongs to, and its next number',
+    out.typoNear === '1,2,3' && out.typoSuggest === 'Arena Update #4',
+    JSON.stringify({ near: out.typoNear, suggest: out.typoSuggest }));
+  check('...two slips are caught as well', out.typo2State === 'similar', out.typo2State);
+  check('...and a typo in a name with no number', out.typoNoNumber === 'similar', out.typoNoNumber);
+  check('a genuinely different series is not called a typo', out.fpOtherSeries === 'free', out.fpOtherSeries);
+  check('...nor are short names one edit apart', out.fpShort === 'free', out.fpShort);
+  check('...nor is the next version in a series', out.fpVersions === 'free', out.fpVersions);
+  check('...nor a plainly different name', out.fpDifferent === 'free', out.fpDifferent);
+  check('...and a differing DIGIT is never a typo - it is a different version',
+    out.fpDigits === 'free', out.fpDigits);
+  check('...while a letter slip around the same digits still is',
+    out.typoWithDigits === 'similar', out.typoWithDigits);
   check('the setup gate lists every AI agent, not just Claude',
     out.setupRows === 3 && out.setupNamesCodex === true,
     JSON.stringify({ rows: out.setupRows, codex: out.setupNamesCodex }));

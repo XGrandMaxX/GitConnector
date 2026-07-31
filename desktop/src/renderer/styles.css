@@ -1260,3 +1260,6 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   background: none; color: var(--accent); font: inherit; cursor: pointer;
 }
 .sh-use:hover { background: var(--accent); color: #fff; }
+/* A near-miss gets the louder colour of the two: an exact repeat is at least findable
+   afterwards, while a misspelled one hides from every search for the real name. */
+.subject-hint.similar b { color: var(--red); font-weight: 600; }

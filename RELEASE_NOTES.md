@@ -24,6 +24,52 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.21.1
+
+<!-- short
+- **Подсказка ловит и опечатки:** «Arena updatea #3» узнаётся как «Arena Update», с номерами серии и следующим свободным.
+-->
+
+<!-- ru
+- **Подсказка теперь ловит опечатки, а не только точные совпадения.** Набранное
+  `Arena updatea #3` узнаётся как серия `Arena Update`: панель скажет «Похоже на опечатку в
+  "Arena Update #3"», покажет «уже есть: 1, 2, 3» и предложит `Arena Update #4`.
+
+  Прощается один-два слипа на обычное имя (порог растёт с длиной, максимум три), опечатки
+  ловятся и в именах без номера.
+
+  **Разная цифра опечаткой не считается - это другая версия.** Правило появилось из замера:
+  прогнал проверку по всем 270 названиям этого репозитория, и все 7 ложных срабатываний
+  оказались одной формы - `release 0.21.0` принималось за опечатку `release 0.20.4`. Теперь
+  цифры должны совпадать точно, а нечётко сравниваются только буквы: ложных срабатываний стало
+  **0 из 270**, при этом `releas 0.21.0` по-прежнему ловится.
+
+  Ещё две защиты от ложных тревог: если серия с точным именем существует, похожие не ищутся
+  вовсе; короткие имена (`fix` и `six`) друг друга не задевают.
+
+  Опечатка подсвечивается красным, а не жёлтым: точный повтор потом хотя бы находится поиском,
+  а имя с опиской прячется от любого поиска настоящего.
+-->
+
+- **The hint now catches typos, not just exact matches.** Typing `Arena updatea #3` is
+  recognised as the `Arena Update` series: it says "Looks like a typo for 'Arena Update #3'",
+  lists "already: 1, 2, 3" and offers `Arena Update #4`.
+
+  One or two slips are forgiven on an ordinary name (the threshold grows with length, capped at
+  three), and typos are caught in names without a number too.
+
+  **A differing digit is never a typo - it is a different version.** That rule came out of a
+  measurement: run against all 270 subjects in this repository's own history, all 7 false
+  positives were the same shape - `release 0.21.0` read as a typo of `release 0.20.4`. Digits
+  must now match exactly and only letters are compared loosely: false positives went to **0 of
+  270**, while `releas 0.21.0` is still caught.
+
+  Two more guards against crying wolf: when a series with the exact name exists, no similar one
+  is looked for at all; and short names (`fix` and `six`) never trip each other.
+
+  A typo is flagged red rather than amber: an exact repeat can at least be found by searching
+  later, while a misspelled name hides from every search for the real one.
+
 ## 0.21.0
 
 <!-- short

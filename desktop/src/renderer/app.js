@@ -3306,6 +3306,35 @@ async function loadHistory(showLoad) {
 }
 let historySeq = 0;
 /**
+ * Levenshtein distance, abandoned as soon as it passes `limit`.
+ *
+ * Bounded on purpose: this runs against every subject in the history while somebody types,
+ * and the answer past the threshold is never needed - only whether it is under it.
+ *
+ * @returns the distance, or -1 once it is known to exceed the limit
+ */
+function editDistance(a, b, limit) {
+  if (a === b) return 0;
+  const n = a.length, m2 = b.length;
+  if (Math.abs(n - m2) > limit) return -1;
+  let prev = new Array(m2 + 1);
+  let cur = new Array(m2 + 1);
+  for (let j = 0; j <= m2; j++) prev[j] = j;
+  for (let i = 1; i <= n; i++) {
+    cur[0] = i;
+    let best = cur[0];
+    for (let j = 1; j <= m2; j++) {
+      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+      cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > limit) return -1; // no later row can come back under it
+    const t = prev; prev = cur; cur = t;
+  }
+  return prev[m2];
+}
+
+/**
  * Is this commit subject already taken, and if it is numbered, which number is free?
  *
  * Two people naming a commit "Arena Update #3" a week apart is not a merge conflict and git
@@ -3322,7 +3351,7 @@ let historySeq = 0;
  */
 function commitNameCheck(subject, subjects) {
   const raw = String(subject || '').trim().replace(/\s+/g, ' ');
-  if (!raw) return { state: 'empty', suggestion: null, near: [], num: null };
+  if (!raw) return { state: 'empty', suggestion: null, near: [], num: null, like: null };
   const all = Array.isArray(subjects) ? subjects : [];
   // Punctuation-blind key: "Arena Update #3" and "arena-update 3" are the same name.
   const key = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
@@ -3333,19 +3362,74 @@ function commitNameCheck(subject, subjects) {
   const num = m ? parseInt(m[2], 10) : null;
   const family = m ? key(m[1]) : null;
 
+  // How many single-character slips to forgive, by length. A fixed number would either miss
+  // a typo in a long name or fuse short unrelated ones ("fix" and "six" are one edit apart).
+  const slack = (s) => Math.max(1, Math.min(3, Math.round(s.length / 6)));
+  const digitsOf = (s) => s.replace(/\D+/g, '');
+  const closeEnough = (a, b) => {
+    // Digits must match exactly. A typo is a slip of a letter; a different digit is a
+    // different thing - measured on this repository's own history, every false positive was a
+    // version number ("release 0.21.0" read as a typo of "release 0.20.4"), and letters alone
+    // removed all of them without missing a single real slip.
+    if (digitsOf(a) !== digitsOf(b)) return false;
+    const limit = slack(a.length >= b.length ? a : b);
+    if (Math.abs(a.length - b.length) > limit) return false;
+    const d = editDistance(a, b, limit);
+    return d >= 0 && d <= limit;
+  };
+
+  // Every subject that ends in a number, split into series and number once.
+  const series = [];
+  for (const s of all) {
+    const mm = /^(.*?)(\d+)\s*$/.exec(String(s || '').trim());
+    if (!mm) continue;
+    const n = parseInt(mm[2], 10);
+    if (Number.isFinite(n)) series.push({ text: String(s || '').trim(), fam: key(mm[1]), n });
+  }
+
   const near = [];
+  let likeFamily = null; // an existing series this one is probably a misspelling of
   if (family !== null) {
-    for (const s of all) {
-      const mm = /^(.*?)(\d+)\s*$/.exec(String(s || '').trim());
-      if (!mm || key(mm[1]) !== family) continue;
-      const n = parseInt(mm[2], 10);
-      if (Number.isFinite(n) && !near.includes(n)) near.push(n);
+    const exact = series.filter((x) => x.fam === family);
+    // A near-miss series is only worth looking for when the name as typed matches none. With
+    // an exact series present, "release 0.20.5" would otherwise be called a typo of
+    // "release 0.19.9" - two edits apart, and a completely different release.
+    let pool = exact;
+    if (!exact.length && family.length >= 4) {
+      let bestFam = null;
+      for (const x of series) {
+        if (bestFam === null && closeEnough(x.fam, family)) bestFam = x.fam;
+      }
+      if (bestFam !== null) {
+        pool = series.filter((x) => x.fam === bestFam);
+        likeFamily = pool[0].text;
+      }
     }
+    for (const x of pool) if (!near.includes(x.n)) near.push(x.n);
     near.sort((a, b) => a - b);
   }
 
   const isTaken = taken.has(key(raw));
-  if (!isTaken) return { state: 'free', suggestion: null, near, num };
+  if (!isTaken) {
+    // Free as typed - but if it reads like an existing name with a slip, say so. A near-miss
+    // creates the same unnavigable history as a duplicate, and is harder to spot afterwards.
+    if (likeFamily) {
+      const used = new Set(near);
+      let next = near.length ? near[near.length - 1] + 1 : num;
+      while (used.has(next)) next++;
+      const fix = /^(.*?)(\d+)\s*$/.exec(likeFamily);
+      const stem = fix ? likeFamily.slice(0, fix.index + fix[1].length) : likeFamily + ' ';
+      return { state: 'similar', suggestion: stem + next, near, num, like: likeFamily };
+    }
+    if (family === null && key(raw).length >= 5) {
+      let best = null;
+      for (const s of all) {
+        if (closeEnough(key(s), key(raw))) { best = String(s || '').trim(); break; }
+      }
+      if (best) return { state: 'similar', suggestion: null, near, num, like: best };
+    }
+    return { state: 'free', suggestion: null, near, num, like: null };
+  }
 
   // Taken. Offer the next number that is not: one past the highest reads as "carry on", which
   // is what people mean, and only if that is somehow occupied does it hunt for a gap.
@@ -3356,7 +3440,7 @@ function commitNameCheck(subject, subjects) {
     while (used.has(next)) next++;
     suggestion = raw.slice(0, m.index + m[1].length) + next;
   }
-  return { state: 'taken', suggestion, near, num };
+  return { state: 'taken', suggestion, near, num, like: null };
 }
 
 // repo -> the subjects already in this repository's history. Loaded once and refreshed when
@@ -3393,7 +3477,11 @@ async function renderSubjectHint() {
     el.innerHTML = '<b>' + esc(t('commit.nameFree')) + '</b>' + esc(near);
     return;
   }
-  el.innerHTML = '<b>' + esc(t('commit.nameTaken')) + '</b>' + esc(near);
+  // A near-miss is worth more warning than a duplicate, not less: an exact repeat is at least
+  // findable afterwards, while "Arena updatea #3" hides from every search for the real name.
+  el.innerHTML = '<b>' +
+    esc(r.state === 'similar' ? t('commit.nameSimilar', { name: r.like }) : t('commit.nameTaken')) +
+    '</b>' + esc(near);
   if (r.suggestion) {
     const b = document.createElement('button');
     b.className = 'sh-use';
