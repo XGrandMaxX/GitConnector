@@ -4239,6 +4239,9 @@ function fmtTokens(n) {
  * an entry in connectors.js, not a change here.
  */
 const DEFAULT_RESET = { dow: 3, min: 17 * 60 + 59 };
+// The connectors whose per-machine settings this side owns. The main process is still the
+// authority on which are actually connected; this only decides whose reset to send.
+const KNOWN_CONNECTORS = ['claude', 'codex'];
 
 function usageKey(id, what) { return 'gc-usage-' + what + '-' + id; }
 
@@ -4293,8 +4296,11 @@ function connectorIcon(id) {
 
 async function renderClaudeUsage() {
   if (!$('usage-chips') || !state.repo) return;
-  const r = resetOf('claude');
-  const res = await invoke('ai:usage', { repo: state.repo, resetDow: r.dow, resetMin: r.min })
+  // One reset per connector, not one for all of them. Sending Claude's to everybody meant
+  // Codex's own setting was saved and then ignored - it showed Claude's boundary forever.
+  const resets = {};
+  for (const id of KNOWN_CONNECTORS) resets[id] = resetOf(id);
+  const res = await invoke('ai:usage', { repo: state.repo, resets })
     .catch(() => null);
   paintUsageChips(res && res.connectors ? res.connectors : []);
 }
@@ -4359,6 +4365,32 @@ function paintUsagePop() {
     return;
   }
 
+  // The two headline numbers sit side by side with their labels directly above them, so the
+  // eye lands on the figures together instead of tracking across a wide row to find each one.
+  const stat = (k, v, sub, tip) =>
+    '<div class="up-stat"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' +
+      '<span class="up-k">' + esc(k) + '</span>' +
+      '<b class="up-v">' + esc(v) + '</b>' +
+      '<span class="up-x2">' + esc(sub) + '</span>' +
+    '</div>';
+
+  // Prompts are ranked against each other, not against an absolute scale: "big" only means
+  // anything next to the others on screen. The bar is the fast read; the colour flags the ones
+  // that took a real bite out of the week.
+  const ps = (u.prompts || []).filter((p) => p && p.text);
+  const top = ps.reduce((m, p) => Math.max(m, p.fresh), 0) || 1;
+  const shareLevel = (p) => {
+    const share = u.week.fresh > 0 ? p.fresh / u.week.fresh : 0;
+    return share >= 0.1 ? 'hot' : share >= 0.03 ? 'warn' : 'ok';
+  };
+  const promptRows = ps.map((p) =>
+    '<div class="up-p" title="' + esc(p.text) + '">' +
+      '<b class="up-pv lvl-' + shareLevel(p) + '">' + esc(fmtTokens(p.fresh)) + '</b>' +
+      '<span class="up-pt">' + esc(p.text.length > 64 ? p.text.slice(0, 64) + '…' : p.text) + '</span>' +
+      '<i class="up-pw"><s class="lvl-' + shareLevel(p) + '" style="width:' +
+        Math.max(4, Math.round((p.fresh / top) * 100)) + '%"></s></i>' +
+    '</div>').join('');
+
   pop.innerHTML =
     '<div class="up-head">' + connectorIcon(u.id) +
       '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
@@ -4366,27 +4398,25 @@ function paintUsagePop() {
 
     // Everything below is THIS repository's real spend - other projects are never counted,
     // and no figure is derived from a limit the app cannot read.
-    '<div class="up-sec">' +
-      '<div class="up-line"><span class="up-lbl">' + esc(t('usage.weekLbl')) + '</span>' +
-        '<span class="up-left">' + esc(t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) + '</span>' +
-        '<b class="up-big">' + esc(fmtTokens(u.week.fresh)) + '</b></div>' +
-      '<div class="up-sub">' + esc(t('usage.onThisRepo')) + '</div>' +
-      // Where that figure comes from. Claude Code's own footer reports roughly the reply, while
-      // most of the real cost is context written to the cache - so a correct total looks
-      // impossible to reconcile with what you just read on screen unless it is broken out.
-      (u.week.out != null
-        ? '<div class="up-sub" title="' + esc(t('usage.writeTip')) + '">' +
-            esc(t('usage.breakdown', { out: fmtTokens(u.week.out), write: fmtTokens(u.week.write) })) +
-          '</div>'
-        : '') +
+    '<div class="up-stats">' +
+      stat(t('usage.weekLbl'), fmtTokens(u.week.fresh), t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) +
+      stat(t('usage.fiveLbl'), fmtTokens(u.five.fresh), t('usage.cachedShort', { n: fmtTokens(u.five.cached) }),
+        t('usage.cachedTip')) +
     '</div>' +
+    // Where the weekly figure comes from. Claude Code's own footer reports roughly the reply,
+    // while most of the real cost is context written to the cache - so a correct total looks
+    // impossible to reconcile with what you just read on screen unless it is broken out.
+    (u.week.out != null
+      ? '<div class="up-split" title="' + esc(t('usage.writeTip')) + '">' +
+          esc(t('usage.breakdown', { out: fmtTokens(u.week.out), write: fmtTokens(u.week.write),
+            read: fmtTokens(u.week.cached) })) +
+        '</div>'
+      : '') +
 
-    '<div class="up-sec">' +
-      '<div class="up-line"><span class="up-lbl">' + esc(t('usage.fiveLbl')) + '</span>' +
-        '<b class="up-big">' + esc(fmtTokens(u.five.fresh)) + '</b></div>' +
-      '<div class="up-sub" title="' + esc(t('usage.cachedTip')) + '">' +
-        esc(t('usage.cached', { n: fmtTokens(u.week.cached) })) + '</div>' +
-    '</div>' +
+    (promptRows
+      ? '<div class="up-prompts"><div class="up-ph">' + esc(t('usage.lastPrompts')) + '</div>' +
+          promptRows + '</div>'
+      : '') +
 
     '<div class="up-setup">' +
       '<div class="up-f"><span>' + esc(t('usage.resetLbl')) + '</span>' +

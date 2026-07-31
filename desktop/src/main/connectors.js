@@ -22,11 +22,29 @@
 const claude = require('./claude-usage');
 const codex = require('./codex-usage');
 
+/**
+ * The reset boundary for one connector.
+ *
+ * Each has its own: they are different accounts with different weeks, and sending a single
+ * reset for all of them meant one connector's setting was quietly discarded.
+ */
+function resetFor(opts, id) {
+  const all = (opts && opts.resets) || {};
+  const r = all[id] || {};
+  return {
+    dow: Number.isFinite(r.dow) ? r.dow : 3,
+    min: Number.isFinite(r.min) ? r.min : 17 * 60 + 59,
+  };
+}
+
 const CONNECTORS = [
   {
     id: 'claude',
     label: 'Claude Code',
-    read: (repoPath, opts) => claude.forRepo(repoPath, opts),
+    read: (repoPath, opts) => {
+      const r = resetFor(opts, 'claude');
+      return claude.forRepo(repoPath, { resetDow: r.dow, resetMin: r.min });
+    },
   },
   {
     // Codex is the ChatGPT CLI. It keeps no weekly-reset concept of its own, so it is measured
@@ -36,9 +54,8 @@ const CONNECTORS = [
     label: 'Codex (ChatGPT)',
     read: (repoPath, opts) => {
       const now = Date.now();
-      const from = claude.lastReset(now,
-        Number.isFinite(opts && opts.resetDow) ? opts.resetDow : 3,
-        Number.isFinite(opts && opts.resetMin) ? opts.resetMin : 17 * 60 + 59);
+      const r = resetFor(opts, 'codex');
+      const from = claude.lastReset(now, r.dow, r.min);
       const u = codex.forRepo(repoPath, from, now);
       return u.ok ? Object.assign(u, { resetAt: from, nextResetAt: from + 7 * 24 * 3600 * 1000, now }) : u;
     },

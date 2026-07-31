@@ -1212,3 +1212,36 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .nav-item.disabled:hover { background: none; }
 /* In Settings the connector rows sit in a normal setting row, so they lose the gate's margins. */
 .set-connectors .setup-agents { margin: 4px 0 0; }
+
+/* ===== Usage panel: figures close together, colour doing the scanning =====
+   The two headline numbers sit side by side with the label directly above, so both are read in
+   one glance instead of the eye tracking across a wide row to find each value. */
+.up-stats { display: flex; gap: 10px; margin: 4px 0 8px; }
+.up-stat {
+  flex: 1; min-width: 0; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+}
+.up-k { display: block; color: var(--text-dim); font-size: calc(10.5px * var(--fs)); }
+.up-v { display: block; margin: 2px 0 1px; font-size: calc(19px * var(--fs)); font-weight: 700;
+  font-variant-numeric: tabular-nums; line-height: 1.1; }
+.up-x2 { display: block; color: var(--text-faint); font-size: calc(10px * var(--fs));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-split { margin-bottom: 10px; color: var(--text-faint); cursor: help;
+  font-size: calc(10.5px * var(--fs)); font-variant-numeric: tabular-nums; }
+
+/* What the last few prompts cost. Ranked against each other, because "big" only means anything
+   next to the others on screen; the colour flags the ones that took a real bite out of the week. */
+.up-prompts { padding-top: 9px; border-top: 1px solid var(--line); margin-bottom: 4px; }
+.up-ph { color: var(--text-dim); font-size: calc(10.5px * var(--fs)); margin-bottom: 6px; }
+.up-p { display: grid; grid-template-columns: 52px 1fr; gap: 4px 8px; align-items: baseline;
+  margin-bottom: 7px; cursor: help; }
+.up-pv { text-align: right; font-variant-numeric: tabular-nums; font-size: calc(11.5px * var(--fs)); }
+.up-pv.lvl-ok { color: var(--green); }
+.up-pv.lvl-warn { color: var(--gold); }
+.up-pv.lvl-hot { color: var(--red); }
+.up-pt { min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-pw { grid-column: 2; display: block; height: 3px; border-radius: 999px; background: var(--line); }
+.up-pw s { display: block; height: 100%; border-radius: 999px; text-decoration: none; }
+.up-pw s.lvl-ok { background: var(--green); }
+.up-pw s.lvl-warn { background: var(--gold); }
+.up-pw s.lvl-hot { background: var(--red); }

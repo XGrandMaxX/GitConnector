@@ -2866,13 +2866,15 @@ async function main() {
     fs.mkdirSync(day, { recursive: true });
     const cdir = P.join(home, '.claude', 'projects', repo.replace(/[\\/]+$/, '').replace(/[^a-zA-Z0-9]/g, '-'));
     fs.mkdirSync(cdir, { recursive: true });
+    // Dated two hours back, so a one-hour window genuinely excludes it and a wide one does not.
+    const twoAgo = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
     fs.writeFileSync(P.join(cdir, 's.jsonl'), JSON.stringify({
-      timestamp: new Date().toISOString(), cwd: repo,
+      timestamp: twoAgo, cwd: repo,
       message: { usage: { input_tokens: 1000, output_tokens: 500 } },
     }) + '\n');
     fs.writeFileSync(P.join(day, 'r.jsonl'),
-      JSON.stringify({ timestamp: new Date().toISOString(), type: 'session_meta', payload: { cwd: repo } }) + '\n' +
-      JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count',
+      JSON.stringify({ timestamp: twoAgo, type: 'session_meta', payload: { cwd: repo } }) + '\n' +
+      JSON.stringify({ timestamp: twoAgo, type: 'event_msg', payload: { type: 'token_count',
         info: { last_token_usage: { input_tokens: 700, cached_input_tokens: 200, output_tokens: 100 } } } }) + '\n');
 
     const yday = new Date(Date.now() - 36 * 3600 * 1000);
@@ -2891,6 +2893,29 @@ async function main() {
       shown() === 'claude=1500,codex=600', shown());
     setup.uninstallFor('claude'); setup.uninstallFor('codex');
     check('connectors: with none connected the title bar is empty', shown() === '', shown());
+
+    // EACH CONNECTOR HAS ITS OWN RESET. One reset was being sent for all of them, so changing
+    // Codex's setting saved it and then used Claude's - it never moved.
+    setup.installFor('claude'); setup.installFor('codex');
+    const hourAgo = new Date(Date.now() - 3600 * 1000);
+    const justNow = { dow: hourAgo.getDay(), min: hourAgo.getHours() * 60 + hourAgo.getMinutes() };
+    const wide = { dow: yday.getDay(), min: 0 };
+    // Claude keeps the wide window; Codex is cut to the last hour. The two must disagree.
+    const split = conn.usageAll(repo, { resets: { claude: wide, codex: justNow } }).connectors;
+    const byId2 = (id) => split.find((c) => c.id === id);
+    check('connectors: each one uses ITS OWN reset boundary',
+      byId2('claude').resetAt !== byId2('codex').resetAt,
+      JSON.stringify({ claude: byId2('claude').resetAt, codex: byId2('codex').resetAt }));
+    check('connectors: ...so a narrower window really does exclude older spend',
+      byId2('claude').week.fresh === 1500 && byId2('codex').week.fresh === 0,
+      JSON.stringify({ claude: byId2('claude').week.fresh, codex: byId2('codex').week.fresh }));
+    // And the other way round, so neither is quietly hard-coded.
+    const flipped = conn.usageAll(repo, { resets: { claude: justNow, codex: wide } }).connectors;
+    check('connectors: ...and the same holds with the two swapped',
+      flipped.find((c) => c.id === 'claude').week.fresh === 0 &&
+      flipped.find((c) => c.id === 'codex').week.fresh === 600,
+      JSON.stringify(flipped.map((c) => c.id + '=' + c.week.fresh)));
+    setup.uninstallFor('claude'); setup.uninstallFor('codex');
 
     if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;

@@ -24,6 +24,40 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.20.4
+
+<!-- short
+- **Панель показывает последние промпты и во что они обошлись** - и у каждого коннектора наконец свой сброс недели.
+-->
+
+<!-- ru
+- **Панель переделана.** Две главные цифры стоят рядом, подпись прямо над значением - взгляд
+  берёт обе разом, а не бежит через всю строку за каждой. Ниже одной строкой разбивка: ответы,
+  запись в кэш, перечитывание.
+
+- **Видно последние три промпта и во что каждый обошёлся.** Рядом с текстом промпта - его
+  токены и полоса. Промпты ранжируются друг относительно друга (крупнейший занимает всю
+  полосу), а цвет показывает долю от недели: зелёный - мелочь, жёлтый - от 3%, красный - от
+  10%. Сразу видно, какой запрос съел неделю.
+
+- **Исправлен баг: у Codex время сброса было общим с Claude.** Настройка сохранялась, но всем
+  коннекторам отправлялся один сброс - от Claude. Codex молча считал по чужому окну. Теперь у
+  каждого своё, и это закреплено тестами в обе стороны.
+-->
+
+- **The panel is rebuilt.** The two headline figures sit side by side with the label directly
+  above each, so both are read at once instead of the eye tracking across a wide row. A single
+  line underneath breaks the week down: replies, cache writes, re-reads.
+
+- **The last three prompts are listed with what each one cost.** Tokens and a bar beside the
+  prompt text. Prompts are ranked against each other - the largest fills the bar - and the
+  colour shows the share of the week: green for small, amber from 3%, red from 10%. It is
+  immediately obvious which request ate the week.
+
+- **Fixed: Codex shared Claude's weekly reset.** The setting was saved but a single reset -
+  Claude's - was sent to every connector, so Codex silently measured against someone else's
+  window. Each has its own now, covered by tests in both directions.
+
 ## 0.20.3
 
 <!-- short

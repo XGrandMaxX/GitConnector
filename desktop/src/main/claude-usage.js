@@ -282,6 +282,7 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   const fiveFrom = now - 5 * HOUR;
   const read = scanRepo(dirsFor(repoPath), now, from);
 
+  const mine = [];
   const week = { fresh: 0, cached: 0, out: 0, write: 0 };
   const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
@@ -293,8 +294,9 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
     // a different project whose path merely slugs the same way.
     // normPath on the fallback too: Windows paths differ only in case between machines, and a
     // case-sensitive compare here silently reported "no chats" for the same repository.
-    const mine = rec.cwd ? insideRepo(rec.cwd, repoPath) : normPath(rec.dir) === normPath(exact);
-    if (!mine) continue;
+    const isMine = rec.cwd ? insideRepo(rec.cwd, repoPath) : normPath(rec.dir) === normPath(exact);
+    if (!isMine) continue;
+    mine.push(full);
     files++;
     for (const [slot, b] of rec.buckets) {
       if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; week.out += b.out; week.write += b.write; }
@@ -303,7 +305,79 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   }
   // `files` is reported so the interface can say "Claude Code is here, but has never been used
   // on this repository" instead of vanishing and looking broken.
-  return { ok: true, week, five, files, searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
+  return { ok: true, week, five, files, prompts: recentPrompts(mine, 3),
+    searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
 }
 
-module.exports = { forRepo, slugFor, projectDir, dirsFor, insideRepo, tokensOf, lastReset };
+/** How much of the tail to read when looking for the most recent prompts. */
+const PROMPT_TAIL = 1024 * 1024;
+
+/** A real user prompt, as opposed to a tool result or a command echo the agent wrote back. */
+function promptTextOf(j) {
+  if (!j || j.type !== 'user' || !j.message) return '';
+  const c = j.message.content;
+  let text = '';
+  if (typeof c === 'string') text = c;
+  else if (Array.isArray(c)) {
+    // A tool result is also filed as a "user" record; only a genuine typed turn has text.
+    if (c.some((b) => b && b.type === 'tool_result')) return '';
+    text = c.filter((b) => b && b.type === 'text').map((b) => b.text || '').join(' ');
+  }
+  text = String(text || '').trim();
+  // Slash commands and the harness's own injected blocks are not things the user typed.
+  if (!text || text.startsWith('<')) return '';
+  return text.replace(/\s+/g, ' ');
+}
+
+/**
+ * The last few prompts on this repository, with what each one cost.
+ *
+ * Read straight from the tail of each transcript, forwards, rather than from the bucket
+ * machinery: attributing spend to a prompt needs the records in order, and the prompts worth
+ * showing are by definition at the end of the file. Every prompt found in the tail gets a
+ * complete figure, because a prompt's cost is bounded by the next prompt after it.
+ */
+function recentPrompts(files, limit) {
+  const turns = [];
+  for (const file of files) {
+    let st;
+    try { st = fs.statSync(file); } catch { continue; }
+    let text = '';
+    try {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const start = Math.max(0, st.size - PROMPT_TAIL);
+        const buf = Buffer.allocUnsafe(st.size - start);
+        fs.readSync(fd, buf, 0, buf.length, start);
+        text = buf.toString('utf8');
+        if (start > 0) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
+      } finally { fs.closeSync(fd); }
+    } catch { continue; }
+
+    let cur = null;
+    const ids = new Set();
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      let j = null;
+      try { j = JSON.parse(line); } catch { continue; }
+      const p = promptTextOf(j);
+      if (p) {
+        cur = { at: Date.parse(j.timestamp || '') || 0, text: p, fresh: 0, cached: 0 };
+        turns.push(cur);
+        continue;
+      }
+      if (!cur) continue;
+      const u = j.message && j.message.usage ? j.message.usage : j.usage;
+      const n = tokensOf(u);
+      if (!n.fresh && !n.cached) continue;
+      // Same per-message dedupe as the totals: one usage object repeated across blocks.
+      const id = (j.message && j.message.id) || j.requestId || j.uuid;
+      if (id) { if (ids.has(id)) continue; ids.add(id); }
+      cur.fresh += n.fresh; cur.cached += n.cached;
+    }
+  }
+  turns.sort((a, b) => a.at - b.at);
+  return turns.slice(-Math.max(1, limit || 3)).reverse();
+}
+
+module.exports = { forRepo, slugFor, projectDir, dirsFor, insideRepo, tokensOf, lastReset, recentPrompts };

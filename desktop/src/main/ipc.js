@@ -180,8 +180,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:deleteRemoteBranch', ({ repo, remote, branch }) => gitSvc.deleteRemoteBranch(repo, remote, branch));
   // Not 'claude:*': the reader is one connector among however many come later, and the
   // renderer draws whatever the list returns.
-  handle('ai:usage', ({ repo, resetDow, resetMin }) =>
-    require('./connectors').usageAll(repo, { resetDow, resetMin }));
+  handle('ai:usage', ({ repo, resets }) =>
+    require('./connectors').usageAll(repo, { resets }));
   handle('git:lockedFileDiff', ({ repo, file, blob, ref }) => gitSvc.lockedFileDiff(repo, { file, blob, ref }));
   handle('git:remoteHasRegistry', ({ repo, url }) => gitSvc.remoteHasRegistry(repo, url));
   handle('git:testRemote', ({ repo, url }) => gitSvc.testRemote(repo, url));

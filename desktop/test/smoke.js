@@ -95,8 +95,8 @@ const CANNED = {
   ],
   // This repository only - week and five are this repo's own spend, no account total.
   'ai:usage': { connectors: [{ id: 'claude', label: 'Claude Code', ok: true,
-    week: { fresh: 40_000_000, cached: 1_050_000_000 },
-    five: { fresh: 3_000_000, cached: 90_000_000 }, resetAt: 0, nextResetAt: 0, now: 0 }] },
+    week: { fresh: 40_000_000, cached: 1_050_000_000, out: 2_000_000, write: 30_000_000 },
+    five: { fresh: 3_000_000, cached: 90_000_000, out: 200_000, write: 2_500_000 }, resetAt: 0, nextResetAt: 0, now: 0 }] },
 };
 // The REAL baked changelog, not a fixture: the point of this check is that what the build
 // produced renders, so a hand-written stub would test nothing.
@@ -995,8 +995,8 @@ const DRIVE = `(() => {
     var HOUR = 3600000;
     // This repository only - week and five are its OWN spend, no account total anywhere.
     var U = [{ id: 'claude', label: 'Claude Code', ok: true, files: 1,
-      week: { fresh: 40000000, cached: 1050000000 },
-      five: { fresh: 3000000, cached: 90000000 },
+      week: { fresh: 40000000, cached: 1050000000, out: 2000000, write: 30000000 },
+      five: { fresh: 3000000, cached: 90000000, out: 200000, write: 2500000 },
       resetAt: 0, now: 0, nextResetAt: 6 * 24 * HOUR + 17 * HOUR }];
 
     // Two connectors at once: each must carry its OWN mark, since on a title bar the icon is
@@ -1048,13 +1048,41 @@ const DRIVE = `(() => {
     var pop = document.getElementById('usage-pop');
     out.usagePopOpen = !!(pop && !pop.classList.contains('hidden'));
     // Week and five-hour token figures, both this repo's own.
-    var bigs = Array.prototype.map.call(pop.querySelectorAll('.up-big'), function (e) { return e.textContent; });
+    var bigs = Array.prototype.map.call(pop.querySelectorAll('.up-v'), function (e) { return e.textContent; });
     out.usageWeekBig = bigs.indexOf('40.0M') >= 0;
     out.usageFiveBig = bigs.indexOf('3.0M') >= 0;
-    out.usageNamesRepo = /on this repository|этом репозитории/.test(pop.textContent || '');
+    out.usageNamesRepo = /this repository|репозитори/.test(pop.textContent || '');
     out.usageCacheNamed = /1\\.05B/.test(pop.textContent || '');
-    out.usageResetShown = Array.prototype.some.call(pop.querySelectorAll('.up-left'),
+    out.usageResetShown = Array.prototype.some.call(pop.querySelectorAll('.up-x2'),
       function (e) { return /\\dd|\\dh|reset|сброс/.test(e.textContent || ''); });
+
+    // Last prompts, with what each cost. Ranked against each other, since "big" only means
+    // something next to the others: the largest gets a full bar, and a prompt that ate a real
+    // share of the week is coloured for it.
+    paintUsageChips([Object.assign({}, U[0], { prompts: [
+      { at: 0, text: 'a huge one that took a real bite', fresh: 8000000 },
+      { at: 0, text: 'a middling one', fresh: 1600000 },
+      { at: 0, text: 'a small one', fresh: 40000 },
+    ] })]);
+    toggleUsagePop('claude'); toggleUsagePop('claude');
+    pop = document.getElementById('usage-pop');
+    var prows = pop.querySelectorAll('.up-p');
+    out.promptRows = prows.length;
+    out.promptShowsText = /a huge one/.test(pop.textContent || '');
+    out.promptShowsCost = /8\\.0M/.test(pop.textContent || '');
+    // 8M of a 40M week = 20% -> hot; 1.6M = 4% -> warn; 40K = 0.1% -> ok.
+    out.promptColours = prows.length === 3 &&
+      prows[0].querySelector('.up-pv').classList.contains('lvl-hot') &&
+      prows[1].querySelector('.up-pv').classList.contains('lvl-warn') &&
+      prows[2].querySelector('.up-pv').classList.contains('lvl-ok');
+    out.promptBiggestFullBar = prows.length === 3 &&
+      prows[0].querySelector('.up-pw s').style.width === '100%';
+    // Long prompts must not stretch the panel.
+    out.promptTruncates = !/x{100}/.test(pop.textContent || '');
+    toggleUsagePop('claude');
+    paintUsageChips(U);
+    toggleUsagePop('claude');
+    pop = document.getElementById('usage-pop');
 
     // The whole point of this change: no percentage VALUE anywhere (the note may say the word
     // "%", but never a figure like "10%"), and no calibration control to get wrong.
@@ -1662,6 +1690,12 @@ app.whenReady().then(async () => {
   check('...and the last five hours', out.usageFiveBig === true);
   check('...scoped to this repository, not an account-wide total', out.usageNamesRepo === true);
   check('...cache re-reads named separately', out.usageCacheNamed === true);
+  check('the last prompts are listed with what each one cost',
+    out.promptRows === 3 && out.promptShowsText === true && out.promptShowsCost === true,
+    JSON.stringify({ rows: out.promptRows, text: out.promptShowsText, cost: out.promptShowsCost }));
+  check('...colour-graded by the share of the week they took', out.promptColours === true);
+  check('...and ranked against each other by bar length', out.promptBiggestFullBar === true);
+  check('...a long prompt is truncated, not left to stretch the panel', out.promptTruncates === true);
   check('...and how long is left of the period', out.usageResetShown === true);
   check('NO percentage of a plan limit is shown anywhere', out.usageNoPercentAnywhere === true);
   check('...and there is nothing to calibrate or set by hand', out.usageNoCalInput === true);

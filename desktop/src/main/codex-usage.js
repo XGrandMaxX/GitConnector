@@ -201,6 +201,7 @@ function forRepo(repoPath, from, now) {
   const week = { fresh: 0, cached: 0 };
   const five = { fresh: 0, cached: 0 };
   let files = 0;
+  const mine = [];
   for (const full of rolloutFiles(at)) {
     // Decide ownership from the cheap head read FIRST. Priming every session on the machine
     // before checking cost 1.2 s of blocking work on the main process; only this repository's
@@ -209,13 +210,64 @@ function forRepo(repoPath, from, now) {
     readTail(full, from);
     const rec = seen.get(full);
     if (!rec) continue;
+    mine.push(full);
     files++;
     for (const [slot, b] of rec.buckets) {
       if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; }
       if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; }
     }
   }
-  return { ok: true, week, five, files, searched: sessionsRoot() };
+  return { ok: true, week, five, files, prompts: recentPrompts(mine, 3), searched: sessionsRoot() };
 }
 
-module.exports = { forRepo, tokensOf, sessionsRoot };
+/** How much of the tail to read when looking for the most recent prompts. */
+const PROMPT_TAIL = 1024 * 1024;
+
+/**
+ * The last few prompts in these sessions, with what each one cost.
+ *
+ * Codex files a typed turn as an `event_msg` of payload type `user_message`, which is the one
+ * to key on: the `response_item` messages with role "user" also carry harness-injected context
+ * that nobody typed. Read forwards from the tail, since attributing spend needs order.
+ */
+function recentPrompts(files, limit) {
+  const turns = [];
+  for (const file of files) {
+    let st;
+    try { st = fs.statSync(file); } catch { continue; }
+    let text = '';
+    try {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const start = Math.max(0, st.size - PROMPT_TAIL);
+        const buf = Buffer.allocUnsafe(st.size - start);
+        fs.readSync(fd, buf, 0, buf.length, start);
+        text = buf.toString('utf8');
+        if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+      } finally { fs.closeSync(fd); }
+    } catch { continue; }
+
+    let cur = null;
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      let j = null;
+      try { j = JSON.parse(line); } catch { continue; }
+      const p = j.payload || {};
+      if (j.type === 'event_msg' && p.type === 'user_message') {
+        const said = String(p.message || p.text || p.content || '').trim().replace(/\s+/g, ' ');
+        if (!said || said.startsWith('<')) { cur = null; continue; }
+        cur = { at: Date.parse(j.timestamp || '') || 0, text: said, fresh: 0, cached: 0 };
+        turns.push(cur);
+        continue;
+      }
+      if (!cur) continue;
+      const n = tokensOf(turnUsage(j));
+      if (!n.fresh && !n.cached) continue;
+      cur.fresh += n.fresh; cur.cached += n.cached;
+    }
+  }
+  turns.sort((a, b) => a.at - b.at);
+  return turns.slice(-Math.max(1, limit || 3)).reverse();
+}
+
+module.exports = { forRepo, tokensOf, sessionsRoot, recentPrompts };
