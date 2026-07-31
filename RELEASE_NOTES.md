@@ -24,6 +24,37 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.21.2
+
+<!-- short
+- **Иконки по типу файла в списках локов** и проверка имени коммита теперь галочкой, а не строкой текста.
+-->
+
+<!-- ru
+- **В списках занятых файлов появились иконки по типу.** Сцена, префаб, C#-скрипт, шейдер,
+  материал, анимация, картинка, звук, ассет, .meta - у каждого свой значок и свой цвет,
+  близкий к юнитевскому. Тридцать путей `Assets/_Project/...` - это стена почти одинакового
+  текста, а отличает их расширение, которое стоит в самом конце самой длинной колонки. Значок
+  ставит его первым.
+
+- **Проверка имени коммита больше не занимает строку, когда всё хорошо.** Свободное имя
+  отмечается зелёной галочкой прямо в поле - без единого слова. Текст и кнопка «взять
+  следующий» появляются только когда есть что решать: имя занято (жёлтый) или похоже на
+  опечатку (красный). Подпись, которая всплывает на каждое нажатие клавиши, перестаёт
+  читаться через день.
+-->
+
+- **The locked-file lists now carry an icon per file type.** Scene, prefab, C# script, shader,
+  material, animation, image, sound, asset, .meta - each with its own glyph and a colour close
+  to Unity's own. Thirty `Assets/_Project/...` paths are a wall of near-identical text, and
+  what tells them apart is the extension, sitting at the far end of the longest column. The
+  glyph puts it first.
+
+- **The commit-name check no longer spends a line saying everything is fine.** A free name gets
+  a green tick inside the field and not one word. The text and the "use the next one" button
+  appear only when there is something to decide: name taken (amber) or looks like a typo (red).
+  A caption that appears on every keystroke stops being read within a day.
+
 ## 0.21.1
 
 <!-- short

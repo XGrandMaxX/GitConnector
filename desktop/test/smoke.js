@@ -932,6 +932,10 @@ const DRIVE = `(() => {
     var row = document.querySelector('#locks-others li');
     var badge = row && row.querySelector('.who span[title]:not(.owner-chip)');
     out.awayHasTip = !!(badge && (badge.getAttribute('title') || '').length > 10);
+    // A glyph for the file's kind, so a wall of Unity paths can be told apart at a glance.
+    var kindIcon = row && row.querySelector('.lock-name .fkind');
+    out.lockKindIcon = !!kindIcon;
+    out.lockKindIsAsset = !!(kindIcon && kindIcon.classList.contains('k-asset'));
     out.lockedRowReadable = !!(row && row.classList.contains('readable'));
     window.__openedLocked = false;
     if (row) row.click();
@@ -969,6 +973,13 @@ const DRIVE = `(() => {
     out.nameEmpty = c('   ').state;
     // Nothing typed yet, and a name with no number at all, must not invent a suggestion.
     out.nameNoNumSuggest = c('Hotfix').suggestion;
+    // One glyph per kind of file, and different kinds must not share one.
+    var kinds = ['A.unity','B.prefab','C.cs','D.shader','E.png','F.meta'].map(function (f) {
+      var m = /class="fkind ([a-z-]+)"/.exec(fileIcon(f)); return m ? m[1] : '?';
+    });
+    out.kindClasses = kinds.join(',');
+    out.kindsDistinct = new Set(kinds).size === kinds.length;
+    out.kindUnknown = /k-any/.test(fileIcon('weird.zzz'));
 
     // TYPOS. A slip of one or two letters makes a name that hides from every search for the
     // real one - worse than an exact repeat, which is at least findable.
@@ -1700,6 +1711,12 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('each kind of file gets its own glyph', out.kindsDistinct === true, out.kindClasses);
+  check('...scene, prefab and script are told apart',
+    /k-scene,k-prefab,k-cs/.test(out.kindClasses || ''), out.kindClasses);
+  check('...and an unknown extension still gets one', out.kindUnknown === true);
+  check('locked rows carry that glyph', out.lockKindIcon === true && out.lockKindIsAsset === true,
+    JSON.stringify({ icon: out.lockKindIcon, asset: out.lockKindIsAsset }));
   check('a commit name that has not been used reads as free', out.nameFree === 'free', out.nameFree);
   check('...and one that has reads as taken', out.nameTaken === 'taken', out.nameTaken);
   check('...through the punctuation people are inconsistent about',

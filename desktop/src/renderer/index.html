@@ -136,10 +136,15 @@
                 </div>
                 <div class="splitter splitter-h" id="split-commit" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
                 <div class="commit-box">
-                  <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" />
                   <!-- Whether this name has been used before. Two "Arena Update #3" a week
                        apart is not a conflict git will ever mention - it just leaves a history
-                       nobody can navigate - so it is said while the name is still being typed. -->
+                       nobody can navigate - so it is checked while the name is still typed.
+                       A good name says so with a tick and no words; the row below appears only
+                       when there is something to act on. -->
+                  <div class="subject-wrap">
+                    <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" />
+                    <span id="subject-badge" class="subject-badge hidden"></span>
+                  </div>
                   <div id="subject-hint" class="subject-hint hidden"></div>
                   <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>
                   <div class="commit-actions">

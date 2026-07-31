@@ -3465,7 +3465,19 @@ async function renderSubjectHint() {
   if (!el || !input) return;
   const typed = input.value;
   const r = commitNameCheck(typed, await loadSubjects(false));
-  if (r.state === 'empty') { el.classList.add('hidden'); return; }
+  const badge = $('subject-badge');
+
+  // A good name needs no sentence: a tick in the field says it, and the words are kept for
+  // the cases that need a decision. Nothing on screen has to be read when nothing is wrong.
+  if (badge) {
+    badge.className = 'subject-badge ' + r.state;
+    badge.textContent = r.state === 'free' ? '✓' : r.state === 'empty' ? '' : '!';
+    badge.title = r.state === 'free' ? t('commit.nameFree')
+      : r.state === 'similar' ? t('commit.nameSimilar', { name: r.like })
+      : r.state === 'taken' ? t('commit.nameTaken') : '';
+    badge.classList.toggle('hidden', r.state === 'empty');
+  }
+  if (r.state === 'empty' || r.state === 'free') { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   el.className = 'subject-hint ' + r.state;
   // The neighbours matter as much as the verdict: seeing "already: 1, 2, 3" is what tells you
@@ -3473,10 +3485,6 @@ async function renderSubjectHint() {
   const near = r.near && r.near.length
     ? ' · ' + t('commit.nameNear', { list: r.near.slice(-6).join(', ') })
     : '';
-  if (r.state === 'free') {
-    el.innerHTML = '<b>' + esc(t('commit.nameFree')) + '</b>' + esc(near);
-    return;
-  }
   // A near-miss is worth more warning than a duplicate, not less: an exact repeat is at least
   // findable afterwards, while "Arena updatea #3" hides from every search for the real name.
   el.innerHTML = '<b>' +
@@ -4944,6 +4952,40 @@ function nestMeta(items) {
   return out;
 }
 
+/**
+ * A mark for what KIND of file this is, drawn from its extension.
+ *
+ * A list of thirty Unity paths is a wall of near-identical text: the extension is the thing
+ * that tells you whether a teammate is holding a scene, a prefab or a script, and it is the
+ * last few characters of the longest column. A glyph in front puts that first.
+ *
+ * Shapes are drawn here rather than shipped as images because the page runs under a strict
+ * CSP, and they carry Unity's own colour associations - scenes and prefabs blue, code green,
+ * shaders violet - so the type reads before the name does.
+ */
+const FILE_KINDS = [
+  { re: /\.unity$/i, cls: 'k-scene', d: 'M2.5 5.5 8 2.5l5.5 3v5L8 13.5l-5.5-3z M2.5 5.5 8 8.5l5.5-3 M8 8.5v5' },
+  { re: /\.prefab$/i, cls: 'k-prefab', d: 'M8 2.2 13.4 5v6L8 13.8 2.6 11V5z M8 8v5.8 M2.6 5 8 8l5.4-3' },
+  { re: /\.cs$/i, cls: 'k-cs', d: 'M4 2.5h5l3.2 3.2V13.5H4z M9 2.5v3.4h3.2' },
+  { re: /\.(shader|hlsl|cginc|compute|shadergraph)$/i, cls: 'k-shader', d: 'M8 2.4 12 8.2a4.4 4.4 0 1 1-8 0z' },
+  { re: /\.(mat|physicmaterial)$/i, cls: 'k-mat', d: 'M8 2.6a5.4 5.4 0 1 0 0 10.8 5.4 5.4 0 0 0 0-10.8z M4.2 6.4c2.4 1.6 5.2 1.6 7.6 0' },
+  { re: /\.(anim|controller|overridecontroller)$/i, cls: 'k-anim', d: 'M3 11.5c2.5 0 2.5-7 5-7s2.5 7 5 7' },
+  { re: /\.(png|jpg|jpeg|tga|psd|gif|bmp|exr|webp|svg)$/i, cls: 'k-img', d: 'M2.6 3.5h10.8v9H2.6z M2.6 10.6l3-3 2.6 2.5 2.3-2.2 2.9 2.7 M6 6.4a.9.9 0 1 1-1.8 0 .9.9 0 0 1 1.8 0z' },
+  { re: /\.(wav|mp3|ogg|aiff|flac)$/i, cls: 'k-snd', d: 'M4 6.4h2.2L9 3.8v8.4L6.2 9.6H4z M11 6a3.2 3.2 0 0 1 0 4' },
+  { re: /\.(asset|assets|preset|playable|mixer)$/i, cls: 'k-asset', d: 'M8 2.5 13.5 8 8 13.5 2.5 8z' },
+  { re: /\.meta$/i, cls: 'k-meta', d: 'M4 2.5h5l3.2 3.2V13.5H4z M9 2.5v3.4h3.2 M6 9h4 M6 11h3' },
+  { re: /\.(json|txt|md|xml|yaml|yml|cfg|ini)$/i, cls: 'k-doc', d: 'M4 2.5h5l3.2 3.2V13.5H4z M9 2.5v3.4h3.2 M6 8.5h4 M6 10.7h4' },
+];
+
+function fileIcon(p) {
+  const path = String(p || '');
+  const k = FILE_KINDS.find((x) => x.re.test(path));
+  const d = k ? k.d : 'M4 2.5h5l3.2 3.2V13.5H4z M9 2.5v3.4h3.2'; // a plain document
+  return '<svg class="fkind ' + (k ? k.cls : 'k-any') + '" viewBox="0 0 16 16" aria-hidden="true" ' +
+    'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" ' +
+    'stroke-linecap="round"><path d="' + d + '"/></svg>';
+}
+
 function fillLockCol(id, items, emptyText) {
   const ul = $(id);
   ul.innerHTML = '';
@@ -4960,7 +5002,7 @@ function fillLockCol(id, items, emptyText) {
     const meta = [dir, it.note].filter(Boolean).join(' ');
     li.innerHTML =
       `<span class="lp">` +
-      `<span class="lock-name" title="${esc(it.path)}">${esc(name)}</span>` +
+      `<span class="lock-name" title="${esc(it.path)}">${fileIcon(it.path)}${esc(name)}</span>` +
       (meta ? `<span class="lock-dir" title="${esc(it.path)}"><bdi>${esc(meta)}</bdi></span>` : '') +
       `</span>` +
       (it.owner

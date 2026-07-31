@@ -1263,3 +1263,33 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* A near-miss gets the louder colour of the two: an exact repeat is at least findable
    afterwards, while a misspelled one hides from every search for the real name. */
 .subject-hint.similar b { color: var(--red); font-weight: 600; }
+
+/* What KIND of file this is, in front of its name. Thirty Unity paths are a wall of
+   near-identical text; the extension is what distinguishes them and it sits at the far end of
+   the longest column, so the glyph puts it first. Unity's own colour associations. */
+.fkind { width: 13px; height: 13px; flex: none; margin-right: 6px; vertical-align: -2px; }
+.lock-name { display: inline-flex; align-items: center; min-width: 0; }
+.k-scene  { color: #6bb2f0; }
+.k-prefab { color: #7f9ff5; }
+.k-cs     { color: #6fcf97; }
+.k-shader { color: #b58cf0; }
+.k-mat    { color: #f0a35e; }
+.k-anim   { color: #f0d264; }
+.k-img    { color: #58c8bd; }
+.k-snd    { color: #e089c4; }
+.k-asset  { color: #c9d16a; }
+.k-meta, .k-doc, .k-any { color: var(--text-faint); }
+
+/* The commit name verdict. A free name says so with a tick and no words - text that appears on
+   every keystroke stops being read - and the row below is kept for what needs a decision. */
+.subject-wrap { position: relative; display: block; }
+.subject-wrap #commit-subject { width: 100%; padding-right: 26px; }
+.subject-badge {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; border-radius: 50%; cursor: help;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; line-height: 1; pointer-events: auto;
+}
+.subject-badge.free { background: rgba(76, 175, 125, .18); color: var(--green); }
+.subject-badge.taken { background: rgba(216, 166, 87, .2); color: var(--gold); }
+.subject-badge.similar { background: rgba(229, 104, 107, .2); color: var(--red); }
