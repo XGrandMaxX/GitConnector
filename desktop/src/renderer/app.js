@@ -4481,8 +4481,18 @@ async function openLockedFile(l) {
   body.textContent = t('diff.loadingFull');
   modal.classList.remove('hidden');
   focusField($('locked-close'));
-  const r = await invoke('git:lockedFileDiff',
+  let r = await invoke('git:lockedFileDiff',
     { repo: state.repo, file: l.path, blob: l.divergedBlob, ref: l.workBranch }).catch(() => null);
+  // Nothing committed to read - so ask for what they have RIGHT NOW. Their app publishes the
+  // working copy of every file it holds to a ref of its own, and this fetches that one ref.
+  // It is done here, on opening, rather than on a poll: the network cost lands where somebody
+  // is waiting for the answer.
+  let liveAt = '';
+  if (!r || r.ok === false) {
+    const live = await invoke('git:wipRead',
+      { repo: state.repo, owner: l.owner, file: l.path }).catch(() => null);
+    if (live && live.ok) { r = live; liveAt = live.at || ''; }
+  }
   if (!r || r.ok === false) {
     const why = r && r.reason === 'not-fetched'
       ? t('lock.notFetched', { ref: (r.ref || l.workBranch || '?') })
@@ -4490,6 +4500,9 @@ async function openLockedFile(l) {
     body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(why)}</div></div>`;
     return;
   }
+  // Uncommitted work is a moving target, so it is labelled with when it was published -
+  // reading it as though it were final is the one way this can mislead.
+  if (liveAt) $('locked-sub').textContent += ' · ' + t('lock.liveAt', { when: shortWhenAgo(Date.parse(liveAt) || Date.now()) });
   if (r.same) { body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(t('lock.sameAsHere'))}</div></div>`; return; }
   if (r.tooBig) {
     body.innerHTML = '<div class="bin-note centred">' +

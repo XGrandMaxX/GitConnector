@@ -1,0 +1,197 @@
+'use strict';
+
+/**
+ * Letting teammates READ the work you have not committed yet.
+ *
+ * A claim says "I am on this file"; it never carried the bytes, so opening someone's locked
+ * file answered "they have claimed it but have not changed it yet - there is nothing to read"
+ * even while they were typing into it. The bytes existed, just nowhere anyone else could
+ * reach.
+ *
+ * HOW. Exactly the trick transfer.js already uses to hand a file over: the working copy is
+ * written as a blob, wrapped in a one-entry commit, and pushed to a ref of our own -
+ * refs/gitconnector/wip/<owner>/<path>. That is not a branch, so it shows up in no branch
+ * list, no log, no merge and no history. A reader fetches that ONE ref when they open the
+ * file, and never otherwise.
+ *
+ * WHY NOT THE REGISTRY. The lock registry is read whole on every sync; putting file contents
+ * in it would make every heartbeat pay for them. A ref costs nothing until someone looks.
+ *
+ * WHY NOT THE HOOKS. This runs in the desktop app, not in the engine the Claude Code hooks
+ * execute. The engine runs on every teammate's machine inside their editing loop, and a fault
+ * there breaks claiming for the whole team; publishing is a convenience and must not be able
+ * to do that. An older build simply publishes nothing, and readers see what they see today.
+ *
+ * WHAT IS NOT PUBLISHED: binaries and anything over the size limit (a Unity .asset is
+ * megabytes of embedded data that answers nothing), and files the project's ignore list
+ * already keeps out of automatic claiming.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
+const { pathKey } = require('../../../scripts/util');
+
+/**
+ * Async git. Deliberately NOT scripts/util's runGit: that one is spawnSync, and this module
+ * pushes over the network from the main process - a synchronous push would freeze the window
+ * for as long as the remote takes to answer.
+ */
+function git(args, cwd, timeout = 20000) {
+  return new Promise((resolve) => {
+    execFile('git', args, {
+      cwd, timeout, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+    }, (err, stdout, stderr) => {
+      resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
+/** Same, with extra environment - used to build a commit against a scratch index. */
+function gitEnv(args, cwd, extra) {
+  return new Promise((resolve) => {
+    execFile('git', args, {
+      cwd, timeout: 20000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extra },
+    }, (err, stdout, stderr) => {
+      resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
+/** stdout of a git command, trimmed, or '' when it failed. */
+async function out(args, cwd) {
+  const r = await git(args, cwd);
+  return r.code === 0 ? r.stdout.trim() : '';
+}
+
+const REF_ROOT = 'refs/gitconnector/wip';
+/** The same ceiling the diff panes use: past this it is embedded data, not lines. */
+const MAX_BYTES = 400 * 1024;
+
+/** A stable, filesystem-safe piece of an owner id ("GrandMax#21ca0a9f" -> "GrandMax-21ca0a9f"). */
+function ownerKey(ownerId) {
+  return String(ownerId || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'unknown';
+}
+
+function refFor(ownerId, relPath) {
+  return `${REF_ROOT}/${ownerKey(ownerId)}/${pathKey(relPath)}`;
+}
+
+/** Text-ish and small enough to be worth publishing at all. */
+function publishable(root, relPath) {
+  let st;
+  try { st = fs.statSync(path.join(root, relPath)); } catch { return false; }
+  if (!st.isFile() || st.size > MAX_BYTES) return false;
+  // A NUL byte in the first block is git's own test for "binary", and it is the right one:
+  // a diff of binary content is noise at any size.
+  try {
+    const fd = fs.openSync(path.join(root, relPath), 'r');
+    try {
+      const buf = Buffer.allocUnsafe(Math.min(8000, st.size));
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      return buf.slice(0, n).indexOf(0) < 0;
+    } finally { fs.closeSync(fd); }
+  } catch { return false; }
+}
+
+/**
+ * Build a commit holding exactly one file, without disturbing the real index.
+ *
+ * GIT_INDEX_FILE points update-index at a scratch file, so what the person has staged is
+ * untouched - publishing must never show up as something they staged.
+ */
+async function commitSingleFile(root, relPath, blob) {
+  const idx = path.join(os.tmpdir(), `gc-wip-${process.pid}-${Date.now()}`);
+  try {
+    const idxEnv = { GIT_INDEX_FILE: idx };
+    const add = await gitEnv(['update-index', '--add', '--cacheinfo', `100644,${blob},${relPath}`], root, idxEnv);
+    if (add.code !== 0) return null;
+    const tree = (await gitEnv(['write-tree'], root, idxEnv)).stdout.trim();
+    if (!tree) return null;
+    const c = await gitEnv(['commit-tree', tree, '-m', `gitconnector: work in progress on ${relPath}`], root, idxEnv);
+    return c.code === 0 ? c.stdout.trim() : null;
+  } finally {
+    try { fs.rmSync(idx, { force: true }); } catch { /* scratch file */ }
+  }
+}
+
+// repo -> Map<relPath, blob> already published, so an unchanged file costs nothing.
+const published = new Map();
+
+/**
+ * Publish the current bytes of every file this person holds that differs from HEAD.
+ *
+ * @param root    repository path
+ * @param owner   this machine's owner id
+ * @param mine    the caller's own active claims ([{ path }])
+ * @param remote  where to push
+ */
+async function publish(root, owner, mine, remote = 'origin') {
+  const seen = published.get(root) || new Map();
+  const specs = [];
+  const live = new Set();
+
+  for (const lock of mine || []) {
+    const rel = lock && lock.path;
+    if (!rel || !publishable(root, rel)) continue;
+    live.add(rel);
+    const blob = await out(['hash-object', '-w', '--', rel], root);
+    if (!blob) continue;
+    // Identical to what is already on the server: nothing to say.
+    if (seen.get(rel) === blob) continue;
+    // Identical to HEAD: there is no work in progress to show, and publishing it would be
+    // noise. Any previously published copy is withdrawn below.
+    const head = await out(['rev-parse', '--verify', '--quiet', `HEAD:${rel}`], root);
+    if (head === blob) { seen.delete(rel); specs.push(`:${refFor(owner, rel)}`); continue; }
+    const commit = await commitSingleFile(root, rel, blob);
+    if (!commit) continue;
+    specs.push(`+${commit}:${refFor(owner, rel)}`);
+    seen.set(rel, blob);
+  }
+
+  // Claims that are gone take their published copy with them: leaving it up would show a
+  // teammate work that is no longer being done.
+  for (const rel of [...seen.keys()]) {
+    if (live.has(rel)) continue;
+    specs.push(`:${refFor(owner, rel)}`);
+    seen.delete(rel);
+  }
+
+  published.set(root, seen);
+  if (!specs.length) return { ok: true, pushed: 0 };
+  // One push for everything, because a push per file on a busy claim list is a stall the
+  // person feels. Failure is not worth reporting: this is a convenience, and the next poll
+  // tries again.
+  const r = await git(['push', '--porcelain', remote, ...specs], root, 25000);
+  return { ok: r.code === 0, pushed: specs.length, stderr: r.code === 0 ? '' : (r.stderr || '').trim() };
+}
+
+/**
+ * Read what a teammate currently has in a file, fetching their one ref on demand.
+ *
+ * Called when somebody opens a locked file, and at no other time - so the network cost lands
+ * where a person is waiting for an answer, not on every poll.
+ */
+async function read(root, ownerId, relPath, remote = 'origin') {
+  const ref = refFor(ownerId, relPath);
+  const r = await git(['fetch', '--no-tags', '--quiet', remote, `+${ref}:${ref}`], root, 20000);
+  if (r.code !== 0) return { ok: false, reason: 'none' };
+  const theirs = await out(['rev-parse', '--verify', '--quiet', `${ref}:${relPath}`], root);
+  if (!theirs) return { ok: false, reason: 'none' };
+  const base = await out(['rev-parse', '--verify', '--quiet', `HEAD:${relPath}`], root);
+  const when = await out(['log', '-1', '--format=%cI', ref], root);
+  if (!base) {
+    const text = await out(['cat-file', 'blob', theirs], root);
+    return { ok: true, added: true, text, at: when };
+  }
+  if (base === theirs) return { ok: true, same: true, text: '', at: when };
+  const d = await git(['diff', '--no-color', base, theirs], root);
+  const text = (d && d.stdout) || '';
+  if (text.length > MAX_BYTES) return { ok: true, tooBig: true, bytes: text.length, at: when };
+  return { ok: true, text, at: when };
+}
+
+module.exports = { publish, read, refFor, ownerKey, publishable, REF_ROOT, MAX_BYTES };

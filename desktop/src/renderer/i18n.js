@@ -152,6 +152,9 @@ const BUNDLES = {
     'lock.openHint': 'Click to read what they changed in this file',
     'lock.heldBy': 'held by {who} · on {branch}',
     'lock.notFetched': 'Their work is not on the server yet (their branch: {ref}). Only they have it, so there is nothing to read here - fetch again after they push.',
+    'lock.liveAt': 'work in progress, {when}',
+    'lock.liveAt': 'работа прямо сейчас, {when}',
+
     'lock.noWorkYet': 'They have claimed the file but have not changed it yet - there is nothing to read.',
     'lock.sameAsHere': 'Their version is identical to the one you have.',
     'ui.close': 'Close',

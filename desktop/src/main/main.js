@@ -371,6 +371,14 @@ async function pollActiveRepo() {
       notePushRefused(repo, r);
     }
     const summary = await LockService.summary(repo);
+    // Publish the working copy of everything this person holds, so teammates opening one of
+    // those files see what is being done RIGHT NOW instead of "nothing to read". Deliberately
+    // not awaited and never surfaced: it is a convenience riding on the poll, and a slow or
+    // refused push must not delay the interface or produce an error nobody asked for.
+    if (summary && summary.owner) {
+      require('./wip').publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin')
+        .catch(() => {});
+    }
     // Is anyone waiting on anything right now - us on a file, or a teammate on us? That is
     // the window where poll latency is felt, and the only one.
     waitingOnSomething =

@@ -2792,6 +2792,72 @@ async function main() {
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   }
 
+  // ── Reading a teammate's uncommitted work ──────────────────────────────────────────────
+  // A claim never carried the bytes, so opening someone's locked file said "nothing to read"
+  // while they were typing into it. The working copy now goes to a ref of its own - not a
+  // branch, so it lands in no history - and the reader fetches that one ref on demand.
+  {
+    const wip = require('../src/main/wip');
+    const wroot = P.join(tmp, 'wip');
+    fs.mkdirSync(wroot, { recursive: true });
+    const gg = (cwd, ...a) => require('child_process').execFileSync('git', a, { cwd, encoding: 'utf8' });
+    gg(wroot, 'init', '-q', '--bare', 'server.git');
+    const server = P.join(wroot, 'server.git');
+    gg(wroot, 'clone', '-q', server, 'A');
+    const A = P.join(wroot, 'A'), B = P.join(wroot, 'B');
+    gg(A, 'config', 'user.email', 'a@b.c'); gg(A, 'config', 'user.name', 'A');
+    fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player {}\n');
+    fs.writeFileSync(P.join(A, 'blob.bin'), Buffer.alloc(64, 0));
+    gg(A, 'add', '.'); gg(A, 'commit', '-qm', 'base');
+    gg(A, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+    gg(wroot, 'clone', '-q', server, 'B');
+    gg(B, 'config', 'user.email', 'b@b.c'); gg(B, 'config', 'user.name', 'B');
+
+    const OWNER = 'GrandMax#21ca0a9f';
+    const mine = [{ path: 'Player.cs' }, { path: 'blob.bin' }];
+    check('wip: a binary file is never published', wip.publishable(A, 'blob.bin') === false);
+    check('wip: a text file is', wip.publishable(A, 'Player.cs') === true);
+
+    // A is mid-edit: changed on disk, nothing committed, nothing pushed.
+    fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player { void Jump() {} }\n');
+    let pr = await wip.publish(A, OWNER, mine);
+    check('wip: the working copy is published', pr.ok === true && pr.pushed === 1, JSON.stringify(pr));
+    check('wip: ...without committing anything locally',
+      /Player\.cs/.test(gg(A, 'status', '--porcelain')), gg(A, 'status', '--porcelain').trim());
+    check('wip: ...and without creating a branch on the server',
+      gg(server, 'branch', '--format=%(refname)').trim() === 'refs/heads/main',
+      gg(server, 'branch', '--format=%(refname)').trim().replace(/\n/g, ','));
+
+    // B has fetched no branch and pulled nothing.
+    const got = await wip.read(B, OWNER, 'Player.cs');
+    check('wip: a teammate can read it on demand', got.ok === true && /Jump/.test(got.text || ''),
+      JSON.stringify({ ok: got.ok, has: /Jump/.test(got.text || '') }));
+    check('wip: ...and is told when it was published', !!got.at, JSON.stringify(got.at));
+
+    // Nothing changed since: no push at all, so the poll costs nothing while somebody thinks.
+    pr = await wip.publish(A, OWNER, mine);
+    check('wip: an unchanged file is not republished', pr.pushed === 0, JSON.stringify(pr));
+
+    // Back to what HEAD holds: there is no work in progress, so the copy is withdrawn.
+    fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player {}\n');
+    await wip.publish(A, OWNER, mine);
+    check('wip: reverting the file withdraws the published copy',
+      (await wip.read(B, OWNER, 'Player.cs')).ok === false, 'withdrawn');
+
+    // Releasing the claim withdraws it too - showing work nobody is doing is worse than none.
+    fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player { void Fly() {} }\n');
+    await wip.publish(A, OWNER, mine);
+    check('wip: ...and it comes back when work resumes',
+      (await wip.read(B, OWNER, 'Player.cs')).ok === true, 'republished');
+    await wip.publish(A, OWNER, []); // claim gone
+    check('wip: releasing the claim withdraws it as well',
+      (await wip.read(B, OWNER, 'Player.cs')).ok === false, 'gone with the claim');
+
+    check('wip: an owner id with punctuation makes a usable ref',
+      /^refs\/gitconnector\/wip\/GrandMax-21ca0a9f\//.test(wip.refFor(OWNER, 'a/b.cs')),
+      wip.refFor(OWNER, 'a/b.cs'));
+  }
+
   // ── Resolving a conflicted file by taking a whole side ─────────────────────────────────
   // The trap: git's --ours/--theirs swap meaning during a rebase, so a button labelled "keep
   // mine" that maps to a fixed flag hands back the OTHER side. That destroys work silently,

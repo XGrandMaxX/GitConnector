@@ -183,6 +183,7 @@ function registerIpc(ipcMain, { repoManager }) {
   // renderer draws whatever the list returns.
   handle('ai:usage', ({ repo, resets }) =>
     require('./connectors').usageAll(repo, { resets }));
+  handle('git:wipRead', ({ repo, owner, file }) => require('./wip').read(repo, owner, file));
   handle('git:conflictInfo', ({ repo, file }) => gitSvc.conflictInfo(repo, file));
   handleMut('git:resolveConflict', ({ repo, file, side }) => gitSvc.resolveConflict(repo, file, side));
   handle('git:lockedFileDiff', ({ repo, file, blob, ref }) => gitSvc.lockedFileDiff(repo, { file, blob, ref }));

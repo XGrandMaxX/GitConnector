@@ -24,6 +24,72 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.23.0
+
+<!-- short
+- **Работу коллеги теперь видно до того, как он её закоммитил** - открыл занятый файл и читаешь, что он делает прямо сейчас.
+-->
+
+<!-- ru
+- **Чужую незакоммиченную работу теперь можно читать.** Раньше открытие занятого файла
+  отвечало «файл заклеймлен, но ещё не менялся - читать нечего», даже когда человек в этот
+  момент в нём печатал: байты существовали, но нигде, куда мог дотянуться коллега.
+
+  Теперь приложение публикует рабочую копию каждого занятого файла, а тот, кто открывает
+  файл, дотягивает **ровно один ref** в этот момент. Сверху пишется, когда работа была
+  опубликована - незакоммиченное меняется, и читать его как окончательное было бы ошибкой.
+
+  **В историю ничего не попадает.** Используется тот же приём, что уже работает в «Incoming
+  files»: файл пишется блобом в собственный ref `refs/gitconnector/wip/...`. Это не ветка -
+  её нет ни в списке веток, ни в логе, ни в мержах. Проверено тестом: после публикации на
+  сервере остаётся ровно одна ветка, локально - ни одного нового коммита.
+
+  **Что не публикуется:** бинарники (NUL в первом блоке - это и есть проверка самого git) и
+  всё крупнее 400 КБ; у Unity-ассета это мегабайты вложенных данных, которые ни на что не
+  отвечают.
+
+  **Ничего лишнего не отправляется.** Файл, совпадающий с общей веткой, не публикуется вовсе;
+  вернул файл к исходному - копия снимается; снял лок - снимается тоже. Показывать работу,
+  которую никто не делает, хуже, чем не показывать ничего.
+
+  **Публикуется из приложения, а не из хуков.** Движок в хуках крутится у всей команды внутри
+  цикла редактирования, и сбой там ломает клеймы всем сразу; удобство не должно иметь такой
+  возможности. Старая сборка просто ничего не публикует, и её владелец видит то же, что и
+  раньше.
+
+  Push идёт одним вызовом на все файлы и только когда что-то изменилось: неизменившийся файл
+  не стоит ничего. Ошибка публикации не показывается - следующий цикл попробует снова.
+-->
+
+- **A teammate's uncommitted work can now be read.** Opening a locked file used to answer
+  "they have claimed the file but have not changed it yet - there is nothing to read", even
+  while the person was typing into it: the bytes existed, just nowhere anyone else could reach.
+
+  The app now publishes the working copy of every file it holds, and whoever opens the file
+  fetches **exactly one ref** at that moment. The panel says when the work was published -
+  uncommitted work moves, and reading it as final would be the one way this misleads.
+
+  **Nothing enters the history.** It uses the same trick "Incoming files" already relies on:
+  the file is written as a blob on a ref of its own, `refs/gitconnector/wip/...`. That is not a
+  branch, so it appears in no branch list, no log and no merge. Asserted by test: after
+  publishing, the server still has exactly one branch and nothing was committed locally.
+
+  **What is never published:** binaries (a NUL byte in the first block, which is git's own
+  test) and anything over 400 KB - in a Unity asset that is megabytes of embedded data that
+  answers nothing.
+
+  **Nothing surplus is sent.** A file identical to the shared branch is not published at all;
+  reverting one withdraws the published copy; releasing the claim withdraws it too. Showing
+  work nobody is doing is worse than showing none.
+
+  **Published by the app, not by the hooks.** The engine the hooks run sits inside every
+  teammate's editing loop, and a fault there breaks claiming for the whole team - a convenience
+  must not be able to do that. An older build simply publishes nothing and sees what it saw
+  before.
+
+  One push covers every file, and only when something changed: an unchanged file costs nothing.
+  A failed publish is not reported - the next cycle tries again.
+
 ## 0.22.1
 
 <!-- short
