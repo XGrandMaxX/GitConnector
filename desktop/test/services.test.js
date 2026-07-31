@@ -2731,6 +2731,28 @@ async function main() {
     check('claude usage: an unused repo is not borrowing another\'s figures',
       cu.forRepo(P.join(tmp, 'OtherProj'), RESET).week.fresh === 500, 'otherproj isolated');
 
+    // ONE USAGE PER MESSAGE, WRITTEN ONCE PER CONTENT BLOCK. A reply made of a thought, some
+    // text and tool calls appears as several records that each repeat the SAME usage object.
+    // Summing them counted the same spend two to four times over on real projects.
+    {
+      const dupFile = P.join(dir, 'dup.jsonl');
+      const block = (id, fresh) => JSON.stringify({
+        timestamp: new Date(Date.now() - 60 * 1000).toISOString(), cwd: repo, requestId: id,
+        message: { id, usage: { input_tokens: fresh, output_tokens: 0 } },
+      }) + '\n';
+      // One message written as three blocks, then a genuinely different message.
+      fs.writeFileSync(dupFile, block('msg_a', 1000) + block('msg_a', 1000) + block('msg_a', 1000) + block('msg_b', 7));
+      const d = cu.forRepo(repo, RESET);
+      check('claude usage: a multi-block reply is counted ONCE, not once per block',
+        d.week.fresh === 150 + 1007, d.week.fresh);
+      fs.rmSync(dupFile, { force: true });
+      delete require.cache[require.resolve('../src/main/claude-usage')];
+    }
+    // Re-require dropped the cache above, so re-read before the checks that follow.
+    const reload = require('../src/main/claude-usage');
+    check('claude usage: ...and the totals survive a reload', reload.forRepo(repo, RESET).week.fresh === 150,
+      reload.forRepo(repo, RESET).week.fresh);
+
     // The bug this was shipped with: a rolling seven days keeps counting spend the weekly
     // reset already forgave, which is how it read tens of millions against a reported 1%.
     const hourAgo = new Date(Date.now() - 3600 * 1000);

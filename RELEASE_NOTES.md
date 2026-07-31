@@ -24,6 +24,41 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.20.3
+
+<!-- short
+- **Расход считался в 2.7-4 раза больше реального** - одно сообщение считалось по нескольку раз. Исправлено.
+-->
+
+<!-- ru
+- **Расход был завышен в 2.7-4 раза.** Claude Code пишет отдельную запись на каждый блок
+  ответа - размышление, текст, каждый вызов инструмента - и в каждой лежит **одна и та же**
+  `usage`: она описывает всё сообщение целиком, а не блок. Мы складывали их все.
+
+  Замерено на двух реальных проектах: 3836 записей на 1202 сообщения (×3.99) и 10694 на 6500
+  (×2.70). DemoGame за неделю: было 3.7M, стало **1.23M**. Теперь каждое сообщение считается
+  один раз - по его id.
+
+- **В панели появилась разбивка:** «из них N ответы · M запись в кэш». Это ответ на вопрос
+  «почему Claude Code под сообщением пишет 2.7k, а неделя выросла заметно сильнее»: подпись под
+  сообщением показывает примерно сам ответ, а основная часть стоимости - это контекст,
+  записанный в кэш. Он тарифицируется, поэтому входит в сумму, но теперь видно, из чего она
+  складывается.
+-->
+
+- **Spend was overcounted by 2.7-4x.** Claude Code writes one record per content block of a
+  reply - the thinking, the text, each tool call - and every one of them repeats the **same**
+  `usage` object: it describes the whole message, not the block. All of them were being summed.
+
+  Measured on two real projects: 3836 records for 1202 messages (x3.99) and 10694 for 6500
+  (x2.70). DemoGame's week went from 3.7M to **1.23M**. Each message is now counted once, by
+  its id.
+
+- **The panel now breaks the figure down:** "of which N replies · M written to cache". That
+  answers why Claude Code's own per-message footer says 2.7k while the week moves by much more:
+  the footer shows roughly the reply itself, while most of the cost is context written to the
+  cache. Cache writes are billed, so they belong in the total - but now you can see the split.
+
 ## 0.20.2
 
 <!-- short

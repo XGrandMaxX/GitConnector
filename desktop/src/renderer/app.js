@@ -4371,6 +4371,14 @@ function paintUsagePop() {
         '<span class="up-left">' + esc(t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) + '</span>' +
         '<b class="up-big">' + esc(fmtTokens(u.week.fresh)) + '</b></div>' +
       '<div class="up-sub">' + esc(t('usage.onThisRepo')) + '</div>' +
+      // Where that figure comes from. Claude Code's own footer reports roughly the reply, while
+      // most of the real cost is context written to the cache - so a correct total looks
+      // impossible to reconcile with what you just read on screen unless it is broken out.
+      (u.week.out != null
+        ? '<div class="up-sub" title="' + esc(t('usage.writeTip')) + '">' +
+            esc(t('usage.breakdown', { out: fmtTokens(u.week.out), write: fmtTokens(u.week.write) })) +
+          '</div>'
+        : '') +
     '</div>' +
 
     '<div class="up-sec">' +

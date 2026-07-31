@@ -99,6 +99,11 @@ function tokensOf(u) {
   return {
     fresh: (u.input_tokens || 0) + (u.output_tokens || 0) + (u.cache_creation_input_tokens || 0),
     cached: u.cache_read_input_tokens || 0,
+    // Kept apart so the panel can show WHERE the figure comes from. Claude Code's own footer
+    // reports roughly the reply itself, while most of the real cost is context written to the
+    // cache - without the split a correct total looks impossible to reconcile.
+    out: u.output_tokens || 0,
+    write: u.cache_creation_input_tokens || 0,
   };
 }
 
@@ -120,12 +125,23 @@ function addLines(rec, text) {
     const u = j && j.message && j.message.usage ? j.message.usage : (j && j.usage);
     const n = tokensOf(u);
     if (!n.fresh && !n.cached) continue;
+    // ONE RECORD PER CONTENT BLOCK, ONE USAGE PER MESSAGE. A reply made of a thought, some
+    // text and three tool calls is written as several records that each repeat the SAME usage
+    // object - it describes the whole message, not the block. Adding them up counted the same
+    // spend again and again: measured across two real projects, 3836 records for 1202 messages
+    // (x3.99) and 10694 for 6500 (x2.70). The message id settles it; requestId agrees with it
+    // exactly, and the per-record uuid does not (it is per block).
+    const id = (j.message && j.message.id) || j.requestId || j.uuid;
+    if (id) {
+      if (rec.ids.has(id)) continue;
+      rec.ids.add(id);
+    }
     const at = Date.parse(j.timestamp || '') || 0;
     if (!at) continue;
     if (at < oldest) oldest = at;
     const slot = Math.floor(at / BUCKET) * BUCKET;
-    const b = rec.buckets.get(slot) || { fresh: 0, cached: 0 };
-    b.fresh += n.fresh; b.cached += n.cached;
+    const b = rec.buckets.get(slot) || { fresh: 0, cached: 0, out: 0, write: 0 };
+    b.fresh += n.fresh; b.cached += n.cached; b.out += n.out; b.write += n.write;
     rec.buckets.set(slot, b);
   }
   return oldest;
@@ -169,7 +185,7 @@ function readTail(file, dir, cutoff) {
   try { st = fs.statSync(file); } catch { return; }
   let rec = seen.get(file);
   const fresh = !rec || st.size < rec.size;
-  if (fresh) rec = { size: 0, dir, buckets: new Map() };
+  if (fresh) rec = { size: 0, dir, buckets: new Map(), ids: new Set() };
   if (!fresh && st.size === rec.size) { seen.set(file, rec); return; }
 
   try {
@@ -266,8 +282,8 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   const fiveFrom = now - 5 * HOUR;
   const read = scanRepo(dirsFor(repoPath), now, from);
 
-  const week = { fresh: 0, cached: 0 };
-  const five = { fresh: 0, cached: 0 };
+  const week = { fresh: 0, cached: 0, out: 0, write: 0 };
+  const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
   for (const full of read) {
     const rec = seen.get(full);
@@ -281,8 +297,8 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
     if (!mine) continue;
     files++;
     for (const [slot, b] of rec.buckets) {
-      if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; }
-      if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; }
+      if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; week.out += b.out; week.write += b.write; }
+      if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; five.out += b.out; five.write += b.write; }
     }
   }
   // `files` is reported so the interface can say "Claude Code is here, but has never been used
