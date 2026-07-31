@@ -24,6 +24,36 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.22.1
+
+<!-- short
+- **Подсказка про занятое имя теперь называет коммит и умеет его показать** одним нажатием.
+-->
+
+<!-- ru
+- **Занятое имя коммита теперь называется целиком, и его можно сразу открыть.** Было просто
+  «Такое имя уже было» - проверить это можно было только вручную, а непроверяемое
+  предупреждение перестают принимать всерьёз. Теперь строка выглядит как
+  `Уже было: "sanctum update #4"` и рядом кнопка **показать**: она открывает All Commits и
+  подставляет это название в поиск.
+
+  Имя показывается в **исходном написании** коммита, а не в том, как вы набрали. Это важно
+  ровно потому, что проверка не различает регистр и пунктуацию: набранное `sanctum update 4`
+  совпадёт с существующим `Sanctum Update#4`, и без исходного написания искать это вручную
+  бессмысленно.
+-->
+
+- **A taken commit name is now quoted in full, and can be opened on the spot.** It used to say
+  only "This name is already used" - which could only be checked by hand, and a warning nobody
+  can verify is one people stop believing. The line now reads
+  `Already used: "sanctum update #4"` with a **show it** button beside it, which opens All
+  Commits with that subject already in the search.
+
+  The name is shown in the commit's **original spelling**, not as you typed it. That matters
+  precisely because the check ignores case and punctuation: typing `sanctum update 4` matches
+  an existing `Sanctum Update#4`, and without the original spelling there is no way to find it
+  by hand.
+
 ## 0.22.0
 
 <!-- short

@@ -973,6 +973,10 @@ const DRIVE = `(() => {
     out.nameEmpty = c('   ').state;
     // Nothing typed yet, and a name with no number at all, must not invent a suggestion.
     out.nameNoNumSuggest = c('Hotfix').suggestion;
+    // A warning that cannot be checked is one people stop believing, so the matched commit is
+    // named in its ORIGINAL spelling even when the typed form differs in case or punctuation.
+    out.takenNames = c('arena update 2').like;
+    out.takenNamesExact = c('Arena Update #1').like;
     // One glyph per kind of file, and different kinds must not share one.
     var kinds = ['A.unity','B.prefab','C.cs','D.shader','E.png','F.meta'].map(function (f) {
       var m = /class="fkind ([a-z-]+)"/.exec(fileIcon(f)); return m ? m[1] : '?';
@@ -1731,6 +1735,9 @@ app.whenReady().then(async () => {
     out.nameSuggest === 'Arena Update #4', JSON.stringify(out.nameSuggest));
   check('...a different series does not borrow those numbers', out.nameOtherFamily === '4', out.nameOtherFamily);
   check('...an empty field says nothing at all', out.nameEmpty === 'empty', out.nameEmpty);
+  check('a taken name is reported WITH the commit it matched',
+    out.takenNames === 'Arena Update #2' && out.takenNamesExact === 'Arena Update #1',
+    JSON.stringify({ punct: out.takenNames, exact: out.takenNamesExact }));
   check('...and a name with no number gets no invented suggestion',
     out.nameNoNumSuggest === null, JSON.stringify(out.nameNoNumSuggest));
   check('a one-letter slip is caught and named',

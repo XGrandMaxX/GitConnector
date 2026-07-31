@@ -3476,6 +3476,7 @@ function commitNameCheck(subject, subjects) {
   }
 
   const isTaken = taken.has(key(raw));
+  const takenAs = isTaken ? (all.find((x) => key(x) === key(raw)) || raw) : null;
   if (!isTaken) {
     // Free as typed - but if it reads like an existing name with a slip, say so. A near-miss
     // creates the same unnavigable history as a duplicate, and is harder to spot afterwards.
@@ -3506,7 +3507,7 @@ function commitNameCheck(subject, subjects) {
     while (used.has(next)) next++;
     suggestion = raw.slice(0, m.index + m[1].length) + next;
   }
-  return { state: 'taken', suggestion, near, num, like: null };
+  return { state: 'taken', suggestion, near, num, like: takenAs };
 }
 
 // repo -> the subjects already in this repository's history. Loaded once and refreshed when
@@ -3554,8 +3555,29 @@ async function renderSubjectHint() {
   // A near-miss is worth more warning than a duplicate, not less: an exact repeat is at least
   // findable afterwards, while "Arena updatea #3" hides from every search for the real name.
   el.innerHTML = '<b>' +
-    esc(r.state === 'similar' ? t('commit.nameSimilar', { name: r.like }) : t('commit.nameTaken')) +
+    esc(r.state === 'similar' ? t('commit.nameSimilar', { name: r.like })
+      : t('commit.nameTakenAs', { name: r.like || typed })) +
     '</b>' + esc(near);
+
+  // Naming the commit is not enough on its own - it has to be checkable. This jumps to All
+  // Commits with that exact subject already in the search, so the claim can be verified in a
+  // click instead of hunted for by hand.
+  if (r.like) {
+    const show = document.createElement('button');
+    show.className = 'sh-use';
+    show.textContent = t('commit.nameShow');
+    show.onclick = (e) => {
+      e.preventDefault();
+      openCommitSearch();
+      const inp = $('csearch-input');
+      inp.value = r.like;
+      commitSearch.q = r.like;
+      computeSearch();
+      updateSearchCount();
+      renderCommitRows(true);
+    };
+    el.appendChild(show);
+  }
   if (r.suggestion) {
     const b = document.createElement('button');
     b.className = 'sh-use';
