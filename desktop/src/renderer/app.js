@@ -661,6 +661,9 @@ async function refreshActiveInner({ claim = true } = {}) {
   if (state.overview.refsSig !== lastRefsSig) {
     lastRefsSig = state.overview.refsSig;
     renderSidebarBranches().catch(() => {});
+    // A pull or a teammate's push can bring in the very name being typed, so the list the
+    // hint checks against is re-read whenever the refs move.
+    subjectCache.delete(state.repo);
   }
   const { status, coordination } = state.overview;
   const changeCount = status.staged.length + status.unstaged.length + status.untracked.length + status.conflicted.length;
@@ -3050,6 +3053,9 @@ async function doCommit() {
       $('commit-msg').value = '';
       $('amend').checked = false;
       saveDraft(); // the draft is spent - it is a commit now
+      $('subject-hint').classList.add('hidden');
+      // The name just used is now taken; the next one must be checked against it.
+      subjectCache.delete(state.repo);
       await refreshActive();
     }
   });
@@ -3299,6 +3305,109 @@ async function loadHistory(showLoad) {
   }
 }
 let historySeq = 0;
+/**
+ * Is this commit subject already taken, and if it is numbered, which number is free?
+ *
+ * Two people naming a commit "Arena Update #3" a week apart is not a merge conflict and git
+ * will not say a word - it just leaves a history nobody can navigate. This answers while the
+ * name is still being typed.
+ *
+ * NUMBERING IS FOUND, NOT REQUIRED. The trailing digits are taken as the number and everything
+ * before them as the family, so "Arena Update #4", "Arena update 4", "Arena Update No. 4" and
+ * "Arena-Update!4" all land in the same family: the separator is punctuation, and punctuation
+ * is exactly what people are inconsistent about. Comparison is case- and punctuation-blind for
+ * the same reason.
+ *
+ * @returns {{state:'empty'|'free'|'taken', suggestion:?string, near:number[], num:?number}}
+ */
+function commitNameCheck(subject, subjects) {
+  const raw = String(subject || '').trim().replace(/\s+/g, ' ');
+  if (!raw) return { state: 'empty', suggestion: null, near: [], num: null };
+  const all = Array.isArray(subjects) ? subjects : [];
+  // Punctuation-blind key: "Arena Update #3" and "arena-update 3" are the same name.
+  const key = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
+  const taken = new Set(all.map(key));
+
+  // The family is whatever comes before the trailing number.
+  const m = /^(.*?)(\d+)\s*$/.exec(raw);
+  const num = m ? parseInt(m[2], 10) : null;
+  const family = m ? key(m[1]) : null;
+
+  const near = [];
+  if (family !== null) {
+    for (const s of all) {
+      const mm = /^(.*?)(\d+)\s*$/.exec(String(s || '').trim());
+      if (!mm || key(mm[1]) !== family) continue;
+      const n = parseInt(mm[2], 10);
+      if (Number.isFinite(n) && !near.includes(n)) near.push(n);
+    }
+    near.sort((a, b) => a - b);
+  }
+
+  const isTaken = taken.has(key(raw));
+  if (!isTaken) return { state: 'free', suggestion: null, near, num };
+
+  // Taken. Offer the next number that is not: one past the highest reads as "carry on", which
+  // is what people mean, and only if that is somehow occupied does it hunt for a gap.
+  let suggestion = null;
+  if (num !== null) {
+    const used = new Set(near);
+    let next = Math.max(num, near.length ? near[near.length - 1] : num) + 1;
+    while (used.has(next)) next++;
+    suggestion = raw.slice(0, m.index + m[1].length) + next;
+  }
+  return { state: 'taken', suggestion, near, num };
+}
+
+// repo -> the subjects already in this repository's history. Loaded once and refreshed when
+// the refs move, so typing costs nothing.
+const subjectCache = new Map();
+
+async function loadSubjects(force) {
+  const repo = state.repo;
+  if (!repo) return [];
+  const hit = subjectCache.get(repo);
+  if (hit && !force) return hit;
+  const list = await invoke('git:subjects', { repo, limit: 2000 }).catch(() => null);
+  const arr = Array.isArray(list) ? list : [];
+  subjectCache.set(repo, arr);
+  return arr;
+}
+
+/** Say whether the name being typed has been used, and offer the next free number if it has. */
+async function renderSubjectHint() {
+  const el = $('subject-hint');
+  const input = $('commit-subject');
+  if (!el || !input) return;
+  const typed = input.value;
+  const r = commitNameCheck(typed, await loadSubjects(false));
+  if (r.state === 'empty') { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.className = 'subject-hint ' + r.state;
+  // The neighbours matter as much as the verdict: seeing "already: 1, 2, 3" is what tells you
+  // the numbering is a real series rather than a coincidence.
+  const near = r.near && r.near.length
+    ? ' · ' + t('commit.nameNear', { list: r.near.slice(-6).join(', ') })
+    : '';
+  if (r.state === 'free') {
+    el.innerHTML = '<b>' + esc(t('commit.nameFree')) + '</b>' + esc(near);
+    return;
+  }
+  el.innerHTML = '<b>' + esc(t('commit.nameTaken')) + '</b>' + esc(near);
+  if (r.suggestion) {
+    const b = document.createElement('button');
+    b.className = 'sh-use';
+    b.textContent = t('commit.nameUse', { name: r.suggestion });
+    b.onclick = (e) => {
+      e.preventDefault();
+      input.value = r.suggestion;
+      input.focus();
+      renderSubjectHint().catch(() => {});
+    };
+    el.appendChild(b);
+  }
+}
+
 async function loadHistoryInner() {
   const seq = ++historySeq;
   const forRepo = state.repo;
@@ -5821,7 +5930,14 @@ function wire() {
     el.value = el.value.replace(/\s/g, '_');
     el.setSelectionRange(at, at);
   };
-  $("commit-subject").oninput = saveDraft;
+  // Debounced: the check is against a list already in memory, but repainting on every
+  // keystroke makes the hint flicker while a name is half-typed.
+  let hintTimer = null;
+  $("commit-subject").oninput = () => {
+    saveDraft();
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => renderSubjectHint().catch(() => {}), 180);
+  };
   $("commit-msg").oninput = saveDraft;
   wireTerminal();
   $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);

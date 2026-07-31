@@ -271,6 +271,28 @@ async function commitCount(repo) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Just the commit subjects, for checking a name against what already exists.
+ *
+ * Deliberately not `log()`: that carries graph data the caller does not need, and this is
+ * asked for while somebody is typing. Reaches further back than the history view does, since
+ * the duplicate being guarded against - "Arena Update #3" a second time - is usually older
+ * than the last screenful.
+ */
+async function subjects(repo, limit = 2000) {
+  const raw = await out(repo, [
+    'log',
+    `--max-count=${limit}`,
+    '--exclude=refs/remotes/*/claude-connector',
+    '--exclude=refs/claude-connector/*',
+    '--exclude=refs/heads/claude-connector',
+    '--exclude=refs/remotes/*/HEAD',
+    '--all',
+    '--pretty=format:%s',
+  ]);
+  return raw ? raw.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+}
+
 async function log(repo, limit = 200) {
   const fmt = ['%H', '%h', '%P', '%an', '%ae', '%ct', '%s', '%D'].join(SEP);
   // Hide the coordination lock-registry from the history graph (excludes must precede --all).
@@ -1416,6 +1438,7 @@ module.exports = {
   upstreamStale,
   status,
   log,
+  subjects,
   branches,
   refsSignature,
   diff,

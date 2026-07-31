@@ -944,6 +944,33 @@ const DRIVE = `(() => {
     out.splitHasBothSides = !!(host.querySelector('.sd-del') && host.querySelector('.sd-add'));
     out.splitKeepsGap = !!host.querySelector('.sd-gap');
   })();
+  // ---- "has this commit name been used?" ----
+  // Two "Arena Update #3" a week apart is not a conflict git ever mentions; it just leaves a
+  // history nobody can navigate. The check has to see through the punctuation people are
+  // inconsistent about, and offer the next number rather than only complaining.
+  (function () {
+    var hist = ['Arena Update #1', 'Arena Update #2', 'arena-update 3', 'Map update #4', 'Hotfix'];
+    var c = function (s) { return commitNameCheck(s, hist); };
+
+    out.nameFree = c('Arena Update #4').state;
+    out.nameTaken = c('Arena Update #2').state;
+    // Same name, different punctuation and case - still the same name.
+    out.namePunct = c('arena update 2').state;
+    out.nameCase = c('ARENA UPDATE #1').state;
+    out.namePlainDupe = c('Hotfix').state;
+    out.namePlainFree = c('Hotfix 2').state;
+
+    // The family is found across mixed separators: #1, #2 and "arena-update 3" are one series.
+    out.nameNear = c('Arena Update #2').near.join(',');
+    // Taken -> offer the next number that is not, keeping the user's own spelling.
+    out.nameSuggest = c('Arena Update #2').suggestion;
+    // A different family must not borrow another's numbers.
+    out.nameOtherFamily = c('Map update #4').near.join(',');
+    out.nameEmpty = c('   ').state;
+    // Nothing typed yet, and a name with no number at all, must not invent a suggestion.
+    out.nameNoNumSuggest = c('Hotfix').suggestion;
+  })();
+
   // ---- the setup gate offers every agent, not just Claude ----
   // Coordination is enforced by the hooks, so an agent left unconnected edits files without
   // claiming them. The picker has to show each one and let them be connected independently.
@@ -1646,6 +1673,22 @@ app.whenReady().then(async () => {
   for (const t of out.tabs || []) check('detail tab "' + t.tab + '" opens', t.visible);
   check('Coordination opens', out.coordVisible === true);
   check('...its nav icon is a drawn glyph, not an emoji', out.coordIconIsSvg === true);
+  check('a commit name that has not been used reads as free', out.nameFree === 'free', out.nameFree);
+  check('...and one that has reads as taken', out.nameTaken === 'taken', out.nameTaken);
+  check('...through the punctuation people are inconsistent about',
+    out.namePunct === 'taken' && out.nameCase === 'taken',
+    JSON.stringify({ punct: out.namePunct, caseless: out.nameCase }));
+  check('...for names with no number too',
+    out.namePlainDupe === 'taken' && out.namePlainFree === 'free',
+    JSON.stringify({ dupe: out.namePlainDupe, free: out.namePlainFree }));
+  check('...the rest of the series is listed, across mixed separators',
+    out.nameNear === '1,2,3', out.nameNear);
+  check('...and the next free number is offered in the user\'s own spelling',
+    out.nameSuggest === 'Arena Update #4', JSON.stringify(out.nameSuggest));
+  check('...a different series does not borrow those numbers', out.nameOtherFamily === '4', out.nameOtherFamily);
+  check('...an empty field says nothing at all', out.nameEmpty === 'empty', out.nameEmpty);
+  check('...and a name with no number gets no invented suggestion',
+    out.nameNoNumSuggest === null, JSON.stringify(out.nameNoNumSuggest));
   check('the setup gate lists every AI agent, not just Claude',
     out.setupRows === 3 && out.setupNamesCodex === true,
     JSON.stringify({ rows: out.setupRows, codex: out.setupNamesCodex }));

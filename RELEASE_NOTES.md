@@ -24,6 +24,53 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.21.0
+
+<!-- short
+- **Подсказка при вводе названия коммита:** занято имя или свободно, какие номера уже были, и следующий свободный - в одно нажатие.
+-->
+
+<!-- ru
+- **При вводе названия коммита теперь видно, было ли такое имя.** Под полем: «Имя свободно»
+  или «Такое имя уже было», рядом - какие номера этой серии уже заняты, и кнопка взять
+  следующий свободный.
+
+  Пример: набираете `Arena Update #2`, а он уже был - панель покажет «уже есть: 1, 2, 3» и
+  предложит `Arena Update #4`. Два одинаковых `Arena Update #3` с разницей в неделю git никак
+  не отметит: он просто оставит историю, по которой невозможно ориентироваться.
+
+  **Нумерация распознаётся, а не требуется.** Число берётся с конца, всё до него - это серия,
+  поэтому `Arena Update #4`, `Arena update 4`, `Arena Update No. 4` и `Arena-Update!4` попадают
+  в одну серию: разделитель - это пунктуация, а именно в ней люди и расходятся. Сравнение не
+  различает регистр и пунктуацию по той же причине. Номер предлагается в вашем же написании.
+
+  Имена без номера тоже проверяются - просто на точный повтор. Соседняя серия свои номера
+  не одалживает.
+
+  История читается один раз (до 2000 названий) и перечитывается, когда ветки сдвинулись -
+  после своего коммита, пула или пуша коллеги. Набор текста не стоит ничего.
+-->
+
+- **Typing a commit name now says whether it has been used.** Under the field: "Name is free"
+  or "This name is already used", the numbers of that series that are taken, and a button that
+  takes the next free one.
+
+  Type `Arena Update #2` when it already exists and it shows "already: 1, 2, 3" and offers
+  `Arena Update #4`. Two identical `Arena Update #3` a week apart is something git will never
+  mention - it just leaves a history nobody can navigate.
+
+  **Numbering is found, not required.** The trailing digits are the number and everything
+  before them is the series, so `Arena Update #4`, `Arena update 4`, `Arena Update No. 4` and
+  `Arena-Update!4` all land together: the separator is punctuation, and punctuation is exactly
+  what people are inconsistent about. Matching ignores case and punctuation for the same
+  reason, and the suggestion keeps your own spelling.
+
+  Names with no number are checked too, for an exact repeat. A neighbouring series never lends
+  its numbers.
+
+  The history is read once (up to 2000 names) and re-read when the refs move - after your own
+  commit, a pull, or a teammate's push. Typing costs nothing.
+
 ## 0.20.4
 
 <!-- short

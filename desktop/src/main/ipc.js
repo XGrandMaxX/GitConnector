@@ -115,6 +115,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:aheadBehind', ({ repo, ref }) => gitSvc.aheadBehind(repo, ref));
   handle('git:status', ({ repo }) => gitSvc.status(repo));
   handle('git:log', ({ repo, limit }) => gitSvc.log(repo, limit));
+  handle('git:subjects', ({ repo, limit }) => gitSvc.subjects(repo, limit));
   handle('git:branches', ({ repo }) => gitSvc.branches(repo));
   handle('git:tags', ({ repo }) => gitSvc.tags(repo));
   handle('git:stashes', ({ repo }) => gitSvc.stashes(repo));

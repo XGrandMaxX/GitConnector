@@ -1245,3 +1245,18 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .up-pw s.lvl-ok { background: var(--green); }
 .up-pw s.lvl-warn { background: var(--gold); }
 .up-pw s.lvl-hot { background: var(--red); }
+
+/* Whether the commit name being typed has been used before. Sits under the field, quiet when
+   the name is free and loud only when it is not - a warning that shouts every keystroke stops
+   being read within a day. */
+.subject-hint {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 4px 2px 0; font-size: calc(10.5px * var(--fs)); color: var(--text-faint);
+}
+.subject-hint.free b { color: var(--green); font-weight: 600; }
+.subject-hint.taken b { color: var(--gold); font-weight: 600; }
+.sh-use {
+  padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px;
+  background: none; color: var(--accent); font: inherit; cursor: pointer;
+}
+.sh-use:hover { background: var(--accent); color: #fff; }
