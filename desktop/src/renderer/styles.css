@@ -1293,3 +1293,25 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .subject-badge.free { background: rgba(76, 175, 125, .18); color: var(--green); }
 .subject-badge.taken { background: rgba(216, 166, 87, .2); color: var(--gold); }
 .subject-badge.similar { background: rgba(229, 104, 107, .2); color: var(--red); }
+
+/* A conflicted file needs a decision, not a diff. Both sides are offered by name - never by
+   git's --ours/--theirs, which swap meaning during a rebase - with the difference underneath
+   so the choice is made looking at what actually differs. */
+.conflict-pane { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.cf-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.cf-head b { font-size: calc(13px * var(--fs)); }
+.cf-head span { color: var(--text-faint); font-size: calc(10.5px * var(--fs)); }
+.cf-sides { display: flex; gap: 10px; }
+.cf-side {
+  flex: 1; display: flex; flex-direction: column; gap: 3px; padding: 11px 13px; text-align: left;
+  border: 1px solid var(--line-2); border-radius: var(--radius);
+  background: var(--panel); color: var(--text); font: inherit; cursor: pointer;
+}
+.cf-side b { font-size: calc(12px * var(--fs)); }
+.cf-side span { color: var(--text-faint); font-size: calc(10.5px * var(--fs)); }
+.cf-side:hover { border-color: var(--accent); background: var(--hover); }
+.cf-side[data-side="mine"]:hover b { color: var(--accent); }
+.cf-side[data-side="server"]:hover b { color: var(--gold); }
+.cf-side[data-gone="1"] { opacity: .8; }
+.cf-side[data-gone="1"] span { color: var(--red); }
+.cf-note { margin-top: 10px; color: var(--text-faint); font-size: calc(10.5px * var(--fs)); line-height: 1.5; }

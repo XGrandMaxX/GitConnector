@@ -2856,6 +2856,67 @@ async function renderFullFile(file, staged) {
   // and a button that quietly stages everything is not a hunk button.
   renderDiff(pane, d.text, null);
 }
+/**
+ * The choice a conflicted file actually needs: whose copy wins.
+ *
+ * Both sides are offered by name rather than by git's --ours/--theirs, because those swap
+ * meaning during a rebase and a button that hands back the opposite side is how work gets
+ * destroyed. The mapping is done in the main process, which knows what operation is running.
+ *
+ * The difference between the two sides is drawn underneath, so the decision is made looking at
+ * what actually differs instead of from the file name.
+ */
+async function renderConflictPane(file) {
+  const pane = $('diff');
+  pane.innerHTML = '';
+  const info = await invoke('git:conflictInfo', { repo: state.repo, file }).catch(() => null);
+  if (!info || !info.ok) { pane.textContent = t('conflict.gone'); return; }
+
+  const box = document.createElement('div');
+  box.className = 'conflict-pane';
+  const side = (which, label, gone) =>
+    '<button class="cf-side" data-side="' + which + '"' + (gone ? ' data-gone="1"' : '') + '>' +
+      '<b>' + esc(label) + '</b>' +
+      '<span>' + esc(gone ? t('conflict.deletedThere') : t('conflict.keepWhole')) + '</span>' +
+    '</button>';
+  box.innerHTML =
+    '<div class="cf-head"><b>' + esc(t('conflict.title')) + '</b>' +
+      '<span>' + esc(t(info.rebase ? 'conflict.duringRebase' : 'conflict.duringMerge')) + '</span></div>' +
+    '<div class="cf-sides">' +
+      side('mine', t('conflict.mine'), info.mineDeleted) +
+      side('server', t('conflict.server'), info.serverDeleted) +
+    '</div>' +
+    '<div class="cf-note">' + esc(t('conflict.note')) + '</div>';
+  pane.appendChild(box);
+
+  for (const b of box.querySelectorAll('.cf-side')) {
+    b.onclick = async () => {
+      const which = b.dataset.side;
+      // Taking a side throws the other one away, and there is no undo once the index is
+      // rewritten - so it is confirmed, naming which side is being kept.
+      const label = which === 'mine' ? t('conflict.mine') : t('conflict.server');
+      if (!(await confirmDialog(t('conflict.confirm', { side: label, file }), { danger: true }))) return;
+      const r = await invoke('git:resolveConflict', { repo: state.repo, file, side: which });
+      if (!r || r.ok === false) { toast((r && r.error) || t('conflict.failed'), 'err'); return; }
+      toast(t('conflict.resolved', { side: label }), 'ok');
+      clearFilePreview();
+      await refreshActive();
+    };
+  }
+
+  // The two sides, side by side, under the buttons.
+  if (info.tooBig) {
+    const big = document.createElement('div');
+    big.className = 'bin-note';
+    big.textContent = t('conflict.tooBig', { n: fmtBytes(info.bytes) });
+    pane.appendChild(big);
+  } else if (info.text) {
+    const host = document.createElement('div');
+    pane.appendChild(host);
+    renderSplitDiff(host, info.text);
+  }
+}
+
 async function selectFile(file, staged, keep) {
   state.selected = { file, staged };
   // Record what is now on screen, so the poll's renderChanges leaves it alone until this
@@ -2865,6 +2926,11 @@ async function selectFile(file, staged, keep) {
   if (!keep) renderChanges();
   $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
   updateDiffModeBtn();
+  // A conflicted file gets a decision, not a diff. Until now the only way out of one was
+  // Discard, which silently means "take the server's copy and lose mine" - the destructive
+  // choice, offered as if it were the only one.
+  const conflicted = (state.overview && state.overview.status.conflicted) || [];
+  if (conflicted.includes(file)) return renderConflictPane(file);
   if (await previewBinary(file)) return;
   // Untracked files aside: their ordinary view is already the whole file.
   const isUntrackedRow = !staged && (state.overview && state.overview.status.untracked || []).includes(file);

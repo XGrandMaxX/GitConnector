@@ -2792,6 +2792,65 @@ async function main() {
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   }
 
+  // ── Resolving a conflicted file by taking a whole side ─────────────────────────────────
+  // The trap: git's --ours/--theirs swap meaning during a rebase, so a button labelled "keep
+  // mine" that maps to a fixed flag hands back the OTHER side. That destroys work silently,
+  // which is why the mapping is asserted in both operations.
+  {
+    const cw = P.join(tmp, 'conflict');
+    fs.mkdirSync(cw, { recursive: true });
+    const g = (...a) => require('child_process').execFileSync('git', a, { cwd: cw, encoding: 'utf8' });
+    g('init', '-q', '-b', 'main');
+    g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T');
+    fs.writeFileSync(P.join(cw, 'f.txt'), 'base\n');
+    g('add', '.'); g('commit', '-qm', 'base');
+    // `main` stands in for the server; `feature` is where this person works. That is the way
+    // round it actually happens: you sit on your own branch and pull the server into it.
+    fs.writeFileSync(P.join(cw, 'f.txt'), 'SERVER\n');
+    g('commit', '-qam', 'server');
+    g('checkout', '-qb', 'feature', 'HEAD~1');
+    fs.writeFileSync(P.join(cw, 'f.txt'), 'MINE\n');
+    g('commit', '-qam', 'mine');
+
+    // MERGE: on my branch, merging the server in. HEAD is mine, the incoming side is theirs.
+    try { g('merge', 'main'); } catch { /* expected to conflict */ }
+    const inMerge = await gitSvc.conflictInfo(cw, 'f.txt');
+    check('conflict: both sides are read from the index', inMerge.ok === true && !inMerge.rebase,
+      JSON.stringify({ ok: inMerge.ok, rebase: inMerge.rebase }));
+    check('conflict: during a merge "mine" maps to --ours', gitSvc.sideFlag(cw, 'mine') === '--ours');
+    check('conflict: ...and "server" to --theirs', gitSvc.sideFlag(cw, 'server') === '--theirs');
+    let r = await gitSvc.resolveConflict(cw, 'f.txt', 'mine');
+    check('conflict: taking my side keeps MY bytes', r.ok === true &&
+      fs.readFileSync(P.join(cw, 'f.txt'), 'utf8').trim() === 'MINE',
+      fs.readFileSync(P.join(cw, 'f.txt'), 'utf8').trim());
+    check('conflict: ...and marks it resolved, so a commit is not refused',
+      !/^UU/m.test(g('status', '--porcelain')), g('status', '--porcelain').trim());
+    g('commit', '-qm', 'merged');
+
+    // REBASE: replaying feature onto main. Now HEAD is the SERVER's copy, so the flags flip.
+    g('checkout', '-q', 'feature');
+    fs.writeFileSync(P.join(cw, 'f.txt'), 'MINE2\n');
+    g('commit', '-qam', 'mine2');
+    try { g('rebase', 'main'); } catch { /* expected to conflict */ }
+    const inRebase = await gitSvc.conflictInfo(cw, 'f.txt');
+    check('conflict: a rebase is detected as such', inRebase.rebase === true, JSON.stringify(inRebase.rebase));
+    check('conflict: during a rebase "mine" flips to --theirs', gitSvc.sideFlag(cw, 'mine') === '--theirs');
+    check('conflict: ...and "server" to --ours', gitSvc.sideFlag(cw, 'server') === '--ours');
+    r = await gitSvc.resolveConflict(cw, 'f.txt', 'mine');
+    // A rebase replays one commit at a time, so the side being kept is whichever of MY commits
+    // is in flight - not necessarily the newest. What must never happen is the server's copy
+    // coming back from a button that says "mine", which is what a fixed flag would do here.
+    check('conflict: taking my side mid-rebase never hands back the server copy',
+      r.ok === true && fs.readFileSync(P.join(cw, 'f.txt'), 'utf8').trim() !== 'SERVER',
+      fs.readFileSync(P.join(cw, 'f.txt'), 'utf8').trim());
+    try { g('rebase', '--abort'); } catch {}
+
+    check('conflict: a file that is not conflicted says so',
+      (await gitSvc.conflictInfo(cw, 'nope.txt')).ok === false, 'clean file');
+    check('conflict: a nonsense side is refused rather than guessed',
+      (await gitSvc.resolveConflict(cw, 'f.txt', 'whatever')).ok === false, 'bad side');
+  }
+
   // ── Codex (ChatGPT) spend, from its own rollout logs ───────────────────────────────────
   // Its token maths differs from Claude's in two ways that are easy to get wrong: cached input
   // is INCLUDED in input_tokens, and reasoning tokens are already part of output_tokens. And

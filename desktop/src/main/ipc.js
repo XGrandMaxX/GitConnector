@@ -183,6 +183,8 @@ function registerIpc(ipcMain, { repoManager }) {
   // renderer draws whatever the list returns.
   handle('ai:usage', ({ repo, resets }) =>
     require('./connectors').usageAll(repo, { resets }));
+  handle('git:conflictInfo', ({ repo, file }) => gitSvc.conflictInfo(repo, file));
+  handleMut('git:resolveConflict', ({ repo, file, side }) => gitSvc.resolveConflict(repo, file, side));
   handle('git:lockedFileDiff', ({ repo, file, blob, ref }) => gitSvc.lockedFileDiff(repo, { file, blob, ref }));
   handle('git:remoteHasRegistry', ({ repo, url }) => gitSvc.remoteHasRegistry(repo, url));
   handle('git:testRemote', ({ repo, url }) => gitSvc.testRemote(repo, url));

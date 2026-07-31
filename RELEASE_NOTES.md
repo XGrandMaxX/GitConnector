@@ -24,6 +24,51 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.22.0
+
+<!-- short
+- **Конфликты теперь решаются, а не только дискардятся:** справа выбор «мой вариант» или «серверный», с разницей под ним.
+-->
+
+<!-- ru
+- **У конфликтного файла справа появилась панель выбора.** Раньше выйти из конфликта можно
+  было только через Discard - а это молча означает «взять серверную копию и потерять свою»,
+  то есть самый разрушительный вариант подавался как единственный.
+
+  Теперь две кнопки: **Мой вариант** и **Серверный вариант**, под ними - разница между ними
+  сплитом, чтобы решать глядя на то, что реально отличается, а не по имени файла. Выбор
+  спрашивает подтверждение и называет, какую сторону оставляем: вторая отбрасывается, отменить
+  нельзя. После выбора файл сразу помечается решённым, иначе следующий коммит отказал бы с
+  сообщением, которое никто не связывает с нажатой кнопкой.
+
+  Случай «на одной стороне файл удалён» показывается отдельно, а не молчит.
+
+  **Важная деталь, из-за которой это легко сломать:** у git флаги `--ours`/`--theirs` меняются
+  местами во время rebase - там ваши коммиты накатываются поверх серверных, и HEAD это сервер.
+  Кнопка, прибитая к фиксированному флагу, во время rebase вернула бы **противоположную**
+  сторону и молча уничтожила работу. Операция определяется, стороны сопоставляются за вас, и
+  на это есть тесты в обоих режимах.
+-->
+
+- **A conflicted file now gets a chooser in the right pane.** The only way out of a conflict
+  used to be Discard - which silently means "take the server's copy and lose mine", the most
+  destructive option offered as if it were the only one.
+
+  There are two buttons now, **My version** and **Server version**, with the difference between
+  them drawn underneath as a split, so the decision is made looking at what actually differs
+  rather than at a file name. Choosing asks for confirmation and names the side being kept: the
+  other is discarded and it cannot be undone. The file is marked resolved immediately, since
+  leaving it merely written back makes the next commit refuse with a message nobody connects to
+  the button they just pressed.
+
+  "Deleted on this side" is stated rather than left silent.
+
+  **The detail that makes this easy to get wrong:** git's `--ours`/`--theirs` swap meaning
+  during a rebase - your commits are replayed on top of the server's, so HEAD is the server. A
+  button wired to a fixed flag would hand back the **opposite** side mid-rebase and destroy
+  work silently. The operation is detected, the sides are mapped for you, and both modes are
+  covered by tests.
+
 ## 0.21.2
 
 <!-- short

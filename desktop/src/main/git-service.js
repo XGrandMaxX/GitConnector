@@ -794,6 +794,76 @@ async function lockedFileDiff(repo, { file, blob, ref } = {}) {
   return { ok: true, text };
 }
 
+/**
+ * A conflicted file, as two whole sides plus the difference between them.
+ *
+ * "Mine" and "theirs" are NOT fixed to git's --ours/--theirs: during a rebase your commits are
+ * replayed ON TOP of the upstream, so HEAD is the server and --ours means the server's copy.
+ * Labelling the buttons from the flag name would offer "keep mine" and hand back the other
+ * side - the one mistake in this feature that silently destroys work. The operation in
+ * progress is detected and the mapping flipped, and every caller goes through sideFlag().
+ */
+function rebaseInProgress(repo) {
+  const g = path.join(repo, '.git');
+  return fs.existsSync(path.join(g, 'rebase-merge')) || fs.existsSync(path.join(g, 'rebase-apply'));
+}
+
+/** Which git flag actually means "the side the user calls mine" right now. */
+function sideFlag(repo, side) {
+  const rebase = rebaseInProgress(repo);
+  if (side === 'mine') return rebase ? '--theirs' : '--ours';
+  return rebase ? '--ours' : '--theirs';
+}
+
+async function conflictInfo(repo, file) {
+  if (!file) return { ok: false, reason: 'no-file' };
+  // Stage 2 is one side, stage 3 the other, both already in the index - no checkout needed.
+  const raw = await out(repo, ['ls-files', '-u', '--', file]);
+  if (!raw) return { ok: false, reason: 'not-conflicted' };
+  const stages = {};
+  for (const line of raw.split('\n')) {
+    const m = /^\d+\s+([0-9a-f]{40})\s+(\d)\t/.exec(line);
+    if (m) stages[m[2]] = m[1];
+  }
+  const rebase = rebaseInProgress(repo);
+  // Map the raw stages onto the words the person actually thinks in.
+  const mineSha = rebase ? stages['3'] : stages['2'];
+  const serverSha = rebase ? stages['2'] : stages['3'];
+  const info = {
+    ok: true, rebase, file,
+    // A side missing means it was deleted there - a real and confusing case, so it is named.
+    mineDeleted: !mineSha, serverDeleted: !serverSha,
+  };
+  if (!mineSha || !serverSha) return info;
+  const d = await runGit(repo, ['diff', '--no-color', mineSha, serverSha]);
+  const text = (d && d.stdout) || '';
+  if (text.length > LOCKED_DIFF_LIMIT) return { ...info, tooBig: true, bytes: text.length };
+  return { ...info, text };
+}
+
+/**
+ * Resolve one conflicted file by taking a whole side, then marking it resolved.
+ *
+ * The file is staged afterwards on purpose: leaving it merely written back keeps git in a
+ * conflicted state that looks resolved on screen, and the next commit refuses with a message
+ * nobody connects to the button they just pressed.
+ */
+async function resolveConflict(repo, file, side) {
+  if (!file || (side !== 'mine' && side !== 'server')) return { ok: false, error: 'bad request' };
+  const flag = sideFlag(repo, side);
+  let r = await runGit(repo, ['checkout', flag, '--', file]);
+  if (r.code !== 0) {
+    // Deleted on the side being taken: there is no content to check out, so the resolution is
+    // the deletion itself.
+    const rm = await runGit(repo, ['rm', '-f', '--', file]);
+    if (rm.code !== 0) return { ok: false, error: (r.stderr || rm.stderr || '').trim() };
+    return { ok: true, deleted: true };
+  }
+  const add = await runGit(repo, ['add', '--', file]);
+  if (add.code !== 0) return { ok: false, error: (add.stderr || '').trim() };
+  return { ok: true };
+}
+
 async function deleteRemoteBranch(repo, remote, branch) {
   const r = String(remote || '').trim();
   const name = String(branch || '').replace(new RegExp('^' + r + '/'), '').trim();
@@ -1469,6 +1539,9 @@ module.exports = {
   setRemoteUrl,
   deleteRemoteBranch,
   lockedFileDiff,
+  conflictInfo,
+  resolveConflict,
+  sideFlag,
   remoteHasRegistry,
   testRemote,
   remoteNameProblem,
