@@ -3525,14 +3525,118 @@ async function loadSubjects(force) {
   return arr;
 }
 
+/**
+ * Recent commit names that match what is being typed.
+ *
+ * Naming a commit is mostly recalling how the last one was named, and that answer is already
+ * in the history - so it is offered rather than remembered. Matching is case-blind, because
+ * nobody types "Build" with the same capitals twice, and the history is already newest-first,
+ * so recency needs no sorting: whatever matched most recently is simply found first.
+ *
+ * A name that starts with what was typed beats one that merely contains it - typing "Build 1."
+ * means the beginning of a name, not a fragment buried in one.
+ */
+function subjectSuggestions(typed, subjects, limit = 4) {
+  const q = String(typed || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (q.length < 2) return [];
+  const key = (s) => s.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
+  const seen = new Set();
+  const starts = [], holds = [];
+  for (const s of subjects || []) {
+    const text = String(s || '').trim();
+    if (!text) continue;
+    const low = text.toLowerCase();
+    const k = key(text);
+    if (!k || seen.has(k)) continue;
+    if (low.startsWith(q)) { seen.add(k); starts.push(text); }
+    else if (low.includes(q)) { seen.add(k); holds.push(text); }
+    if (starts.length >= limit) break;
+  }
+  return starts.concat(holds).slice(0, limit);
+}
+
+/** Which suggestion the keyboard is on, and what is currently offered. */
+const sugg = { items: [], cur: -1 };
+
+/**
+ * Draw the matches, each offering the number that is actually free.
+ *
+ * The row leads with what you would commit, not with what exists: an existing name is by
+ * definition taken, so filling the field with it verbatim only moves the work along one step.
+ * The name it came from is shown underneath, because that is what makes the offer trustworthy.
+ */
+function renderSubjectSuggestions(typed, subjects) {
+  const host = $('subject-sugg');
+  if (!host) return;
+  const found = subjectSuggestions(typed, subjects);
+  // Once the field already holds one of them exactly, the list has nothing left to offer.
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  // Deduplicated by what would be COMMITTED, not by where it came from. A whole series maps
+  // onto one free number - #1, #2 and #3 all point at #4 - and offering that number three
+  // times over is three rows saying one thing. Measured on the real history: typing "Build 1."
+  // produced the identical suggestion three times.
+  const byUse = new Set();
+  sugg.items = [];
+  for (const text of found) {
+    const next = commitNameCheck(text, subjects).suggestion;
+    const use = next || text;
+    if (same(use, typed) || byUse.has(use.toLowerCase())) continue;
+    byUse.add(use.toLowerCase());
+    // No numbering to advance means the offer IS an existing name; saying so keeps it useful
+    // for recall without pretending it is free.
+    sugg.items.push({ use, from: next ? text : '', taken: !next });
+  }
+  sugg.cur = -1;
+  if (!sugg.items.length) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+
+  host.innerHTML = sugg.items.map((it, i) =>
+    '<div class="ss-row" data-i="' + i + '">' +
+      '<span class="ss-use">' + esc(it.use) + '</span>' +
+      (it.from ? '<span class="ss-from">' + esc(t('commit.after', { name: it.from })) + '</span>'
+        : it.taken ? '<span class="ss-from taken">' + esc(t('commit.alreadyThere')) + '</span>' : '') +
+    '</div>').join('');
+  host.classList.remove('hidden');
+  for (const row of host.querySelectorAll('.ss-row')) {
+    // mousedown, not click: the field loses focus first otherwise and the list is gone by the
+    // time the click lands.
+    row.onmousedown = (e) => { e.preventDefault(); acceptSuggestion(+row.dataset.i); };
+  }
+}
+
+function highlightSuggestion(i) {
+  const host = $('subject-sugg');
+  sugg.cur = i;
+  for (const row of host.querySelectorAll('.ss-row')) {
+    row.classList.toggle('on', +row.dataset.i === i);
+  }
+}
+
+function acceptSuggestion(i) {
+  const it = sugg.items[i];
+  if (!it) return;
+  const input = $('commit-subject');
+  input.value = it.use;
+  input.focus();
+  closeSuggestions();
+  renderSubjectHint().catch(() => {});
+}
+
+function closeSuggestions() {
+  sugg.items = []; sugg.cur = -1;
+  const host = $('subject-sugg');
+  if (host) { host.classList.add('hidden'); host.innerHTML = ''; }
+}
+
 /** Say whether the name being typed has been used, and offer the next free number if it has. */
 async function renderSubjectHint() {
   const el = $('subject-hint');
   const input = $('commit-subject');
   if (!el || !input) return;
   const typed = input.value;
-  const r = commitNameCheck(typed, await loadSubjects(false));
+  const subjects = await loadSubjects(false);
+  const r = commitNameCheck(typed, subjects);
   const badge = $('subject-badge');
+  renderSubjectSuggestions(typed, subjects);
 
   // A good name needs no sentence: a tick in the field says it, and the words are kept for
   // the cases that need a decision. Nothing on screen has to be read when nothing is wrong.
@@ -6169,6 +6273,24 @@ function wire() {
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => renderSubjectHint().catch(() => {}), 180);
   };
+  // Arrows move through the offers, Enter takes one, Escape dismisses them. Enter only when a
+  // row is actually picked - otherwise it would hijack the key from somebody who has finished
+  // typing and simply wants to move on.
+  $("commit-subject").onkeydown = (e) => {
+    if (!sugg.items.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const n = sugg.items.length;
+      highlightSuggestion(((sugg.cur < 0 ? (step > 0 ? -1 : 0) : sugg.cur) + step + n) % n);
+    } else if ((e.key === 'Enter' || e.key === 'Tab') && sugg.cur >= 0) {
+      e.preventDefault();
+      acceptSuggestion(sugg.cur);
+    } else if (e.key === 'Escape') {
+      closeSuggestions();
+    }
+  };
+  $("commit-subject").onblur = () => setTimeout(closeSuggestions, 120);
   $("commit-msg").oninput = saveDraft;
   wireTerminal();
   $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);

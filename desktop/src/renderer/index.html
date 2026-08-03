@@ -144,6 +144,10 @@
                   <div class="subject-wrap">
                     <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" />
                     <span id="subject-badge" class="subject-badge hidden"></span>
+                    <!-- Recent commit names that match what is being typed. Naming a commit is
+                         mostly recalling how the last one was named, and the answer is already
+                         in the history - so it is offered instead of remembered. -->
+                    <div id="subject-sugg" class="subject-sugg hidden"></div>
                   </div>
                   <div id="subject-hint" class="subject-hint hidden"></div>
                   <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>

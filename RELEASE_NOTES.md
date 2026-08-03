@@ -24,6 +24,56 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.23.1
+
+<!-- short
+- **Поле названия коммита подсказывает из недавних:** пишешь `Build 1.` - предлагает `Build 1.360 fix #4`.
+-->
+
+<!-- ru
+- **Поле названия коммита теперь подсказывает варианты из недавних коммитов.** Набираешь
+  `Build 1.` - под полем появляется `Build 1.360 fix #4` с подписью `после "Build 1.360 fix #3"`.
+  Стрелки вверх/вниз выбирают, Enter или Tab подставляют, Esc убирает.
+
+  **Строка предлагает то, что вы бы закоммитили, а не то, что уже есть.** Существующее имя по
+  определению занято, поэтому вместо него подставляется следующий свободный номер серии, а
+  само имя-предшественник написано снизу - чтобы предложению можно было верить.
+
+  **Регистр не имеет значения:** `build 1.`, `Build 1.` и `BUILD 1.` дают одно и то же. Никто
+  не пишет `Build` дважды одинаково.
+
+  **Серия предлагается один раз.** Проверил на вашей настоящей истории: до этого `Build 1.`
+  выдавало `Build 1.360 fix #4` **трижды** - от #1, от #2 и от #3. Вся серия ведёт к одному
+  свободному номеру, и повторять его - это три строки, говорящие одно.
+
+  Имя без номера (например `Sanctum fix`) тоже предлагается - как напоминание - но помечается
+  `уже существует`, чтобы его не закоммитили повторно по инерции.
+
+  Совпадение в начале имени идёт раньше совпадения где-то в середине: набранное `Build 1.` -
+  это начало названия, а не кусок посреди чужого.
+-->
+
+- **The commit name field now suggests from recent commits.** Type `Build 1.` and
+  `Build 1.360 fix #4` appears below it, labelled `after "Build 1.360 fix #3"`. Arrow keys move
+  through the offers, Enter or Tab takes one, Escape dismisses them.
+
+  **A row offers what you would commit, not what already exists.** An existing name is by
+  definition taken, so the next free number in that series is offered instead, with the name it
+  follows underneath - which is what makes the offer trustworthy.
+
+  **Capitals do not matter:** `build 1.`, `Build 1.` and `BUILD 1.` give the same answers.
+  Nobody types `Build` the same way twice.
+
+  **A series is offered once.** Checked against your real history: `Build 1.` used to produce
+  `Build 1.360 fix #4` **three times** - from #1, from #2 and from #3. A whole series leads to
+  one free number, and repeating it is three rows saying one thing.
+
+  A name with no number (`Sanctum fix`) is still offered, as recall, but marked `already
+  exists` so it is not committed again out of habit.
+
+  A match at the start of a name ranks above one buried in the middle: typing `Build 1.` means
+  the beginning of a name, not a fragment of somebody else's.
+
 ## 0.23.0
 
 <!-- short

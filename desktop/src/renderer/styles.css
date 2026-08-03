@@ -1315,3 +1315,21 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .cf-side[data-gone="1"] { opacity: .8; }
 .cf-side[data-gone="1"] span { color: var(--red); }
 .cf-note { margin-top: 10px; color: var(--text-faint); font-size: calc(10.5px * var(--fs)); line-height: 1.5; }
+
+/* Recent commit names that match what is being typed. Naming a commit is mostly recalling how
+   the last one was named, and that answer is already in the history. Each row leads with what
+   you would actually commit - the next free number - with the name it came from underneath. */
+.subject-sugg {
+  position: absolute; left: 0; right: 0; top: calc(100% + 3px); z-index: 40;
+  max-height: 190px; overflow-y: auto;
+  border: 1px solid var(--line-2); border-radius: var(--radius);
+  background: var(--tip-bg); box-shadow: 0 8px 22px rgba(0, 0, 0, .42);
+}
+.ss-row { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.ss-row:last-child { border-bottom: 0; }
+.ss-row:hover, .ss-row.on { background: var(--sel); }
+.ss-use { display: block; color: var(--text); font-size: calc(11.5px * var(--fs));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-from { display: block; margin-top: 1px; color: var(--text-faint);
+  font-size: calc(10px * var(--fs)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-from.taken { color: var(--gold); }

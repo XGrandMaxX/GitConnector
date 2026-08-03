@@ -975,6 +975,36 @@ const DRIVE = `(() => {
     out.nameNoNumSuggest = c('Hotfix').suggestion;
     // A warning that cannot be checked is one people stop believing, so the matched commit is
     // named in its ORIGINAL spelling even when the typed form differs in case or punctuation.
+    // Suggestions: recall, not memory. History is newest-first, so recency needs no sorting.
+    // Newest first, as git log gives them. 'Build 1.360 Fix #4' is a TRUE duplicate of the
+    // first (case only); '#3' is a different name and must stay.
+    var recent = ['Build 1.360 fix #4','Build 1.360 Fix #4','Threadweaver sprite update','build 1.360 fix #3','Old build 1.2 thing'];
+    var sg = subjectSuggestions('Build 1.', recent);
+    out.sgFirst = sg[0];                 // newest match leads
+    out.sgLast = sg[sg.length - 1];      // a mere fragment ranks last
+    out.sgPrefix = sg.join(' | ');
+    out.sgCaseBlind = subjectSuggestions('build 1.', recent).join(' | ');
+    out.sgUpper = subjectSuggestions('BUILD 1.', recent).join(' | ');
+    // A fragment buried in a name still matches, but never ahead of a name that starts with it.
+    out.sgOrder = subjectSuggestions('build 1.2', recent).join(' | ');
+    out.sgTooShort = subjectSuggestions('B', recent).length;
+    out.sgNone = subjectSuggestions('zzzz', recent).length;
+    // Near-duplicates differing only in case/punctuation are one entry, not two.
+    // The true duplicate collapses; '#3' survives as its own name.
+    out.sgDedup = subjectSuggestions('build 1.360 f', recent).join(' | ');
+    // A whole series maps onto ONE free number, so it must be offered once - on the real
+    // history 'Build 1.' produced the same suggestion three times, from #1, #2 and #3.
+    var series = ['Build 1.360 fix #3','Build 1.360 fix #2','Build 1.360 fix #1','Hotfix'];
+    paintSetupAgents([]); // (unrelated host, keeps the probe's DOM tidy)
+    renderSubjectSuggestions('Build 1.', series);
+    var srows = document.querySelectorAll('#subject-sugg .ss-row');
+    out.sgRows = srows.length;
+    out.sgRowText = srows[0] && srows[0].querySelector('.ss-use').textContent;
+    out.sgRowFrom = srows[0] && srows[0].querySelector('.ss-from').textContent;
+    // A name with no number to advance is offered for recall, marked as already existing.
+    renderSubjectSuggestions('Hotfi', series);
+    var hrow = document.querySelector('#subject-sugg .ss-row .ss-from');
+    out.sgTakenLabel = !!(hrow && hrow.classList.contains('taken'));
     out.takenNames = c('arena update 2').like;
     out.takenNamesExact = c('Arena Update #1').like;
     // One glyph per kind of file, and different kinds must not share one.
@@ -1735,6 +1765,22 @@ app.whenReady().then(async () => {
     out.nameSuggest === 'Arena Update #4', JSON.stringify(out.nameSuggest));
   check('...a different series does not borrow those numbers', out.nameOtherFamily === '4', out.nameOtherFamily);
   check('...an empty field says nothing at all', out.nameEmpty === 'empty', out.nameEmpty);
+  check('typing the start of a name leads with the most recent match',
+    out.sgFirst === 'Build 1.360 fix #4', out.sgPrefix);
+  check('...whatever the capitals', out.sgCaseBlind === out.sgPrefix && out.sgUpper === out.sgPrefix,
+    JSON.stringify({ lower: out.sgCaseBlind, upper: out.sgUpper }));
+  check('...a fragment inside a name matches, but ranks last',
+    out.sgOrder === 'Old build 1.2 thing' && out.sgLast === 'Old build 1.2 thing',
+    JSON.stringify({ frag: out.sgOrder, last: out.sgLast }));
+  check('...one or two letters are not enough to offer anything', out.sgTooShort === 0);
+  check('...and nothing matching offers nothing', out.sgNone === 0);
+  check('...a name repeated in different capitals is one offer, while a different number stays',
+    out.sgDedup === 'Build 1.360 fix #4 | build 1.360 fix #3', out.sgDedup);
+  check('a whole series is offered as ONE next number, not once per member',
+    out.sgRows === 1 && out.sgRowText === 'Build 1.360 fix #4',
+    JSON.stringify({ rows: out.sgRows, text: out.sgRowText }));
+  check('...naming which commit it follows', /Build 1.360 fix #3/.test(out.sgRowFrom || ''), out.sgRowFrom);
+  check('...and a name with no number is marked as already existing', out.sgTakenLabel === true);
   check('a taken name is reported WITH the commit it matched',
     out.takenNames === 'Arena Update #2' && out.takenNamesExact === 'Arena Update #1',
     JSON.stringify({ punct: out.takenNames, exact: out.takenNamesExact }));
