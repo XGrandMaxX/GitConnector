@@ -108,6 +108,41 @@ function tokensOf(u) {
 }
 
 /**
+ * What the four kinds of token actually cost, relative to one input token.
+ *
+ * These are the published price ratios, and they are the SAME for every Claude model - Sonnet
+ * is $3/$15 per Mtok, Opus $15/$75, Haiku $0.80/$4, all 1:5 - so one set of weights covers a
+ * mixed week without knowing which model ran when. Cache writes are 1.25x an input token and
+ * cache reads 0.1x.
+ *
+ * WHY THIS REPLACED "FRESH TOKENS". Counting input+output+cache-writes and leaving cache reads
+ * out entirely understated the real figure by 4.4x on a measured week here: 8.9 M reported
+ * against 38.9 M weighted, and the single largest component - 261 M of re-reads, 26.1 M once
+ * weighted - was the one being discarded. Re-reads are cheap per token, not free, and there
+ * are hundreds of millions of them; dropping them answered "how much did this cost" with the
+ * smallest part of the answer.
+ *
+ * It is a cost-weighted ESTIMATE, not Anthropic's own accounting - that is not published. It
+ * tracks real spend far better than a raw token count, and two people's figures become
+ * comparable, which raw tokens never were.
+ */
+const WEIGHTS = { input: 1, write: 1.25, read: 0.1, out: 5 };
+
+/**
+ * Add the weighted total to a bucket of counts.
+ *
+ * fresh = input + out + write, so the plain input part is fresh - out - write and the whole sum
+ * collapses to: fresh + 0.25*write + 0.1*read + 4*out.
+ */
+function weigh(b) {
+  if (!b) return b;
+  b.weighted = Math.round(
+    b.fresh + (WEIGHTS.write - 1) * b.write + WEIGHTS.read * b.cached + (WEIGHTS.out - 1) * b.out
+  );
+  return b;
+}
+
+/**
  * Read whatever has been appended to one transcript since last time.
  *
  * Truncation or replacement (size smaller than remembered) restarts that file rather than
@@ -305,6 +340,7 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   }
   // `files` is reported so the interface can say "Claude Code is here, but has never been used
   // on this repository" instead of vanishing and looking broken.
+  weigh(week); weigh(five);
   return { ok: true, week, five, files, prompts: recentPrompts(mine, 3),
     searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
 }
@@ -380,4 +416,4 @@ function recentPrompts(files, limit) {
   return turns.slice(-Math.max(1, limit || 3)).reverse();
 }
 
-module.exports = { forRepo, slugFor, projectDir, dirsFor, insideRepo, tokensOf, lastReset, recentPrompts };
+module.exports = { weigh, forRepo, slugFor, projectDir, dirsFor, insideRepo, tokensOf, lastReset, recentPrompts };

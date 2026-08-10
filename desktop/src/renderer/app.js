@@ -4832,17 +4832,21 @@ function paintUsagePop() {
     // Everything below is THIS repository's real spend - other projects are never counted,
     // and no figure is derived from a limit the app cannot read.
     '<div class="up-stats">' +
-      stat(t('usage.weekLbl'), fmtTokens(u.week.fresh), t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) +
-      stat(t('usage.fiveLbl'), fmtTokens(u.five.fresh), t('usage.cachedShort', { n: fmtTokens(u.five.cached) }),
-        t('usage.cachedTip')) +
+      stat(t('usage.weekLbl'), fmtTokens(u.week.weighted != null ? u.week.weighted : u.week.fresh),
+        t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) +
+      stat(t('usage.fiveLbl'), fmtTokens(u.five.weighted != null ? u.five.weighted : u.five.fresh),
+        t('usage.fiveSub'), t('usage.weightedTip')) +
     '</div>' +
     // Where the weekly figure comes from. Claude Code's own footer reports roughly the reply,
     // while most of the real cost is context written to the cache - so a correct total looks
     // impossible to reconcile with what you just read on screen unless it is broken out.
     (u.week.out != null
       ? '<div class="up-split" title="' + esc(t('usage.writeTip')) + '">' +
-          esc(t('usage.breakdown', { out: fmtTokens(u.week.out), write: fmtTokens(u.week.write),
-            read: fmtTokens(u.week.cached) })) +
+          esc(t('usage.breakdown', {
+            out: fmtTokens(u.week.out * 5),
+            write: fmtTokens(u.week.write * 1.25),
+            read: fmtTokens(u.week.cached * 0.1),
+          })) +
         '</div>'
       : '') +
 

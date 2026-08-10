@@ -1151,7 +1151,9 @@ const DRIVE = `(() => {
     out.usageWeekBig = bigs.indexOf('40.0M') >= 0;
     out.usageFiveBig = bigs.indexOf('3.0M') >= 0;
     out.usageNamesRepo = /this repository|репозитори/.test(pop.textContent || '');
-    out.usageCacheNamed = /1\\.05B/.test(pop.textContent || '');
+    // The breakdown shows each part ALREADY WEIGHTED, so the four numbers visibly add up to
+    // the headline: 1.05B of re-reads is 105.0M of cost, not 1.05B of it.
+    out.usageCacheNamed = /105\\.0M/.test(pop.textContent || '');
     out.usageResetShown = Array.prototype.some.call(pop.querySelectorAll('.up-x2'),
       function (e) { return /\\dd|\\dh|reset|сброс/.test(e.textContent || ''); });
 

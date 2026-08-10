@@ -54,7 +54,12 @@ function tokensOf(u) {
   const input = u.input_tokens || 0;
   const cached = u.cached_input_tokens || 0;
   // Cached input is re-sent context, not new spend; output already includes reasoning.
-  return { fresh: Math.max(0, input - cached) + (u.output_tokens || 0), cached };
+  return {
+    fresh: Math.max(0, input - cached) + (u.output_tokens || 0),
+    cached,
+    out: u.output_tokens || 0,
+    write: u.cache_write_input_tokens || 0,
+  };
 }
 
 /** The per-turn usage on a `token_count` event, wherever the shape puts it. */
@@ -77,8 +82,8 @@ function addLines(rec, text) {
     if (!at) continue;
     if (at < oldest) oldest = at;
     const slot = Math.floor(at / BUCKET) * BUCKET;
-    const b = rec.buckets.get(slot) || { fresh: 0, cached: 0 };
-    b.fresh += n.fresh; b.cached += n.cached;
+    const b = rec.buckets.get(slot) || { fresh: 0, cached: 0, out: 0, write: 0 };
+    b.fresh += n.fresh; b.cached += n.cached; b.out += n.out; b.write += n.write;
     rec.buckets.set(slot, b);
   }
   return oldest;
@@ -198,8 +203,8 @@ function forRepo(repoPath, from, now) {
 
   const at = now || Date.now();
   const fiveFrom = at - 5 * HOUR;
-  const week = { fresh: 0, cached: 0 };
-  const five = { fresh: 0, cached: 0 };
+  const week = { fresh: 0, cached: 0, out: 0, write: 0 };
+  const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
   const mine = [];
   for (const full of rolloutFiles(at)) {
@@ -213,10 +218,13 @@ function forRepo(repoPath, from, now) {
     mine.push(full);
     files++;
     for (const [slot, b] of rec.buckets) {
-      if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; }
-      if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; }
+      if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; week.out += b.out; week.write += b.write; }
+      if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; five.out += b.out; five.write += b.write; }
     }
   }
+  // Same cost weighting as the Claude reader, so two connectors are comparable.
+  const { weigh } = require('./claude-usage');
+  weigh(week); weigh(five);
   return { ok: true, week, five, files, prompts: recentPrompts(mine, 3), searched: sessionsRoot() };
 }
 

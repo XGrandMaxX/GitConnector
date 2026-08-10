@@ -2758,6 +2758,25 @@ async function main() {
 
     const a = cu.forRepo(repo, RESET);
     check('claude usage: reads transcripts', a.ok === true, JSON.stringify(a));
+    // COST WEIGHTING. Raw tokens with cache re-reads dropped understated a measured week 4.4x,
+    // because the re-reads - cheap each, hundreds of millions of them - were the largest part.
+    {
+      const b = { fresh: 8.9e6, out: 440e3, write: 8.4e6, cached: 261e6 };
+      cu.weigh(b);
+      check('weighting: matches the hand calculation on a real week',
+        Math.round(b.weighted / 1e5) === 389, b.weighted);
+      check('weighting: ...and is 4.4x the raw figure that hid the re-reads',
+        (b.weighted / b.fresh).toFixed(1) === '4.4', (b.weighted / b.fresh).toFixed(1));
+      // Each component carries its published ratio.
+      check('weighting: a reply costs 5x an input token',
+        cu.weigh({ fresh: 100, out: 100, write: 0, cached: 0 }).weighted === 500, 'out x5');
+      check('weighting: a cache write costs 1.25x',
+        cu.weigh({ fresh: 100, out: 0, write: 100, cached: 0 }).weighted === 125, 'write x1.25');
+      check('weighting: a cache re-read costs 0.1x, not nothing',
+        cu.weigh({ fresh: 0, out: 0, write: 0, cached: 1000 }).weighted === 100, 're-read x0.1');
+      check('weighting: plain input is the unit',
+        cu.weigh({ fresh: 700, out: 0, write: 0, cached: 0 }).weighted === 700, 'input x1');
+    }
     check('claude usage: counts sessions started in a SUBFOLDER of the repo',
       a.week.fresh === 190, a.week.fresh);
     check('claude usage: ...but not a different project that slugs alike',

@@ -24,6 +24,70 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.25.0
+
+<!-- short
+- **Расход считается по реальной стоимости:** перечитывания кэша больше не выбрасываются, цифра была занижена в 4.4 раза.
+-->
+
+<!-- ru
+- **Формула расхода переписана - старая занижала в 4.4 раза.** Считались «свежие» токены (вход +
+  ответы + запись кэша), а **перечитывание кэша выбрасывалось совсем**. Разбор реальной недели:
+
+  | часть | токенов | вес | стоимость |
+  |---|---|---|---|
+  | вход | 60K | x1 | 60K |
+  | запись кэша | 8.4M | x1.25 | 10.5M |
+  | **перечитывание кэша** | **261M** | **x0.1** | **26.1M** |
+  | ответы | 440K | x5 | 2.2M |
+  | | | | **38.9M** |
+
+  Показывали 8.9M. Самая крупная часть - перечитывания: поштучно они дешёвые, но их сотни
+  миллионов, и выбрасывать их значило отвечать на вопрос «сколько это стоило» самой мелкой
+  частью ответа.
+
+  Веса - это опубликованные ценовые пропорции, и они **одинаковы для всех моделей Claude**
+  (Sonnet $3/$15, Opus $15/$75, Haiku $0.80/$4 - везде 1:5), поэтому смешанная неделя сходится
+  без знания, какая модель когда работала. То же взвешивание применено к Codex, так что два
+  коннектора наконец сравнимы между собой.
+
+  Это оценка стоимости, а не собственный учёт Anthropic - он не публикуется. Но с реальным
+  расходом она соотносится несравнимо лучше сырого счёта, и цифры двух человек теперь можно
+  сравнивать: раньше это было бессмысленно.
+
+- **Разбивка стала читаемой.** Каждая часть показана уже **взвешенной**, поэтому четыре числа
+  под заголовком складываются в него же. Раньше строка «+21M кэш» стояла рядом с итогом, в
+  который не входила, - сравнивать их было не с чем.
+-->
+
+- **The spend formula is rewritten - the old one understated by 4.4x.** It counted "fresh"
+  tokens (input + replies + cache writes) and **discarded cache re-reads entirely**. A real week,
+  broken down:
+
+  | part | tokens | weight | cost |
+  |---|---|---|---|
+  | input | 60K | x1 | 60K |
+  | cache writes | 8.4M | x1.25 | 10.5M |
+  | **cache re-reads** | **261M** | **x0.1** | **26.1M** |
+  | replies | 440K | x5 | 2.2M |
+  | | | | **38.9M** |
+
+  8.9M was being shown. The largest part is the re-reads: cheap each, hundreds of millions of
+  them, and dropping them answered "what did this cost" with the smallest piece of the answer.
+
+  The weights are the published price ratios, and they are **the same for every Claude model**
+  (Sonnet $3/$15, Opus $15/$75, Haiku $0.80/$4 - all 1:5), so a mixed week adds up without
+  knowing which model ran when. The same weighting is applied to Codex, so the two connectors
+  are finally comparable with each other.
+
+  It is an estimate of cost, not Anthropic's own accounting, which is not published. But it
+  tracks real spend far better than a raw count, and two people's figures can now be compared -
+  which they could not before.
+
+- **The breakdown is readable.** Each part is shown **already weighted**, so the four numbers
+  under the headline add up to it. Previously "+21M cache" sat beside a total it was not part
+  of, with nothing to compare it against.
+
 ## 0.24.1
 
 <!-- short
