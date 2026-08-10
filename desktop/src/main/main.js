@@ -376,7 +376,7 @@ async function pollActiveRepo() {
     // not awaited and never surfaced: it is a convenience riding on the poll, and a slow or
     // refused push must not delay the interface or produce an error nobody asked for.
     if (summary && summary.owner) {
-      require('./wip').publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin')
+      require('./wip').publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin', summary.integrationBranch || '')
         .catch(() => {});
     }
     // Is anyone waiting on anything right now - us on a file, or a teammate on us? That is

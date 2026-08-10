@@ -2924,6 +2924,28 @@ async function main() {
     check('wip: releasing the claim withdraws it as well',
       (await wip.read(B, OWNER, 'Player.cs')).ok === false, 'gone with the claim');
 
+    // THE REPORTED CASE. Committing locally without pushing leaves the working copy identical
+    // to your OWN head, so a head-based comparison published nothing - while the teammate still
+    // had the old bytes and was told "only they have it". What matters is whether the file
+    // differs from the branch the TEAM shares: work that has left neither the editor nor the
+    // machine are the same thing to everybody else.
+    gg(A, 'push', '-q', 'origin', 'HEAD:refs/heads/dev');
+    gg(A, 'fetch', '-q', 'origin');
+    fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player { void Sprint() {} }\n');
+    gg(A, 'commit', '-qam', 'committed locally, never pushed');
+    await wip.publish(A, OWNER, mine, 'origin', 'dev');
+    const local = await wip.read(B, OWNER, 'Player.cs');
+    check('wip: work COMMITTED locally but not pushed is published too',
+      local.ok === true && /Sprint/.test(local.text || ''),
+      JSON.stringify({ ok: local.ok, has: /Sprint/.test(local.text || '') }));
+
+    // Unity scenes are text and run to megabytes; the old ceiling was the diff-drawing one and
+    // silently excluded exactly the files this exists for.
+    fs.writeFileSync(P.join(A, 'Big.unity'), 'x: 1\n'.repeat(200000));
+    check('wip: a megabyte-sized scene is publishable', wip.publishable(A, 'Big.unity') === true, '1.2MB');
+    fs.writeFileSync(P.join(A, 'Huge.unity'), 'x: 1\n'.repeat(900000));
+    check('wip: ...but there is still a ceiling', wip.publishable(A, 'Huge.unity') === false, '5.4MB');
+
     check('wip: an owner id with punctuation makes a usable ref',
       /^refs\/gitconnector\/wip\/GrandMax-21ca0a9f\//.test(wip.refFor(OWNER, 'a/b.cs')),
       wip.refFor(OWNER, 'a/b.cs'));

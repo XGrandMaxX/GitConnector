@@ -68,7 +68,17 @@ async function out(args, cwd) {
 }
 
 const REF_ROOT = 'refs/gitconnector/wip';
-/** The same ceiling the diff panes use: past this it is embedded data, not lines. */
+/**
+ * Two ceilings, because they answer two different questions.
+ *
+ * PUBLISH_MAX is how big a file may be to be worth sending at all. It used to be the same
+ * 400 KB the diff panes use, which quietly excluded exactly the files this exists for: a Unity
+ * scene or prefab is text, runs to megabytes, and is the thing two people most need not to
+ * collide over. Raised so scenes actually travel - the binary test below still keeps textures
+ * out, and a file is only sent when its bytes changed.
+ */
+const PUBLISH_MAX = 3 * 1024 * 1024;
+/** How much DIFF is worth drawing. Past this it stops answering "what changed here". */
 const MAX_BYTES = 400 * 1024;
 
 /** A stable, filesystem-safe piece of an owner id ("GrandMax#21ca0a9f" -> "GrandMax-21ca0a9f"). */
@@ -84,7 +94,7 @@ function refFor(ownerId, relPath) {
 function publishable(root, relPath) {
   let st;
   try { st = fs.statSync(path.join(root, relPath)); } catch { return false; }
-  if (!st.isFile() || st.size > MAX_BYTES) return false;
+  if (!st.isFile() || st.size > PUBLISH_MAX) return false;
   // A NUL byte in the first block is git's own test for "binary", and it is the right one:
   // a diff of binary content is noise at any size.
   try {
@@ -129,10 +139,25 @@ const published = new Map();
  * @param mine    the caller's own active claims ([{ path }])
  * @param remote  where to push
  */
-async function publish(root, owner, mine, remote = 'origin') {
+async function publish(root, owner, mine, remote = 'origin', integrationBranch = '') {
   const seen = published.get(root) || new Map();
   const specs = [];
   const live = new Set();
+
+  /**
+   * What "unchanged" is measured against: the branch the TEAM shares, not this machine's HEAD.
+   *
+   * Comparing with local HEAD was wrong in the most ordinary case there is. Commit your work
+   * without pushing it and the working copy matches your own HEAD exactly - so nothing was
+   * published, while a teammate still had the old bytes and was told there was nothing to
+   * read. Which is precisely the report: "their branch: dev, only they have it". Measured
+   * against the shared branch, work that has left neither your editor nor your machine both
+   * count as work in progress, because to everybody else they are the same thing.
+   */
+  const base = integrationBranch
+    ? (await out(['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${integrationBranch}`], root)) ||
+      (await out(['rev-parse', '--verify', '--quiet', integrationBranch], root)) || 'HEAD'
+    : 'HEAD';
 
   for (const lock of mine || []) {
     const rel = lock && lock.path;
@@ -142,9 +167,9 @@ async function publish(root, owner, mine, remote = 'origin') {
     if (!blob) continue;
     // Identical to what is already on the server: nothing to say.
     if (seen.get(rel) === blob) continue;
-    // Identical to HEAD: there is no work in progress to show, and publishing it would be
-    // noise. Any previously published copy is withdrawn below.
-    const head = await out(['rev-parse', '--verify', '--quiet', `HEAD:${rel}`], root);
+    // Identical to what the team already has: there is no work in progress to show, and
+    // publishing it would be noise. Any previously published copy is withdrawn below.
+    const head = await out(['rev-parse', '--verify', '--quiet', `${base}:${rel}`], root);
     if (head === blob) { seen.delete(rel); specs.push(`:${refFor(owner, rel)}`); continue; }
     const commit = await commitSingleFile(root, rel, blob);
     if (!commit) continue;
@@ -194,4 +219,4 @@ async function read(root, ownerId, relPath, remote = 'origin') {
   return { ok: true, text, at: when };
 }
 
-module.exports = { publish, read, refFor, ownerKey, publishable, REF_ROOT, MAX_BYTES };
+module.exports = { publish, read, refFor, ownerKey, publishable, REF_ROOT, MAX_BYTES, PUBLISH_MAX };

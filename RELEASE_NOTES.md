@@ -24,6 +24,49 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.24.1
+
+<!-- short
+- **Чтение чужой работы наконец работает:** публикуется и то, что закоммичено локально, и Unity-сцены.
+-->
+
+<!-- ru
+- **Публиковалось не то, что нужно - исправлено.** Сравнение шло с **локальным HEAD автора**, а
+  не с общей веткой. В самом обычном случае это ломало всё: человек закоммитил у себя и не
+  запушил - его рабочая копия совпадает с его же HEAD, публиковать «нечего», а у коллеги при
+  этом старые байты и надпись «есть только у них». Ровно то, что было на скрине.
+
+  Теперь сравнение с той веткой, которую делит команда. И незакоммиченное, и закоммиченное
+  локально - для всех остальных это одно и то же: работа, которой у них нет.
+
+- **Unity-сцены и префабы не публиковались вовсе.** Порог был тот же, что у отрисовки диффа -
+  400 КБ, - и молча отсекал именно те файлы, ради которых всё это делалось: сцена это текст на
+  несколько мегабайт и самое конфликтное, что есть в проекте. Теперь до 3 МБ. Бинарники
+  по-прежнему не уходят, и файл отправляется только когда его байты изменились.
+
+- **Сообщения перестали врать.** Было «обновите после того, как они запушат» - это неправда,
+  приложение публикует само. Теперь: «их приложение ещё не опубликовало этот файл, появится
+  само» и отдельно «читать нечего: файл совпадает с общей веткой».
+-->
+
+- **The wrong thing was being published - fixed.** The comparison was against the author's
+  **local HEAD** rather than the shared branch. In the most ordinary case that broke everything:
+  commit locally without pushing and your working copy matches your own HEAD exactly, so nothing
+  was published - while the teammate still had the old bytes and was told "only they have it".
+  Exactly what the screenshot showed.
+
+  It is now measured against the branch the team shares. Work that has left neither the editor
+  nor the machine is the same thing to everybody else: work they do not have.
+
+- **Unity scenes and prefabs were never published at all.** The ceiling was the diff-drawing one
+  - 400 KB - and it silently excluded precisely the files this exists for: a scene is text, runs
+  to megabytes, and is the most collision-prone thing in the project. Now 3 MB. Binaries still
+  never travel, and a file is only sent when its bytes changed.
+
+- **The messages stopped lying.** "Fetch again after they push" was untrue - the app publishes by
+  itself. It now says "their app has not published this file yet, it will appear on its own", and
+  separately "nothing to read: this file matches the shared branch".
+
 ## 0.24.0
 
 <!-- short
