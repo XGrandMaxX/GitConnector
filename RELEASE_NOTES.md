@@ -24,6 +24,64 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.24.0
+
+<!-- short
+- **Чужие залоченные файлы больше не попадают в Stage**, Force unlock не морозит окно, а из очереди сразу отдаёт файл вам.
+-->
+
+<!-- ru
+- **Файл, который держит коллега, больше нельзя добавить в Stage.** Коммит был защищён, а
+  Stage - нет, хотя решение принимается именно там: можно было собрать индекс из чужого файла,
+  посмотреть на готовый коммит и упереться в отказ только в самом конце.
+
+  Проверка стоит **на канале**, а не на кнопке, поэтому её не обходит ни один путь: кнопка
+  Stage, «Stage all», двойной клик по файлу, двойной клик по папке, контекстное меню файла и
+  папки. Отдельно закрыт **«Stage hunk»** - он идёт мимо через `git apply --cached`, и одна
+  строка за раз это ровно тот способ, которым чужой файл всё-таки попал бы в коммит.
+
+  Не блокируются: свой лок, построчный клейм коллеги (это информация, а не стена) и протухший.
+  Это то же правило `busy`, что применяет PreToolUse-хук - приложение и хук не могут говорить
+  про один файл разное. Если выделено 50 файлов, а заняты два - 48 уйдут в Stage, а про два
+  будет сказано, кто их держит: отказ всей пачки заставлял бы обходить защиту, а не пользоваться
+  ей.
+
+- **Force unlock больше не морозит окно.** Он ждал сетевой push, хотя запись в реестр локальная
+  и мгновенная - работа была сделана задолго до того, как гас индикатор. Теперь список
+  обновляется сразу, а отправка уходит в фон.
+
+- **Force unlock из очереди сразу отдаёт файл вам.** Если вы стоите за файлом в очереди, снятие
+  чужого лока и ваш клейм пишутся **одной** записью в реестр - между ними нет момента, в
+  который файл мог бы перехватить кто-то ещё, и ваша запись в очереди снимается тем же
+  действием. Без очереди поведение прежнее: лок просто снимается, файл никем молча не
+  занимается.
+-->
+
+- **A file a teammate is holding can no longer be staged.** Committing was guarded; staging was
+  not - although staging is where the decision is really made. You could build an index out of
+  somebody's locked file, look at a finished commit, and be stopped only at the very end.
+
+  The check sits on the **channel**, not on a button, so no path slips past it: the Stage
+  button, "Stage all", double-click on a file, double-click on a folder, and both context
+  menus. **"Stage hunk"** is closed separately - it reaches the index through
+  `git apply --cached`, and one hunk at a time is exactly how a claimed file would have got
+  committed anyway.
+
+  Not blocked: your own claim, a teammate's line-level claim (information, not a wall), and an
+  expired one. That is the same `busy` rule the PreToolUse hook applies, so the app and the hook
+  cannot disagree about one file. With fifty files selected and two held, forty-eight still go
+  in and the two are named with who holds them - refusing the lot would make people work around
+  the guard rather than with it.
+
+- **Force unlock no longer freezes the window.** It waited on a network push although the
+  registry write is local and instant - the work was finished long before the spinner stopped.
+  The list updates at once and the push goes out behind it.
+
+- **Force unlock while queued hands you the file.** If you are waiting for a file, clearing
+  their lock and claiming it for you are written as **one** registry commit - there is no moment
+  in between for anybody else to take it, and your queue entry goes with it. Without a queue
+  entry the behaviour is unchanged: the lock is cleared and the file is not silently claimed.
+
 ## 0.23.1
 
 <!-- short

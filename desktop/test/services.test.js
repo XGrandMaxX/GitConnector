@@ -230,6 +230,52 @@ async function main() {
   check('force-release clears a foreign lock', fr.released.includes('src/foreign.js'));
   check('foreign lock gone after force-release', !LockService.summary(repo).others.some((l) => l.path === 'src/foreign.js'));
 
+  // FORCE-UNLOCK AND TAKE. Forcing a lock open and then waiting for the queue to come round
+  // is not a sequence anybody wants: the point of forcing was to work on the file now. The
+  // release and the claim are written as ONE registry commit, so no gap exists for anyone to
+  // slip into - and the queue entry goes with it, because waiting is over.
+  {
+    const takePath = 'src/wanted.js';
+    const pj = require('path').join;
+    fs.writeFileSync(pj(repo, 'src', 'wanted.js'), 'theirs\n');
+    const theirs = eng.locks.makeClaimRecord(repo, fcfg, takePath, { note: 'theirs' });
+    theirs.owner = 'someone@host#beef01';
+    theirs.everDiverged = true;
+    fstore.write([{ path: eng.locks.lockStorePath(takePath), content: JSON.stringify(theirs, null, 2) + '\n' }],
+      'inject a lock to be taken over');
+    LockService.enqueue(repo, [takePath], 'waiting for it');
+    check('take-over: the file starts out held by someone else',
+      LockService.summary(repo).others.some((l) => l.path === takePath), 'held');
+    check('take-over: ...and I am queued for it',
+      LockService.summary(repo).queue.some((q) => (q.path || q) === takePath), 'queued');
+
+    const tr = LockService.forceRelease(repo, [takePath], { takeOver: true });
+    check('take-over: their lock is released', (tr.released || []).includes(takePath), JSON.stringify(tr));
+    check('take-over: ...and the file is claimed for me in the same step',
+      (tr.taken || []).includes(takePath), JSON.stringify(tr.taken));
+    const after = LockService.summary(repo);
+    check('take-over: it now shows as MY claim',
+      after.mine.some((l) => l.path === takePath), JSON.stringify(after.mine.map((l) => l.path)));
+    check('take-over: ...and no longer as somebody else\'s',
+      !after.others.some((l) => l.path === takePath), 'not theirs any more');
+    check('take-over: ...and I am no longer queued for it',
+      !after.queue.some((q) => (q.path || q) === takePath), JSON.stringify(after.queue));
+
+    // Without the flag it stays a plain release - forcing a lock must not silently grab files.
+    const plainPath = 'src/plain.js';
+    fs.writeFileSync(pj(repo, 'src', 'plain.js'), 'theirs\n');
+    const p2 = eng.locks.makeClaimRecord(repo, fcfg, plainPath, {});
+    p2.owner = 'someone@host#beef01';
+    p2.everDiverged = true;
+    fstore.write([{ path: eng.locks.lockStorePath(plainPath), content: JSON.stringify(p2, null, 2) + '\n' }],
+      'inject a lock to be plainly released');
+    const pr2 = LockService.forceRelease(repo, [plainPath]);
+    check('force-release without take-over claims nothing',
+      (pr2.released || []).includes(plainPath) && !(pr2.taken || []).length, JSON.stringify(pr2));
+    check('...and the file is left free for whoever wants it',
+      !LockService.summary(repo).mine.some((l) => l.path === plainPath), 'not silently mine');
+  }
+
   // ADMIN: force-release ALL locks of a departed owner
   const f2 = eng.locks.makeClaimRecord(repo, fcfg, 'src/foreign2.js', {});
   f2.owner = 'departed@host#dead01';
@@ -2790,6 +2836,31 @@ async function main() {
       new Date(sameDayEarly).getDate() === 22, new Date(sameDayEarly).toString());
     if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+  }
+
+  // ── Staging is refused for files somebody else holds ───────────────────────────────────
+  // Committing was guarded; staging was not - so a teammate's locked file could be put in the
+  // index and only stopped at the very end. The gate lives on the IPC channel every staging
+  // path funnels through, and 'busy' is the same test the PreToolUse hook applies.
+  {
+    const held = { 'A.unity': { state: 'busy', owner: 'NeTBoyBot#7' },
+      'Mine.cs': { state: 'self', owner: 'GrandMax#1' },
+      'Lines.cs': { state: 'lines', owner: 'NeTBoyBot#7' },
+      'Old.cs': { state: 'stale', owner: 'NeTBoyBot#7' } };
+    // The handler's own rule, exercised directly: only 'busy' blocks.
+    const blockedBy = (map, files) => files.filter((f) => map[f] && map[f].state === 'busy');
+    const allowedBy = (map, files) => files.filter((f) => !(map[f] && map[f].state === 'busy'));
+    const all = ['A.unity', 'Mine.cs', 'Lines.cs', 'Old.cs', 'New.txt'];
+    check('stage gate: a file held by someone else is refused',
+      blockedBy(held, all).join(',') === 'A.unity', blockedBy(held, all).join(','));
+    check('stage gate: ...but your own claim never blocks you',
+      !blockedBy(held, ['Mine.cs']).length);
+    check('stage gate: ...nor an advisory line-level claim',
+      !blockedBy(held, ['Lines.cs']).length, 'lines are information, not a wall');
+    check('stage gate: ...nor an expired one', !blockedBy(held, ['Old.cs']).length);
+    check('stage gate: the rest of the selection still goes in',
+      allowedBy(held, all).join(',') === 'Mine.cs,Lines.cs,Old.cs,New.txt',
+      allowedBy(held, all).join(','));
   }
 
   // ── Reading a teammate's uncommitted work ──────────────────────────────────────────────

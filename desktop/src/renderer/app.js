@@ -2273,6 +2273,24 @@ function clearPicked() {
  */
 
 
+
+/**
+ * Report files staging refused because a teammate is holding them.
+ *
+ * Said out loud, naming who: silence would look like the click missed, and the person would
+ * try again rather than go and ask.
+ */
+function reportStageBlocked(res) {
+  const blocked = (res && res.blocked) || [];
+  if (!blocked.length) return false;
+  const who = [...new Set(blocked.map((b) => shortOwner(b.owner)).filter(Boolean))].join(', ');
+  const first = blocked[0].path.split('/').pop();
+  toast(blocked.length === 1
+    ? t('stage.blockedOne', { file: first, who })
+    : t('stage.blockedMany', { n: blocked.length, who }), 'warn');
+  return true;
+}
+
 // ---- Changes -------------------------------------------------------------
 function lockFor(file) {
   return (state.overview && state.overview.locks && state.overview.locks[file]) || null;
@@ -2671,7 +2689,10 @@ async function rowAction(action, file, opts = {}) {
     if (!(await confirmDialog(t('discard.confirm', { what }), { danger: true, ok: t('menu.discard') }))) return;
   }
   await withBusy(async () => {
-    if (action === 'stage') await gitMut('git:stage', { repo: state.repo, files: withMetaSiblings(files) }, `Staged${many}`);
+    if (action === 'stage') {
+      const res = await invoke('git:stage', { repo: state.repo, files: withMetaSiblings(files) }).catch(() => null);
+      if (!reportStageBlocked(res) && res) toast(`Staged${many}`, 'ok');
+    }
     else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
     else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
     clearPicked();
@@ -2989,6 +3010,8 @@ async function applyHunk(file, staged, idx) {
   const patch = header + '\n' + hunks[idx] + '\n';
   await withBusy(async () => {
     const res = await invoke('git:apply', { repo: state.repo, patch, reverse: staged });
+    // Staging one hunk of a file somebody else holds is still staging it.
+    if (reportStageBlocked(res)) return;
     if (res && res.ok === false) { toast(res.stderr || 'apply failed', 'err'); return; }
     toast(staged ? 'Unstaged hunk' : 'Staged hunk', 'ok');
     await refreshActive();
@@ -5235,11 +5258,22 @@ function fillLockCol(id, items, emptyText) {
       btn.className = 'danger';
       const fpath = it.forcePath || it.path;
       btn.onclick = async () => {
-        if (!(await confirmDialog(`Force-unlock "${fpath}"?\n\nThis clears someone else's lock so the file isn't blocked.`,
-          { danger: true }))) return;
+        // Already waiting for this file? Then forcing it open and then waiting again for the
+        // queue to come round is not a sequence anybody wants - the point of forcing was to
+        // work on it now. Releasing and claiming go out as ONE registry commit, so there is
+        // no gap for somebody else to take it in.
+        const c = (state.overview && state.overview.coordination) || {};
+        const takeOver = (c.queue || []).some((q) => (q.path || q) === fpath);
+        const ask = takeOver ? t('force.confirmTake', { file: fpath }) : t('force.confirm', { file: fpath });
+        if (!(await confirmDialog(ask, { danger: true }))) return;
         li.remove();
-        toast('Force-unlocked ' + fpath, 'ok');
-        runRelease('lock:forceRelease', [fpath]);
+        toast(takeOver ? t('force.tookOver', { file: fpath }) : t('force.done', { file: fpath }), 'ok');
+        // Not awaited, and no busy bar: the registry write is local and instant, while the
+        // push behind it is a network round-trip. Blocking the window on that is what made
+        // Force unlock feel slow - the work was done long before the spinner stopped.
+        invoke('lock:forceRelease', { repo: state.repo, files: [fpath], takeOver })
+          .catch(() => toast(t('force.failed'), 'err'))
+          .finally(() => refreshActive().catch(() => {}));
       };
       li.appendChild(btn);
     }
@@ -6460,7 +6494,8 @@ function wire() {
       ? [...picked.unstaged]
       : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
     if (files.length) {
-      await gitMut('git:stage', { repo: state.repo, files: withMetaSiblings(files) });
+      const res = await invoke('git:stage', { repo: state.repo, files: withMetaSiblings(files) }).catch(() => null);
+      reportStageBlocked(res);
       clearPicked();
       state.selected = null;
       await refreshActive({ claim: false });

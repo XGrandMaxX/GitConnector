@@ -129,7 +129,34 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:commitFileDiff', ({ repo, sha, file, from }) => gitSvc.commitFileDiff(repo, sha, file, from));
 
   // ---- git mutations -----------------------------------------------------
-  handleMut('git:stage', ({ repo, files }) => gitSvc.stage(repo, files));
+  /**
+   * Staging is refused for files somebody else is holding.
+   *
+   * Committing was already guarded, but staging was not - and staging is where the decision is
+   * actually made. Somebody could put a teammate's locked file in the index, look at a ready
+   * commit, and only be stopped at the very end by the pre-commit hook.
+   *
+   * Gated HERE rather than in the renderer because every way of staging - the button, the
+   * context menu, double-click, "stage all" - funnels through this one channel, so no path can
+   * be added later that quietly bypasses the check. 'busy' is the same test the PreToolUse
+   * hook applies, so the app and the hook cannot disagree about the same file.
+   *
+   * The permitted files still go in: refusing all fifty because two are held would make people
+   * work around the guard rather than with it.
+   */
+  handleMut('git:stage', async ({ repo, files }) => {
+    const list = Array.isArray(files) ? files : [];
+    let map = {};
+    try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
+    const held = (f) => map[f] && map[f].state === 'busy';
+    const blocked = list.filter(held);
+    const allowed = list.filter((f) => !held(f));
+    if (allowed.length) await gitSvc.stage(repo, allowed);
+    return {
+      staged: allowed.length,
+      blocked: blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' })),
+    };
+  });
   handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
   handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
@@ -196,7 +223,27 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:createBranch', ({ repo, name, checkout, from }) => gitSvc.createBranch(repo, name, { checkout, from }));
   handleMut('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));
   handleMut('git:renameBranch', ({ repo, from, to }) => gitSvc.renameBranch(repo, from, to));
-  handleMut('git:apply', ({ repo, patch, reverse }) => gitSvc.applyPatch(repo, patch, { reverse }));
+  /**
+   * "Stage hunk" reaches the index through `git apply --cached`, not through git:stage - so a
+   * gate on staging alone would leave this door open, and one hunk at a time is exactly how a
+   * claimed file would get committed anyway. The file is taken from the patch header.
+   *
+   * Unstaging (reverse) is never blocked: taking your own work back OUT of the index cannot
+   * collide with anybody.
+   */
+  handleMut('git:apply', async ({ repo, patch, reverse }) => {
+    if (!reverse) {
+      const files = new Set();
+      for (const m of String(patch || '').matchAll(/^\+\+\+ b\/(.+)$/gm)) files.add(m[1].trim());
+      let map = {};
+      try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
+      const blocked = [...files].filter((f) => map[f] && map[f].state === 'busy');
+      if (blocked.length) {
+        return { ok: false, blocked: blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' })) };
+      }
+    }
+    return gitSvc.applyPatch(repo, patch, { reverse });
+  });
 
   // ---- coordination ------------------------------------------------------
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
@@ -211,7 +258,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:handoffSend', ({ repo, files, toOwner, note }) => LockService.handoffSend(repo, files, toOwner, note));
   handle('lock:incoming', ({ repo }) => LockService.incoming(repo));
   handle('lock:receive', ({ repo, path: p, blob, force }) => LockService.receive(repo, p, blob, { force }));
-  handle('lock:forceRelease', ({ repo, files }) => LockService.forceRelease(repo, files));
+  handle('lock:forceRelease', ({ repo, files, takeOver }) =>
+    LockService.forceRelease(repo, files, { takeOver: takeOver === true }));
   handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
   handle('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
   // Bounded: an unreachable remote must not wedge the coordination worker forever.

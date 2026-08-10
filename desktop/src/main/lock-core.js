@@ -778,23 +778,50 @@ const core = {
    * left or lost access). Advisory only - it clears their lock so files aren't blocked;
    * real access removal is done on the git host.
    */
-  forceRelease(repo, paths) {
+  /**
+   * Clear somebody else's lock, and optionally take the file in the same breath.
+   *
+   * `takeOver` exists because forcing a lock open and then waiting for the file is not a
+   * sequence anybody wants: the person forcing it wants to work on it now, and until this the
+   * claim only came back round on the next sync - if a teammate's machine did not take it
+   * first. Releasing and claiming are written as ONE registry commit, so there is no moment
+   * in between for anyone to slip into.
+   *
+   * Their queue entry for the path goes too: they are no longer waiting, they are holding it.
+   */
+  forceRelease(repo, paths, opts) {
     if (!isInitialized(repo)) return { ok: true, released: [] };
     const { cfg, store } = ctx(repo);
     // No pre-fetch (see release): push() reconciles on conflict; keeps it snappy.
     const changes = [];
     const released = [];
+    const taken = [];
+    const takeOver = !!(opts && opts.takeOver);
     for (const rel of paths) {
       const l = locks.getLock(store, rel);
-      if (!l || l.status !== 'active') continue;
-      changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
-      released.push(rel);
+      if (l && l.status === 'active') {
+        changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
+        released.push(rel);
+      }
+      if (!takeOver) continue;
+      const rec = locks.makeClaimRecord(repo, cfg, rel, {
+        note: 'taken over',
+        origin: 'override',
+        escalated: locks.lockModeFor(rel, cfg) === 'file',
+      });
+      changes.push({ path: queue.storePathFor(rec), content: JSON.stringify(rec, null, 2) + '\n' });
+      taken.push(rel);
+      // No longer waiting for what is now held. dequeue returns the record to write, so it
+      // rides in the same commit rather than needing a second one.
+      for (const c of queue.dequeue(cfg, store, rel)) changes.push(c);
     }
     if (changes.length) {
-      store.write(changes, `connector: force-release ${released.length} lock(s) by ${cfg.owner}`);
+      store.write(changes,
+        `connector: force-release ${released.length} lock(s)` +
+        (taken.length ? ` and take ${taken.length}` : '') + ` by ${cfg.owner}`);
       store.push(cfg.hookNetTimeoutMs);
     }
-    return { ok: true, released };
+    return { ok: true, released, taken };
   },
 
   /** ADMIN: force-release every active lock held by `owner` (e.g. a departed member). */
