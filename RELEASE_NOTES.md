@@ -24,6 +24,32 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.25.1
+
+<!-- short
+- **Чип и панель показывали разные числа** - 8.9M против 39.6M про одно и то же. Исправлено.
+-->
+
+<!-- ru
+- **Чип в заголовке показывал старую цифру, а панель новую.** 8.9M на чипе и 39.6M в панели -
+  два ответа на один вопрос. Взвешенную формулу я применил к панели и забыл про чип. Теперь оба
+  берут одно и то же число из одного места.
+
+- **Доля промпта считалась не от того.** После перехода на взвешенный итог полоски промптов
+  делились на него, хотя число самого промпта осталось сырым - это сравнение двух разных
+  величин, и цвета переставали значить то, что обещали. Доля снова считается от сырого итога:
+  однородно с тем, что показано в самой строке.
+-->
+
+- **The chip showed the old figure while the panel showed the new one.** 8.9M on the chip beside
+  39.6M in the panel is two answers to one question: the weighting was applied to the panel and
+  the chip was missed. Both now read the same number from one place.
+
+- **A prompt's share was measured against the wrong total.** After the switch the prompt bars
+  divided by the weighted total while each prompt's own number stayed raw - two different
+  quantities compared, so the colours stopped meaning what they promised. The share is measured
+  against the raw total again, matching what the row itself shows.
+
 ## 0.25.0
 
 <!-- short

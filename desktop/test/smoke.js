@@ -1094,8 +1094,8 @@ const DRIVE = `(() => {
     var HOUR = 3600000;
     // This repository only - week and five are its OWN spend, no account total anywhere.
     var U = [{ id: 'claude', label: 'Claude Code', ok: true, files: 1,
-      week: { fresh: 40000000, cached: 1050000000, out: 2000000, write: 30000000 },
-      five: { fresh: 3000000, cached: 90000000, out: 200000, write: 2500000 },
+      week: { fresh: 40000000, cached: 1050000000, out: 2000000, write: 30000000, weighted: 160500000 },
+      five: { fresh: 3000000, cached: 90000000, out: 200000, write: 2500000, weighted: 12425000 },
       resetAt: 0, now: 0, nextResetAt: 6 * 24 * HOUR + 17 * HOUR }];
 
     // Two connectors at once: each must carry its OWN mark, since on a title bar the icon is
@@ -1114,7 +1114,7 @@ const DRIVE = `(() => {
     out.usageShown = !!chip;
     out.usageHasIcon = !!(chip && chip.querySelector('.uc-ico'));
     out.onlyConnectedShown = document.querySelectorAll('#usage-chips .usage-chip').length === 1;
-    out.usageChipRepoTokens = chip && chip.querySelector('.uc-sub').textContent; // 40.0M
+    out.usageChipRepoTokens = chip && chip.querySelector('.uc-sub').textContent;
     // No ring anywhere - a ring implies a fraction of a limit that cannot be read.
     out.usageNoRing = !(chip && chip.querySelector('.uc-ring'));
 
@@ -1148,8 +1148,8 @@ const DRIVE = `(() => {
     out.usagePopOpen = !!(pop && !pop.classList.contains('hidden'));
     // Week and five-hour token figures, both this repo's own.
     var bigs = Array.prototype.map.call(pop.querySelectorAll('.up-v'), function (e) { return e.textContent; });
-    out.usageWeekBig = bigs.indexOf('40.0M') >= 0;
-    out.usageFiveBig = bigs.indexOf('3.0M') >= 0;
+    out.usageWeekBig = bigs.indexOf('160.5M') >= 0;   // same number as the chip
+    out.usageFiveBig = bigs.indexOf('12.4M') >= 0;
     out.usageNamesRepo = /this repository|репозитори/.test(pop.textContent || '');
     // The breakdown shows each part ALREADY WEIGHTED, so the four numbers visibly add up to
     // the headline: 1.05B of re-reads is 105.0M of cost, not 1.05B of it.
@@ -1832,8 +1832,10 @@ app.whenReady().then(async () => {
     out.bothChipsIcons === true && out.iconsDiffer === true,
     JSON.stringify({ both: out.bothChipsIcons, differ: out.iconsDiffer }));
   check('...and a disconnected one leaves no chip behind', out.onlyConnectedShown === true);
-  check('...with THIS repo\'s real token spend as the figure', out.usageChipRepoTokens === '40.0M',
-    JSON.stringify(out.usageChipRepoTokens));
+  // The chip must quote the SAME figure as the panel. 8.9M on the chip beside a panel saying
+  // 39.6M is two answers to one question, and the contradiction is what gets noticed first.
+  check('the chip quotes the cost-weighted figure the panel shows',
+    out.usageChipRepoTokens === '160.5M', JSON.stringify(out.usageChipRepoTokens));
   check('...and no ring implying a fraction of an unknowable limit', out.usageNoRing === true);
   check('...still shown at 0 spend, the state right after every weekly reset', out.usageShownAtZero === true);
   check('with no chats for this repo the chip stays instead of vanishing',

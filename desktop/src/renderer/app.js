@@ -4756,13 +4756,18 @@ function paintUsageChips(list) {
     b.className = 'usage-chip' + (empty ? ' empty' : '');
     b.dataset.id = u.id;
     b.title = t(empty ? 'usage.chipEmpty' : 'usage.chipTip',
-      { name: u.label, used: fmtTokens(u.week.fresh) });
+      { name: u.label, used: fmtTokens(weekCost(u)) });
     b.innerHTML = connectorIcon(u.id) +
-      '<span class="uc-sub">' + (empty ? '—' : esc(fmtTokens(u.week.fresh))) + '</span>';
+      '<span class="uc-sub">' + (empty ? '—' : esc(fmtTokens(weekCost(u)))) + '</span>';
     b.onclick = (e) => { e.stopPropagation(); toggleUsagePop(u.id); };
     host.appendChild(b);
   }
   if (!$('usage-pop').classList.contains('hidden')) paintUsagePop();
+}
+
+/** The one figure the chip, the panel and the prompt bars all quote. */
+function weekCost(u) {
+  return u && u.week ? (u.week.weighted != null ? u.week.weighted : u.week.fresh) : 0;
 }
 
 function currentUsage() {
@@ -4813,6 +4818,8 @@ function paintUsagePop() {
   const ps = (u.prompts || []).filter((p) => p && p.text);
   const top = ps.reduce((m, p) => Math.max(m, p.fresh), 0) || 1;
   const shareLevel = (p) => {
+    // Against the week's RAW figure, not the weighted one: a prompt's own number is raw too,
+    // and dividing one by the other would compare two different quantities.
     const share = u.week.fresh > 0 ? p.fresh / u.week.fresh : 0;
     return share >= 0.1 ? 'hot' : share >= 0.03 ? 'warn' : 'ok';
   };
