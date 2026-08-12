@@ -24,6 +24,57 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.25.4
+
+<!-- short
+- **Чинится и повреждённый файл ссылки** (`OID length must be 40`) - прошлая правка его пропускала. Автозапуск больше не молчит при отказе Windows.
+-->
+
+<!-- ru
+- **Ремонт реестра пропускал самый частый вид поломки.** Fork показывал у человека:
+
+  ```
+  parse oid in '...\.git\refs\claude-connector\registry': OID length must be 40
+  ```
+
+  То есть в файле ссылки лежит не sha, а мусор. Прошлая правка спрашивала git, куда указывает
+  ссылка - но git её распарсить не может (`warning: ignoring broken ref`), отвечает пустотой, и
+  лечение делало вывод «ссылки просто нет» и не чинило ничего. При этом `gc` падал ровно с той
+  ошибкой, что он и видел.
+
+  Теперь файл проверяется **на диске**, а не через git: содержимое должно быть 40-значным
+  идентификатором или символьной ссылкой `ref: refs/...`. Всё прочее удаляется вместе с его
+  журналом. Воспроизвёл поломку в тесте: `gc` падает, после ремонта проходит.
+
+- **Автозапуск молча не срабатывал.** Приложение просило Windows прописать запуск при входе и не
+  проверяло ответ по-настоящему: если Windows отказывал - политика на машине, закрытая папка
+  автозагрузки, антивирус - галочка оставалась стоять над пустотой. Теперь ответ системы
+  возвращается в окно: галочка снимается обратно и говорится, что именно не получилось.
+  Отдельно названа отладочная сборка, где автозапуск не прописывается намеренно.
+-->
+
+- **The registry repair missed the commonest form of the damage.** Fork showed this on a
+  teammate's machine:
+
+  ```
+  parse oid in '...\.git\refs\claude-connector\registry': OID length must be 40
+  ```
+
+  The ref file holds something that is not a sha at all. The previous fix asked git where the
+  ref pointed - but git cannot parse the file (`warning: ignoring broken ref`), answers nothing,
+  and the repair concluded the ref was simply absent and did nothing. Meanwhile `gc` died with
+  exactly the error they were seeing.
+
+  The file is now checked **on disk** rather than through git: its contents must be a 40-digit
+  object id or a symbolic `ref: refs/...`. Anything else is removed along with its reflog. The
+  breakage is reproduced in a test: `gc` fails, and passes after the repair.
+
+- **Launch at login failed silently.** The app asked Windows to register it and never really
+  checked the answer, so when Windows declined - a policy on a managed machine, a locked-down
+  Startup folder, antivirus - the tick stayed over nothing. The system's answer now comes back
+  to the window: the tick is put back and the reason is stated. A development build, where this
+  is deliberately not registered, says so separately.
+
 ## 0.25.3
 
 <!-- short

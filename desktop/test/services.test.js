@@ -2916,6 +2916,21 @@ async function main() {
       hstore.listPrefix('locks/').some((e) => /c.json$/.test(e.path || e)),
       JSON.stringify(hstore.listPrefix('locks/').map((e) => e.path || e)));
 
+    // A ref FILE holding something that is not an object id at all. Fork reports it as
+    // 'OID length must be 40'; git says 'ignoring broken ref' and then gc dies on 'bad
+    // object'. It must be tested on disk: git cannot parse the file, so asking git where the
+    // ref points answers nothing and a check built on that repairs nothing.
+    fs.mkdirSync(P.join(hroot, '.git', 'refs', 'claude-connector'), { recursive: true });
+    fs.writeFileSync(P.join(hroot, '.git', 'refs', 'claude-connector', 'registry'), 'deadbeef');
+    let malformedBreaksGc = false;
+    try { hg('gc', '--quiet'); } catch { malformedBreaksGc = true; }
+    check('heal: a malformed ref file breaks git too', malformedBreaksGc === true, 'gc fails');
+    check('heal: ...and is repaired, though git cannot even parse it',
+      hstore.healBrokenRefs().includes('refs/claude-connector/registry'), 'healed');
+    let gcOk2 = true;
+    try { hg('gc', '--quiet'); } catch { gcOk2 = false; }
+    check('heal: ...so git works again after that too', gcOk2 === true, 'gc passes');
+
     // A ref that simply does not exist is an ordinary first run, not damage.
     require('child_process').execFileSync('git', ['update-ref', '-d', 'refs/claude-connector/registry'], { cwd: hroot });
     check('heal: an absent ref is not mistaken for a broken one',

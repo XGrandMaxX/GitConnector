@@ -121,7 +121,26 @@ class GitStore {
    */
   healBrokenRefs() {
     const healed = [];
+    const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
     for (const ref of [this.localRef, this.remoteRef]) {
+      // A ref FILE holding something that is not an object id at all. Reported by Fork as
+      // "parse oid ...: OID length must be 40", and by git as "warning: ignoring broken ref"
+      // followed by `gc` dying on "bad object". This has to be tested first and on disk:
+      // git cannot parse the file, so `rev-parse` answers nothing, and a check that asks git
+      // where the ref points concludes the ref is simply absent and repairs nothing - which
+      // is what the previous version of this did.
+      if (gitDir) {
+        const file = path.join(gitDir, ...ref.split('/'));
+        let raw = null;
+        try { raw = fs.readFileSync(file, 'utf8').trim(); } catch { raw = null; }
+        // Valid contents are a 40-hex object id or a symbolic "ref: refs/...".
+        if (raw !== null && !/^[0-9a-f]{40}$/.test(raw) && !/^ref:\s+\S+$/.test(raw)) {
+          try { fs.rmSync(file, { force: true }); } catch { /* nothing else to try */ }
+          try { fs.rmSync(path.join(gitDir, 'logs', ...ref.split('/')), { force: true }); } catch {}
+          healed.push(ref);
+          continue;
+        }
+      }
       const named = gitOut(['rev-parse', ref], { cwd: this.root });
       if (!named || !/^[0-9a-f]{7,64}$/.test(named)) continue;         // absent entirely: fine
       if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) continue; // healthy

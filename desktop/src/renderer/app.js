@@ -378,7 +378,17 @@ async function saveSettings() {
     applyLanguage(language);
     const changed = await applyIdentity();
     closeSettings();
-    toast('Settings saved', 'ok');
+    // Windows can decline to register a login item - a policy on a managed machine, a
+    // locked-down Startup folder, an antivirus guarding that key. Said out loud, because a
+    // ticked box over nothing registered is worse than no box at all: there is nothing to
+    // notice and nothing to investigate.
+    const asr = appCfg && appCfg.autoStartResult;
+    if (asr && asr.ok === false && autoStart) {
+      $('set-autostart').checked = !!asr.actual;
+      toast(t(asr.reason === 'dev-build' ? 'autostart.devOnly' : 'autostart.refused'), 'warn');
+    } else {
+      toast('Settings saved', 'ok');
+    }
     if (changed) await refreshActive();
   } finally {
     // Restore even on failure, or a failed save leaves a dead button behind.

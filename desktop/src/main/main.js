@@ -48,7 +48,10 @@ const startHidden = process.argv.includes('--autostart');
  * carries --autostart so the login launch goes straight to the tray.
  */
 function applyAutoStart(enabled) {
-  if (!app.isPackaged) return;
+  // In development the executable is a dev electron.exe, and registering THAT would leave a
+  // stale entry in the person's Startup once the checkout moved. Reported as "the setting
+  // does nothing" rather than left silent, so a dev build does not look broken.
+  if (!app.isPackaged) return { ok: false, reason: 'dev-build', actual: false };
   try {
     app.setLoginItemSettings({ openAtLogin: !!enabled, path: process.execPath, args: ['--autostart'] });
     // Read it back. Asking Windows for something is not the same as Windows having done it,
@@ -58,8 +61,15 @@ function applyAutoStart(enabled) {
     const got = app.getLoginItemSettings({ path: process.execPath, args: ['--autostart'] });
     if (!!got.openAtLogin !== !!enabled) {
       console.log(`[autostart] asked for ${enabled ? 'on' : 'off'}, Windows reports ${got.openAtLogin ? 'on' : 'off'}`);
+      // Windows can simply decline - a policy on a managed machine, a locked-down Startup, an
+      // antivirus guarding that registry key. Reported back rather than swallowed: a ticked box
+      // that registers nothing is worse than no box, because there is nothing to notice.
+      return { ok: false, reason: 'refused', actual: !!got.openAtLogin };
     }
-  } catch { /* a platform without login items - nothing to do */ }
+    return { ok: true, actual: !!got.openAtLogin };
+  } catch (e) {
+    return { ok: false, reason: String((e && e.message) || e), actual: false };
+  }
 }
 let repoManager = null;
 let activeRepo = null;
@@ -504,8 +514,13 @@ app.whenReady().then(() => {
     appSettings.set(safe);
     // The OS entry is the truth for "launch at login"; the setting mirrors it, so a
     // change here is pushed straight to Windows rather than waiting for the next start.
-    if (Object.prototype.hasOwnProperty.call(safe, 'autoStart')) applyAutoStart(safe.autoStart !== false);
-    return { ok: true, data: appSettings.getPublic() };
+    let autoStart = null;
+    if (Object.prototype.hasOwnProperty.call(safe, 'autoStart')) {
+      autoStart = applyAutoStart(safe.autoStart !== false);
+    }
+    // The OS answer travels back with the settings, so the window can say plainly that the
+    // switch did not take rather than showing a tick over nothing.
+    return { ok: true, data: { ...appSettings.getPublic(), autoStartResult: autoStart } };
   });
 
   // Renderer tells us which repo is in focus (drives the background poller).
