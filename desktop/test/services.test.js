@@ -2896,6 +2896,26 @@ async function main() {
     hstore.ensureBranch({ allowFetch: false });
     check('heal: ...and the registry is usable, not left dead', !!hstore.localTip(), 'reseeded');
 
+    // BREAKING MID-SESSION must heal too. ensureBranch runs once per repo per process, so a
+    // repo that breaks while the app is open would stay broken until a restart - and in that
+    // state the app reports success while doing nothing: every lock reads as absent and push
+    // answers 'up-to-date'. That is how a teammate's claims can vanish with no error anywhere.
+    hstore.write([{ path: 'locks/b.json', content: '{}' }], 'another claim');
+    check('heal: a claim is visible while healthy', hstore.listPrefix('locks/').length >= 1,
+      String(hstore.listPrefix('locks/').length));
+    fs.writeFileSync(P.join(hroot, '.git', 'refs', 'claude-connector', 'registry'),
+      'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' + String.fromCharCode(10));
+    hstore.reconcile();
+    // The dead sha is gone. With no remote there is nothing to re-seed FROM, so the registry
+    // is legitimately empty until the next write - what matters is that the store works again
+    // rather than reporting success over a corpse.
+    check('heal: breaking mid-session clears it on the next sync, not at the next restart',
+      hstore.localTip() !== 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', String(hstore.localTip()));
+    hstore.write([{ path: 'locks/c.json', content: '{}' }], 'after the repair');
+    check('heal: ...and claims can be recorded again straight away',
+      hstore.listPrefix('locks/').some((e) => /c.json$/.test(e.path || e)),
+      JSON.stringify(hstore.listPrefix('locks/').map((e) => e.path || e)));
+
     // A ref that simply does not exist is an ordinary first run, not damage.
     require('child_process').execFileSync('git', ['update-ref', '-d', 'refs/claude-connector/registry'], { cwd: hroot });
     check('heal: an absent ref is not mistaken for a broken one',

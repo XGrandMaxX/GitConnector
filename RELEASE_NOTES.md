@@ -24,6 +24,52 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.25.3
+
+<!-- short
+- **Поломка реестра лечится и посреди работы**, а не только при запуске - раньше в этом состоянии приложение молча рапортовало об успехе.
+-->
+
+<!-- ru
+- **Лечение битой ссылки теперь срабатывает и посреди сессии.** Оно стояло только в запуске
+  реестра, а тот выполняется один раз за процесс - значит репозиторий, сломавшийся при
+  работающем приложении, оставался сломанным до перезапуска.
+
+  Это важнее, чем кажется. В таком состоянии приложение **сообщало об успехе, ничего не делая**:
+  `push` отвечал «всё актуально», `reconcile` - «нечего делать» и запоминал этот ответ, а все
+  локи из реестра читались как отсутствующие. Ни одной ошибки на экране - при том, что claim'ы
+  человека не уходили никому. Похоже, именно поэтому его локи и пропадали у остальных.
+
+  Проверка стоит теперь ещё и в сверке с сервером, то есть на каждом синке: две git-команды, и
+  только если ссылка вообще есть.
+
+- **Убрано утверждение о причине, которого я не проверял.** В комментарии было сказано, что так
+  бывает после прерванного синка или силового пуша на сервере. Ни то, ни другое воспроизвести
+  не удалось: git обновляет ссылки только после проверки целостности пакета, силовой пуш на
+  сервере не удаляет локальный объект, а `update-ref` вообще отказывается записывать
+  отсутствующий sha. Причина не установлена, и теперь так и написано - лечится состояние, а не
+  предполагаемая причина.
+-->
+
+- **The repair now also runs mid-session.** It was only in the registry's start-up path, which
+  executes once per process - so a repository that broke while the app was open stayed broken
+  until a restart.
+
+  That matters more than it sounds. In that state the app **reported success while doing
+  nothing**: `push` answered "up-to-date", `reconcile` said "nothing to do" and memoised it, and
+  every lock in the registry read as absent. No error anywhere on screen, while the person's
+  claims reached nobody. That is the likely reason a teammate's locks kept disappearing for
+  everyone else.
+
+  The check now also sits in the reconcile step, so every sync notices: two git commands, and
+  only when a ref is present at all.
+
+- **A claim about the cause that I had not verified is gone.** The comment said this follows an
+  interrupted sync or a force-push on the server. Neither reproduces: git updates refs only
+  after a pack is indexed and connectivity-checked, a server-side force-push does not delete a
+  local object, and `update-ref` refuses a sha that is not present. The cause is not
+  established, and the code now says so - it repairs the state, not a guessed cause.
+
 ## 0.25.2
 
 <!-- short

@@ -97,9 +97,15 @@ class GitStore {
    * Seen in the field: `fatal: bad object refs/claude-connector/registry`, then
    * `did not send all necessary objects` on every fetch, then `task 'gc' failed`. One dangling
    * ref stops git packing the repository, and once gc cannot run, pull stops working - so the
-   * person cannot use git at all until it is cleared. It happens after a fetch is interrupted
-   * mid-transfer, or when the registry is force-replaced on the server while this copy still
-   * names the sha that was replaced.
+   * person cannot use git at all until it is cleared.
+   *
+   * HOW IT GETS THERE IS NOT ESTABLISHED. The obvious guesses do not survive testing: git
+   * updates refs only after a pack is indexed and connectivity-checked, so an interrupted
+   * fetch leaves no ref behind; a force-push on the server does not delete a local object; and
+   * `update-ref` refuses a sha that is not present, so this code cannot write one. Every
+   * registry commit is an orphan, though, so its ref is the ONLY thing keeping it reachable -
+   * anything that loses the object loses it for good. Rather than guess the cause, this
+   * repairs the state whenever it is found.
    *
    * WHY DELETING IS SAFE HERE, AND ONLY HERE. This ref is the only local handle on the
    * registry, so unpushed claims live nowhere else - deleting a HEALTHY one would lose them.
@@ -255,6 +261,12 @@ class GitStore {
    */
   reconcile() {
     this._invalidate();
+    // Not only at startup. ensureBranch runs once per repo per process, so a registry that
+    // breaks while the app is open would stay broken until a restart - and in that state the
+    // app reports success while doing nothing: localTip() returns the dead sha, every lock
+    // reads as absent, and push() answers "up-to-date". Healing here means the next sync
+    // notices. It costs two git calls, and only when a ref is actually present.
+    this.healBrokenRefs();
     const local = this.localTip();
     const remote = this.remoteTip();
     if (!remote) return { changed: false };
