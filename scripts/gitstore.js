@@ -92,6 +92,47 @@ class GitStore {
   }
 
   /**
+   * Repair a registry ref that names an object this repository no longer has.
+   *
+   * Seen in the field: `fatal: bad object refs/claude-connector/registry`, then
+   * `did not send all necessary objects` on every fetch, then `task 'gc' failed`. One dangling
+   * ref stops git packing the repository, and once gc cannot run, pull stops working - so the
+   * person cannot use git at all until it is cleared. It happens after a fetch is interrupted
+   * mid-transfer, or when the registry is force-replaced on the server while this copy still
+   * names the sha that was replaced.
+   *
+   * WHY DELETING IS SAFE HERE, AND ONLY HERE. This ref is the only local handle on the
+   * registry, so unpushed claims live nowhere else - deleting a HEALTHY one would lose them.
+   * That is why the test is not "does the ref look odd" but "is its object actually gone": in
+   * that state the records are already unrecoverable, and the ref is doing nothing except
+   * breaking git. The next sync fetches the registry back from the remote.
+   *
+   * The test has to be object existence, asked directly. `rev-parse --verify` is not enough:
+   * it resolves the ref and prints the sha even when that object is not in the database, so a
+   * check built on it calls a broken registry healthy and repairs nothing - which is exactly
+   * what the first version of this did. `cat-file -e` is the question that actually matters.
+   * A ref that does not exist at all - an ordinary first run - names nothing and is left alone.
+   */
+  healBrokenRefs() {
+    const healed = [];
+    for (const ref of [this.localRef, this.remoteRef]) {
+      const named = gitOut(['rev-parse', ref], { cwd: this.root });
+      if (!named || !/^[0-9a-f]{7,64}$/.test(named)) continue;         // absent entirely: fine
+      if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) continue; // healthy
+      runGit(['update-ref', '-d', ref], { cwd: this.root });
+      // A corrupt reflog outlives the ref it belonged to, and git reads it during gc - their
+      // second error named this file directly.
+      try {
+        const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
+        if (gitDir) fs.rmSync(path.join(gitDir, 'logs', ...ref.split('/')), { force: true });
+      } catch { /* best effort - the ref itself is already gone */ }
+      healed.push(ref);
+    }
+    if (healed.length) this._invalidate();
+    return healed;
+  }
+
+  /**
    * Move the local registry back to an earlier commit.
    *
    * For the one case where a write must be all-or-nothing across the team: publishing the
@@ -633,6 +674,12 @@ class GitStore {
    */
   ensureBranch({ allowFetch = true } = {}) {
     this._invalidate();
+    // BEFORE anything else touches the registry. A dangling ref makes git refuse to pack the
+    // repository, and once gc cannot run neither can fetch or pull - so this has to be cleared
+    // ahead of the migration and the seeding below, both of which run git commands that would
+    // hit the same fault. Clearing it also puts the person's ordinary git back in working
+    // order, which is what they actually notice.
+    this.healBrokenRefs();
     this._migrateLegacyBranch();
     if (!this.localTip()) {
       if (allowFetch) this.fetch();

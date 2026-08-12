@@ -2857,6 +2857,50 @@ async function main() {
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   }
 
+  // ── A registry ref that outlived its object ────────────────────────────────────────────
+  // Reported from a teammate's machine: 'bad object refs/claude-connector/registry', then
+  // 'did not send all necessary objects' on every fetch, then "task 'gc' failed". One dangling
+  // ref stops git packing the repository, and once gc cannot run, pull stops working - the
+  // person cannot use git at all until it is cleared.
+  {
+    const hroot = P.join(tmp, 'heal');
+    fs.mkdirSync(hroot, { recursive: true });
+    const hg = (...a) => require('child_process').execFileSync('git', a, { cwd: hroot, encoding: 'utf8' });
+    hg('init', '-q', '-b', 'main', '.');
+    hg('config', 'user.email', 'a@b.c'); hg('config', 'user.name', 'T');
+    fs.writeFileSync(P.join(hroot, 'f.txt'), 'x\n');
+    hg('add', '.'); hg('commit', '-qm', 'base');
+    const hcfg = { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main', owner: 'T#1' };
+    const hstore = new eng.gitstore.GitStore(hroot, hcfg);
+    hstore.ensureBranch({ allowFetch: false });
+    hstore.write([{ path: 'locks/a.json', content: '{}\n' }], 'a claim');
+    const good = hstore.localTip();
+
+    // A HEALTHY ref must never be touched: unpushed claims live nowhere else.
+    check('heal: a healthy registry is left completely alone',
+      hstore.healBrokenRefs().length === 0 && hstore.localTip() === good, 'untouched');
+
+    // Break it the way it breaks in the field: the ref names an object that is not there.
+    fs.writeFileSync(P.join(hroot, '.git', 'refs', 'claude-connector', 'registry'),
+      'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n');
+    let gcFails = false;
+    try { hg('gc', '--quiet'); } catch { gcFails = true; }
+    check('heal: a dangling ref really does break git gc', gcFails === true, 'gc fails');
+
+    const healed = hstore.healBrokenRefs();
+    check('heal: ...and the broken ref is cleared', healed.includes('refs/claude-connector/registry'),
+      JSON.stringify(healed));
+    let gcOk = true;
+    try { hg('gc', '--quiet'); } catch { gcOk = false; }
+    check('heal: ...so git works again', gcOk === true, 'gc passes after repair');
+    hstore.ensureBranch({ allowFetch: false });
+    check('heal: ...and the registry is usable, not left dead', !!hstore.localTip(), 'reseeded');
+
+    // A ref that simply does not exist is an ordinary first run, not damage.
+    require('child_process').execFileSync('git', ['update-ref', '-d', 'refs/claude-connector/registry'], { cwd: hroot });
+    check('heal: an absent ref is not mistaken for a broken one',
+      hstore.healBrokenRefs().length === 0, 'absent is fine');
+  }
   // ── Staging is refused for files somebody else holds ───────────────────────────────────
   // Committing was guarded; staging was not - so a teammate's locked file could be put in the
   // index and only stopped at the very end. The gate lives on the IPC channel every staging

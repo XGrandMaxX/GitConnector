@@ -24,6 +24,65 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.25.2
+
+<!-- short
+- **Чинит сам себя, если ссылка реестра указывает в пустоту** - из-за неё у человека переставали работать pull и gc.
+-->
+
+<!-- ru
+- **Приложение само чинит повреждённую ссылку реестра.** У человека в команде она указывала на
+  объект, которого в его репозитории нет, и это ломало git целиком:
+
+  ```
+  fatal: bad object refs/claude-connector/registry
+  error: ... did not send all necessary objects
+  fatal: failed to run repack error: task 'gc' failed
+  ```
+
+  Одна битая ссылка не даёт git упаковать репозиторий, а без этого перестаёт работать и pull -
+  человек не может пользоваться git вообще, пока её не убрать. Обычно так бывает после
+  прерванного синка.
+
+  Теперь это проверяется **до** любого обращения к реестру и чинится молча. Воспроизвёл поломку
+  в тесте: `gc` падает, после ремонта проходит.
+
+  **Почему удалять безопасно именно здесь.** Эта ссылка - единственная локальная зацепка за
+  реестр, и незапушенные claim'ы живут только под ней: удалять здоровую значит терять их.
+  Поэтому проверка не «выглядит ли ссылка странно», а «есть ли объект на самом деле». Если
+  объекта нет, записи уже невосстановимы, а ссылка только ломает git. Здоровый реестр не
+  трогается - на это отдельная проверка в тестах.
+
+  Отдельная тонкость: `rev-parse --verify` печатает sha даже для битой ссылки, поэтому проверка
+  на нём считает сломанный реестр здоровым и не чинит ничего - первая версия этой правки так и
+  делала. Спрашивать надо `cat-file -e`.
+-->
+
+- **The app now repairs a corrupted registry ref by itself.** On a teammate's machine it named
+  an object their repository did not have, which broke git outright:
+
+  ```
+  fatal: bad object refs/claude-connector/registry
+  error: ... did not send all necessary objects
+  fatal: failed to run repack error: task 'gc' failed
+  ```
+
+  One dangling ref stops git packing the repository, and once that fails so does pull - the
+  person cannot use git at all until it is cleared. It usually follows an interrupted sync.
+
+  This is now checked **before** anything touches the registry and repaired silently. The
+  breakage is reproduced in a test: `gc` fails, and passes after the repair.
+
+  **Why deleting is safe here specifically.** That ref is the only local handle on the
+  registry, and unpushed claims live nowhere else - deleting a healthy one would lose them. So
+  the test is not "does the ref look odd" but "is the object actually there". If it is gone the
+  records are already unrecoverable and the ref is doing nothing but breaking git. A healthy
+  registry is left untouched, and a test asserts that.
+
+  One subtlety worth recording: `rev-parse --verify` prints the sha even for a dangling ref, so
+  a check built on it calls a broken registry healthy and repairs nothing - which is what the
+  first version of this fix did. `cat-file -e` is the question that matters.
+
 ## 0.25.1
 
 <!-- short
