@@ -119,9 +119,44 @@ class GitStore {
    * what the first version of this did. `cat-file -e` is the question that actually matters.
    * A ref that does not exist at all - an ordinary first run - names nothing and is left alone.
    */
+  /**
+   * Repair `.git/packed-refs` when it has been left half-written.
+   *
+   * Seen on a teammate's machine as `fatal: unterminated line in .git/packed-refs`, which
+   * stops EVERY git command - status, checkout, stash, the lot - so there is no way out
+   * through git itself. The file is git's own, not ours, and rewriting another program's core
+   * state is not something to do lightly; it earns its place because we contribute to the
+   * exposure. Every registry write mints an orphan commit and abandons the previous one, so
+   * git's automatic packing runs often, and a machine dying mid-pack truncates this file.
+   *
+   * Only whole, well-formed lines are kept - a header, `<40-hex> refs/...`, or a peeled
+   * `^<40-hex>` - and the original is copied aside first. A ref whose line was the truncated
+   * one is dropped, and comes back on the next fetch; the alternative is a repository nobody
+   * can use at all. Nothing here touches the working tree, so the person's files are never at
+   * risk either way.
+   */
+  healPackedRefs(gitDir) {
+    if (!gitDir) return false;
+    const file = path.join(gitDir, 'packed-refs');
+    let raw = null;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { return false; }
+    const lines = raw.split(/\r?\n/).filter((l) => l.length > 0);
+    const kept = lines.filter((l) => /^(#|[0-9a-f]{40} refs\/|\^[0-9a-f]{40}$)/.test(l));
+    // A missing final newline is itself the "unterminated line" git refuses to read.
+    if (kept.length === lines.length && /\n$/.test(raw)) return false;
+    try {
+      fs.writeFileSync(file + '.gitconnector-bak', raw);
+      fs.writeFileSync(file, kept.length ? kept.join('\n') + '\n' : '');
+    } catch { return false; }
+    return true;
+  }
+
   healBrokenRefs() {
     const healed = [];
     const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
+    // First: git cannot answer any question at all while this file is malformed, so every
+    // check below would fail for the wrong reason.
+    if (this.healPackedRefs(gitDir)) healed.push('packed-refs');
     for (const ref of [this.localRef, this.remoteRef]) {
       // A ref FILE holding something that is not an object id at all. Reported by Fork as
       // "parse oid ...: OID length must be 40", and by git as "warning: ignoring broken ref"

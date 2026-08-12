@@ -24,6 +24,57 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.26.0
+
+<!-- short
+- **Чинит `.git/packed-refs`, из-за которого не работала ни одна команда git** - последняя из поломок, требовавшая консоли.
+-->
+
+<!-- ru
+- **Приложение чинит `.git/packed-refs`.** Это та поломка, из-за которой у человека переставал
+  работать git целиком: `fatal: unterminated line in .git/packed-refs` — и дальше не выполняется
+  ни `status`, ни `checkout`, ни `stash`. Выйти через сам git невозможно, потому что не работает
+  ни одна его команда.
+
+  Теперь файл проверяется при открытии репозитория и на каждом синке. Сохраняются только целые
+  строки — заголовок, `<40 знаков> refs/...` и свёрнутый `^<40 знаков>`; исходник кладётся рядом
+  как `packed-refs.gitconnector-bak`. Ссылка, чья строка была обрезана, теряется и возвращается
+  следующим fetch — альтернатива этому репозиторий, которым нельзя пользоваться вообще.
+
+  **Рабочие файлы не затрагиваются ни при одной из этих починок** — там только указатели на
+  коммиты. На это отдельная проверка в тестах.
+
+  **Почему это наша забота, хотя файл принадлежит git.** Каждая запись в реестр создаёт
+  сиротский коммит и делает предыдущий мусором, поэтому автоматическая упаковка у git
+  запускается часто — а машина, умершая посреди упаковки, оставляет этот файл обрезанным.
+  Окно для поломки расширяем мы, значит и закрывать его нам.
+
+  Вместе с прошлыми версиями приложение теперь само справляется со всеми четырьмя поломками,
+  которые встретились вживую: битый `packed-refs`, ссылка реестра с мусором вместо
+  идентификатора, ссылка на исчезнувший объект и молчаливый «успех» поверх сломанного реестра.
+-->
+
+- **The app now repairs `.git/packed-refs`.** This is the failure that stopped git entirely on a
+  teammate's machine: `fatal: unterminated line in .git/packed-refs`, after which neither
+  `status` nor `checkout` nor `stash` will run. There is no way out through git, because no git
+  command works.
+
+  The file is now checked when a repository opens and on every sync. Only whole lines are kept -
+  a header, `<40-hex> refs/...`, a peeled `^<40-hex>` - and the original is set aside as
+  `packed-refs.gitconnector-bak`. A ref whose line was truncated is lost and returns on the next
+  fetch; the alternative is a repository nobody can use at all.
+
+  **No repair here ever touches the working tree** - these files hold only pointers to commits.
+  A test asserts it.
+
+  **Why this is ours to fix although the file is git's.** Every registry write mints an orphan
+  commit and abandons the previous one, so git's automatic packing runs often - and a machine
+  that dies mid-pack leaves this file truncated. We widen the window, so we close it.
+
+  With the previous releases, the app now handles by itself all four failures seen in the field:
+  a corrupt `packed-refs`, a registry ref holding rubbish instead of an object id, a ref naming a
+  vanished object, and the silent "success" reported over a broken registry.
+
 ## 0.25.4
 
 <!-- short

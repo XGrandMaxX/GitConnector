@@ -2931,6 +2931,31 @@ async function main() {
     try { hg('gc', '--quiet'); } catch { gcOk2 = false; }
     check('heal: ...so git works again after that too', gcOk2 === true, 'gc passes');
 
+    // .git/packed-refs left half-written - 'unterminated line' - stops EVERY git command,
+    // so there is no way out through git itself. Our own registry churn keeps git's automatic
+    // packing running, which widens the window for a machine to die mid-write, so repairing
+    // it is ours to do. Only whole lines survive; the original is copied aside.
+    hg('branch', 'feature-x');
+    hg('pack-refs', '--all');
+    const prFile = P.join(hroot, '.git', 'packed-refs');
+    const prGood = fs.readFileSync(prFile, 'utf8');
+    check('packed-refs: a healthy file is left alone',
+      hstore.healPackedRefs(P.join(hroot, '.git')) === false, 'untouched');
+    fs.writeFileSync(prFile, prGood.slice(0, prGood.length - 18));
+    fs.writeFileSync(P.join(hroot, 'MY-WORK.txt'), 'local');
+    let prBroke = false;
+    try { hg('status'); } catch { prBroke = true; }
+    check('packed-refs: a truncated file stops git entirely', prBroke === true, 'git dead');
+    check('packed-refs: ...and is repaired',
+      hstore.healPackedRefs(P.join(hroot, '.git')) === true, 'repaired');
+    let prOk = true;
+    try { hg('status'); } catch { prOk = false; }
+    check('packed-refs: ...so git works again', prOk === true, 'git alive');
+    check('packed-refs: ...the working tree is never touched',
+      fs.existsSync(P.join(hroot, 'MY-WORK.txt')), 'local work safe');
+    check('packed-refs: ...and the original is kept aside',
+      fs.existsSync(prFile + '.gitconnector-bak'), 'backup');
+
     // A ref that simply does not exist is an ordinary first run, not damage.
     require('child_process').execFileSync('git', ['update-ref', '-d', 'refs/claude-connector/registry'], { cwd: hroot });
     check('heal: an absent ref is not mistaken for a broken one',
