@@ -54,6 +54,72 @@ function runFetch(argv, opts) {
   return runGit(['fetch', '--quiet', '--no-tags', ...argv], opts);
 }
 
+/**
+ * Is this a well-formed ref name, by git's own rules?
+ *
+ * Used for two different jobs, and the second is the one that matters: a ref name gets turned
+ * into a path on disk further down, and ref names come from configuration - a text file a
+ * person can mistype. "../../Assets/Player.cs" is a perfectly good string; it is not a ref.
+ */
+const REF_BAD = /(^|\/)\.|\.\.|@\{|\.lock(\/|$)|\/\/|\/$|\.$|[\x00-\x20~^:?*[\\\x7f]/;
+function validRefName(name) {
+  return typeof name === 'string' && /^refs\/./.test(name) && !REF_BAD.test(name);
+}
+
+/**
+ * Read packed-refs into entries, keeping a list of everything that could not be understood.
+ *
+ * The line that matters most is the LAST one when the file has no closing newline. That is
+ * literally what git means by "unterminated line", and a name cut short is still a legal name -
+ * `refs/heads/zz-work` truncated to `refs/heads/zz-wor` passes every validity test there is.
+ * So the tail is never trusted on its own merits, only dropped.
+ */
+function parsePackedRefs(raw) {
+  const dropped = [];
+  const entries = [];
+  const terminated = /\n$/.test(raw);
+  let header = '';
+  const lines = raw.split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (line === '') continue;
+    if (i === lines.length - 1 && !terminated) { dropped.push(line); continue; }
+    if (line[0] === '#') {
+      if (!header && !entries.length) header = line;
+      else dropped.push(line);
+      continue;
+    }
+    if (line[0] === '^') {
+      const peel = /^\^([0-9a-f]{40,64})$/.exec(line);
+      if (peel && entries.length) entries[entries.length - 1].peel = peel[1];
+      else dropped.push(line);
+      continue;
+    }
+    const m = /^([0-9a-f]{40,64}) (\S+)$/.exec(line);
+    if (m && validRefName(m[2])) entries.push({ sha: m[1], ref: m[2], peel: '' });
+    else dropped.push(line);
+  }
+  return { header, entries, dropped, hadCR: /\r/.test(raw), terminated };
+}
+
+/**
+ * Write the entries back out. Sorted, because the packed backend binary-searches this file and
+ * a file it believes is sorted but is not makes git abort with an internal error. The header
+ * advertises only what is still true: once a line has been dropped, the promise that every tag
+ * carries its peeled value no longer holds, and claiming otherwise hides a tag from git.
+ */
+function serializePackedRefs(p) {
+  const sorted = p.entries.slice().sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+  const intact = !p.dropped.length && !p.hadCR && p.header;
+  const out = [intact ? p.header : '# pack-refs with: sorted '];
+  for (const e of sorted) {
+    out.push(e.sha + ' ' + e.ref);
+    if (e.peel) out.push('^' + e.peel);
+  }
+  return out.join('\n') + '\n';
+}
+
 const COMMIT_IDENTITY = {
   GIT_AUTHOR_NAME: 'claude-connector',
   GIT_AUTHOR_EMAIL: 'connector@claude.invalid',
@@ -129,34 +195,105 @@ class GitStore {
    * exposure. Every registry write mints an orphan commit and abandons the previous one, so
    * git's automatic packing runs often, and a machine dying mid-pack truncates this file.
    *
-   * Only whole, well-formed lines are kept - a header, `<40-hex> refs/...`, or a peeled
-   * `^<40-hex>` - and the original is copied aside first. A ref whose line was the truncated
-   * one is dropped, and comes back on the next fetch; the alternative is a repository nobody
-   * can use at all. Nothing here touches the working tree, so the person's files are never at
-   * risk either way.
+   * FIVE RULES, each of them written after watching this go wrong.
+   *
+   * 1. Ask git first. The repair runs only once git itself refuses to read the refs. Deciding
+   *    from the file's contents alone means deciding against a format this code may not know -
+   *    and a parser that understands nothing "repairs" a healthy repository down to an empty
+   *    one. Object ids are not 40 hex characters everywhere, and will not be forever.
+   * 2. Never trust the tail. An unterminated last line is dropped whether or not it looks
+   *    valid, because a truncated ref name is a valid ref name and keeping it leaves git just
+   *    as broken - while renaming somebody's branch.
+   * 3. Never write nothing. If the file plainly held refs and this parser found none, the
+   *    parser is what is wrong; refusing costs an error message, guessing costs every branch.
+   * 4. Keep the first rescue. The backup is written exclusively, so a second corruption cannot
+   *    overwrite the copy taken before the first one.
+   * 5. Rename, don't overwrite. Through git's own lock file, so a concurrent `pack-refs` waits
+   *    rather than races, and any other program reading the file sees the old bytes or the new
+   *    ones - never the half-written prefix that started all this.
+   *
+   * Nothing here touches the working tree, and the ref this drops comes back on the next fetch.
    */
   healPackedRefs(gitDir) {
     if (!gitDir) return false;
     const file = path.join(gitDir, 'packed-refs');
     let raw = null;
     try { raw = fs.readFileSync(file, 'utf8'); } catch { return false; }
-    const lines = raw.split(/\r?\n/).filter((l) => l.length > 0);
-    const kept = lines.filter((l) => /^(#|[0-9a-f]{40} refs\/|\^[0-9a-f]{40}$)/.test(l));
-    // A missing final newline is itself the "unterminated line" git refuses to read.
-    if (kept.length === lines.length && /\n$/.test(raw)) return false;
+    if (!raw.length) return false;                 // git reads an empty file perfectly happily
+    const p = parsePackedRefs(raw);
+    if (!p.dropped.length && !p.hadCR && p.terminated) return false;
+    if (!p.entries.length && /^[0-9a-f]{7,} +refs\//m.test(raw)) return false;   // rule 3
+    const body = serializePackedRefs(p);
+    if (body === raw) return false;
+    const lock = file + '.lock';
+    let fd = null;
+    try { fd = fs.openSync(lock, 'wx'); } catch { return false; }   // someone is packing: later
     try {
-      fs.writeFileSync(file + '.gitconnector-bak', raw);
-      fs.writeFileSync(file, kept.length ? kept.join('\n') + '\n' : '');
-    } catch { return false; }
+      this._backup(file, raw);
+      fs.writeSync(fd, body);
+      try { fs.fsyncSync(fd); } catch { /* the rename is the guarantee that matters */ }
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(lock, file);
+    } catch {
+      if (fd !== null) { try { fs.closeSync(fd); } catch {} }
+      try { fs.rmSync(lock, { force: true }); } catch {}
+      return false;
+    }
+    this.lastRepair = { what: 'packed-refs', dropped: p.dropped.slice(0, 20), kept: p.entries.length };
     return true;
+  }
+
+  /** Copy the original aside, without ever replacing a copy already there. */
+  _backup(file, raw) {
+    for (let i = 0; i < 10; i++) {
+      const name = file + '.gitconnector-bak' + (i ? '-' + i : '');
+      try { fs.writeFileSync(name, raw, { flag: 'wx' }); return name; } catch { /* next name */ }
+    }
+    return '';
+  }
+
+  /**
+   * Does git itself refuse to read this repository's refs?
+   *
+   * The gate for rule 1. A broken name is reported as a warning rather than an error - git
+   * carries on and silently pretends the ref does not exist - so the message matters as much
+   * as the exit code. Anything else, including a git too old for this question, answers no.
+   */
+  /**
+   * Has packed-refs changed since it was last found to be fine?
+   *
+   * A stat rather than a git process. This runs on every sync, and asking git a question it
+   * already answered - about a file that has not moved since - is a spawn every eight seconds
+   * for nothing.
+   */
+  _packedRefsMoved(gitDir) {
+    try {
+      const st = fs.statSync(path.join(gitDir, 'packed-refs'));
+      this._prTag = st.mtimeMs + ':' + st.size;
+    } catch { return false; }              // no such file: nothing to repair
+    return this._prTag !== this._prSeen;
+  }
+
+  _refsUnreadable() {
+    const r = runGit(['for-each-ref', '--format=%(refname)', '--count=1'], { cwd: this.root });
+    const err = String(r.stderr || '');
+    if (/broken name|unterminated|dangerous|packed-refs/i.test(err)) return true;
+    return !r.ok && /\bref\b|packed/i.test(err);
   }
 
   healBrokenRefs() {
     const healed = [];
     const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
-    // First: git cannot answer any question at all while this file is malformed, so every
+    // First: while this file is malformed git cannot answer any question at all, so every
     // check below would fail for the wrong reason.
-    if (this.healPackedRefs(gitDir)) healed.push('packed-refs');
+    if (gitDir && this._packedRefsMoved(gitDir)) {
+      if (this._refsUnreadable()) {
+        if (this.healPackedRefs(gitDir)) healed.push('packed-refs');
+      } else {
+        this._prSeen = this._prTag;    // git is happy with it; don't ask again until it moves
+      }
+    }
     for (const ref of [this.localRef, this.remoteRef]) {
       // A ref FILE holding something that is not an object id at all. Reported by Fork as
       // "parse oid ...: OID length must be 40", and by git as "warning: ignoring broken ref"
@@ -164,30 +301,41 @@ class GitStore {
       // git cannot parse the file, so `rev-parse` answers nothing, and a check that asks git
       // where the ref points concludes the ref is simply absent and repairs nothing - which
       // is what the previous version of this did.
-      if (gitDir) {
+      //
+      // This is also the one place a ref name becomes a path, so it is checked twice: the name
+      // obeys git's rules, and the path it produces really is inside the git directory. A
+      // mistyped branch in the config file is otherwise a delete of whatever it points at.
+      if (gitDir && validRefName(ref)) {
         const file = path.join(gitDir, ...ref.split('/'));
         let raw = null;
-        try { raw = fs.readFileSync(file, 'utf8').trim(); } catch { raw = null; }
-        // Valid contents are a 40-hex object id or a symbolic "ref: refs/...".
-        if (raw !== null && !/^[0-9a-f]{40}$/.test(raw) && !/^ref:\s+\S+$/.test(raw)) {
+        if (path.resolve(file).startsWith(path.resolve(gitDir) + path.sep)) {
+          try { raw = fs.readFileSync(file, 'utf8').trim(); } catch { raw = null; }
+        }
+        // Valid contents are an object id or a symbolic "ref: refs/...".
+        if (raw !== null && !/^[0-9a-f]{40,64}$/.test(raw) && !/^ref:\s+\S+$/.test(raw)) {
           try { fs.rmSync(file, { force: true }); } catch { /* nothing else to try */ }
           try { fs.rmSync(path.join(gitDir, 'logs', ...ref.split('/')), { force: true }); } catch {}
           healed.push(ref);
-          continue;
+          // Deliberately NOT done here. Removing the loose file can uncover an older PACKED
+          // value of the same ref, which then answers every question as though nothing were
+          // wrong. Fall through and put it through the object-existence test like any other.
         }
       }
       const named = gitOut(['rev-parse', ref], { cwd: this.root });
       if (!named || !/^[0-9a-f]{7,64}$/.test(named)) continue;         // absent entirely: fine
       if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) continue; // healthy
-      runGit(['update-ref', '-d', ref], { cwd: this.root });
+      // With the value just read, and without following a symref: if another machine's claim
+      // landed in the moment between the two questions, this fails instead of taking it.
+      runGit(['update-ref', '--no-deref', '-d', ref, named], { cwd: this.root });
       // A corrupt reflog outlives the ref it belonged to, and git reads it during gc - their
       // second error named this file directly.
       try {
         const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
         if (gitDir) fs.rmSync(path.join(gitDir, 'logs', ...ref.split('/')), { force: true });
       } catch { /* best effort - the ref itself is already gone */ }
-      healed.push(ref);
+      if (!healed.includes(ref)) healed.push(ref);
     }
+    if (healed.length) this.lastRepair = Object.assign({ refs: healed }, this.lastRepair || {});
     if (healed.length) this._invalidate();
     return healed;
   }
@@ -764,6 +912,14 @@ class GitStore {
     this._collapseToOrphan();
   }
 
+  /** Does this commit hold a registry, rather than somebody's work? */
+  _looksLikeRegistry(sha) {
+    const subj = gitOut(['log', '-1', '--format=%s', sha], { cwd: this.root });
+    if (/^connector: registry/.test(subj || '')) return true;
+    const names = gitOut(['ls-tree', '--name-only', sha], { cwd: this.root }) || '';
+    return /(^|\n)(locks|rules)(\/|$)/.test(names);
+  }
+
   /** If the current tip carries history, rewrite it to a single parent-less orphan. */
   _collapseToOrphan() {
     const tip = this.localTip();
@@ -784,6 +940,10 @@ class GitStore {
   _migrateLegacyBranch() {
     const legacy = this._rev(this.legacyLocalRef);
     if (!legacy) return;
+    // Only if it really is an old registry. The name comes from configuration, so it can be
+    // set - or mistyped - to a branch somebody actually works on, and adopting one of those
+    // would delete it. Leaving a stale branch visible is a blemish; this would be a loss.
+    if (!this._looksLikeRegistry(legacy)) return;
     if (!this.localTip()) runGit(['update-ref', this.localRef, legacy], { cwd: this.root });
     // Don't delete a branch that is currently checked out.
     const head = gitOut(['symbolic-ref', '--quiet', 'HEAD'], { cwd: this.root });

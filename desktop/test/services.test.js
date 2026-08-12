@@ -2961,6 +2961,174 @@ async function main() {
     check('heal: an absent ref is not mistaken for a broken one',
       hstore.healBrokenRefs().length === 0, 'absent is fine');
   }
+
+  // ── The repair must not be able to do harm of its own ─────────────────────────────────────
+  // Every case below was found by attacking the first version of this repair on live
+  // repositories, and each one it got wrong. They share a shape: the repair decided what the
+  // file meant, and acted on the answer, in a situation where being wrong costs branches.
+  {
+    const proot = P.join(tmp, 'packedrefs');
+    fs.mkdirSync(proot, { recursive: true });
+    const pg = (...a) => require('child_process').execFileSync('git', a, { cwd: proot, encoding: 'utf8' });
+    pg('init', '-q', '-b', 'dev', '.');
+    pg('config', 'user.email', 'a@b.c'); pg('config', 'user.name', 'T');
+    fs.writeFileSync(P.join(proot, 'Player.cs'), 'work\n');
+    pg('add', '.'); pg('commit', '-qm', 'base');
+    const pcfg = { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'dev', owner: 'T#1' };
+    const pstore = new eng.gitstore.GitStore(proot, pcfg);
+    const pGit = P.join(proot, '.git');
+    const prf = P.join(pGit, 'packed-refs');
+    const head = pg('rev-parse', 'HEAD').trim();
+
+    // THE FIELD CASE, and the one the first version got wrong. A cut that lands inside a ref
+    // NAME leaves a line that passes every validity test there is - a shortened name is a legal
+    // name - so keeping it left git just as dead, under a branch that had been silently
+    // renamed, while the repair reported success and refused to try again. The checked-out
+    // branch then read as unborn, which turns the next ordinary commit into a new root.
+    pg('branch', 'zz-work-payments');
+    pg('pack-refs', '--all');
+    const prRaw = fs.readFileSync(prf, 'utf8');
+    check('packed-refs: the branch about to be cut really is packed',
+      /refs\/heads\/zz-work-payments$/m.test(prRaw.trim()), JSON.stringify(prRaw.slice(-60)));
+    fs.writeFileSync(prf, prRaw.slice(0, prRaw.length - 8));      // cut inside the name
+    let midBroke = false;
+    try { pg('status'); } catch { midBroke = true; }
+    check('packed-refs: a cut inside a ref name stops git', midBroke === true, 'git dead');
+    check('packed-refs: ...and is repaired',
+      pstore.healBrokenRefs().includes('packed-refs'), 'repaired');
+    let midOk = true, midBranches = '';
+    try { midBranches = pg('branch', '--list'); } catch { midOk = false; }
+    check('packed-refs: ...git really works afterwards, not just differently broken',
+      midOk === true, 'still dead');
+    check('packed-refs: ...and no branch is left renamed to the truncated name',
+      !/zz-work-p(?!ayments)/.test(midBranches), JSON.stringify(midBranches));
+    check('packed-refs: ...the checked-out branch keeps its commits, so the next commit is not a new root',
+      pg('rev-parse', 'HEAD').trim() === head && !/No commits yet/.test(pg('status')), 'unborn');
+    let gcAfterMid = true;
+    try { pg('gc', '--quiet'); } catch { gcAfterMid = false; }
+    check('packed-refs: ...and gc runs, so fetch and pull work again', gcAfterMid === true, 'gc dead');
+
+    // A ref name reaches the filesystem here, and ref names come from configuration - a text
+    // file somebody can mistype. Without a containment check, one stray "../" turns a repair
+    // into a delete of whatever it lands on, uncommitted edits and all.
+    fs.writeFileSync(P.join(proot, 'Player.cs'), 'EDITED, never committed\n');
+    const escaping = new eng.gitstore.GitStore(proot,
+      Object.assign({}, pcfg, { syncBranch: '../../../../Player.cs' }));
+    escaping.healBrokenRefs();
+    check('heal: a ref name that escapes the git directory cannot delete a working file',
+      fs.existsSync(P.join(proot, 'Player.cs')) &&
+      /EDITED/.test(fs.readFileSync(P.join(proot, 'Player.cs'), 'utf8')), 'uncommitted work gone');
+
+    // A zero-length packed-refs is a file git reads perfectly happily. Treating it as damage
+    // meant repairing it forever: every poll rewrote it, and every rewrite re-opened the window
+    // for another program to read a half-written file.
+    const packed = fs.readFileSync(prf, 'utf8');
+    fs.writeFileSync(prf, '');
+    check('packed-refs: an empty file is not mistaken for damage',
+      pstore.healPackedRefs(pGit) === false, 'repaired in a loop');
+    fs.writeFileSync(prf, packed);   // an empty file IS the loss of every packed ref: put them back
+
+    // Carriage returns are how this file gets mangled on the only platform this ships to. git
+    // refuses every ref in it; the first parser stripped the \r before testing each line and
+    // so pronounced the file healthy.
+    pg('tag', 'v1');
+    pg('pack-refs', '--all');
+    const crGood = fs.readFileSync(prf, 'utf8');
+    const crRefs = (crGood.match(/ refs\//g) || []).length;
+    fs.writeFileSync(prf, crGood.replace(/\n/g, '\r\n'));
+    // git reports this one as a warning on stderr and carries on pretending the refs are not
+    // there, so the exit code alone does not see it.
+    const crProbe = require('child_process').spawnSync('git', ['branch', '--list'],
+      { cwd: proot, encoding: 'utf8' });
+    const crBroken = /broken name/.test(String(crProbe.stderr || '')) || crProbe.status !== 0;
+    check('packed-refs: carriage returns really do break every ref', crBroken === true,
+      JSON.stringify(String(crProbe.stderr || '').slice(0, 120)));
+    check('packed-refs: ...and are repaired',
+      pstore.healBrokenRefs().includes('packed-refs'), 'not repaired');
+    check('packed-refs: ...with every ref still there',
+      (fs.readFileSync(prf, 'utf8').match(/ refs\//g) || []).length === crRefs, 'refs lost');
+
+    // The backup is the last copy of the original. A second corruption must not overwrite it.
+    const bak = prf + '.gitconnector-bak';
+    const firstRescue = fs.readFileSync(bak, 'utf8');
+    fs.writeFileSync(prf, 'garbage with no newline');
+    pstore.healPackedRefs(pGit);
+    check('packed-refs: a later repair never overwrites the first rescue',
+      fs.readFileSync(bak, 'utf8') === firstRescue, 'backup clobbered');
+
+    // A file that plainly holds refs, none of which this parser understands, means the PARSER
+    // is wrong - a wider object id, a format from a later git. Refusing costs an error message.
+    // Guessing costs every branch and tag in the repository.
+    const wide = '# pack-refs with: peeled fully-peeled sorted \n' +
+      'a'.repeat(72) + ' refs/heads/dev\n' + 'b'.repeat(72) + ' refs/heads/art\n';
+    fs.writeFileSync(prf, wide);
+    pstore.healPackedRefs(pGit);
+    check('packed-refs: a file this parser cannot read at all is left for a human, not emptied',
+      /refs\/heads\/dev/.test(fs.readFileSync(prf, 'utf8')), 'refs thrown away');
+    fs.writeFileSync(prf, wide.slice(0, wide.length - 5));
+    pstore.healPackedRefs(pGit);
+    check('packed-refs: ...even when it is truncated as well',
+      /refs\/heads\/dev/.test(fs.readFileSync(prf, 'utf8')), 'refs thrown away');
+  }
+
+  // ── The repair must not fire against a repository it does not understand ──────────────────
+  // Object ids are 40 hex characters until they are not. A repository created with SHA-256 has
+  // 64, and a parser that rejects every line used to answer "then keep none of them" - taking
+  // every branch and tag in a perfectly healthy repository. Asking git whether it can read the
+  // refs BEFORE deciding is what makes that impossible, whatever the format turns out to be.
+  {
+    const sroot = P.join(tmp, 'sha256');
+    fs.mkdirSync(sroot, { recursive: true });
+    const sg = (...a) => require('child_process').execFileSync('git', a, { cwd: sroot, encoding: 'utf8' });
+    let supported = true;
+    try { sg('init', '-q', '-b', 'main', '--object-format=sha256', '.'); } catch { supported = false; }
+    if (supported) {
+      sg('config', 'user.email', 'a@b.c'); sg('config', 'user.name', 'T');
+      fs.writeFileSync(P.join(sroot, 'Player.cs'), 'class Player {}\n');
+      sg('add', '.'); sg('commit', '-qm', 'base');
+      sg('branch', 'unity-feature'); sg('tag', 'v1');
+      sg('pack-refs', '--all');
+      const sstore = new eng.gitstore.GitStore(sroot,
+        { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main', owner: 'T#1' });
+      sstore.healBrokenRefs();
+      check('sha256: a healthy repository keeps every branch',
+        /unity-feature/.test(sg('branch', '--list')), sg('branch', '--list'));
+      check('sha256: ...and every tag', /v1/.test(sg('tag')), sg('tag'));
+      check('sha256: ...and its history', /\S/.test(sg('rev-parse', 'HEAD')), 'HEAD resolves');
+      sstore.ensureBranch({ allowFetch: false });
+      sstore.write([{ path: 'locks/a.json', content: '{}\n' }], 'a claim');
+      const tip = sstore.localTip();
+      sstore.healBrokenRefs();
+      check('sha256: ...and a claim recorded here survives the next sync',
+        sstore.localTip() === tip && !!tip, String(sstore.localTip()));
+    }
+  }
+
+  // ── A configured branch name that collides with somebody's work ───────────────────────────
+  // The registry used to live on a real branch, so an old one is adopted and deleted to stop it
+  // cluttering Fork. The name comes from configuration, though, and configuration can be typed:
+  // pointed at a branch somebody actually works on, that migration was a silent branch delete.
+  {
+    const croot = P.join(tmp, 'collide');
+    fs.mkdirSync(croot, { recursive: true });
+    const cg = (...a) => require('child_process').execFileSync('git', a, { cwd: croot, encoding: 'utf8' });
+    cg('init', '-q', '-b', 'main', '.');
+    cg('config', 'user.email', 'a@b.c'); cg('config', 'user.name', 'T');
+    fs.writeFileSync(P.join(croot, 'a.txt'), 'x\n');
+    cg('add', '.'); cg('commit', '-qm', 'base');
+    cg('checkout', '-qb', 'develop');
+    fs.writeFileSync(P.join(croot, 'b.txt'), 'work nobody else has\n');
+    cg('add', '.'); cg('commit', '-qm', 'unpushed work');
+    const mine = cg('rev-parse', 'develop').trim();
+    cg('checkout', '-q', 'main');
+    const cstore = new eng.gitstore.GitStore(croot,
+      { remote: 'origin', syncBranch: 'develop', integrationBranch: 'main', owner: 'T#1' });
+    cstore.ensureBranch({ allowFetch: false });
+    check('migration: a branch holding real work is not adopted as an old registry',
+      /develop/.test(cg('branch', '--list')), cg('branch', '--list'));
+    check('migration: ...and its commit is still there',
+      cg('rev-parse', 'develop').trim() === mine, 'tip unchanged');
+  }
   // ── Staging is refused for files somebody else holds ───────────────────────────────────
   // Committing was guarded; staging was not - so a teammate's locked file could be put in the
   // index and only stopped at the very end. The gate lives on the IPC channel every staging

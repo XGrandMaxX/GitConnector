@@ -1413,8 +1413,13 @@ async function openWhatsNew() {
     // uses to pick its channel. Marked wherever the version is named, or an untested build
     // reads exactly like a stable one in the changelog.
     const beta = /-/.test(String(v.version || ''));
-    return '<div class="wn-ver">' +
+    // A feature release - the ones that end in .0 - is marked out. Derived from the number
+    // rather than a flag somebody has to remember to set, because the flag that must be
+    // remembered is the flag that is forgotten on the release that most deserved it.
+    const major = /^d+.d+.0$/.test(String(v.version || '')) && !beta;
+    return '<div class="wn-ver' + (major ? ' major' : '') + '">' +
       '<div class="wn-head"><span class="wn-num' + (beta ? ' beta' : '') + '">' + esc(v.version) + '</span>' +
+        (major ? '<span class="wn-major">' + esc(t('wn.major')) + '</span>' : '') +
         (beta ? '<span class="wn-beta">beta</span>' : '') +
         (v.version === current ? '<span class="wn-now">' + esc(t('wn.installed')) + '</span>' : '') + '</div>' +
       (big.length

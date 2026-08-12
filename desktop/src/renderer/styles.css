@@ -1333,3 +1333,51 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .ss-from { display: block; margin-top: 1px; color: var(--text-faint);
   font-size: calc(10px * var(--fs)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-from.taken { color: var(--gold); }
+
+/* ===== A feature release, marked out in the changelog =====
+   Gold, but quiet: this sits in a list somebody scrolls, and a border that competes with the
+   text it frames stops being a signal and becomes noise. The sheen takes eight seconds to
+   cross once, at low contrast - noticeable when the eye rests on it, invisible while reading. */
+.wn-ver.major {
+  position: relative;
+  padding: 12px 14px;
+  margin: 6px 0 14px;
+  border: 1px solid rgba(216, 166, 87, .55);
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, rgba(216, 166, 87, .07), rgba(216, 166, 87, 0) 60%);
+}
+/* The moving highlight is a separate layer so it can never sit above the text. */
+.wn-ver.major::before {
+  content: '';
+  position: absolute; inset: -1px;
+  border-radius: 8px;
+  padding: 1px;
+  background: linear-gradient(115deg,
+    rgba(216, 166, 87, 0) 30%,
+    rgba(240, 205, 140, .75) 48%,
+    rgba(216, 166, 87, 0) 66%);
+  background-size: 280% 100%;
+  /* Paints only the 1px frame: the gradient fills the box, then everything inside is masked
+     away, which is why the text underneath stays untouched. */
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: wn-sheen 8s linear infinite;
+  pointer-events: none;
+}
+@keyframes wn-sheen {
+  from { background-position: 140% 0; }
+  to   { background-position: -140% 0; }
+}
+.wn-major {
+  margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+  background: rgba(216, 166, 87, .16); color: var(--gold);
+  font-size: calc(9.5px * var(--fs)); font-weight: 600; letter-spacing: .02em;
+  text-transform: uppercase;
+}
+/* Somebody who has asked the system for less motion has asked for it here too. */
+@media (prefers-reduced-motion: reduce) {
+  .wn-ver.major::before { animation: none; background-position: 50% 0; }
+}

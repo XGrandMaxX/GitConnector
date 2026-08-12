@@ -24,10 +24,11 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
-## 0.26.0
+## 0.27.0
 
 <!-- short
 - **Чинит `.git/packed-refs`, из-за которого не работала ни одна команда git** - последняя из поломок, требовавшая консоли.
+- **Имя ветки из настроек больше не может удалить файл**, а ветка с работой - уехать как «старый реестр».
 -->
 
 <!-- ru
@@ -36,22 +37,56 @@ why you would restart now", not "this mentions performance".
   ни `status`, ни `checkout`, ни `stash`. Выйти через сам git невозможно, потому что не работает
   ни одна его команда.
 
-  Теперь файл проверяется при открытии репозитория и на каждом синке. Сохраняются только целые
-  строки — заголовок, `<40 знаков> refs/...` и свёрнутый `^<40 знаков>`; исходник кладётся рядом
-  как `packed-refs.gitconnector-bak`. Ссылка, чья строка была обрезана, теряется и возвращается
-  следующим fetch — альтернатива этому репозиторий, которым нельзя пользоваться вообще.
+  Починка построена на пяти правилах, и каждое из них написано после того, как проверка на живых
+  репозиториях показала, чем оборачивается его отсутствие.
+
+  **Сначала спрашивается git.** Ремонт начинается только тогда, когда git сам отказывается читать
+  ссылки. Решать по содержимому файла — значит решать против формата, которого можно не знать:
+  идентификаторы объектов состоят из 40 знаков не везде, и на репозитории с SHA-256 разбор не
+  понимает ни строки. Здоровый репозиторий не трогается, каким бы формат ни оказался.
+
+  **Обрезанный хвост не сохраняется никогда, даже если выглядит целым.** Обрыв внутри имени ветки
+  оставляет строку, проходящую любую проверку — укороченное имя ветки тоже допустимое имя.
+  Сохранить её значит оставить git сломанным и вдобавок молча переименовать ветку.
+
+  **Если разбор не понял ни одной строки, файл не переписывается.** Значит ошибается разбор, а не
+  файл. Цена отказа — сообщение об ошибке; цена догадки — все ветки и теги репозитория.
+
+  **Копия оригинала кладётся рядом и не перезаписывается** — как `packed-refs.gitconnector-bak`.
+  Вторая поломка не затрёт то, что спасено от первой.
+
+  **Файл пишется через `.lock` и переименование** — тем же способом, каким его пишет сам git.
+  Параллельный `pack-refs` из Fork или из хука ждёт, а не гонится наперегонки, и другая программа
+  видит либо старое содержимое, либо новое, но никогда недописанное.
+
+  Ссылка, чья строка была обрезана, теряется и возвращается следующим fetch — альтернатива этому
+  репозиторий, которым нельзя пользоваться вообще.
 
   **Рабочие файлы не затрагиваются ни при одной из этих починок** — там только указатели на
   коммиты. На это отдельная проверка в тестах.
 
-  **Почему это наша забота, хотя файл принадлежит git.** Каждая запись в реестр создаёт
-  сиротский коммит и делает предыдущий мусором, поэтому автоматическая упаковка у git
-  запускается часто — а машина, умершая посреди упаковки, оставляет этот файл обрезанным.
-  Окно для поломки расширяем мы, значит и закрывать его нам.
+  **Почему это наша забота, хотя файл принадлежит git.** Каждая запись в реестр создаёт сиротский
+  коммит и делает предыдущий мусором, поэтому автоматическая упаковка у git запускается часто — а
+  машина, умершая посреди упаковки, оставляет этот файл обрезанным. Окно для поломки расширяем мы,
+  значит и закрывать его нам.
 
-  Вместе с прошлыми версиями приложение теперь само справляется со всеми четырьмя поломками,
-  которые встретились вживую: битый `packed-refs`, ссылка реестра с мусором вместо
-  идентификатора, ссылка на исчезнувший объект и молчаливый «успех» поверх сломанного реестра.
+- **Имя ветки из настроек больше не может удалить файл.** Имя ссылки превращалось в путь на диске
+  без проверок, поэтому опечатка вида `../..` указывала на файл в рабочей папке. Теперь имя
+  проверяется по правилам git, а получившийся путь обязан находиться внутри `.git`.
+
+- **Ветка с работой не принимается за старый реестр.** Реестр когда-то жил на обычной ветке, и
+  такая ветка подхватывается и удаляется, чтобы не мусорить в Fork. Но её имя берётся из настроек:
+  указав там ветку, на которой кто-то работает, человек молча терял её. Теперь проверяется, что на
+  ветке действительно лежит реестр.
+
+- **Ссылка реестра проверяется после починки, а не вместо неё.** Удаление испорченного файла ссылки
+  могло открыть спрятанное под ним старое значение, и оно принималось на веру. Удаление ссылки идёт
+  с указанием ожидаемого значения, поэтому заявка, пришедшая с другой машины в этот момент, не
+  пропадает.
+
+- **Крупные обновления отмечены в списке золотой рамкой.** Отметка выводится из номера версии, а не
+  проставляется руками, поэтому забыть её нельзя. Свечение по рамке медленное и приглушённое, а при
+  включённом в системе уменьшении анимации не двигается вовсе.
 -->
 
 - **The app now repairs `.git/packed-refs`.** This is the failure that stopped git entirely on a
@@ -59,20 +94,58 @@ why you would restart now", not "this mentions performance".
   `status` nor `checkout` nor `stash` will run. There is no way out through git, because no git
   command works.
 
-  The file is now checked when a repository opens and on every sync. Only whole lines are kept -
-  a header, `<40-hex> refs/...`, a peeled `^<40-hex>` - and the original is set aside as
-  `packed-refs.gitconnector-bak`. A ref whose line was truncated is lost and returns on the next
-  fetch; the alternative is a repository nobody can use at all.
+  The repair rests on five rules, each written after live repositories showed what its absence
+  costs.
 
-  **No repair here ever touches the working tree** - these files hold only pointers to commits.
-  A test asserts it.
+  **git is asked first.** The repair begins only once git itself refuses to read the refs.
+  Deciding from the file's contents means deciding against a format this code may not know -
+  object ids are not 40 hex characters everywhere, and on a SHA-256 repository the parser
+  understands none of them. A healthy repository is left alone whatever its format turns out to be.
+
+  **A truncated tail is never kept, however intact it looks.** A cut inside a branch name leaves a
+  line that passes every test there is, because a shortened name is a valid name. Keeping it leaves
+  git broken and silently renames the branch as well.
+
+  **A parse that understands nothing rewrites nothing.** Then it is the parser that is wrong, not
+  the file. Refusing costs an error message; guessing costs every branch and tag.
+
+  **The original is set aside as `packed-refs.gitconnector-bak` and never overwritten.** A second
+  corruption cannot erase what was rescued from the first.
+
+  **The file is written through `.lock` and a rename**, the same way git writes it. A concurrent
+  `pack-refs` from Fork or from a hook waits rather than races, and another program reading the
+  file sees the old bytes or the new ones, never a half-written one.
+
+  A ref whose line was truncated is lost and returns on the next fetch; the alternative is a
+  repository nobody can use at all.
+
+  **No repair here ever touches the working tree** - these files hold only pointers to commits. A
+  test asserts it.
 
   **Why this is ours to fix although the file is git's.** Every registry write mints an orphan
-  commit and abandons the previous one, so git's automatic packing runs often - and a machine
-  that dies mid-pack leaves this file truncated. We widen the window, so we close it.
+  commit and abandons the previous one, so git's automatic packing runs often - and a machine that
+  dies mid-pack leaves this file truncated. We widen the window, so we close it.
 
-  With the previous releases, the app now handles by itself all four failures seen in the field:
-  a corrupt `packed-refs`, a registry ref holding rubbish instead of an object id, a ref naming a
+- **A branch name in the settings can no longer delete a file.** A ref name became a path on disk
+  with nothing checking it, so a typo of the form `../..` pointed at a file in the working folder.
+  The name is now checked against git's own rules, and the path it produces must lie inside `.git`.
+
+- **A branch holding work is not mistaken for an old registry.** The registry once lived on an
+  ordinary branch, and such a branch is adopted and deleted so it stops cluttering Fork. Its name
+  comes from the settings, though: pointing that at a branch somebody works on lost it silently. It
+  is now checked that the branch really does hold a registry.
+
+- **The registry ref is verified after a repair, not instead of one.** Removing a corrupt ref file
+  could uncover an older value hidden underneath it, which was then taken on trust. Deleting the
+  ref now states the value it expects, so a claim arriving from another machine at that moment is
+  not swept away.
+
+- **Major releases are marked in the list with a gold frame.** The mark is derived from the version
+  number rather than set by hand, so it cannot be forgotten. The sheen along the frame is slow and
+  muted, and does not move at all when the system asks for reduced motion.
+
+  With the previous releases, the app now handles by itself all four failures seen in the field: a
+  corrupt `packed-refs`, a registry ref holding rubbish instead of an object id, a ref naming a
   vanished object, and the silent "success" reported over a broken registry.
 
 ## 0.25.4
