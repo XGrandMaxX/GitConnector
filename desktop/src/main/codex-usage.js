@@ -36,6 +36,8 @@ const BUCKET = 5 * 60 * 1000;
 const CHUNK = 1024 * 1024;
 /** Enough for the session_meta line, which is first and small. */
 const HEAD = 16 * 1024;
+// How long one scan may spend on sessions it has not read before, so the window keeps painting.
+const SCAN_BUDGET_MS = 400;
 
 function sessionsRoot() {
   return path.join(os.homedir(), '.codex', 'sessions');
@@ -118,11 +120,34 @@ function cwdOf(file) {
   return cwd;
 }
 
-/** First sight of a file: walk back from the end until the entries predate the window. */
-function primeBackwards(fd, rec, size, cutoff) {
+/**
+ * First sight of a file: walk back from the end until the entries predate the window.
+ *
+ * WHERE TO STOP IS NOT THE SPEND RECORDS. Asking "how old was the oldest spend in this chunk"
+ * is the obvious signal and it is the wrong one here: Codex writes a token count only at the
+ * end of a turn, and between two of them lie megabytes of other events. A chunk holding none
+ * answers "no age at all", the loop reads on, and a session log walks back to its first byte.
+ * Measured on a real machine: 29 ms for the Claude side of the same repository, and over two
+ * minutes here - on the main process, which owns the window, so the app simply stopped.
+ *
+ * Every record carries a timestamp, spend or not, and the file is in time order, so the first
+ * one in the chunk dates the whole chunk. One regex over text already in memory, no parsing.
+ *
+ * The byte bound behind it is not tuning. It answers the case the timestamp cannot: a file
+ * with no timestamps at all, or none this code recognises, must still finish. Reading back a
+ * bounded distance and stopping loses the older part of a very large window; reading the whole
+ * file loses the application.
+ */
+const MAX_PRIME = 64 * 1024 * 1024;
+function primeBackwards(fd, rec, size, cutoff, deadline, floorAt) {
   let end = size;
-  while (end > 0) {
-    const start = Math.max(0, end - CHUNK);
+  const floor = Math.max(0, floorAt - MAX_PRIME);
+  while (end > floor) {
+    // The budget has to be honoured HERE, not only between files: one session log is large
+    // enough on its own to hold the window for minutes. Where it stopped is returned, so the
+    // next pass carries on from the same byte instead of starting over.
+    if (Date.now() > deadline) return end;
+    const start = Math.max(floor, end - CHUNK);
     const buf = Buffer.allocUnsafe(end - start);
     fs.readSync(fd, buf, 0, buf.length, start);
     // Away from the file start the chunk opens mid-line; the next read is made to end exactly
@@ -133,27 +158,32 @@ function primeBackwards(fd, rec, size, cutoff) {
       if (nl < 0) { end = start; continue; }
       cut = nl + 1;
     }
-    const oldest = addLines(rec, buf.toString('utf8', cut));
+    const text = buf.toString('utf8', cut);
+    const oldest = addLines(rec, text);
     end = start + cut;
-    if (oldest < cutoff) break;
+    const stamp = /"timestamp"\s*:\s*"([^"]+)"/.exec(text);
+    const dated = stamp ? Date.parse(stamp[1]) || Infinity : Infinity;
+    if (Math.min(oldest, dated) < cutoff) break;
   }
+  return 0;                  // reached the window, or the bound: nothing left to go back for
 }
 
-function readTail(file, cutoff) {
+function readTail(file, cutoff, deadline) {
   let st;
   try { st = fs.statSync(file); } catch { return; }
   let rec = seen.get(file);
   const fresh = !rec || st.size < rec.size;
-  if (fresh) rec = { size: 0, buckets: new Map() };
-  if (!fresh && st.size === rec.size) { seen.set(file, rec); return; }
+  if (fresh) rec = { size: 0, back: st.size, from: st.size, buckets: new Map() };
+  if (!fresh && st.size === rec.size && !rec.back) { seen.set(file, rec); return; }
 
   try {
     const fd = fs.openSync(file, 'r');
     try {
+      // Still working backwards through this session from an earlier pass that ran out of time.
+      if (rec.back) rec.back = primeBackwards(fd, rec, rec.back, cutoff, deadline, rec.from);
       if (fresh) {
-        primeBackwards(fd, rec, st.size, cutoff);
         rec.size = st.size;
-      } else {
+      } else if (st.size > rec.size) {
         const len = st.size - rec.size;
         const buf = Buffer.allocUnsafe(len);
         fs.readSync(fd, buf, 0, len, rec.size);
@@ -207,12 +237,31 @@ function forRepo(repoPath, from, now) {
   const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
   const mine = [];
-  for (const full of rolloutFiles(at)) {
+  // A DEADLINE, because this runs on the process that owns the window.
+  //
+  // Reading a week of sessions is honest work and there is no clever way to skip it: every
+  // record inside the window counts. What there is no excuse for is doing all of it before the
+  // interface may repaint. Measured on a real machine with about a gigabyte of session logs,
+  // one first scan took over two minutes - the app was simply dead from the moment a
+  // repository finished loading, which is exactly how it was reported.
+  //
+  // So each pass spends a fixed slice and stops. Sessions already read are remembered, so the
+  // next poll starts where this one gave up and the figures fill in over a few seconds instead
+  // of arriving all at once. Newest first, so what fills in first is what is being looked at.
+  // Wall clock, not `at`: callers pass `at` to pin the window, including dates in the past.
+  const deadline = Date.now() + SCAN_BUDGET_MS;
+  let ranOut = false;
+  const queue = rolloutFiles(at)
+    .map((f) => { let m = 0; try { m = fs.statSync(f).mtimeMs; } catch {} return { f, m }; })
+    .sort((a, b) => b.m - a.m);
+  for (const { f: full } of queue) {
     // Decide ownership from the cheap head read FIRST. Priming every session on the machine
     // before checking cost 1.2 s of blocking work on the main process; only this repository's
     // sessions are worth reading through.
     if (!insideRepo(cwdOf(full), repoPath)) continue;
-    readTail(full, from);
+    // Already-read sessions cost nothing to revisit, so the budget only guards new work.
+    if (Date.now() > deadline && !seen.has(full)) { ranOut = true; continue; }
+    readTail(full, from, deadline);
     const rec = seen.get(full);
     if (!rec) continue;
     mine.push(full);

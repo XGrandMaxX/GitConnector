@@ -24,6 +24,42 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.27.1
+
+<!-- short
+- **Приложение больше не зависает после загрузки репозитория** - чтение логов Codex укладывается в доли секунды вместо минут.
+-->
+
+<!-- ru
+- **Приложение больше не замирает после загрузки репозитория.** Панель расхода читала логи сессий
+  Codex в том же процессе, которому принадлежит окно, и на большом объёме логов первый проход шёл
+  больше двух минут — всё это время окно не отвечало.
+
+  Две причины, обе устранены. Чтение с конца файла останавливалось по записям о расходе, а Codex
+  пишет их только в конце хода: между двумя такими записями лежат мегабайты других событий, кусок
+  без них отвечал «возраста нет», и файл вычитывался до первого байта. Теперь возраст куска берётся
+  из ближайшей отметки времени, а они есть у каждой записи.
+
+  И главное: у одного прохода теперь есть предел по времени. Он тратит свою долю секунды и
+  останавливается, запомнив место; следующий опрос продолжает оттуда. Цифры набираются за
+  несколько секунд вместо того, чтобы приходить разом, а окно не замирает ни при каком объёме
+  логов. Замерено на репозитории с гигабайтом логов: было больше двух минут, стало 429 мс.
+-->
+
+- **The app no longer freezes once a repository has loaded.** The usage panel read Codex session
+  logs on the process that owns the window, and on a large body of logs the first pass took over
+  two minutes, with the window unresponsive throughout.
+
+  Two causes, both fixed. The backwards read stopped on spend records, but Codex writes one only
+  at the end of a turn - megabytes of other events lie between two of them, a chunk holding none
+  answered with no age at all, and the file was read back to its first byte. A chunk is now dated
+  by the nearest timestamp, which every record carries.
+
+  And the decisive one: a pass now has a time budget. It spends its fraction of a second, stops,
+  and remembers where; the next poll carries on from there. The figures fill in over a few seconds
+  instead of arriving at once, and the window never stalls however large the logs are. Measured on
+  a repository with a gigabyte of them: over two minutes before, 429 ms after.
+
 ## 0.27.0
 
 <!-- short
