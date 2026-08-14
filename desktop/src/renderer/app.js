@@ -2275,6 +2275,25 @@ function fileMenuItems(p, staged, lock) {
     items.push({ label: t('menu.fullLock') + n, hint: 'nobody else may edit it at all', action: () => rowAction('full', targets) });
   }
 
+  // Files that belong on disk but not in the repository. Two of them, and the difference
+  // between them is who it applies to: hiding is yours alone and reversible, ignoring is a
+  // rule the whole team gets and a change they will have to pull.
+  //
+  // ABOVE Discard, not below it. Discard is the one item here that cannot be undone and it
+  // keeps the bottom of the menu to itself - a rule the smoke test enforces, and it caught
+  // these two sitting underneath it.
+  items.push('sep');
+  items.push({
+    label: t('menu.hide') + n,
+    hint: t('menu.hideHint'),
+    action: () => rowAction('hide', targets),
+  });
+  items.push({
+    label: t('menu.gitignore') + n,
+    hint: t('menu.gitignoreHint'),
+    action: () => rowAction('gitignore', targets),
+  });
+
   // Last, behind a rule of its own. It is the one item here that cannot be undone, so it
   // sits where nothing else follows it - away from Stage, which is one row up in every
   // other menu and is what the hand is usually reaching for.
@@ -2290,21 +2309,6 @@ function fileMenuItems(p, staged, lock) {
       action: () => rowAction('discard', targets),
     });
   }
-
-  // Files that belong on disk but not in the repository. Two of them, and the difference
-  // between them is who it applies to: hiding is yours alone and reversible, ignoring is a
-  // rule the whole team gets and a change they will have to pull.
-  items.push('sep');
-  items.push({
-    label: t('menu.hide') + n,
-    hint: t('menu.hideHint'),
-    action: () => rowAction('hide', targets),
-  });
-  items.push({
-    label: t('menu.gitignore') + n,
-    hint: t('menu.gitignoreHint'),
-    action: () => rowAction('gitignore', targets),
-  });
 
   return items;
 }
