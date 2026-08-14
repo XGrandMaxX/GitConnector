@@ -503,6 +503,10 @@ const core = {
     };
     for (const l of locks.allLocks(store)) note(l.owner, l.updatedAt, l.integrationBranch);
     for (const q of queue.allRecords(store)) note(q.owner, q.updatedAt, q.integrationBranch);
+    // The only one of the three that answers "are they here". The other two answer "when did
+    // they last claim or release something", which stops moving the moment somebody holds
+    // nothing - and then reads as an absence that was never real.
+    for (const p of eng.presence.allRecords(store)) note(p.owner, p.at, p.integrationBranch);
     const awayMs = (cfg.awayMinutes || 12) * 60000;
     return [...seen]
       .map(([owner, ts]) => ({
@@ -887,6 +891,11 @@ const core = {
     store.reconcile();
     const { freed, granted } = engine.runGc(repo, cfg, store);
     engine.refreshDeferred(repo, cfg, store);
+    // "Somebody is at this machine", written down rather than inferred from their claims -
+    // a teammate holding nothing used to have no timestamp at all and read as long gone.
+    // Rate-limited inside touch(), and it rides the push below.
+    const beat = eng.presence.touch(store, cfg);
+    if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     const pushed = store.push(timeout);
     return { ok: true, hasRemote, fetched, freed, granted, pushed };
   },

@@ -38,6 +38,7 @@ const { loadConfig, saveConfig, isInitialized, dataDir, configPath, DATA_DIR } =
 const { GitStore } = require('./gitstore');
 const locks = require('./locks');
 const queue = require('./queue');
+const presence = require('./presence');
 const deferred = require('./deferred');
 
 const RULES_STORE_PATH = 'rules/RULES.md';
@@ -798,6 +799,10 @@ function cmdSync() {
 
   // Recheck deferred queue: are the files we were waiting on now free?
   refreshDeferred(root, cfg, store);
+
+  // Say we were here, rate-limited, riding the push below rather than starting its own.
+  const beat = presence.touch(store, cfg);
+  if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
 
   const pushed = store.push(0);
   process.stdout.write(

@@ -970,6 +970,48 @@ async function main() {
     JSON.stringify(sumW.waitersByPath));
   check('members roster includes teammates who only queued', sumW.members.some((m) => m.owner === 'mate@host#m1'));
 
+  // ── "last seen" has to mean last seen ────────────────────────────────────────────────────
+  // It was derived from the newest lock or queue record carrying a person's name, which is not
+  // presence but "the last time they claimed or released something". A teammate holding nothing
+  // writes nothing, so their clock stops - and reported from a real machine, the roster said a
+  // colleague had been gone 15 hours while the two of them were talking with his app open.
+  // Synchronising could not help: it reads other people's records and writes none of your own.
+  //
+  // Worse than a wrong label. The same figure sets `away`, and `away` is what suggests a lock
+  // has been abandoned and invites a force-unlock - on a file somebody is actively editing.
+  {
+    const ghost = 'ghost@host#g1';
+    // Their only claim, released, and dated well beyond the away threshold.
+    const oldRec = eng.locks.makeClaimRecord(repo, { ...cfgNow, owner: ghost }, 'src/ghost.asset', {});
+    oldRec.status = 'released';
+    oldRec.updatedAt = new Date(Date.now() - 15 * 3600 * 1000).toISOString();
+    storeR.write(
+      [{ path: eng.locks.lockStorePath('src/ghost.asset'), content: JSON.stringify(oldRec, null, 2) + '\n' }],
+      'inject a stale released claim'
+    );
+    const before = LockService.summary(repo).members.find((m) => m.owner === ghost);
+    check('a teammate whose only record is 15h old reads as away', !!before && before.away === true,
+      JSON.stringify(before));
+
+    // Their app is running and says so, though they hold nothing.
+    storeR.write(
+      [{
+        path: eng.presence.presenceStorePath(ghost),
+        content: JSON.stringify({ owner: ghost, at: new Date().toISOString(), integrationBranch: cfgNow.integrationBranch }, null, 2) + '\n',
+      }],
+      'inject a heartbeat'
+    );
+    const after = LockService.summary(repo).members.find((m) => m.owner === ghost);
+    check('...and is present again once their machine says so', !!after && after.away === false,
+      JSON.stringify(after));
+    check('...dated by the heartbeat, not by the old claim',
+      !!after && Date.now() - after.lastSeen < 5 * 60000,
+      after ? Math.round((Date.now() - after.lastSeen) / 1000) + 's' : 'no member');
+    check('...and they still hold nothing, which is the case that used to have no clock',
+      !!after && !Object.values(LockService.summary(repo).byPath || {}).some((v) => v && v.owner === ghost),
+      'holds something');
+  }
+
   // Hand-off of a lock we hold, on a file with no local changes -> immediate.
   const ho = LockService.handoff(repo, ['src/held.asset'], 'mate@host#m1', 'all yours');
   check('hand-off succeeds for a lock you hold', ho.offered[0] && ho.offered[0].ok === true, JSON.stringify(ho.offered));

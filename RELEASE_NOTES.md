@@ -24,6 +24,54 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.28.1
+
+<!-- short
+- **«Был в сети» наконец означает это** - раньше показывалось время последней заявки, и у того, кто ничего не занял, часы стояли.
+-->
+
+<!-- ru
+- **«Был(а) в сети» показывает присутствие, а не последнюю заявку.** Сообщалось так: список
+  участников утверждал, что коллега был в сети 15 часов назад, хотя приложение у него запущено и
+  разговор шёл в этот момент. Нажатие «Синхронизировать» ничего не меняло.
+
+  Время бралось из самой свежей записи о замках или очереди с его именем. Это не присутствие, а
+  «когда он последний раз занял или освободил файл» — и тот, кто ничего не занял, в реестр ничего
+  не пишет, поэтому его часы стоят, сколько бы приложение ни работало. Проверено на настоящем
+  реестре: самой свежей записью было снятие замка 15.3 часа назад, и напротив его имени стояло
+  «ничего не занято» — то есть датировать его было нечем. Синхронизация помочь не могла: она
+  читает чужие записи и не создаёт своих.
+
+  Это не только неверная подпись. Из того же значения выводится пометка «возможно, замок брошен»,
+  которой оправдывают принудительное снятие — то есть замок можно было снять у человека, который
+  в этот момент работает.
+
+  Теперь каждая машина отмечается в реестре сама, независимо от того, занято у неё что-нибудь или
+  нет. Одна запись на участника, перезаписывается на месте — реестр от этого не растёт. Отметка
+  ставится не чаще раза в четыре минуты и едет вместе с той отправкой, которая и так происходит
+  при синхронизации: каждая запись в реестр создаёт сиротский коммит, поэтому отмечаться на каждом
+  опросе значило бы умножать мусор, который git потом упаковывает.
+-->
+
+- **"Last seen" now means last seen, not last claimed.** Reported like this: the roster said a
+  teammate had last been seen 15 hours earlier, while his app was running and the two of them
+  were talking at that moment. Pressing Synchronise changed nothing.
+
+  The figure came from the newest lock or queue record carrying his name. That is not presence,
+  it is "the last time he claimed or released something" - and somebody holding nothing writes
+  nothing, so his clock stops however long his app keeps running. Checked against the real
+  registry: his newest record was a release from 15.3 hours before, and his row read "nothing
+  held", so there was nothing left to date him by. Synchronising could not help, because it
+  reads other people's records and writes none of your own.
+
+  It was more than a wrong label. The same figure sets the "may be abandoned" hint that invites
+  a force-unlock, so a lock could be taken from somebody actively editing the file.
+
+  Each machine now records that it is there, whether or not it holds anything. One record per
+  person, overwritten in place, so the registry does not grow. It is written at most once every
+  four minutes and rides the push that synchronising already makes: every registry write mints
+  an orphan commit, so beating on each poll would multiply the loose objects git then packs.
+
 ## 0.28.0
 
 <!-- short

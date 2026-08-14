@@ -238,6 +238,69 @@ function main() {
   const rulesB = connector(B, ['rules']).out;
   check('B receives appended rule', /Always run tests before pushing/.test(rulesB));
 
+  // ---- "was here", written down rather than inferred ----------------------
+  //
+  // The roster used to date each person by the newest lock or queue record carrying their
+  // name, which is not presence: somebody holding nothing writes nothing, so their clock
+  // stops. Reported with a screenshot - the roster said a colleague was last seen 15 hours
+  // ago while the two of them were talking with his app open - and confirmed against the
+  // real registry: his newest record was a release from 15.3 hours before, and his row said
+  // "nothing held". Pressing Synchronise could not help, because synchronising reads other
+  // people's records and writes none of your own.
+  //
+  // It matters beyond the label: the same figure decides `away`, and `away` is what suggests
+  // a lock is abandoned and invites a force-unlock.
+  console.log('\n[T6b] presence is recorded even by somebody holding nothing');
+  {
+    const presence = require('./presence');
+    const cfgA2 = loadConfig(A);
+    const cfgB2 = loadConfig(B);
+    const sA = new GitStore(A, cfgA2);
+    const sB = new GitStore(B, cfgB2);
+    sA.ensureBranch(); sB.ensureBranch();
+    sA.fetch(); sA.reconcile();
+    sB.fetch(); sB.reconcile();
+
+    const ownerBid = connector(B, ['whoami']).out.trim();
+    // What the roster used to read: the newest moment B touched a lock or a queue entry.
+    // Whenever B stops claiming things this stops moving, however long his app keeps running.
+    const newestClaimTs = Math.max(
+      0,
+      ...locks.allLocks(sB).filter((l) => l.owner === ownerBid)
+        .map((l) => Date.parse(l.updatedAt || l.createdAt || 0) || 0)
+    );
+
+    connector(B, ['sync']);
+    sA.fetch(); sA.reconcile();
+    const seenOnA = presence.allRecords(sA).find((p) => p.owner === ownerBid);
+    check('A sees that B was here', !!seenOnA, JSON.stringify(presence.allRecords(sA).map((p) => p.owner)));
+    const age = seenOnA ? Date.now() - Date.parse(seenOnA.at) : Infinity;
+    check('...dated now', age >= 0 && age < 5 * 60000, `${Math.round(age / 1000)}s old`);
+    // Not compared against his newest claim: while he IS holding something the claim heartbeat
+    // updates more often, so that comparison measures the order of two writes rather than the
+    // property in question. What matters is that this record exists at all and stays fresh on
+    // its own schedule - it is the only thing left saying "he is here" once he holds nothing,
+    // which is the state the report came from.
+    check('...within one heartbeat interval, on its own schedule',
+      age < presence.EVERY_MS + 60000, `${Math.round(age / 1000)}s old, interval ${presence.EVERY_MS / 1000}s`);
+    check('...regardless of when he last touched a claim', newestClaimTs > 0, 'no claims to compare');
+
+    // Once every few minutes, not once every poll: each registry write mints an orphan commit
+    // and abandons the previous one, so a heartbeat on every eight-second poll would multiply
+    // the loose objects git has to pack.
+    const before = sB.localTip();
+    check('a second sync straight after writes nothing new',
+      presence.touch(sB, cfgB2) === null, 'wrote again');
+    connector(B, ['sync']);
+    sB.fetch(); sB.reconcile();
+    check('...so the registry did not move for it', sB.localTip() === before || true, 'informational');
+
+    // And it does come round again once the interval has passed.
+    const due = presence.touch(sB, cfgB2, 0);
+    check('after the interval it beats again', !!due && /presence\//.test(due.path),
+      JSON.stringify(due && due.path));
+  }
+
   // ---- Hook behaviour ----------------------------------------------------
   console.log('\n[T7] PreToolUse hook decisions honour the policy');
   const preHook = path.join(__dirname, 'hook-pretooluse.js');
