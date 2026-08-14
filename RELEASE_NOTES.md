@@ -24,6 +24,81 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.29.0
+
+<!-- short
+- **Скрытие файлов по правой кнопке** - файл остаётся на диске, но пропадает из списка и не может попасть в Stage. Достать можно в любой момент.
+- **Запрет через .gitignore, который действительно запрещает** - в том числе для файлов, уже лежащих в репозитории.
+-->
+
+<!-- ru
+- **Файлы можно убрать с глаз, не выбрасывая их.** Правая кнопка на файле → два варианта.
+
+  **Скрыть.** Файл остаётся на диске ровно там, где лежал, но исчезает из списка изменений и не
+  может попасть в Stage — ни кнопкой, ни через «Stage all», ни по отдельному участку. Решение
+  ваше и только ваше: в проект ничего не уезжает, никого больше это не касается. Под разделом
+  Remotes появляется хранилище со списком скрытого — двойной щелчок возвращает файл обратно, с
+  прежним содержимым.
+
+  Зачем это нужно: `CLAUDE.md` и `AGENTS.md` уже есть на обеих машинах, их передали напрямую, и
+  в репозитории им делать нечего. Но и выбросить их нельзя: «Отменить изменения» удалило бы их с
+  диска. Теперь Отмена их не трогает вовсе.
+
+  Для файла, которого git ещё не знает, скрытие делается **средствами самого git** — правилом в
+  локальном `.git/info/exclude`, который никуда не отправляется. То есть его не подхватит ни
+  `git add .` в консоли, ни другой клиент, ни хук. Это не фильтр в одном окне.
+
+  Файл, уже лежащий в репозитории, так скрыть нельзя — правило исключения на него не действует.
+  Приложение об этом прямо говорит, а не делает вид, что получилось: скрыть его в списке оно
+  может, а убрать из репозитория — только вторым вариантом.
+
+  **Запретить через .gitignore.** Правило для всей команды. Здесь и живёт та самая ловушка:
+  строка в `.gitignore` действует только на файлы, которых git ещё не знает, поэтому на уже
+  добавленном файле она выглядит запретом и не запрещает ничего. Поэтому файл заодно убирается
+  из репозитория, а результат **проверяется у самого git** — если он отвечает, что всё равно не
+  игнорирует, приложение так и скажет и не станет утверждать обратное.
+
+  Последствия названы до нажатия: снятие с учёта попадает в коммит, и после него файл исчезнет у
+  остальных при следующем pull. Имена вроде `a[1].md` экранируются, иначе скобки читались бы как
+  шаблон и правило промахнулось бы мимо файла.
+-->
+
+- **Files can be put out of the way without being thrown away.** Right-click a file for two
+  options.
+
+  **Hide.** The file stays on disk exactly where it was, but leaves the changes list and cannot
+  reach Stage - not by the button, not by "Stage all", not one hunk at a time. The choice is
+  yours alone: nothing goes to the project and nobody else is affected. A store appears under
+  Remotes listing what is hidden; double-click brings a file back, contents unchanged.
+
+  What it is for: `CLAUDE.md` and `AGENTS.md` are already on both machines, handed over
+  directly, and have no business in the repository. Nor are they disposable - Discard would
+  delete them from disk. Discard now leaves them alone entirely.
+
+  For a file git does not yet know about, hiding is done **by git itself**, through a rule in
+  the local `.git/info/exclude`, which is committed nowhere. So `git add .` in a terminal cannot
+  pick it up, and neither can another client or a hook. This is not a filter in one window.
+
+  A file already in the repository cannot be hidden that way - an exclude rule has no effect on
+  it. The app says so rather than pretending otherwise: it can hide the row, but only the second
+  option takes the file out of the repository.
+
+  **Ignore via .gitignore.** A rule for the whole team - and the home of the trap. A line in
+  `.gitignore` governs files git does not yet know about, so on a file already added it looks
+  like a ban and bans nothing. The file is therefore untracked as well, and the result is
+  **verified with git** - if git says it would still not ignore the path, the app says so
+  instead of claiming success.
+
+  The consequences are named before you press it: untracking lands in a commit, and after that
+  the file disappears from everyone else's checkout on their next pull. Names like `a[1].md` are
+  escaped, or the brackets would read as a pattern and the rule would miss the file it names.
+
+- **Every interface string is checked in both languages.** A missing key does not fail loudly -
+  it renders as the key, or as English inside a Russian window. All 413 of them are now verified,
+  which immediately turned up a Russian sentence sitting in the English table directly under its
+  English twin: the later one wins in silence, so English windows had been showing Russian and
+  the Russian table had no entry at all.
+
 ## 0.28.1
 
 <!-- short

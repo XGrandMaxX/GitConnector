@@ -3171,6 +3171,107 @@ async function main() {
     check('migration: ...and its commit is still there',
       cg('rev-parse', 'develop').trim() === mine, 'tip unchanged');
   }
+  // ── Files kept out of the way without being thrown away ────────────────────────────────
+  // Asked for in these words: CLAUDE.md and AGENTS.md are on both machines already, sent over
+  // Telegram, and have no business in the repository - but Discard would delete them, which is
+  // the one thing that must not happen. So: stop showing them, never stage them, keep them on
+  // disk, and let them come back at any moment.
+  {
+    const hid = require('../src/main/hidden');
+    const hroot2 = P.join(tmp, 'hide');
+    fs.mkdirSync(hroot2, { recursive: true });
+    const G = (...a) => require('child_process').execFileSync('git', a, { cwd: hroot2, encoding: 'utf8' });
+    const out = async (repo, args) => {
+      try { return require('child_process').execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim(); }
+      catch { return ''; }
+    };
+    const rg = async (repo, args) => {
+      try { require('child_process').execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }); return { ok: true }; }
+      catch { return { ok: false }; }
+    };
+    G('init', '-q', '-b', 'dev', '.');
+    G('config', 'user.email', 'a@b.c'); G('config', 'user.name', 'T');
+    fs.writeFileSync(P.join(hroot2, 'app.cs'), 'code\n');
+    G('add', '-A'); G('commit', '-qm', 'base');
+    fs.writeFileSync(P.join(hroot2, 'CLAUDE.md'), 'my local notes');
+    fs.writeFileSync(P.join(hroot2, 'AGENTS.md'), 'agents');
+
+    await (async () => {
+      check('hidden: an untracked file shows up to begin with',
+        /CLAUDE\.md/.test(G('status', '--porcelain')), G('status', '--porcelain'));
+      const h = await hid.hide(hroot2, ['CLAUDE.md', 'AGENTS.md'], out);
+      check('hidden: hiding reports both', h.ok && h.hidden.length === 2, JSON.stringify(h));
+      // Hidden at the GIT level, not merely filtered in one window - so a terminal, a hook or
+      // another client cannot pick them up either.
+      check('hidden: git itself stops listing them',
+        !/CLAUDE\.md|AGENTS\.md/.test(G('status', '--porcelain')), G('status', '--porcelain'));
+      G('add', '-A');
+      check('hidden: ...and `git add -A` cannot sweep them in',
+        !/CLAUDE\.md|AGENTS\.md/.test(G('diff', '--cached', '--name-only')), G('diff', '--cached', '--name-only'));
+      check('hidden: the files are untouched on disk',
+        fs.readFileSync(P.join(hroot2, 'CLAUDE.md'), 'utf8') === 'my local notes', 'changed or gone');
+      check('hidden: nothing was written to .gitignore - this choice is yours alone',
+        !fs.existsSync(P.join(hroot2, '.gitignore')), '.gitignore written');
+
+      const back = await hid.unhide(hroot2, ['CLAUDE.md'], out);
+      check('hidden: bringing one back leaves the other hidden',
+        back.hidden.length === 1 && back.hidden[0] === 'AGENTS.md', JSON.stringify(back.hidden));
+      check('hidden: ...and git lists it again',
+        /CLAUDE\.md/.test(G('status', '--porcelain')), G('status', '--porcelain'));
+      check('hidden: ...with its contents exactly as they were',
+        fs.readFileSync(P.join(hroot2, 'CLAUDE.md'), 'utf8') === 'my local notes', 'changed');
+    })();
+
+    // The other route, and the trap it exists to avoid. A .gitignore line governs UNTRACKED
+    // files only: on a file the repository already has it looks like a ban and bans nothing.
+    {
+      const iroot = P.join(tmp, 'ignore');
+      fs.mkdirSync(iroot, { recursive: true });
+      const I = (...a) => require('child_process').execFileSync('git', a, { cwd: iroot, encoding: 'utf8' });
+      I('init', '-q', '-b', 'dev', '.');
+      I('config', 'user.email', 'a@b.c'); I('config', 'user.name', 'T');
+      fs.writeFileSync(P.join(iroot, 'app.cs'), 'code\n');
+      fs.writeFileSync(P.join(iroot, 'secrets.txt'), 'token');
+      fs.mkdirSync(P.join(iroot, 'docs'));
+      fs.writeFileSync(P.join(iroot, 'docs', 'a[1].md'), 'a name that is also a pattern');
+      I('add', '-A'); I('commit', '-qm', 'base');
+
+      // First, prove the trap is real, so the test below is measuring something.
+      fs.writeFileSync(P.join(iroot, '.gitignore'), '/secrets.txt\n');
+      fs.writeFileSync(P.join(iroot, 'secrets.txt'), 'token CHANGED');
+      check('gitignore: a bare rule really does NOT ban a tracked file',
+        /secrets\.txt/.test(I('status', '--porcelain')), I('status', '--porcelain'));
+      fs.writeFileSync(P.join(iroot, '.gitignore'), '');
+
+      await (async () => {
+        const res = await hid.ignore(iroot, ['secrets.txt', 'docs/a[1].md'], out, rg);
+        check('gitignore: it reports what it had to untrack',
+          res.ok && res.untracked.includes('secrets.txt'), JSON.stringify(res));
+        // Asked, not assumed: check-ignore is git's own answer to "would you ignore this".
+        check('gitignore: git confirms every path is really ignored now',
+          res.notIgnored.length === 0, JSON.stringify(res.notIgnored));
+        check('gitignore: a name that is also a pattern is escaped',
+          fs.readFileSync(P.join(iroot, '.gitignore'), 'utf8').includes('/docs/a\\[1\\].md'),
+          fs.readFileSync(P.join(iroot, '.gitignore'), 'utf8'));
+        fs.writeFileSync(P.join(iroot, 'secrets.txt'), 'token again');
+        I('add', '-A');
+        const ns = I('diff', '--cached', '--name-status');
+        check('gitignore: the staged entry is the REMOVAL, never a re-add',
+          /^D\t+secrets\.txt$/m.test(ns) && !/^A\t+secrets\.txt$/m.test(ns), ns);
+        I('commit', '-qm', 'stop tracking');
+        check('gitignore: after committing the repository no longer has them',
+          !/secrets|a\[1\]/.test(I('ls-files')), I('ls-files'));
+        check('gitignore: ...and both are still on disk',
+          fs.existsSync(P.join(iroot, 'secrets.txt')) && fs.existsSync(P.join(iroot, 'docs', 'a[1].md')),
+          'deleted from disk');
+        fs.writeFileSync(P.join(iroot, 'secrets.txt'), 'edited after');
+        I('add', '-A');
+        check('gitignore: ...and stay out however hard you add',
+          !/secrets/.test(I('diff', '--cached', '--name-only')), I('diff', '--cached', '--name-only'));
+      })();
+    }
+  }
+
   // ── Staging is refused for files somebody else holds ───────────────────────────────────
   // Committing was guarded; staging was not - so a teammate's locked file could be put in the
   // index and only stopped at the very end. The gate lives on the IPC channel every staging

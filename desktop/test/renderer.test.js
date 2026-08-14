@@ -337,6 +337,56 @@ console.log('\n[renderer: collision colours]');
     /\.lockbadge\s*\{[^}]*max-width/.test(CSS), 'no max-width on .lockbadge');
 }
 
+// ── Every key the interface asks for exists, in both languages ─────────────────────────────
+// A missing key does not throw: it renders as the key itself, or as English inside a Russian
+// window. Both read as damage and neither shows up in any other check here.
+console.log('\n[renderer: translations]');
+{
+  const prev = global.window;
+  global.window = {};
+  // eslint-disable-next-line global-require
+  delete require.cache[require.resolve(path.join(R, 'i18n.js'))];
+  require(path.join(R, 'i18n.js'));
+  const B = global.window.i18n.BUNDLES;
+  global.window = prev;
+  const used = [...new Set([...APP.matchAll(/\bt\('([a-zA-Z0-9_.]+)'/g)].map((m) => m[1]))];
+  const markup = [...new Set([...HTML.matchAll(/data-i18n(?:-title)?="([^"]+)"/g)].map((m) => m[1]))];
+  const all = [...new Set([...used, ...markup])];
+  const missEn = all.filter((k) => !B.en[k]);
+  const missRu = all.filter((k) => !B.ru[k]);
+  check(`every key the code asks for exists in English (${all.length} keys)`,
+    missEn.length === 0, missEn.slice(0, 8).join(', '));
+  check('every key the code asks for exists in Russian',
+    missRu.length === 0, missRu.slice(0, 8).join(', '));
+  // A key written twice in one bundle is not an error in JavaScript - the later wins, in
+  // silence. Found exactly that way: a Russian string had been pasted into the English block
+  // directly under its English twin, so the English window showed Russian and the Russian
+  // bundle had no entry at all. Both halves passed every check that existed.
+  {
+    const I18N = fs.readFileSync(path.join(R, 'i18n.js'), 'utf8');
+    const blocks = { en: /\n  en: \{([\s\S]*?)\n  \},/.exec(I18N), ru: /\n  ru: \{([\s\S]*?)\n  \},/.exec(I18N) };
+    for (const [lang, m] of Object.entries(blocks)) {
+      if (!m) { check(`the ${lang} bundle can be read`, false, 'not found'); continue; }
+      const seen = new Map();
+      const dupes = [];
+      for (const k of m[1].matchAll(/^\s*'([^']+)':/gm)) {
+        if (seen.has(k[1])) dupes.push(k[1]);
+        else seen.set(k[1], true);
+      }
+      check(`no key is written twice in the ${lang} bundle`, dupes.length === 0, dupes.slice(0, 6).join(', '));
+    }
+  }
+
+  // A placeholder present on one side and not the other silently drops the value.
+  const slotty = all.filter((k) => B.en[k] && B.ru[k] && /\{[a-z]+\}/.test(B.en[k]));
+  const mismatched = slotty.filter((k) => {
+    const slots = (s) => (String(s).match(/\{[a-z]+\}/g) || []).sort().join(',');
+    return slots(B.en[k]) !== slots(B.ru[k]);
+  });
+  check('a placeholder in one language is in the other too',
+    mismatched.length === 0, mismatched.slice(0, 6).join(', '));
+}
+
 // Both languages, or the warning reads as a raw key on one of them.
 console.log('\n[renderer: warning text]');
 {

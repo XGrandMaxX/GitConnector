@@ -93,6 +93,13 @@
             </div>
             <ul id="side-remotes" class="tree"></ul>
           </div>
+          <!-- Files kept out of the way without being thrown away. Directly under Remotes,
+               because that is where it was asked for, and deliberately not called a stash:
+               a stash takes the work off disk, and these files stay exactly where they are. -->
+          <div class="side-section hidden" id="sec-hidden">
+            <div class="side-title"><span class="tri">▾</span> <span data-i18n="ui.hiddenStore">Hidden files</span></div>
+            <ul id="side-hidden" class="tree"></ul>
+          </div>
           <div class="side-section hidden" id="sec-tags">
             <div class="side-title"><span class="tri">▾</span> <span data-i18n="ui.tags">Tags</span></div>
             <ul id="side-tags" class="tree"></ul>

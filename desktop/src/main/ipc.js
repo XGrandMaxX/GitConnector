@@ -8,6 +8,7 @@
 const path = require('path');
 const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
+const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
 
@@ -23,6 +24,32 @@ let inFlight = 0;
 const mutationsInFlight = () => inFlight;
 
 const gitHooks = require('./git-hooks');
+
+/** The hidden set for a repository, or an empty one if it cannot be read. */
+async function hiddenSet(repo) {
+  try { return new Set(await hidden.list(repo, gitSvc.out)); } catch { return new Set(); }
+}
+
+/**
+ * The working-tree status with hidden files taken out.
+ *
+ * ONE function, used by every caller, on purpose. The list is read on two channels - the
+ * combined overview the window polls, and the plain status read - and filtering only the
+ * second one would have left the hidden files showing in the main list, which is the only
+ * place anybody looks. A hidden file has to be hidden on every route or it is not hidden.
+ */
+async function statusFiltered(repo) {
+  const [st, gone] = await Promise.all([gitSvc.status(repo), hiddenSet(repo)]);
+  if (!gone.size) return st;
+  const keep = (e) => !gone.has(typeof e === 'string' ? e : e.path);
+  return {
+    staged: st.staged.filter(keep),
+    unstaged: st.unstaged.filter(keep),
+    untracked: st.untracked.filter(keep),
+    conflicted: st.conflicted.filter(keep),
+    hiddenCount: gone.size,
+  };
+}
 
 function registerIpc(ipcMain, { repoManager }) {
   const handle = (channel, fn) => {
@@ -71,7 +98,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('repo:overview', async ({ repo }) => {
     const [branch, status, locks, coordination, commitCount, refsSig] = await Promise.all([
       gitSvc.branchInfo(repo),
-      gitSvc.status(repo),
+      statusFiltered(repo),
       LockService.lockMap(repo),
       LockService.summary(repo),
       gitSvc.commitCount(repo),
@@ -113,7 +140,19 @@ function registerIpc(ipcMain, { repoManager }) {
   // ---- git reads ---------------------------------------------------------
   handle('git:branchInfo', ({ repo }) => gitSvc.branchInfo(repo));
   handle('git:aheadBehind', ({ repo, ref }) => gitSvc.aheadBehind(repo, ref));
-  handle('git:status', ({ repo }) => gitSvc.status(repo));
+  /**
+   * The file list, minus anything hidden.
+   *
+   * Filtered HERE rather than in the window, for the same reason staging is gated here: every
+   * view of the working tree comes through this one channel, so a hidden file cannot reappear
+   * in a list somebody adds later. An untracked file is already gone at the git level - it is
+   * in .git/info/exclude - and this covers the tracked ones, which no exclude rule can touch.
+   */
+  handle('git:status', ({ repo }) => statusFiltered(repo));
+  handle('hidden:list', ({ repo }) => hidden.list(repo, gitSvc.out));
+  handleMut('hidden:hide', ({ repo, files }) => hidden.hide(repo, files, gitSvc.out));
+  handleMut('hidden:unhide', ({ repo, files }) => hidden.unhide(repo, files, gitSvc.out));
+  handleMut('hidden:ignore', ({ repo, files }) => hidden.ignore(repo, files, gitSvc.out, gitSvc.runGit));
   handle('git:log', ({ repo, limit }) => gitSvc.log(repo, limit));
   handle('git:subjects', ({ repo, limit }) => gitSvc.subjects(repo, limit));
   handle('git:branches', ({ repo }) => gitSvc.branches(repo));
@@ -148,7 +187,10 @@ function registerIpc(ipcMain, { repoManager }) {
     const list = Array.isArray(files) ? files : [];
     let map = {};
     try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
-    const held = (f) => map[f] && map[f].state === 'busy';
+    // Hidden means hidden from the repository, not merely from the list. "Stage all" is the
+    // path that would otherwise sweep one back in without anybody choosing it.
+    const hide = await hiddenSet(repo);
+    const held = (f) => (map[f] && map[f].state === 'busy') || hide.has(f);
     const blocked = list.filter(held);
     const allowed = list.filter((f) => !held(f));
     if (allowed.length) await gitSvc.stage(repo, allowed);
@@ -158,7 +200,22 @@ function registerIpc(ipcMain, { repoManager }) {
     };
   });
   handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
-  handleMut('git:discard', ({ repo, files }) => gitSvc.discard(repo, files));
+  /**
+   * Discard, with hidden files carved out of it.
+   *
+   * This is the reason the feature was asked for. A hidden file is one somebody keeps on disk
+   * and uses - the case given was CLAUDE.md, already on both machines, deliberately not in the
+   * repository - and Discard deletes untracked files. "Discard all" would take it, and there
+   * would be nothing to get it back from.
+   */
+  handleMut('git:discard', async ({ repo, files }) => {
+    const list = Array.isArray(files) ? files : [];
+    const hide = await hiddenSet(repo);
+    const kept = list.filter((f) => hide.has(f));
+    const go = list.filter((f) => !hide.has(f));
+    const res = go.length ? await gitSvc.discard(repo, go) : { ok: true, discarded: [] };
+    return kept.length ? { ...res, keptHidden: kept } : res;
+  });
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   // ---- stash -------------------------------------------------------------
   // Reads are plain; anything that touches the working tree or the index goes through
@@ -237,7 +294,10 @@ function registerIpc(ipcMain, { repoManager }) {
       for (const m of String(patch || '').matchAll(/^\+\+\+ b\/(.+)$/gm)) files.add(m[1].trim());
       let map = {};
       try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
-      const blocked = [...files].filter((f) => map[f] && map[f].state === 'busy');
+      // Staging a hunk is staging. It reaches the index by a different door, so it needs the
+      // same two guards - somebody else's lock, and our own hidden list.
+      const hide = await hiddenSet(repo);
+      const blocked = [...files].filter((f) => (map[f] && map[f].state === 'busy') || hide.has(f));
       if (blocked.length) {
         return { ok: false, blocked: blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' })) };
       }

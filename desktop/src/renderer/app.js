@@ -608,6 +608,7 @@ async function selectRepo(r) {
     if (cached.branches) renderSidebarBranchesFrom(cached.branches);
     if (cached.tags) renderTree('side-tags', 'sec-tags', cached.tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
     if (cached.stashes) renderStashes(cached.stashes);
+    if (cached.hiddenList) renderHidden(cached.hiddenList);
   } else {
     showLoading(true, `Loading ${r.name}…`);
   }
@@ -996,14 +997,16 @@ function renderSidebarBranchesFrom(b) {
 /** Tags and stashes - their own git reads, so kept off the synchronous branch draw. */
 async function renderSidebarExtras() {
   const forRepo = state.repo;
-  const [tags, stashes] = await Promise.all([
+  const [tags, stashes, hiddenList] = await Promise.all([
     invoke('git:tags', { repo: forRepo }),
     invoke('git:stashList', { repo: forRepo }),
+    invoke('hidden:list', { repo: forRepo }).catch(() => []),
   ]);
   if (forRepo !== state.repo) return;
-  cacheModel(forRepo, { tags, stashes });
+  cacheModel(forRepo, { tags, stashes, hiddenList });
   renderTree('side-tags', 'sec-tags', tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
   renderStashes(stashes);
+  renderHidden(Array.isArray(hiddenList) ? hiddenList : []);
 }
 /**
  * The stash list, with what is actually in each entry.
@@ -1035,6 +1038,51 @@ function renderStashes(list) {
     li.ondblclick = () => stashRestore(e, false);
     ul.appendChild(li);
   }
+}
+
+/**
+ * The store of files kept out of the way.
+ *
+ * Deliberately not a stash and not named like one. A stash takes the work off disk; these
+ * files never move. What the row offers is the way back: bring it out again, and it returns
+ * to the list on the next refresh with its contents exactly as they were.
+ */
+let hiddenFiles = [];
+function renderHidden(list) {
+  hiddenFiles = list || [];
+  const ul = $('side-hidden');
+  ul.innerHTML = '';
+  $('sec-hidden').classList.toggle('hidden', !hiddenFiles.length);
+  for (const p of hiddenFiles) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="bico">◍</span><span class="bname">' + esc(p.split('/').pop()) + '</span>';
+    li.title = p + String.fromCharCode(10) + t('hidden.rowTip');
+    li.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openContextMenu(ev.clientX, ev.clientY, [
+        { label: t('hidden.unhide'), hint: t('hidden.unhideHint'), action: () => unhideFiles([p]) },
+        { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(p).catch(() => {}) },
+      ]);
+    };
+    li.ondblclick = () => unhideFiles([p]);
+    ul.appendChild(li);
+  }
+}
+
+async function unhideFiles(files) {
+  await withBusy(async () => {
+    await invoke('hidden:unhide', { repo: state.repo, files });
+    toast(t('hidden.back', { n: files.length }), 'ok');
+    await refreshHidden();
+    await refreshActive({ claim: false });
+  });
+}
+
+async function refreshHidden() {
+  if (!state.repo) { renderHidden([]); return; }
+  const list = await invoke('hidden:list', { repo: state.repo }).catch(() => []);
+  renderHidden(Array.isArray(list) ? list : []);
 }
 
 /** "3 min", "2 h", "5 d" - enough to tell one entry from another. */
@@ -2243,6 +2291,21 @@ function fileMenuItems(p, staged, lock) {
     });
   }
 
+  // Files that belong on disk but not in the repository. Two of them, and the difference
+  // between them is who it applies to: hiding is yours alone and reversible, ignoring is a
+  // rule the whole team gets and a change they will have to pull.
+  items.push('sep');
+  items.push({
+    label: t('menu.hide') + n,
+    hint: t('menu.hideHint'),
+    action: () => rowAction('hide', targets),
+  });
+  items.push({
+    label: t('menu.gitignore') + n,
+    hint: t('menu.gitignoreHint'),
+    action: () => rowAction('gitignore', targets),
+  });
+
   return items;
 }
 
@@ -2732,6 +2795,39 @@ async function rowAction(action, file, opts = {}) {
   if (action === 'discard' && !opts.confirmed) {
     const what = files.length > 1 ? `${files.length} ${t('unit.fileMany')}` : one;
     if (!(await confirmDialog(t('discard.confirm', { what }), { danger: true, ok: t('menu.discard') }))) return;
+  }
+  // Yours alone, and undone from the store in the sidebar whenever you like. Nothing on disk
+  // is touched, which is the whole point - Discard would have deleted these.
+  if (action === 'hide') {
+    const res = await invoke('hidden:hide', { repo: state.repo, files });
+    if (res && res.alreadyTracked && res.alreadyTracked.length) {
+      // Said out loud rather than glossed over: an exclude rule cannot hide a file git
+      // already has, so this one is hidden in the app and still in the repository.
+      toast(t('hidden.tracked', { n: res.alreadyTracked.length }), 'warn');
+    } else {
+      toast(t('hidden.done', { n: files.length }), 'ok');
+    }
+    clearPicked();
+    await refreshActive({ claim: false });
+    return;
+  }
+  if (action === 'gitignore') {
+    if (!(await confirmDialog(t('gitignore.confirm', { what: many ? files.length + '' : one }),
+      { ok: t('menu.gitignoreOk') }))) return;
+    const res = await invoke('hidden:ignore', { repo: state.repo, files });
+    if (!res || res.ok === false) { toast((res && res.error) || 'failed', 'err'); return; }
+    if (res.notIgnored && res.notIgnored.length) {
+      // git was asked and said no. Better a refusal that names the file than a rule that
+      // looks right and does nothing - which is the failure this option was asked to avoid.
+      toast(t('gitignore.notReally', { what: res.notIgnored.join(', ') }), 'err');
+    } else if (res.untracked && res.untracked.length) {
+      toast(t('gitignore.untracked', { n: res.untracked.length }), 'warn');
+    } else {
+      toast(t('gitignore.done', { n: files.length }), 'ok');
+    }
+    clearPicked();
+    await refreshActive({ claim: false });
+    return;
   }
   await withBusy(async () => {
     if (action === 'stage') {

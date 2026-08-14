@@ -1503,6 +1503,9 @@ function isRepo(dir) {
 }
 
 module.exports = {
+  // Exposed so the hidden-files store can ask git things without a second git layer.
+  out,
+  runGit,
   branchInfo,
   aheadBehind,
   upstreamStale,
