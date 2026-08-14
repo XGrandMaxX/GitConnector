@@ -37,6 +37,11 @@
   --gold: #d8a657;
   --teal: #4bb6ab;
   --purple: #a879e6;
+  /* Somebody else's claimed lines. Purple because the diff already spends green and red,
+     and staleness spends gold - a collision has to be a colour with nothing else on it. */
+  --clash-edge: rgba(168, 121, 230, .5);
+  --clash-bg: rgba(168, 121, 230, .16);
+  --clash-text: #d9c2ff;
   --diff-add-bg: rgba(76, 175, 125, .16); --diff-add-fg: #9bd9b8;
   --diff-del-bg: rgba(229, 104, 107, .16); --diff-del-fg: #f0a6a8;
   --hunk-bg: rgba(76, 139, 245, .13);
@@ -89,6 +94,9 @@
   --gold: #d68a1e;
   --teal: #17968b;
   --purple: #8a5cd1;
+  --clash-edge: rgba(138, 92, 209, .45);
+  --clash-bg: rgba(138, 92, 209, .11);
+  --clash-text: #4a3390;
   --diff-add-bg: #e6ffed; --diff-add-fg: #22863a;
   --diff-del-bg: #ffeef0; --diff-del-fg: #b31d28;
   --hunk-bg: #eef4ff;
@@ -389,7 +397,11 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .ctx-hint { font-size: calc(10px * var(--fs)); color: var(--text-faint); }
 .ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
-.lockbadge { font-size: calc(10px * var(--fs)); padding: 1px 6px; border-radius: 8px; white-space: nowrap; border: 1px solid; }
+/* The badge shortens what it says, but a long owner name can still run past the panel and
+   push the row's buttons off it. A hard ceiling with an ellipsis costs nothing when the badge
+   is short and keeps the row a row when it is not - the full text is on the title anyway. */
+.lockbadge { font-size: calc(10px * var(--fs)); padding: 1px 6px; border-radius: 8px; white-space: nowrap; border: 1px solid;
+  max-width: 34ch; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
 .lockbadge.self { color: var(--green); border-color: var(--green); background: var(--lb-self-bg); }
 .lockbadge.busy { color: var(--red); border-color: var(--red); background: var(--lb-busy-bg); }
 .lockbadge.stale { color: var(--gold); border-color: var(--gold); background: var(--lb-stale-bg); }
@@ -1380,4 +1392,19 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* Somebody who has asked the system for less motion has asked for it here too. */
 @media (prefers-reduced-motion: reduce) {
   .wn-ver.major::before { animation: none; background-position: 50% 0; }
+}
+
+/* Somebody else's claim, drawn on the diff.
+   Two weights on purpose. A claimed line you did not touch is information - a quiet edge in
+   the gutter, no colour on the text, nothing that competes with the add/remove colouring the
+   diff already carries. A line you DID change inside their claim is the actual collision, and
+   it gets the full purple: that is the one thing here worth interrupting for. Purple because
+   green and red are already spoken for by the diff itself, and gold by staleness. */
+.ln.claimed { box-shadow: inset 3px 0 0 var(--clash-edge); }
+.ln.clash { background: var(--clash-bg); box-shadow: inset 3px 0 0 var(--purple); }
+.ln.clash .lc { color: var(--clash-text); }
+.clash-note {
+  margin: 0 0 8px; padding: 7px 10px; border-radius: 6px;
+  border: 1px solid var(--purple); background: var(--clash-bg); color: var(--clash-text);
+  font-size: calc(11px * var(--fs)); line-height: 1.45;
 }

@@ -278,6 +278,76 @@ check('a merge request forces the push onto the branch\'s own name',
     cut && cut.node === 0 && typeof api.rowGraphSVG(cut, 1) === 'string',
     JSON.stringify(cut));
 })();
+
+// ── Somebody else's lines, on the row and in the diff ──────────────────────────────────
+// The row version was seventeen numbers wide and pushed the buttons off the panel. The diff
+// version is the one that matters: a badge saying "lines 29-232" does not tell you whether
+// YOUR change is one of them, which is the only question worth asking before you keep typing.
+console.log('\n[renderer: claimed lines]');
+(() => {
+  const src = /function fmtRegionsShort\([\s\S]*?\n}/.exec(APP);
+  const cm = /function claimMatcher\([\s\S]*?\n}/.exec(APP);
+  if (!src || !cm) { check('the range helpers are present', false, 'not found in app.js'); return; }
+  // eslint-disable-next-line no-new-func
+  const api = new Function(`${src[0]}\n${cm[0]}\nreturn { fmtRegionsShort, claimMatcher };`)();
+
+  check('one range is written out in full',
+    api.fmtRegionsShort([{ s: 29, e: 41 }]) === '29-41', api.fmtRegionsShort([{ s: 29, e: 41 }]));
+  check('a single line loses the dash',
+    api.fmtRegionsShort([{ s: 43, e: 43 }]) === '43', api.fmtRegionsShort([{ s: 43, e: 43 }]));
+  // The real case from the screenshot: eleven ranges, which used to be printed one by one.
+  const many = [
+    { s: 29, e: 41 }, { s: 43, e: 43 }, { s: 86, e: 86 }, { s: 167, e: 177 }, { s: 184, e: 184 },
+    { s: 210, e: 217 }, { s: 218, e: 218 }, { s: 221, e: 221 }, { s: 223, e: 227 }, { s: 229, e: 232 },
+  ];
+  const short = api.fmtRegionsShort(many);
+  check('many ranges become a span and a count', short === '29-232 (10)', short);
+  check('...which is short enough to sit on a row', short.length <= 14, String(short.length));
+  check('a whole-file claim says so', api.fmtRegionsShort([{ s: 1, e: 1e9 }]) === 'whole',
+    api.fmtRegionsShort([{ s: 1, e: 1e9 }]));
+  check('no claim, nothing said', api.fmtRegionsShort([]) === '', 'empty');
+
+  const held = api.claimMatcher({ regions: [{ s: 10, e: 20 }, { s: 40, e: 40 }] });
+  check('a line inside their claim is theirs', held(15) === true, 'inside');
+  check('the edges count', held(10) === true && held(20) === true, 'boundaries');
+  check('a line outside is not', held(9) === false && held(21) === false, 'outside');
+  check('a one-line claim matches exactly', held(40) === true && held(41) === false, 'single');
+  check('an unknown line is not a collision', held(null) === false, 'null');
+  check('a whole-file claim covers everything',
+    api.claimMatcher({ regions: [{ s: 1, e: 1e9 }] })(99999) === true, 'whole');
+  check('nobody holding anything needs no matcher',
+    api.claimMatcher({ regions: [] }) === null && api.claimMatcher(null) === null, 'none');
+})();
+
+// The collision colour has to exist in BOTH themes. A variable defined only in the dark block
+// renders as nothing in the light one - the warning would be there and invisible.
+console.log('\n[renderer: collision colours]');
+{
+  const dark = /:root\s*\{([\s\S]*?)\}/.exec(CSS);
+  const light = /:root\[data-theme="light"\]\s*\{([\s\S]*?)\}/.exec(CSS);
+  for (const v of ['--clash-edge', '--clash-bg', '--clash-text']) {
+    check(`${v} is defined for the dark theme`, !!dark && CSS.includes(v + ':'), 'missing');
+    check(`${v} is defined for the light theme`, !!light && light[1].includes(v + ':'), 'missing');
+  }
+  check('a changed line inside a claim is styled', /\.ln\.clash\s*\{/.test(CSS), 'no .ln.clash');
+  check('a claimed line you did not touch is marked more quietly',
+    /\.ln\.claimed\s*\{/.test(CSS), 'no .ln.claimed');
+  check('the warning above the diff is styled', /\.clash-note\s*\{/.test(CSS), 'no .clash-note');
+  check('the row badge cannot run past the panel',
+    /\.lockbadge\s*\{[^}]*max-width/.test(CSS), 'no max-width on .lockbadge');
+}
+
+// Both languages, or the warning reads as a raw key on one of them.
+console.log('\n[renderer: warning text]');
+{
+  const I18N = fs.readFileSync(path.join(R, 'i18n.js'), 'utf8');
+  const hits = (I18N.match(/'diff\.clash'/g) || []).length;
+  check('the collision warning is written in both languages', hits === 2, String(hits));
+  for (const slot of ['{n}', '{who}', '{where}']) {
+    const both = (I18N.match(new RegExp(slot.replace(/[{}]/g, '\\$&'), 'g')) || []).length;
+    check(`both languages carry ${slot}`, both >= 2, String(both));
+  }
+}
 console.log(`\n${FAIL ? 'FAILURES:\n  ' + fails.join('\n  ') + '\n' : ''}` +
   `${FAIL ? 'FAILED' : 'ALL PASS'}: ${PASS} passed, ${FAIL} failed`);
 process.exit(FAIL ? 1 : 0);

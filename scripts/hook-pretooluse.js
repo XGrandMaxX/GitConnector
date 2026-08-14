@@ -86,6 +86,33 @@ function editTargetRange(root, rel, input) {
   return rangeOf(ti.old_string) || { s: 1, e: 1e9 };
 }
 
+/**
+ * Bring the registry up to date, once, and only when the answer is about to be "no".
+ *
+ * A refusal and a pass are not worth the same. Passing on stale information costs, at worst,
+ * a merge - which is the thing git is for. Refusing on stale information stops somebody
+ * working on a file that is free, and there is nothing they can do about it: retrying is
+ * explicitly forbidden by the refusal text itself.
+ *
+ * Nothing here fetches on its own. The registry is refreshed by the desktop app's poll, so
+ * the local copy is only as fresh as the last time that app ran - and reported from a real
+ * machine, it had been hung for four days. Claude Code was reading a four-day-old picture and
+ * refusing edits on a file its owner had released long before.
+ *
+ * So the fast path stays untouched: a file that reads as free is allowed with no network at
+ * all. Only a refusal pays for a fetch, it is bounded by the same timeout the rest of the
+ * hooks use, and a fetch that fails leaves the previous answer standing rather than opening
+ * the gate.
+ */
+function refreshBeforeRefusing(ctx) {
+  if (ctx._refreshed) return;
+  ctx._refreshed = true;
+  try {
+    ctx.store.fetch(ctx.cfg.hookNetTimeoutMs || 4000);
+    ctx.store.reconcile();
+  } catch { /* offline, or no permission: the claim we already have stands */ }
+}
+
 function main() {
   const input = H.readInput();
   const ctx = H.activeContext(input);
@@ -108,7 +135,12 @@ function main() {
     // file matches the integration branch above the edit point.
     const raw = editTargetRange(root, rel, input);
     const range = H.locks.workingRangeToBase(root, cfg, rel, raw);
-    const cr = H.locks.classifyRegionEdit(store, cfg, rel, range);
+    let cr = H.locks.classifyRegionEdit(store, cfg, rel, range, root);
+    // Only a conflict is worth a round trip, and only the first one in this process.
+    if (cr.conflict) {
+      refreshBeforeRefusing(ctx);
+      cr = H.locks.classifyRegionEdit(store, cfg, rel, range, root);
+    }
     // Asked only once the LOCKS have said yes. It used to run first and, for a file that
     // was both behind and locally modified, answered "allow" - which returned from the
     // hook before the lock check ever ran, letting an edit through on a file somebody
@@ -126,7 +158,11 @@ function main() {
   }
 
   // whole-file mode
-  const { state, lock } = H.locks.classify(store, cfg, rel);
+  let { state, lock } = H.locks.classify(store, cfg, rel, root);
+  if (state === 'busy') {
+    refreshBeforeRefusing(ctx);
+    ({ state, lock } = H.locks.classify(store, cfg, rel, root));
+  }
   if (state !== 'busy') {
     if (staleGuard(ctx, input, rel, mode)) return;
     H.passThrough();

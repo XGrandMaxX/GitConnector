@@ -24,6 +24,99 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.28.0
+
+<!-- short
+- **Claude больше не отказывает в правке файла, который уже свободен** - перед отказом состояние замков проверяется заново.
+- **Чужие занятые строки видно прямо в диффе**, а пересечения выделены фиолетовым с предупреждением.
+-->
+
+<!-- ru
+- **Правка больше не отклоняется из-за устаревших данных о замках.** Сообщалось так: приложение
+  показывает «никто ничего не занял», а Claude Code в ту же секунду отказывается править тот же
+  файл — «занят коллегой». Оба читали один реестр, разной свежести.
+
+  Локальную копию реестра обновляет опрос приложения. Если приложение закрыто или зависло —
+  а в разобранном случае оно провисело четверо суток — копия не двигается, и хук решает по
+  картине многодневной давности.
+
+  Отказ и разрешение стоят по-разному, и это и есть решение. Разрешить по устаревшим данным
+  стоит в худшем случае слияния, ради которого git и существует. Отказать — значит остановить
+  работу над свободным файлом, причём сам текст отказа запрещает повторять попытку. Поэтому
+  теперь за обращение к серверу платит только отказ: файл, который читается как свободный,
+  пропускается мгновенно и без сети, а отказу предшествует одна проверка с тем же ограничением
+  по времени, что и у остальных хуков. Не удалось проверить — прежний ответ остаётся в силе.
+
+- **Чужая заявка, работа по которой уже на сервере, больше никого не держит.** Снимала заявку
+  только машина владельца, потому что часть проверки — вернулась ли его рабочая копия к общему
+  состоянию — доступна лишь ей. Остальные ждали публикации снятия. Та половина, которую видно
+  со стороны, — доехала ли работа до сервера — теперь проверяется на месте: если байты уже на
+  общей ветке или на любой отправленной ветке, держать нечего.
+
+  Проверка требует доказательств, а не их отсутствия. «Этих байтов нигде нет» на чужой машине
+  означает лишь «ещё не отправлено» — то есть именно тот случай, когда заявка и нужна.
+
+- **Занятые коллегой строки видно в самом диффе.** Значок на строке файла говорил «занято
+  29-232», но не отвечал на единственный важный вопрос: попадают ли туда ВАШИ правки. Теперь
+  чужой участок помечен по левому краю, а изменённая вами строка внутри него выделена
+  фиолетовым — это настоящее пересечение. Сверху диффа одна строка: сколько строк пересеклось и
+  с кем договариваться. Фиолетовый потому, что зелёный и красный в диффе уже заняты, а золотой
+  занят устареванием.
+
+- **Список занятых строк больше не уезжает за край панели.** Он печатался по одному диапазону:
+  «29-41, 43, 86, 167-177, 184, 210-217, 218, 221, 223-227, 229-232 и т.д.» — и выталкивал
+  кнопки строки за пределы окна. Строке нужно ответить на два вопроса: где в файле и сколько.
+  Оба помещаются в «29-232 (10)». Полный список остался в подсказке при наведении.
+
+- **Крупные обновления снова отмечены золотой рамкой.** В правиле были потеряны служебные
+  символы, поэтому оно не совпадало ни с одной версией и рамку не видел никто. Заодно изменено
+  само правило: раньше отмечались версии, оканчивающиеся на ноль, но такая версия может быть
+  отозвана — 0.27.0 отозвали через час, всю работу унесла 0.27.1, и она осталась бы без отметки.
+  Теперь отмечается первая уцелевшая версия своей линейки.
+-->
+
+- **An edit is no longer refused on a stale view of the locks.** Reported like this: the app
+  showed nobody holding anything while Claude Code, at the same moment, refused an edit to that
+  same file as held by a teammate. Both were reading one registry, at different ages.
+
+  The local copy of the registry is refreshed by the app's poll. With the app closed or hung -
+  and in the case examined it had been hung for four days - that copy stops moving, and the hook
+  decides from a days-old picture.
+
+  A refusal and a pass are not worth the same, and that is the way out. Passing on stale
+  information costs a merge at worst, which is what git is for. Refusing stops somebody working
+  on a file that is free, and the refusal text itself forbids retrying. So only a refusal now
+  pays for a round trip: a file that reads as free is allowed instantly with no network at all,
+  while a refusal is preceded by one check, bounded by the same timeout the other hooks use. If
+  that check cannot be made, the previous answer stands.
+
+- **A claim whose work already reached the server no longer holds anyone.** Releasing a claim
+  was the job of the machine that made it, because half the test - has the owner's working copy
+  gone back to matching the shared branch - only that machine can answer. Everyone else waited
+  for the release to be published. The half that is visible from outside - whether the work
+  reached the server - is now asked locally: if the bytes are on the shared branch or on any
+  pushed branch, there is nothing left to hold.
+
+  It asks for evidence rather than the absence of it. "These bytes exist nowhere" means, on
+  somebody else's machine, only "not pushed yet" - which is exactly when a claim matters.
+
+- **A teammate's lines are marked in the diff itself.** A badge on the file row said "holds
+  29-232" without answering the only question that matters: whether YOUR change is one of them.
+  Their range is now marked down the left edge, and a line you changed inside it is marked in
+  purple - that is a real collision. One line above the diff says how many lines collide and who
+  to talk to. Purple because the diff already spends green and red, and staleness spends gold.
+
+- **The list of held lines no longer runs off the panel.** It was printed range by range -
+  "29-41, 43, 86, 167-177, 184, 210-217, 218, 221, 223-227, 229-232 etc." - and pushed the row's
+  buttons out of the window. A row has two questions to answer: whereabouts in the file, and how
+  much. Both fit in "29-232 (10)". The full list stays one hover away.
+
+- **Feature releases are marked with a gold frame again.** The rule had lost its escape
+  characters, so it matched no version at all and nobody ever saw the frame. The rule itself has
+  changed too: it used to mark versions ending in zero, but such a version can be withdrawn -
+  0.27.0 was withdrawn within the hour and 0.27.1 carried all of its work, which would have gone
+  unmarked. What is marked now is the first surviving version of its line.
+
 ## 0.27.1
 
 <!-- short
@@ -44,30 +137,6 @@ why you would restart now", not "this mentions performance".
   останавливается, запомнив место; следующий опрос продолжает оттуда. Цифры набираются за
   несколько секунд вместо того, чтобы приходить разом, а окно не замирает ни при каком объёме
   логов. Замерено на репозитории с гигабайтом логов: было больше двух минут, стало 429 мс.
--->
-
-- **The app no longer freezes once a repository has loaded.** The usage panel read Codex session
-  logs on the process that owns the window, and on a large body of logs the first pass took over
-  two minutes, with the window unresponsive throughout.
-
-  Two causes, both fixed. The backwards read stopped on spend records, but Codex writes one only
-  at the end of a turn - megabytes of other events lie between two of them, a chunk holding none
-  answered with no age at all, and the file was read back to its first byte. A chunk is now dated
-  by the nearest timestamp, which every record carries.
-
-  And the decisive one: a pass now has a time budget. It spends its fraction of a second, stops,
-  and remembers where; the next poll carries on from there. The figures fill in over a few seconds
-  instead of arriving at once, and the window never stalls however large the logs are. Measured on
-  a repository with a gigabyte of them: over two minutes before, 429 ms after.
-
-## 0.27.0
-
-<!-- short
-- **Чинит `.git/packed-refs`, из-за которого не работала ни одна команда git** - последняя из поломок, требовавшая консоли.
-- **Имя ветки из настроек больше не может удалить файл**, а ветка с работой - уехать как «старый реестр».
--->
-
-<!-- ru
 - **Приложение чинит `.git/packed-refs`.** Это та поломка, из-за которой у человека переставал
   работать git целиком: `fatal: unterminated line in .git/packed-refs` — и дальше не выполняется
   ни `status`, ни `checkout`, ни `stash`. Выйти через сам git невозможно, потому что не работает
@@ -124,6 +193,20 @@ why you would restart now", not "this mentions performance".
   проставляется руками, поэтому забыть её нельзя. Свечение по рамке медленное и приглушённое, а при
   включённом в системе уменьшении анимации не двигается вовсе.
 -->
+
+- **The app no longer freezes once a repository has loaded.** The usage panel read Codex session
+  logs on the process that owns the window, and on a large body of logs the first pass took over
+  two minutes, with the window unresponsive throughout.
+
+  Two causes, both fixed. The backwards read stopped on spend records, but Codex writes one only
+  at the end of a turn - megabytes of other events lie between two of them, a chunk holding none
+  answered with no age at all, and the file was read back to its first byte. A chunk is now dated
+  by the nearest timestamp, which every record carries.
+
+  And the decisive one: a pass now has a time budget. It spends its fraction of a second, stops,
+  and remembers where; the next poll carries on from there. The figures fill in over a few seconds
+  instead of arriving at once, and the window never stalls however large the logs are. Measured on
+  a repository with a gigabyte of them: over two minutes before, 429 ms after.
 
 - **The app now repairs `.git/packed-refs`.** This is the failure that stopped git entirely on a
   teammate's machine: `fatal: unterminated line in .git/packed-refs`, after which neither

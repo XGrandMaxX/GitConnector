@@ -263,6 +263,59 @@ function main() {
   const defA = connector(A, ['todo', '--json']).out;
   check('deny queued the file', /src\/app\.js/.test(defA), defA.replace(/\n/g, ' ').slice(0, 120));
 
+  // ---- T7a: a claim released on the server, with a stale copy here ---------
+  //
+  // Reported from a real machine, and the sharpest failure this hook can have: the desktop
+  // showed nobody holding anything, while Claude Code refused the same file as held by a
+  // teammate. Both were reading one registry. The difference was age - the local copy is
+  // refreshed by the desktop app's poll, and that app had been hung for four days, so the
+  // hook was deciding from a four-day-old picture and refusing edits on a file that had been
+  // released long before.
+  //
+  // A pass and a refusal are not worth the same, which is what makes this fixable. Passing on
+  // stale information costs a merge at worst. Refusing costs somebody the file, with no way
+  // out - the refusal text forbids retrying. So a refusal, and only a refusal, now pays for a
+  // fetch first.
+  {
+    // B lets src/app.js go and publishes that. A is deliberately not told.
+    const relB = 'src/app.js';
+    const heldRec = locks.getLock(storeB, relB);
+    storeB.write(
+      [{ path: locks.lockStorePath(relB), content: JSON.stringify(locks.tombstoneRecord(heldRec), null, 2) + '\n' }],
+      'B releases'
+    );
+    const relPush = storeB.push();
+    check('T7a: the release reached the server', relPush.ok, JSON.stringify(relPush));
+
+    // A's own copy has not moved: it still says the file is held.
+    const staleState = locks.classify(storeA, cfgA, relB).state;
+    check('T7a: this machine still holds a stale "busy"', staleState === 'busy', staleState);
+
+    // The hook must not refuse on that. It is allowed to go and look first.
+    const after = runHook(preHook, A, editPayload(A, relB));
+    const decision = after.json ? after.json.hookSpecificOutput.permissionDecision : 'no-json';
+    check('T7a: the edit is NOT refused on a released claim', decision !== 'deny', decision);
+
+    // And the refresh is real, not a special case in the hook: A's registry now agrees.
+    storeA.fetch(); storeA.reconcile();
+    const freshState = locks.classify(storeA, cfgA, relB).state;
+    check('T7a: ...because the registry really was out of date', freshState !== 'busy', freshState);
+
+    // Put B's claim back so the tests after this one see what they expect. It has to be a
+    // NEW record, not the one from before: resolution is newest-wins, and the release just
+    // written is newer than the claim it replaced - writing the old bytes back loses to it.
+    storeB.fetch(); storeB.reconcile();
+    const again = locks.makeClaimRecord(B, cfgB, relB, { note: 'B concurrent', escalated: true });
+    storeB.write(
+      [{ path: locks.lockStorePath(relB), content: JSON.stringify(again, null, 2) + '\n' }],
+      'B reclaims'
+    );
+    storeB.push();
+    storeA.fetch(); storeA.reconcile();
+    check('T7a: the claim is restored for the tests that follow',
+      locks.classify(storeA, cfgA, relB).state === 'busy', locks.classify(storeA, cfgA, relB).state);
+  }
+
   // ---- T7b: a file the shared branch moved on without us -------------------
   //
   // Nobody holds it - whoever changed it pushed, and their claim released correctly.

@@ -132,6 +132,24 @@ function fmtRegionsFull(regions) {
   return fmtRegions(regions, 50) + ((regions || []).length > 50 ? ` (${regions.length} in all)` : '');
 }
 
+/**
+ * Line ranges as they belong on a ROW: span and count, never the list.
+ *
+ * Ten ranges was already a shortened list and it still ran off the panel - "29-41, 43, 86,
+ * 167-177, 184, 210-217, 218, 221, 223-227, 229-232 etc." reads as noise and costs the row
+ * its width. A row has to answer two things at a glance: whereabouts in the file, and how
+ * much of it. Both fit in "29-232 (12)". The list itself is a hover away and unabridged.
+ */
+function fmtRegionsShort(regions) {
+  const list = (regions || []).filter((r) => r && typeof r.s === 'number');
+  if (!list.length) return '';
+  if (list.some((r) => r.e >= 1e9)) return 'whole';
+  if (list.length === 1) return list[0].s === list[0].e ? `${list[0].s}` : `${list[0].s}-${list[0].e}`;
+  let lo = Infinity, hi = -Infinity;
+  for (const r of list) { if (r.s < lo) lo = r.s; if (r.e > hi) hi = r.e; }
+  return `${lo}-${hi} (${list.length})`;
+}
+
 // Busy indicator (shows the top progress bar while async work runs).
 let busyCount = 0;
 function setBusy(on) {
@@ -1413,10 +1431,22 @@ async function openWhatsNew() {
     // uses to pick its channel. Marked wherever the version is named, or an untested build
     // reads exactly like a stable one in the changelog.
     const beta = /-/.test(String(v.version || ''));
-    // A feature release - the ones that end in .0 - is marked out. Derived from the number
-    // rather than a flag somebody has to remember to set, because the flag that must be
-    // remembered is the flag that is forgotten on the release that most deserved it.
-    const major = /^d+.d+.0$/.test(String(v.version || '')) && !beta;
+    // A feature release is marked out, and which one that is comes from the list itself rather
+    // than from a flag somebody has to remember to set - the flag that must be remembered is
+    // the flag that is forgotten on the release that most deserved it.
+    //
+    // NOT "ends in .0". That reading breaks the moment a release is withdrawn: 0.27.0 was
+    // pulled within the hour and replaced by 0.27.1, which carried the whole feature and would
+    // have gone unmarked. What actually makes a release a feature release is being the FIRST
+    // one shipped in its line, so that is what is asked - is there an older version here with
+    // the same major.minor. Withdraw as many as you like; whichever survives is the one marked.
+    const line = String(v.version || '').split('.').slice(0, 2).join('.');
+    const older = (n) => {
+      const p = String(n || '').split('.');
+      return p.slice(0, 2).join('.') === line && Number(p[2] || 0) < Number(String(v.version).split('.')[2] || 0);
+    };
+    const major = !beta && /^\d+\.\d+\./.test(String(v.version || '')) &&
+      !versions.some((o) => older(o.version));
     return '<div class="wn-ver' + (major ? ' major' : '') + '">' +
       '<div class="wn-head"><span class="wn-num' + (beta ? ' beta' : '') + '">' + esc(v.version) + '</span>' +
         (major ? '<span class="wn-major">' + esc(t('wn.major')) + '</span>' : '') +
@@ -2527,7 +2557,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
     // looked like it had not worked.
     const lite = lock.mergeable !== false && lock.escalated !== true;
     if (lock.state === 'self') {
-      const where = lite && lock.regions ? ' · ' + fmtRegions(lock.regions) : '';
+      const where = lite && lock.regions ? ' · ' + fmtRegionsShort(lock.regions) : '';
       const label = lock.granted
         ? '🟢 ' + t('lock.yourTurn')
         : (lite ? '✎ ' + t('lock.you') : '🔒 ' + t('lock.you'));
@@ -2537,7 +2567,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
       lockHtml = '<span class="lockbadge ' + cls + '" title="' + tip + ' - ' + esc(kindTip) + '">' +
         label + where + wait + '</span>';
     } else if (lock.state === 'lines') {
-      const where = lock.regions ? fmtRegions(lock.regions) : '';
+      const where = lock.regions ? fmtRegionsShort(lock.regions) : '';
       lockHtml = '<span class="lockbadge lines" title="' + tip + ' - ' + esc(t('lock.liteTipOther')) + '">✎ ' +
         esc(lock.owner) + (where ? ' · ' + where : '') + '</span>';
     } else if (lock.state === 'busy') {
@@ -2999,7 +3029,12 @@ async function selectFile(file, staged, keep) {
   const hunkAction = d.untracked
     ? null
     : { label: staged ? 'Unstage hunk' : 'Stage hunk', fn: (i) => applyHunk(file, staged, i) };
-  renderDiff($('diff'), d.untracked ? d.text.split('\n').map((l) => '+' + l).join('\n') : d.text, hunkAction);
+  // Only somebody ELSE's claim is worth drawing here: our own lines are not a collision.
+  const lk = lockFor(file);
+  const theirs = lk && lk.owner && (lk.state === 'lines' || lk.state === 'busy') && lk.regions
+    ? { owner: lk.owner, regions: lk.regions }
+    : null;
+  renderDiff($('diff'), d.untracked ? d.text.split('\n').map((l) => '+' + l).join('\n') : d.text, hunkAction, theirs);
 }
 
 /** Split a file diff into its header (before first @@) and individual hunks. */
@@ -3057,9 +3092,30 @@ function renderPlain(container, text) {
   container.appendChild(frag);
 }
 
-function renderDiff(container, text, hunkAction) {
+/**
+ * Where somebody else is working, drawn on the diff itself.
+ *
+ * A badge on the file row says a teammate holds lines 29-232. It does not say whether YOUR
+ * change is one of them, and that is the only question worth answering before you keep
+ * typing. The claim is marked down the gutter, and a line you changed inside it is marked
+ * again, harder - that is a real collision, and it is the one thing here that should be
+ * impossible to scroll past.
+ *
+ * Their ranges are recorded against the shared branch, so the OLD side of the diff is the
+ * axis they belong on. An added line has no old number; it is judged at the position it is
+ * being inserted into, which is where a collision would actually happen.
+ */
+function claimMatcher(claim) {
+  const regions = (claim && claim.regions) || [];
+  if (!regions.length) return null;
+  return (n) => n != null && regions.some((r) => n >= r.s && n <= (r.e >= 1e9 ? Infinity : r.e));
+}
+
+function renderDiff(container, text, hunkAction, claim) {
   container.innerHTML = '';
   if (!text) { container.innerHTML = '<span class="ln meta">(no changes)</span>'; return; }
+  const held = claimMatcher(claim);
+  let clashes = 0;
   const frag = document.createDocumentFragment();
   let hunkIdx = -1;
   // One <span> per line with no ceiling: a regenerated Unity scene or a vendored bundle
@@ -3124,6 +3180,12 @@ function renderDiff(container, text, hunkAction) {
     else if (!meta && line.startsWith('-')) { cls += ' del'; o = oldNo++; }
     else if (meta) cls += ' meta';
     else if (oldNo || newNo) { o = oldNo++; n = newNo++; } // context, once a hunk has begun
+    // An added line carries no old number, so it is judged where it lands.
+    if (held && !meta && held(o != null ? o : oldNo)) {
+      const changed = / add| del/.test(cls);
+      cls += changed ? ' clash' : ' claimed';
+      if (changed) clashes++;
+    }
     span.className = cls;
     span.appendChild(num('lno', o));
     span.appendChild(num('lnn', n));
@@ -3139,8 +3201,19 @@ function renderDiff(container, text, hunkAction) {
     more.textContent = `… ${all.length - lines.length} more lines not shown (diff too large to render)`;
     frag.appendChild(more);
   }
+  // Said once, at the top, where it is read before the scrolling starts. A marked line is
+  // easy to miss in a long diff; the count is not, and it names who to talk to.
+  if (clashes) {
+    const warn = document.createElement('div');
+    warn.className = 'clash-note';
+    warn.textContent = t('diff.clash')
+      .replace('{n}', String(clashes))
+      .replace('{who}', claim.owner || '')
+      .replace('{where}', fmtRegionsShort(claim.regions));
+    container.appendChild(warn);
+  }
   container.appendChild(frag);
-  return { shown: lines.length, total: all.length };
+  return { shown: lines.length, total: all.length, clashes };
 }
 
 // ---- Commit --------------------------------------------------------------

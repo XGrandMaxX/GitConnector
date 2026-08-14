@@ -326,7 +326,7 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
  * Returns { conflict:bool, owner, kind } where kind is 'region' (overlapping lines) or
  * 'file' (someone escalated to a whole-file lock on this path).
  */
-function classifyRegionEdit(store, cfg, relPath, targetRange) {
+function classifyRegionEdit(store, cfg, relPath, targetRange, root) {
   const whole = getLock(store, relPath);
   // Only a DELIBERATE escalation blocks the whole file. This used to test
   // `mode !== 'lite'`, which was true for every record ever minted by
@@ -339,7 +339,8 @@ function classifyRegionEdit(store, cfg, relPath, targetRange) {
     whole.status === 'active' &&
     whole.owner !== cfg.owner &&
     whole.escalated === true &&
-    !isExpired(whole, cfg.ttlHours)
+    !isExpired(whole, cfg.ttlHours) &&
+    !claimSettledElsewhere(root, cfg, whole)
   ) {
     return { conflict: true, owner: whole.owner, kind: 'file' };
   }
@@ -349,6 +350,8 @@ function classifyRegionEdit(store, cfg, relPath, targetRange) {
       : null;
   for (const rec of otherRegionRecords(store, relPath, cfg.owner)) {
     if (isExpired(rec, cfg.ttlHours)) continue;
+    // Their work reached the server, so these lines are no longer anybody's to hold.
+    if (claimSettledElsewhere(root, cfg, rec)) continue;
     if (anyOverlap(targetRange, rec.regions || [])) {
       return { conflict: true, owner: rec.owner, kind: 'region', at: rec.regions };
     }
@@ -829,18 +832,82 @@ function isResolved(root, cfg, rec, diverging, pre) {
 }
 
 /**
+ * Is somebody else's claim already finished, as seen from HERE?
+ *
+ * A claim is released by the machine that made it: isResolved above is asked during that
+ * machine's sync, and part of what it asks - has the working copy gone back to matching the
+ * shared branch - only that machine can answer. Everyone else waited for the release to be
+ * published, and until it was, the claim went on blocking them.
+ *
+ * Reported as: the desktop says "nobody holds anything" while Claude Code refuses the same
+ * file as held. Both were reading the same registry; only one of them had applied the test.
+ *
+ * The half that does travel is the half that matters to an onlooker - whether the work has
+ * reached the server. `workIsShared` answers it from refs alone, so any machine can. If their
+ * work is on the server there is nothing left to protect: it can be fetched, and an edit here
+ * merges with it rather than overwriting anything.
+ *
+ * Deliberately NOT asked:
+ *  - a deliberate reservation with nothing yet edited. That is somebody saying "this is mine
+ *    to edit next", and it is held until released by hand or aged out, exactly as isResolved
+ *    treats it. Freeing those would break the one case the product exists for.
+ *  - anything at all when the integration branch is missing. Then "is it shared" has no
+ *    meaning here, and the honest answer is to leave the claim standing.
+ */
+function claimSettledElsewhere(root, cfg, rec) {
+  if (!root || !rec) return false;
+  // POSITIVE EVIDENCE ONLY. isResolved asks two things of a claim, and the half this cannot
+  // see - whether the owner's working copy has gone back to matching the shared branch - is
+  // the half that keeps a fresh claim alive. Dropping it and keeping only "is it shared"
+  // frees a claim on a file whose owner has not pushed anything yet: workIsShared answers
+  // "nothing was ever seen to diverge, so nothing is outstanding", which is true for THEM
+  // and meaningless here. Caught by the line-level tests, which stopped blocking at all.
+  //
+  // So the question asked here is narrower and needs proof: their edit was seen, it produced
+  // known bytes, and those bytes are now on the server. No recorded bytes, no answer.
+  const mine = rec.divergedBlob;
+  if (!mine) return false;
+  const automatic = String(rec.origin || '').startsWith('auto');
+  if (!rec.everDiverged && !automatic) return false;
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  if (!refExists(root, intRef)) return false;
+  try {
+    // Their bytes on the shared branch: merged, by whatever route.
+    if (blobAtRev(root, intRef, rec.path) === mine) return true;
+    // Or on any branch they pushed. Either way it is fetchable, so nothing is at risk here.
+    const refs = (runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root }).stdout || '')
+      .split('\n').map((s) => s.trim()).filter(Boolean);
+    for (const ref of refs) {
+      if (ref.endsWith('/HEAD') || ref.endsWith('/' + cfg.syncBranch)) continue;
+      if (blobAtRev(root, ref, rec.path) === mine) return true;
+    }
+  } catch { return false; }
+  // Deliberately NOT workIsShared's last step. That one treats "these bytes exist nowhere"
+  // as "the work was thrown away, the claim is finished" - sound on the machine that made the
+  // claim, where its own branches and stash are there to be searched. From anywhere else the
+  // same absence means only that the work has not been pushed yet, which is precisely when
+  // the claim matters most. Caught by the queue tests: every blocked edit stopped blocking.
+  return false;
+}
+
+/**
  * Classify a target file for the current machine.
  * Returns { state, lock } where state is one of:
  *   'free'       - no active lock by anyone else
  *   'self'       - locked by us (fine to edit)
  *   'busy'       - locked by someone else
  *   'stale'      - locked by someone else but expired (treated as free, with a note)
+ *
+ * `root` is optional and only widens what can be answered: with it, a claim whose work is
+ * already on the server reads as free here instead of waiting for its owner to publish the
+ * release. Callers without a repository to hand behave exactly as before.
  */
-function classify(store, cfg, repoRelPath) {
+function classify(store, cfg, repoRelPath, root) {
   const lock = getLock(store, repoRelPath);
   if (!lock || lock.status !== 'active') return { state: 'free', lock: null };
   if (lock.owner === cfg.owner) return { state: 'self', lock };
   if (isExpired(lock, cfg.ttlHours)) return { state: 'stale', lock };
+  if (root && claimSettledElsewhere(root, cfg, lock)) return { state: 'done', lock };
   return { state: 'busy', lock };
 }
 
@@ -856,6 +923,7 @@ module.exports = {
   getLock,
   makeClaimRecord,
   isResolved,
+  claimSettledElsewhere,
   workIsShared,
   unmergedRefFor,
   divergesFromShared,
