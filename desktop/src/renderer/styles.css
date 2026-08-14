@@ -1408,3 +1408,27 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   border: 1px solid var(--purple); background: var(--clash-bg); color: var(--clash-text);
   font-size: calc(11px * var(--fs)); line-height: 1.45;
 }
+
+/* The hidden store, in full. Two panes: what is in there on the left, what THIS one is on
+   the right. Wider than the settings dialogs because a file path and its contents both need
+   room, and a preview squeezed into a column is not a preview. */
+.modal.modal-wide { width: min(920px, 92vw); }
+.hf-body { display: flex; gap: 0; padding: 0; min-height: 340px; max-height: 60vh; }
+.hf-list-pane { width: 300px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.hf-count { padding: 8px 12px; color: var(--text-dim); font-size: calc(11px * var(--fs)); border-bottom: 1px solid var(--line); }
+.hf-list { list-style: none; margin: 0; padding: 4px 0; overflow: auto; flex: 1; }
+.hf-row { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 6px 12px; cursor: pointer; }
+.hf-row:hover { background: var(--hover); }
+.hf-row.on { background: var(--sel); }
+.hf-name { font-size: calc(12px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-dir { grid-column: 1; color: var(--text-dim); font-size: calc(10px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-size { grid-row: 1; color: var(--text-dim); font-size: calc(10px * var(--fs)); white-space: nowrap; }
+/* A path whose file somebody deleted by hand. Shown rather than dropped: this list is also
+   how that gets noticed. */
+.hf-row.missing .hf-name { color: var(--red); text-decoration: line-through; }
+.hf-view-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.hf-meta { padding: 8px 12px; color: var(--text-dim); font-size: calc(11px * var(--fs)); border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-preview { margin: 0; padding: 10px 12px; overflow: auto; flex: 1; font-family: var(--mono); font-size: calc(11px * var(--fs)); white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.modal-foot .grow { flex: 1; }
+.hf-more { padding: 4px 10px 4px 22px; color: var(--text-dim); font-size: calc(11px * var(--fs)); cursor: pointer; }
+.hf-more:hover { color: var(--text); text-decoration: underline; }

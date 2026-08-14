@@ -24,6 +24,50 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.29.1
+
+<!-- short
+- **Хранилище скрытых файлов стало панелью** - список, чтение каждого файла, возврат, удаление с диска и удаление всех с двойным подтверждением.
+-->
+
+<!-- ru
+- **У скрытых файлов появилась своя панель.** В боковой панели теперь видно первые три имени, а
+  остальное свёрнуто в «+N файлов» — список слева нужен для взгляда, а не для чтения, и десяток
+  имён выталкивал всё, что под ним, за край.
+
+  По нажатию открывается окно со всем сразу: слева список с размером каждого файла, справа —
+  его содержимое. Читать можно прямо здесь, потому что читать больше негде: скрытый файл для git
+  не существует, `git show` и `git diff` о нём ничего не скажут, и единственное место, где он
+  есть, — диск.
+
+  Оттуда же два выхода. **Вернуть** — файл снова появляется в списке изменений, содержимое
+  прежнее. **Удалить с диска** — единственный способ такой файл потерять, поэтому он и живёт
+  здесь, отдельно, за двумя подтверждениями: первое спрашивает про файл, второе напоминает, что
+  он никогда не коммитился и восстановить его будет неоткуда. Есть и «удалить все» — с теми же
+  двумя вопросами.
+
+  Файл, который удалили или перенесли мимо приложения, из списка не пропадает, а помечается как
+  отсутствующий: этот список — заодно и способ об этом узнать.
+-->
+
+- **The hidden store has a panel of its own.** The sidebar now shows the first three names and
+  collapses the rest into "+N files" - that list is for glancing at, not reading, and a dozen
+  names pushed everything below it off the panel.
+
+  Opening it gives the whole thing at once: the files on the left with their sizes, the contents
+  of the selected one on the right. Reading happens here because there is nowhere else: a hidden
+  file does not exist as far as git is concerned, so `git show` and `git diff` have nothing to
+  say about it, and the only place it exists is the disk.
+
+  Two ways out from the same place. **Bring back** returns it to the changes list, contents
+  unchanged. **Delete from disk** is the only way one of these files can be lost, which is why it
+  lives here on its own behind two confirmations - the first asks about the file, the second
+  points out that it was never committed and nothing can restore it. There is a delete-all beside
+  it, behind the same two questions.
+
+  A file deleted or moved outside the app is not dropped from the list but marked as missing:
+  this list is also how that gets noticed.
+
 ## 0.29.0
 
 <!-- short

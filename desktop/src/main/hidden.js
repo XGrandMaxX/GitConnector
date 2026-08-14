@@ -174,4 +174,78 @@ async function ignore(repo, paths, out, runGit) {
   return { ok: true, added, untracked: tracked, notIgnored };
 }
 
-module.exports = { list, hide, unhide, ignore, MARK };
+/**
+ * What there is to know about each hidden file, for the panel that lists them.
+ *
+ * Read off the disk, not out of git. That is the whole nature of these files: an untracked
+ * one is excluded, so `git show` and `git diff` have nothing to say about it, and the only
+ * place its contents exist is where the person left them. A path whose file has since been
+ * deleted or moved by hand is reported as missing rather than quietly dropped - the list is
+ * also how somebody finds out that happened.
+ */
+async function info(repo, out) {
+  const paths = await list(repo, out);
+  if (!paths.length) return [];
+  const tracked = await trackedAmong(repo, paths, out);
+  return paths.map((p) => {
+    let st = null;
+    try { st = fs.statSync(path.join(repo, p)); } catch { st = null; }
+    return {
+      path: p,
+      missing: !st,
+      size: st ? st.size : 0,
+      mtime: st ? st.mtimeMs : 0,
+      tracked: tracked.has(p),
+    };
+  });
+}
+
+/** Enough of a file to read it, with a ceiling so a huge one cannot lock the window. */
+const READ_MAX = 512 * 1024;
+function read(repo, rel) {
+  const full = path.join(repo, rel);
+  // The path comes from our own list, but it reaches the filesystem, so it is checked the
+  // same way a ref name is before it becomes a path: inside the repository or nowhere.
+  if (!path.resolve(full).startsWith(path.resolve(repo) + path.sep)) {
+    return { error: 'outside the repository' };
+  }
+  let st = null;
+  try { st = fs.statSync(full); } catch { return { missing: true }; }
+  const fd = fs.openSync(full, 'r');
+  try {
+    const len = Math.min(st.size, READ_MAX);
+    const buf = Buffer.allocUnsafe(len);
+    fs.readSync(fd, buf, 0, len, 0);
+    // A NUL in the first stretch is how git itself decides a file is binary.
+    const binary = buf.includes(0);
+    return {
+      size: st.size,
+      mtime: st.mtimeMs,
+      truncated: st.size > len,
+      binary,
+      text: binary ? '' : buf.toString('utf8'),
+    };
+  } finally { fs.closeSync(fd); }
+}
+
+/**
+ * Delete hidden files from disk, on purpose.
+ *
+ * The opposite of everything else here, and the only way these files can be lost - which is
+ * why it exists in one place, behind its own confirmation, rather than as a side effect of
+ * Discard. They leave the list at the same time: a record pointing at nothing helps nobody.
+ */
+async function remove(repo, paths, out) {
+  const want = (paths || []).filter(Boolean);
+  const deleted = [];
+  const failed = [];
+  for (const p of want) {
+    const full = path.join(repo, p);
+    if (!path.resolve(full).startsWith(path.resolve(repo) + path.sep)) { failed.push(p); continue; }
+    try { fs.rmSync(full, { force: true }); deleted.push(p); } catch { failed.push(p); }
+  }
+  await unhide(repo, deleted, out);
+  return { ok: true, deleted, failed };
+}
+
+module.exports = { list, info, read, hide, unhide, remove, ignore, MARK };

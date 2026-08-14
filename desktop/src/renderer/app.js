@@ -1048,12 +1048,14 @@ function renderStashes(list) {
  * to the list on the next refresh with its contents exactly as they were.
  */
 let hiddenFiles = [];
+/** How many fit in the sidebar before the rest becomes one line. */
+const HIDDEN_SHOWN = 3;
 function renderHidden(list) {
   hiddenFiles = list || [];
   const ul = $('side-hidden');
   ul.innerHTML = '';
   $('sec-hidden').classList.toggle('hidden', !hiddenFiles.length);
-  for (const p of hiddenFiles) {
+  for (const p of hiddenFiles.slice(0, HIDDEN_SHOWN)) {
     const li = document.createElement('li');
     li.innerHTML = '<span class="bico">◍</span><span class="bname">' + esc(p.split('/').pop()) + '</span>';
     li.title = p + String.fromCharCode(10) + t('hidden.rowTip');
@@ -1061,13 +1063,133 @@ function renderHidden(list) {
       ev.preventDefault();
       ev.stopPropagation();
       openContextMenu(ev.clientX, ev.clientY, [
+        { label: t('hidden.open'), action: () => openHiddenPanel(p) },
         { label: t('hidden.unhide'), hint: t('hidden.unhideHint'), action: () => unhideFiles([p]) },
         { label: t('menu.copyPath'), action: () => navigator.clipboard.writeText(p).catch(() => {}) },
       ]);
     };
-    li.ondblclick = () => unhideFiles([p]);
+    li.ondblclick = () => openHiddenPanel(p);
     ul.appendChild(li);
   }
+  // The sidebar is a glance, not a list. Past a few names it stops being readable and starts
+  // pushing everything below it off the panel, so the rest collapses into one line that opens
+  // the place where the whole thing is actually usable.
+  const rest = hiddenFiles.length - HIDDEN_SHOWN;
+  const more = document.createElement('li');
+  more.className = 'hf-more';
+  more.textContent = rest > 0
+    ? '+' + rest + ' ' + window.i18n.plural(rest, [t('unit.fileOne'), t('unit.fileFew'), t('unit.fileMany')])
+    : t('hidden.openAll');
+  more.title = t('hidden.openTip');
+  more.onclick = () => openHiddenPanel(hiddenFiles[0]);
+  ul.appendChild(more);
+}
+
+// ---- The hidden store, in full -------------------------------------------
+let hfRows = [];
+let hfPicked = null;
+
+async function openHiddenPanel(select) {
+  const rows = await invoke('hidden:info', { repo: state.repo }).catch(() => []);
+  hfRows = Array.isArray(rows) ? rows : [];
+  hfPicked = hfRows.some((r) => r.path === select) ? select : (hfRows[0] && hfRows[0].path) || null;
+  paintHiddenPanel();
+  $('hidden-modal').classList.remove('hidden');
+  await paintHiddenPreview();
+}
+
+function paintHiddenPanel() {
+  $('hf-count').textContent = hfRows.length
+    ? hfRows.length + ' ' + window.i18n.plural(hfRows.length, [t('unit.fileOne'), t('unit.fileFew'), t('unit.fileMany')])
+    : t('hidden.none');
+  const ul = $('hf-list');
+  ul.innerHTML = '';
+  for (const r of hfRows) {
+    const li = document.createElement('li');
+    li.className = 'hf-row' + (r.path === hfPicked ? ' on' : '') + (r.missing ? ' missing' : '');
+    li.innerHTML =
+      '<span class="hf-name">' + esc(r.path.split('/').pop()) + '</span>' +
+      '<span class="hf-dir">' + esc(r.path.split('/').slice(0, -1).join('/')) + '</span>' +
+      '<span class="hf-size">' + esc(r.missing ? t('hidden.missing') : fmtBytes(r.size)) + '</span>';
+    li.title = r.path;
+    li.onclick = () => { hfPicked = r.path; paintHiddenPanel(); paintHiddenPreview(); };
+    ul.appendChild(li);
+  }
+  const one = hfRows.find((r) => r.path === hfPicked);
+  $('hf-unhide').disabled = !one;
+  $('hf-remove').disabled = !one || one.missing;
+  $('hf-remove-all').disabled = !hfRows.length;
+}
+
+async function paintHiddenPreview() {
+  const one = hfRows.find((r) => r.path === hfPicked);
+  const meta = $('hf-meta');
+  const pre = $('hf-preview');
+  if (!one) { meta.textContent = ''; pre.textContent = ''; return; }
+  const bits = [one.path];
+  if (one.missing) bits.push(t('hidden.missingLong'));
+  else {
+    bits.push(fmtBytes(one.size));
+    if (one.mtime) bits.push(t('hidden.changed', { when: new Date(one.mtime).toLocaleString() }));
+  }
+  // Said plainly, because it changes what the buttons here mean: git already has this one, so
+  // hiding it is this app's doing alone and only .gitignore takes it out of the repository.
+  if (one.tracked) bits.push(t('hidden.trackedShort'));
+  meta.textContent = bits.join('  ·  ');
+  pre.textContent = t('hidden.loading');
+  const res = await invoke('hidden:read', { repo: state.repo, file: one.path }).catch(() => null);
+  if (hfPicked !== one.path) return;   // clicked away while it was being read
+  if (!res || res.missing) { pre.textContent = t('hidden.missingLong'); return; }
+  if (res.error) { pre.textContent = res.error; return; }
+  if (res.binary) { pre.textContent = t('hidden.binary'); return; }
+  pre.textContent = res.text + (res.truncated ? '\n\n' + t('hidden.truncated') : '');
+}
+
+function closeHiddenPanel() { $('hidden-modal').classList.add('hidden'); }
+
+function wireHiddenPanel() {
+  $('hf-close').onclick = closeHiddenPanel;
+  $('hidden-modal').onclick = (e) => { if (e.target === $('hidden-modal')) closeHiddenPanel(); };
+  $('hf-unhide').onclick = async () => {
+    if (!hfPicked) return;
+    const p = hfPicked;
+    closeHiddenPanel();
+    await unhideFiles([p]);
+  };
+  // Two confirmations, and they ask different questions - the first is "do you mean this
+  // file", the second is "do you understand it is gone". A hidden file exists nowhere else:
+  // it was never committed, so there is nothing to restore it from.
+  $('hf-remove').onclick = async () => {
+    if (!hfPicked) return;
+    const p = hfPicked;
+    if (!(await confirmDialog(t('hidden.removeConfirm', { what: p }), { danger: true, ok: t('hidden.remove') }))) return;
+    if (!(await confirmDialog(t('hidden.removeConfirm2'), { danger: true, ok: t('hidden.removeYes') }))) return;
+    await withBusy(async () => {
+      await invoke('hidden:remove', { repo: state.repo, files: [p] });
+      toast(t('hidden.removed', { n: 1 }), 'ok');
+      await refreshHidden();
+      hfRows = hfRows.filter((r) => r.path !== p);
+      hfPicked = (hfRows[0] && hfRows[0].path) || null;
+      paintHiddenPanel();
+      await paintHiddenPreview();
+    });
+  };
+  $('hf-remove-all').onclick = async () => {
+    const all = hfRows.map((r) => r.path);
+    if (!all.length) return;
+    if (!(await confirmDialog(t('hidden.removeAllConfirm', { n: all.length }), { danger: true, ok: t('hidden.removeAll') }))) return;
+    if (!(await confirmDialog(t('hidden.removeAllConfirm2', { n: all.length }), { danger: true, ok: t('hidden.removeYes') }))) return;
+    await withBusy(async () => {
+      const res = await invoke('hidden:remove', { repo: state.repo, files: all });
+      toast(t('hidden.removed', { n: (res && res.deleted ? res.deleted.length : all.length) }), 'ok');
+      await refreshHidden();
+      hfRows = [];
+      hfPicked = null;
+      paintHiddenPanel();
+      await paintHiddenPreview();
+      closeHiddenPanel();
+    });
+  };
 }
 
 async function unhideFiles(files) {
@@ -6728,6 +6850,7 @@ loadAppSettings().then(() => {
   wireTooltips();
   wireStallWatch();
   wireCommitTabs();
+  wireHiddenPanel();
   wireTitlebar();
   if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open
 }); // apply theme ASAP

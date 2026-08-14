@@ -3220,6 +3220,41 @@ async function main() {
         /CLAUDE\.md/.test(G('status', '--porcelain')), G('status', '--porcelain'));
       check('hidden: ...with its contents exactly as they were',
         fs.readFileSync(P.join(hroot2, 'CLAUDE.md'), 'utf8') === 'my local notes', 'changed');
+
+      // What the panel needs to show. Read off the disk, because an excluded file is exactly
+      // the file git has nothing to say about - `git show` and `git diff` both come back empty.
+      await hid.hide(hroot2, ['CLAUDE.md'], out);
+      const rows = await hid.info(hroot2, out);
+      check('hidden panel: every hidden file is listed with its size',
+        rows.length === 2 && rows.every((r) => r.size > 0 && !r.missing), JSON.stringify(rows));
+      const body = hid.read(hroot2, 'CLAUDE.md');
+      check('hidden panel: its contents can be read', body.text === 'my local notes', JSON.stringify(body));
+      check('hidden panel: ...and it is not called binary', body.binary === false, JSON.stringify(body));
+
+      // A path can point at nothing: somebody deleted or moved the file outside the app. The
+      // row stays and says so - this list is also how that gets noticed.
+      fs.rmSync(P.join(hroot2, 'AGENTS.md'));
+      const afterGone = await hid.info(hroot2, out);
+      const ghostRow = afterGone.find((r) => r.path === 'AGENTS.md');
+      check('hidden panel: a file deleted by hand is reported, not dropped',
+        !!ghostRow && ghostRow.missing === true, JSON.stringify(afterGone));
+
+      // Deleting on purpose - the one path by which these files can be lost, which is why it
+      // is here and not in Discard.
+      fs.writeFileSync(P.join(hroot2, 'AGENTS.md'), 'agents');
+      await hid.hide(hroot2, ['AGENTS.md'], out);
+      const del = await hid.remove(hroot2, ['AGENTS.md'], out);
+      check('hidden panel: deleting removes the file from disk',
+        del.deleted.includes('AGENTS.md') && !fs.existsSync(P.join(hroot2, 'AGENTS.md')), JSON.stringify(del));
+      check('hidden panel: ...and takes it off the list too',
+        !(await hid.list(hroot2, out)).includes('AGENTS.md'), JSON.stringify(await hid.list(hroot2, out)));
+      check('hidden panel: ...while the other one is untouched',
+        fs.readFileSync(P.join(hroot2, 'CLAUDE.md'), 'utf8') === 'my local notes', 'collateral damage');
+
+      // The path reaches the filesystem, so it is checked the same way a ref name is.
+      const escape = hid.read(hroot2, '../../../../Windows/System32/drivers/etc/hosts');
+      check('hidden panel: a path escaping the repository is refused',
+        !!escape.error, JSON.stringify(escape));
     })();
 
     // The other route, and the trap it exists to avoid. A .gitignore line governs UNTRACKED

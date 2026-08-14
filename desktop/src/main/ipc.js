@@ -150,6 +150,9 @@ function registerIpc(ipcMain, { repoManager }) {
    */
   handle('git:status', ({ repo }) => statusFiltered(repo));
   handle('hidden:list', ({ repo }) => hidden.list(repo, gitSvc.out));
+  handle('hidden:info', ({ repo }) => hidden.info(repo, gitSvc.out));
+  handle('hidden:read', ({ repo, file }) => hidden.read(repo, file));
+  handleMut('hidden:remove', ({ repo, files }) => hidden.remove(repo, files, gitSvc.out));
   handleMut('hidden:hide', ({ repo, files }) => hidden.hide(repo, files, gitSvc.out));
   handleMut('hidden:unhide', ({ repo, files }) => hidden.unhide(repo, files, gitSvc.out));
   handleMut('hidden:ignore', ({ repo, files }) => hidden.ignore(repo, files, gitSvc.out, gitSvc.runGit));

@@ -775,6 +775,31 @@
       </div>
 
       <!-- Hand-off: give a lock you hold to a named teammate (the polite Force Unlock) -->
+      <!-- The hidden store, in full. The sidebar shows the first few; everything about them
+           lives here - what each file is, what is in it, and the two ways out: back into the
+           list, or off the disk for good. -->
+      <div id="hidden-modal" class="modal-backdrop hidden">
+        <div class="modal modal-wide">
+          <div class="modal-head"><span data-i18n="ui.hiddenStore">Hidden files</span><span class="x" id="hf-close">✕</span></div>
+          <div class="modal-body hf-body">
+            <div class="hf-list-pane">
+              <div class="hf-count" id="hf-count"></div>
+              <ul id="hf-list" class="hf-list"></ul>
+            </div>
+            <div class="hf-view-pane">
+              <div class="hf-meta" id="hf-meta"></div>
+              <pre class="hf-preview" id="hf-preview"></pre>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button id="hf-remove-all" class="danger" data-i18n="hidden.removeAll">Delete all from disk</button>
+            <span class="grow"></span>
+            <button id="hf-remove" class="danger" data-i18n="hidden.remove">Delete from disk</button>
+            <button id="hf-unhide" class="accent" data-i18n="hidden.unhide">Bring back</button>
+          </div>
+        </div>
+      </div>
+
       <div id="handoff-modal" class="modal-backdrop hidden">
         <div class="modal">
           <div class="modal-head"><span data-i18n="ui.handOff">Hand off</span><span class="x" id="ho-close">✕</span></div>

@@ -1289,7 +1289,7 @@ const DRIVE = `(() => {
   out.branchFromDataset = document.getElementById('branch-modal').dataset.from || '';
   closeBranchDialog();
 
-  ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'rename-modal', 'handoff-modal'].forEach(function (id) {
+  ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'rename-modal', 'handoff-modal', 'hidden-modal'].forEach(function (id) {
     const el = document.getElementById(id);
     if (!el) { out.dialogs.push({ id: id, ok: false, why: 'missing' }); return; }
     el.classList.remove('hidden');
