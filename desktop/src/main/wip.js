@@ -200,14 +200,64 @@ async function publish(root, owner, mine, remote = 'origin', integrationBranch =
  * Called when somebody opens a locked file, and at no other time - so the network cost lands
  * where a person is waiting for an answer, not on every poll.
  */
+
 async function read(root, ownerId, relPath, remote = 'origin') {
   const ref = refFor(ownerId, relPath);
+  const key = root + '\0' + ref;
+  // ALWAYS ASKED, EVERY TIME. Two ways of not asking were tried here and both were taken back
+  // out, because each one broke the thing this feature exists for.
+  //
+  // Skipping the fetch after a recent SUCCESS saved most of a second and went on showing work
+  // that had since been withdrawn - finished work presented as work in progress.
+  //
+  // Skipping it briefly after a FAILURE was worse in the opposite direction: a teammate whose
+  // copy came back a second later stayed unreadable, because the back-off refused to look.
+  //
+  // What is left is one network call per open. It happens when somebody clicks a file and at
+  // no other time, and being right is what they clicked for.
   const r = await git(['fetch', '--no-tags', '--quiet', remote, `+${ref}:${ref}`], root, 20000);
-  if (r.code !== 0) return { ok: false, reason: 'none' };
-  const theirs = await out(['rev-parse', '--verify', '--quiet', `${ref}:${relPath}`], root);
-  if (!theirs) return { ok: false, reason: 'none' };
-  const base = await out(['rev-parse', '--verify', '--quiet', `HEAD:${relPath}`], root);
-  const when = await out(['log', '-1', '--format=%cI', ref], root);
+  // TWO KINDS OF FAILURE, and they mean opposite things.
+  //
+  // "couldn't find remote ref" is an ANSWER: the publisher withdrew it, because the work was
+  // reverted or the claim released. Our copy is then out of date by definition, so it goes
+  // too - showing it would be presenting finished work as work in progress.
+  //
+  // Anything else - no network, expired credentials, a server having a moment - is not an
+  // answer about the file at all, and the copy already here is still the best thing anyone
+  // can offer. It is labelled with when it was published, so it says for itself how old it is.
+  if (r.code !== 0 && /couldn't find remote ref|no such ref|unable to find remote ref/i.test(r.stderr || '')) {
+    await git(['update-ref', '-d', ref], root);
+    return { ok: false, reason: 'not-published', ref };
+  }
+  // A FAILED FETCH IS NOT AN ANSWER ABOUT THE FILE. It says the network, or the credentials,
+  // or the server did not cooperate - and the copy fetched an hour ago is still sitting in
+  // this repository, perfectly readable. Refusing to show it because the refresh failed is
+  // how "reading a teammate's file stopped working" happens on a machine whose GitLab login
+  // has lapsed: every locked file answers "nothing to read", which is both wrong and
+  // impossible to tell apart from the truth. So the fetch is best effort, and what follows
+  // reads whatever is here. The panel already labels the content with when it was published,
+  // so a slightly old copy says so itself.
+  // Three independent questions, asked together. On Windows every git process costs about
+  // 65 ms before it does anything, so three in a row is a fifth of a second of pure waiting
+  // in front of somebody who has just clicked a file.
+  const [theirs, base, when] = await Promise.all([
+    out(['rev-parse', '--verify', '--quiet', `${ref}:${relPath}`], root),
+    out(['rev-parse', '--verify', '--quiet', `HEAD:${relPath}`], root),
+    out(['log', '-1', '--format=%cI', ref], root),
+  ]);
+  // NOTHING PUBLISHED IS NOT THE SAME AS NOTHING TO PUBLISH, and saying the second when the
+  // first is true is a lie the window has no way to detect. Both cases used to come back as
+  // "none", which the window turned into "this file matches the shared branch, no work is in
+  // progress on it" - stated as fact about somebody else's machine, on the strength of a ref
+  // that was never there. Measured on the real repository: eleven of twenty held files had a
+  // claim carrying no record of any divergence at all, so nothing had been published for them
+  // and every one of them said that sentence.
+  //
+  // The honest answer is the one the window already had a string for and could never reach:
+  // their app has not published this file. It might be an older build, publishing might have
+  // failed, or the work might really not exist - from here those are indistinguishable, and
+  // the message now says what is actually known.
+  if (!theirs) return { ok: false, reason: 'not-published', ref };
   if (!base) {
     const text = await out(['cat-file', 'blob', theirs], root);
     return { ok: true, added: true, text, at: when };

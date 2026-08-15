@@ -3456,6 +3456,14 @@ function tokenize(line, lang) {
   return out;
 }
 
+/** The same colouring as HTML, for the places that build their markup as a string. */
+function codeHtml(line, lang) {
+  if (!lang) return esc(line == null ? '' : line);
+  return tokenize(String(line == null ? '' : line), lang)
+    .map((tk) => (tk.t ? `<span class="tk-${tk.t}">${esc(tk.s)}</span>` : esc(tk.s)))
+    .join('');
+}
+
 /** Paint one diff line into `el`, keeping its +/- prefix out of the colouring. */
 function paintCode(el, line, lang) {
   if (!lang || !line) { el.textContent = line || ' '; return; }
@@ -5020,7 +5028,10 @@ async function openReconnect(move) {
  * Hunks are kept as hunks: the gaps between them carry a marker rather than being closed up,
  * so it stays obvious that the two columns are not the whole file.
  */
-function renderSplitDiff(host, text) {
+function renderSplitDiff(host, text, file) {
+  // The same colours as the ordinary diff. Reading a teammate's file is still reading code,
+  // and it was the one place left in monochrome.
+  const lang = langOf(file || (state.selected && state.selected.file) || '');
   const rows = [];
   let ln = 0; let rn = 0;
   const pend = { del: [], add: [] };
@@ -5043,7 +5054,7 @@ function renderSplitDiff(host, text) {
   }
   flush();
   const cell = (c, side) => c
-    ? `<td class="sd-n">${c.n}</td><td class="sd-t ${side}">${esc(c.text)}</td>`
+    ? `<td class="sd-n">${c.n}</td><td class="sd-t ${side}">${codeHtml(c.text, lang)}</td>`
     : '<td class="sd-n"></td><td class="sd-t sd-none"></td>';
   const html = rows.map((r) => {
     if (r.kind === 'gap') return `<tr class="sd-gap"><td colspan="4">${esc(r.text)}</td></tr>`;
@@ -5075,7 +5086,7 @@ async function openLockedFile(l) {
     if (live && live.ok) { r = live; liveAt = live.at || ''; }
   }
   if (!r || r.ok === false) {
-    const why = r && r.reason === 'not-fetched'
+    const why = r && (r.reason === 'not-published' || r.reason === 'not-fetched')
       ? t('lock.notFetched', { ref: (r.ref || l.workBranch || '?') })
       : t('lock.noWorkYet');
     body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(why)}</div></div>`;
@@ -5092,7 +5103,7 @@ async function openLockedFile(l) {
     return;
   }
   body.textContent = '';
-  renderSplitDiff(body, r.added ? r.text.split('\n').map((x) => '+' + x).join('\n') : r.text);
+  renderSplitDiff(body, r.added ? r.text.split('\n').map((x) => '+' + x).join('\n') : r.text, l.path);
 }
 function closeLockedFile() { $('locked-modal').classList.add('hidden'); }
 

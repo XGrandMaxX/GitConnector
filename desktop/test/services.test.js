@@ -3415,6 +3415,33 @@ async function main() {
     fs.writeFileSync(P.join(A, 'Huge.unity'), 'x: 1\n'.repeat(900000));
     check('wip: ...but there is still a ceiling', wip.publishable(A, 'Huge.unity') === false, '5.4MB');
 
+    // ── A server you cannot reach is not an answer about the file ────────────────────────
+    // Reported as "reading files is broken again": every locked file said "this file matches
+    // the shared branch, no work is in progress on it". It was the fetch failing - on that
+    // machine the GitLab login had lapsed - and a failed fetch was being reported as a fact
+    // about somebody else's work. The copy fetched earlier was sitting right there.
+    {
+      fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player { void Jump(){} }\n');
+      await wip.publish(A, OWNER, mine);
+      const warm = await wip.read(B, OWNER, 'Player.cs');
+      check('wip: the copy is readable while the server is reachable', warm.ok === true, JSON.stringify(warm.reason));
+
+      // Point B at a remote that does not exist. The ref it already fetched is untouched.
+      const realUrl = gg(B, 'remote', 'get-url', 'origin').trim();
+      gg(B, 'remote', 'set-url', 'origin', P.join(tmp, 'no-such-remote.git'));
+      const offline = await wip.read(B, OWNER, 'Player.cs');
+      check('wip: an unreachable server still shows what was already fetched',
+        offline.ok === true && /Jump/.test(offline.text || ''), JSON.stringify({ ok: offline.ok, reason: offline.reason }));
+      check('wip: ...and it is still stamped with when it was published', !!offline.at, JSON.stringify(offline.at));
+      gg(B, 'remote', 'set-url', 'origin', realUrl);
+
+      // A file nobody ever published says exactly that, and not "there is no work on it" -
+      // from here those are different things and only one of them is known.
+      const never = await wip.read(B, OWNER, 'NeverTouched.cs');
+      check('wip: a file never published is reported as never published',
+        never.ok === false && never.reason === 'not-published', JSON.stringify(never));
+    }
+
     check('wip: an owner id with punctuation makes a usable ref',
       /^refs\/gitconnector\/wip\/GrandMax-21ca0a9f\//.test(wip.refFor(OWNER, 'a/b.cs')),
       wip.refFor(OWNER, 'a/b.cs'));

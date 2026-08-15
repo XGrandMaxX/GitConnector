@@ -24,6 +24,77 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.31.1
+
+<!-- short
+- **Чтение чужих файлов чинится**: недоступный сервер больше не выдаётся за «работы по файлу нет».
+- **Код в окне чтения тоже раскрашен**, теми же двумя схемами.
+-->
+
+<!-- ru
+- **Чужой файл снова читается, а сообщение говорит правду.** Открываешь занятый коллегой файл и
+  видишь: «Читать нечего: файл совпадает с общей веткой, работа по нему не идёт». Утверждение о
+  чужой машине — и неверное.
+
+  Причин было две, обе устранены.
+
+  **Неудачный запрос к серверу выдавался за ответ о файле.** Если `fetch` не прошёл — сеть,
+  просроченный вход в GitLab, заминка сервера, — приложение объявляло, что работы нет. При этом
+  копия, скачанная раньше, лежала в репозитории и прекрасно читалась. Именно так чтение
+  «перестаёт работать» на машине, где истёк доступ: все занятые файлы отвечают одно и то же.
+  Теперь запрос к серверу необязателен, и показывается то, что есть; когда копия была
+  опубликована, окно и так подписывает.
+
+  Отдельно различается случай, когда сервер отвечает «такой ссылки нет»: это уже ответ —
+  владелец отозвал копию, потому что откатил правку или снял замок. Тогда устаревшая копия
+  удаляется, а не показывается.
+
+  **«Ничего не опубликовано» и «нечего публиковать» — разные вещи.** Раньше обе возвращали одно
+  и то же, и окно превращало это в утверждение о чужой работе. Проверено на живом репозитории:
+  из двадцати занятых файлов у одиннадцати заявка не содержала никаких следов правки — по ним
+  ничего не публиковалось, и каждый отвечал той самой фразой. Нужный текст в приложении был, но
+  добраться до него код не мог никогда.
+
+- **Код в окне чтения раскрашен.** Теми же двумя схемами, JetBrains и Visual Studio, — это
+  оставалось единственным местом, где чужой код показывался одним цветом.
+
+- **Чтение стало быстрее.** Три независимых запроса к git выполняются вместе, а не по очереди:
+  на Windows каждый запуск git стоит около 65 мс сам по себе. Кэш, чтобы не ходить на сервер
+  повторно, пробовался и убран: он показывал уже отозванную работу как текущую, а свежесть здесь
+  и есть смысл всей затеи.
+-->
+
+- **Reading a teammate's file works again, and the message tells the truth.** Opening a file
+  somebody holds said: "Nothing to read: this file matches the shared branch, so no work is in
+  progress on it." A claim about somebody else's machine, and a wrong one.
+
+  Two causes, both fixed.
+
+  **A failed request to the server was reported as an answer about the file.** If the fetch did
+  not go through - network, a lapsed GitLab login, a server having a moment - the app announced
+  there was no work. Meanwhile the copy fetched earlier was sitting in the repository, perfectly
+  readable. That is exactly how reading "stops working" on a machine whose access expired: every
+  held file gives the same answer. The fetch is now best effort and what is there is shown; the
+  panel already stamps the content with when it was published.
+
+  The case where the server does answer - "no such ref" - is told apart and treated as the
+  answer it is: the owner withdrew the copy because the work was reverted or the claim released,
+  so the stale copy is dropped rather than shown.
+
+  **"Nothing published" is not "nothing to publish."** Both used to come back identically, and
+  the window turned that into a statement about somebody else's work. Checked against the live
+  repository: of twenty held files, eleven had a claim carrying no record of any edit at all, so
+  nothing had been published for them and every one said that sentence. The right message
+  existed in the app already and the code could never reach it.
+
+- **The reading panel colours code too.** The same two schemes, JetBrains and Visual Studio - it
+  was the last place where a teammate's code was shown in one colour.
+
+- **Reading is quicker.** Three independent git questions are now asked together rather than one
+  after another; on Windows each git process costs about 65 ms before it does anything. A cache
+  to skip repeat trips to the server was tried and taken back out: it showed work that had since
+  been withdrawn as though it were current, and freshness is the whole point here.
+
 ## 0.31.0
 
 <!-- short
