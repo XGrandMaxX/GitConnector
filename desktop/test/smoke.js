@@ -409,25 +409,35 @@ const DRIVE_FOCUS = `(async () => {
   });
   seen.diffRows = rows;
 
-  // ---- the same diff, drawn side by side ----
-  // A run of removals against a run of additions is ONE edit, so the two runs are paired line
-  // for line and whichever is shorter ends in blank cells. Getting that wrong is not a crash -
-  // it is a diff that reads as if unrelated lines changed together.
-  document.getElementById('dv-split').click();
-  renderDiff(document.getElementById('diff'), dtext, null);
-  seen.splitPaneOn = document.getElementById('diff').classList.contains('split');
-  seen.splitPairs = [].slice.call(document.querySelectorAll('#diff .sr')).map(function (r) {
-    var cells = r.querySelectorAll('.sc');
-    if (!cells.length) return 'hunk';
-    var text = function (c) {
-      if (!c) return '';
-      return c.classList.contains('blank') ? '·' : ((c.querySelector('.lc') || {}).textContent || '');
-    };
-    return text(cells[0]) + '|' + text(cells[1]);
-  });
-  document.getElementById('dv-unified').click();
-  renderDiff(document.getElementById('diff'), dtext, null);
-  seen.backToUnified = !document.getElementById('diff').classList.contains('split');
+  // ---- the code carries syntax colours, in one of two schemes ----
+  var cstext = [
+    'diff --git a/W.cs b/W.cs',
+    '--- a/W.cs',
+    '+++ b/W.cs',
+    '@@ -1,4 +1,4 @@',
+    String.fromCharCode(32) + 'public class Wave // spawns them',
+    '-    private int count = 3;',
+    '+    private int count = 42;',
+    String.fromCharCode(32) + '    var name = "combat";',
+  ].join(String.fromCharCode(10));
+  renderDiff(document.getElementById('diff'), cstext, null);
+  var pick = function (cls) {
+    return [].slice.call(document.querySelectorAll('#diff .' + cls)).map(function (e) { return e.textContent; });
+  };
+  seen.tkKeywords = pick('tk-kw');
+  seen.tkStrings = pick('tk-st');
+  seen.tkNumbers = pick('tk-nu');
+  seen.tkComments = pick('tk-cm');
+  seen.tkTypes = pick('tk-ty');
+  seen.themeBefore = document.body.dataset.codeTheme;
+  document.getElementById('ct-vs').click();
+  seen.themeAfter = document.body.dataset.codeTheme;
+  document.getElementById('ct-jb').click();
+  seen.themeBack = document.body.dataset.codeTheme;
+  // A file with no language of its own must stay plain rather than be guessed at.
+  var plain = ['diff --git a/notes.txt b/notes.txt', '+++ b/notes.txt', '@@ -1 +1 @@', '+public class not code'].join(String.fromCharCode(10));
+  renderDiff(document.getElementById('diff'), plain, null);
+  seen.plainHasColour = document.querySelectorAll('#diff .tk-kw').length > 0;
 
   // Two-digit numbers on both sides: the case where a too-narrow column pushes its
   // digits out of their box and into the column beside it.
@@ -1496,23 +1506,16 @@ app.whenReady().then(async () => {
       find('keep two') && find('keep two').o === '234' && find('keep two').n === '235',
       JSON.stringify(find('keep two')));
 
-    // Side by side. One removal against two additions is ONE edit: they pair line for line
-    // and the shorter run ends in a blank cell. Anything else reads as unrelated lines having
-    // changed together, which is the thing this view exists to make clear.
-    var sp = focusSeen.splitPairs || [];
-    check('side by side: the pane switches over', focusSeen.splitPaneOn === true, String(focusSeen.splitPaneOn));
-    check('side by side: context shows the same text in both columns',
-      sp.indexOf('keep one|keep one') >= 0, JSON.stringify(sp));
-    check('side by side: a removal is paired with the addition that replaced it',
-      sp.indexOf('gone|added one') >= 0, JSON.stringify(sp));
-    check('side by side: the extra addition faces a blank, not another line',
-      sp.indexOf('·|added two') >= 0, JSON.stringify(sp));
-    check('side by side: no line is left facing itself wrongly',
-      sp.indexOf('gone|added two') < 0 && sp.indexOf('keep one|gone') < 0, JSON.stringify(sp));
-    check('side by side: numbering keeps going afterwards',
-      sp.indexOf('keep two|keep two') >= 0, JSON.stringify(sp));
-    check('...and the other button puts it back',
-      focusSeen.backToUnified === true, String(focusSeen.backToUnified));
+    // Syntax colours. Not a parser - a tokeniser that reads one line at a time - so what is
+    // checked is that the obvious things land in the obvious colours, and that a file with no
+    // language of its own is left alone rather than guessed at.
+    check('code colours: keywords are marked', (focusSeen.tkKeywords || []).indexOf('public') >= 0 && (focusSeen.tkKeywords || []).indexOf('class') >= 0, JSON.stringify(focusSeen.tkKeywords));
+    check('code colours: a string keeps its quotes and nothing more', (focusSeen.tkStrings || []).join('|').indexOf('"combat"') >= 0, JSON.stringify(focusSeen.tkStrings));
+    check('code colours: numbers on both sides of the change', (focusSeen.tkNumbers || []).indexOf('3') >= 0 && (focusSeen.tkNumbers || []).indexOf('42') >= 0, JSON.stringify(focusSeen.tkNumbers));
+    check('code colours: a trailing comment runs to the end of the line', (focusSeen.tkComments || []).join('') === '// spawns them', JSON.stringify(focusSeen.tkComments));
+    check('code colours: a capitalised name reads as a type', (focusSeen.tkTypes || []).indexOf('Wave') >= 0, JSON.stringify(focusSeen.tkTypes));
+    check('code colours: the buttons switch the scheme', focusSeen.themeBefore === 'jb' && focusSeen.themeAfter === 'vs' && focusSeen.themeBack === 'jb', JSON.stringify([focusSeen.themeBefore, focusSeen.themeAfter, focusSeen.themeBack]));
+    check('code colours: a plain text file is not painted as code', focusSeen.plainHasColour === false, String(focusSeen.plainHasColour));
     check('the file header carries no line numbers',
       dr[0].o === '' && dr[0].n === '', JSON.stringify(dr[0]));
   }

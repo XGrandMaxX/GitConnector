@@ -24,47 +24,56 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
-## 0.30.0
+## 0.31.0
 
 <!-- short
-- **Две кнопки над кодом: в одну колонку или рядом** - как в Rider и Visual Studio. Выбор запоминается навсегда.
+- **Код в диффе теперь раскрашен** - две схемы на выбор, JetBrains или Visual Studio, выбор запоминается.
+- **Режим «рядом» убран**: он был сломан и рисовал текст по одной букве в столбик.
 -->
 
 <!-- ru
-- **Дифф можно смотреть в две колонки.** Над кодом появились две кнопки: «В одну колонку» —
-  как было, изменения отмечены по месту, и «Рядом» — слева как было, справа как стало, так это
-  рисуют Rider и Visual Studio.
+- **Код в диффе раскрашен, и схему можно выбрать.** Над кодом две кнопки: **JetBrains** и
+  **Visual Studio**. Смысл не в том, чтобы повторить редактор до последней мелочи, а в том,
+  чтобы слова, которые вы читаете весь день, носили привычные цвета — тогда дифф перестаёт
+  выглядеть чужим. Схемы расходятся почти во всём: у JetBrains ключевые слова оранжевые, а
+  строки зелёные, у Visual Studio — синие и кирпичные.
 
-  Выбор запоминается и переживает перезапуск: это предпочтение о том, как читать, а не о
-  конкретном файле, и переспрашивать о нём при каждом запуске значило бы обесценить его.
-  Переключиться можно в любой момент, и открытый дифф перерисовывается сразу — кнопка
-  показывает результат, а не применяется к следующему файлу.
+  Выбор запоминается и переживает перезапуск, переключение мгновенное: открытый дифф
+  перекрашивается сразу. У светлой темы свои варианты обеих схем — цвета для тёмного редактора
+  на белом фоне частью просто исчезают.
 
-  Вся работа здесь в сопоставлении строк. Идущие подряд удаления и следом идущие добавления —
-  это **одна** правка, поэтому они придерживаются и выкладываются парами: первая с первой,
-  вторая со второй. Та сторона, где строк меньше, заканчивается пустыми клетками — с заливкой,
-  а не пробелом, чтобы читалось как «здесь ничего не было», а не как дыра в отрисовке.
-  Одиночное удаление и чистая вставка получаются из того же правила с одной пустой стороной.
+  Раскраска построчная, без разбора всего файла, и это осознанный потолок. Дифф показывает
+  куски: комментарий, открытый выше первого блока, или строка, растянутая на несколько строк,
+  из показанного не восстанавливаются, а догадка выкрасила бы полфайла цветом комментария. Что
+  не удалось опознать, остаётся обычным текстом. Язык определяется по имени файла из самого
+  патча, поэтому в списке файлов коммита каждый красится по своим правилам, а обычный текст не
+  красится вовсе.
 
-  Занятые коллегой строки размечаются и здесь — так же, как в одноколоночном виде.
+- **Режим «рядом» убран.** Он был выпущен в 0.30.0 сломанным: колонки схлопывались, и текст
+  рисовался по одной букве в столбик. Убран, а не залатан — его никто не просил, просьба была
+  про цвета, и кнопки заняли те, что нужны.
 -->
 
-- **A diff can be read in two columns.** Two buttons above the code: **Unified** - one column
-  with the changes marked in place, as before - and **Side by side**, how it was on the left and
-  how it is now on the right, the way Rider and Visual Studio draw it.
+- **The code in a diff is coloured, and you choose the scheme.** Two buttons above the code:
+  **JetBrains** and **Visual Studio**. The point is not to reproduce either editor down to the
+  last token, but that the words you read all day keep the colours you already know - then a
+  diff stops looking foreign. The two disagree about nearly everything: JetBrains paints
+  keywords orange and strings green, Visual Studio blue and brick.
 
-  The choice is remembered across restarts: it is a preference about reading, not about the file
-  being read, and asking again on every launch would make it worthless. It can be changed at any
-  moment, and the diff already open is redrawn at once - the button shows its effect rather than
-  applying to whatever is opened next.
+  The pick is remembered across restarts and switching is immediate - the diff already open is
+  repainted at once. The light theme has its own version of both schemes, since colours chosen
+  against a dark editor partly vanish on white.
 
-  The work is all in the pairing. A run of removals followed by a run of additions is **one**
-  edit, so they are held back and laid out together, first against first and second against
-  second. Whichever run is shorter ends in blank cells - shaded rather than empty, so it reads
-  as "there was nothing here" and not as a gap in the drawing. A lone deletion and a pure
-  insertion fall out of the same rule with one side empty.
+  Colouring reads one line at a time and never parses the whole file, which is a deliberate
+  ceiling. A diff shows fragments: a comment opened above the first hunk, or a string spanning
+  lines, cannot be resolved from what is on screen, and guessing would paint half a file the
+  colour of a comment. Whatever cannot be classified stays plain. The language comes from the
+  filename in the patch itself, so each file in a commit is coloured by its own rules and plain
+  text is not coloured at all.
 
-  A teammate's held lines are marked here too, exactly as they are in the single column.
+- **The side-by-side view is gone.** It shipped broken in 0.30.0: the columns collapsed and the
+  text was drawn one letter per line. Removed rather than patched - nobody asked for it, the
+  request was about colours, and the buttons now do what was asked.
 
 ## 0.29.1
 

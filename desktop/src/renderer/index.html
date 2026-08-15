@@ -168,12 +168,11 @@
               <div class="pane pane-right">
                 <div class="diff-headrow">
                   <div id="diff-head" class="diff-head"></div>
-                  <!-- How the diff is drawn. Two buttons rather than a menu because there are
-                       exactly two answers and the choice is worth one click, the way Rider and
-                       Visual Studio put it. The pick is remembered across restarts. -->
-                  <div class="seg" id="diff-view">
-                    <button class="seg-btn on" id="dv-unified" data-i18n="diff.viewUnified" data-i18n-title="diff.viewUnifiedTip" title="One column, changes marked in place">Unified</button>
-                    <button class="seg-btn" id="dv-split" data-i18n="diff.viewSplit" data-i18n-title="diff.viewSplitTip" title="Two columns: before on the left, after on the right">Side by side</button>
+                  <!-- Which colours the code wears. Two buttons rather than a settings entry:
+                       it is a preference about reading, worth one click, and the pick is kept. -->
+                  <div class="seg" id="code-theme">
+                    <button class="seg-btn on" id="ct-jb" data-i18n="code.jb" data-i18n-title="code.jbTip" title="JetBrains colours">JetBrains</button>
+                    <button class="seg-btn" id="ct-vs" data-i18n="code.vs" data-i18n-title="code.vsTip" title="Visual Studio colours">Visual Studio</button>
                   </div>
                   <button id="diff-mode" class="hbtn hidden" data-i18n="diff.fullBtn" data-i18n-title="diff.fullTip" title="Show the whole file with the changes highlighted, not just the changed parts">Full file</button>
                 </div>

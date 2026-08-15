@@ -1433,25 +1433,44 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .hf-more { padding: 4px 10px 4px 22px; color: var(--text-dim); font-size: calc(11px * var(--fs)); cursor: pointer; }
 .hf-more:hover { color: var(--text); text-decoration: underline; }
 
-/* The two-column diff. Before on the left, after on the right, the way Rider and Visual
-   Studio draw it - and the pair of buttons that chooses between them. */
+/* A pair of buttons that picks one of two things, the way an IDE offers a view mode. */
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
 .seg-btn { padding: 2px 10px; font-size: calc(11px * var(--fs)); background: var(--panel); border: 0; border-radius: 0; color: var(--text-dim); }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line-2); }
 .seg-btn:hover { background: var(--hover); color: var(--text); }
 .seg-btn.on { background: var(--sel); color: var(--text); }
 
-/* Each row is two cells; each cell is its own line number plus its own text, so the columns
-   stay aligned however long either side is. */
-.diff.split .sr { display: grid; grid-template-columns: 1fr 1fr; }
-.diff.split .sc { display: grid; grid-template-columns: var(--gut) 1fr; gap: 0 8px; padding: 0 6px; min-width: 0; }
-.diff.split .sc + .sc { border-left: 1px solid var(--line); }
-.diff.split .sc .lc { white-space: pre-wrap; word-break: break-word; min-width: 0; }
-.diff.split .sc.del { background: var(--diff-del-bg); }
-.diff.split .sc.add { background: var(--diff-add-bg); }
-/* The empty half of an unpaired edit. Shaded, not blank: an insertion with nothing opposite
-   it should read as "there was nothing here", not as a rendering gap. */
-.diff.split .sc.blank { background: var(--hunk-bg); }
-.diff.split .sr.hunk { display: block; background: var(--hunk-bg); color: var(--text-dim); padding: 1px 6px; }
-.diff.split .sc.clash { box-shadow: inset 3px 0 0 var(--purple); }
-.diff.split .sc.claimed { box-shadow: inset 3px 0 0 var(--clash-edge); }
+
+/* Two colour schemes for the code in a diff.
+   Not an imitation of either editor down to the last token - the point is that the words a
+   person reads all day keep the colours they already know, so a diff stops looking foreign.
+   The two disagree about nearly everything, which is exactly why picking one matters:
+   JetBrains paints keywords orange and strings green, Visual Studio blue and brick. */
+:root {
+  --tk-kw: #cc7832; --tk-st: #6a8759; --tk-nu: #6897bb;
+  --tk-cm: #808080; --tk-ty: #a9b7c6; --tk-pn: #a9b7c6;
+}
+body[data-code-theme="vs"] {
+  --tk-kw: #569cd6; --tk-st: #d69d85; --tk-nu: #b5cea8;
+  --tk-cm: #57a64a; --tk-ty: #4ec9b0; --tk-pn: #d4d4d4;
+}
+/* The light theme needs its own pair: these colours were chosen against a dark editor and
+   several of them vanish on white. */
+:root[data-theme="light"] {
+  --tk-kw: #0033b3; --tk-st: #067d17; --tk-nu: #1750eb;
+  --tk-cm: #8c8c8c; --tk-ty: #000000; --tk-pn: #333333;
+}
+:root[data-theme="light"] body[data-code-theme="vs"],
+body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
+  --tk-kw: #0000ff; --tk-st: #a31515; --tk-nu: #098658;
+  --tk-cm: #008000; --tk-ty: #267f99; --tk-pn: #333333;
+}
+.tk-kw { color: var(--tk-kw); }
+.tk-st { color: var(--tk-st); }
+.tk-nu { color: var(--tk-nu); }
+.tk-cm { color: var(--tk-cm); font-style: italic; }
+.tk-ty { color: var(--tk-ty); }
+.tk-pn { color: var(--tk-pn); }
+/* An added or removed line already carries its own colour, and the syntax colours have to sit
+   ON it rather than fight it - so the background stays the diff's and only the ink changes. */
+.diff .add .lc, .diff .del .lc { color: inherit; }

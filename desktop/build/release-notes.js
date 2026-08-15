@@ -183,10 +183,15 @@ function parseVersions(markdown, limit = 5) {
   return versionsIn(markdown).slice(0, limit).map((version) => {
     // HTML comments carry the summary list and the Russian text - the prose outside them
     // is the English entry.
-    const body = sectionFor(markdown, version).replace(/<!--[\s\S]*?-->/g, '');
+    const section = sectionFor(markdown, version);
+    const body = section.replace(/<!--[\s\S]*?-->/g, '');
     const keep = (i) => i.title || i.body;
     return {
       version,
+      // A release can say for itself that it is a big one. Used for the ones that matter
+      // because of WHAT changed rather than how much - a single fix can be the reason to
+      // restart today. Everything else is judged by weight, in the panel.
+      major: /<!--\s*major\s*-->/.test(section),
       items: topBullets(body).map(itemOf).filter(keep),
       // Empty when a version predates the Russian interface; the panel then shows English
       // rather than a gap, which is the same fallback the interface itself uses.
