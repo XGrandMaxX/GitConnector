@@ -26,6 +26,11 @@ function defaults() {
     // sizes. 90 by default: the app's own sizes were noticeably larger than the git
     // clients it sits next to, which reads as clumsy when both are open at once.
     textScale: 85,
+    // How a diff is drawn: 'unified' (one column, changes marked in place) or 'split' (before
+    // on the left, after on the right, the way Rider and Visual Studio default). Remembered
+    // because it is a preference about reading, not about the file being read - having to set
+    // it again on every restart would make the choice worthless.
+    diffView: 'unified',
     // Interface language: 'en' or 'ru'. Anything the chosen bundle does not carry falls
     // back to English rather than to the key, so a partial translation reads as mixed
     // rather than as damage.

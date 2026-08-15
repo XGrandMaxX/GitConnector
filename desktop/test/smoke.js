@@ -409,6 +409,26 @@ const DRIVE_FOCUS = `(async () => {
   });
   seen.diffRows = rows;
 
+  // ---- the same diff, drawn side by side ----
+  // A run of removals against a run of additions is ONE edit, so the two runs are paired line
+  // for line and whichever is shorter ends in blank cells. Getting that wrong is not a crash -
+  // it is a diff that reads as if unrelated lines changed together.
+  document.getElementById('dv-split').click();
+  renderDiff(document.getElementById('diff'), dtext, null);
+  seen.splitPaneOn = document.getElementById('diff').classList.contains('split');
+  seen.splitPairs = [].slice.call(document.querySelectorAll('#diff .sr')).map(function (r) {
+    var cells = r.querySelectorAll('.sc');
+    if (!cells.length) return 'hunk';
+    var text = function (c) {
+      if (!c) return '';
+      return c.classList.contains('blank') ? '·' : ((c.querySelector('.lc') || {}).textContent || '');
+    };
+    return text(cells[0]) + '|' + text(cells[1]);
+  });
+  document.getElementById('dv-unified').click();
+  renderDiff(document.getElementById('diff'), dtext, null);
+  seen.backToUnified = !document.getElementById('diff').classList.contains('split');
+
   // Two-digit numbers on both sides: the case where a too-narrow column pushes its
   // digits out of their box and into the column beside it.
   var wide = [
@@ -1475,6 +1495,24 @@ app.whenReady().then(async () => {
     check('numbering carries on past the change',
       find('keep two') && find('keep two').o === '234' && find('keep two').n === '235',
       JSON.stringify(find('keep two')));
+
+    // Side by side. One removal against two additions is ONE edit: they pair line for line
+    // and the shorter run ends in a blank cell. Anything else reads as unrelated lines having
+    // changed together, which is the thing this view exists to make clear.
+    var sp = focusSeen.splitPairs || [];
+    check('side by side: the pane switches over', focusSeen.splitPaneOn === true, String(focusSeen.splitPaneOn));
+    check('side by side: context shows the same text in both columns',
+      sp.indexOf('keep one|keep one') >= 0, JSON.stringify(sp));
+    check('side by side: a removal is paired with the addition that replaced it',
+      sp.indexOf('gone|added one') >= 0, JSON.stringify(sp));
+    check('side by side: the extra addition faces a blank, not another line',
+      sp.indexOf('·|added two') >= 0, JSON.stringify(sp));
+    check('side by side: no line is left facing itself wrongly',
+      sp.indexOf('gone|added two') < 0 && sp.indexOf('keep one|gone') < 0, JSON.stringify(sp));
+    check('side by side: numbering keeps going afterwards',
+      sp.indexOf('keep two|keep two') >= 0, JSON.stringify(sp));
+    check('...and the other button puts it back',
+      focusSeen.backToUnified === true, String(focusSeen.backToUnified));
     check('the file header carries no line numbers',
       dr[0].o === '' && dr[0].n === '', JSON.stringify(dr[0]));
   }

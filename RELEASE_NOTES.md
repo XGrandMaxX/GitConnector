@@ -24,6 +24,48 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.30.0
+
+<!-- short
+- **Две кнопки над кодом: в одну колонку или рядом** - как в Rider и Visual Studio. Выбор запоминается навсегда.
+-->
+
+<!-- ru
+- **Дифф можно смотреть в две колонки.** Над кодом появились две кнопки: «В одну колонку» —
+  как было, изменения отмечены по месту, и «Рядом» — слева как было, справа как стало, так это
+  рисуют Rider и Visual Studio.
+
+  Выбор запоминается и переживает перезапуск: это предпочтение о том, как читать, а не о
+  конкретном файле, и переспрашивать о нём при каждом запуске значило бы обесценить его.
+  Переключиться можно в любой момент, и открытый дифф перерисовывается сразу — кнопка
+  показывает результат, а не применяется к следующему файлу.
+
+  Вся работа здесь в сопоставлении строк. Идущие подряд удаления и следом идущие добавления —
+  это **одна** правка, поэтому они придерживаются и выкладываются парами: первая с первой,
+  вторая со второй. Та сторона, где строк меньше, заканчивается пустыми клетками — с заливкой,
+  а не пробелом, чтобы читалось как «здесь ничего не было», а не как дыра в отрисовке.
+  Одиночное удаление и чистая вставка получаются из того же правила с одной пустой стороной.
+
+  Занятые коллегой строки размечаются и здесь — так же, как в одноколоночном виде.
+-->
+
+- **A diff can be read in two columns.** Two buttons above the code: **Unified** - one column
+  with the changes marked in place, as before - and **Side by side**, how it was on the left and
+  how it is now on the right, the way Rider and Visual Studio draw it.
+
+  The choice is remembered across restarts: it is a preference about reading, not about the file
+  being read, and asking again on every launch would make it worthless. It can be changed at any
+  moment, and the diff already open is redrawn at once - the button shows its effect rather than
+  applying to whatever is opened next.
+
+  The work is all in the pairing. A run of removals followed by a run of additions is **one**
+  edit, so they are held back and laid out together, first against first and second against
+  second. Whichever run is shorter ends in blank cells - shaded rather than empty, so it reads
+  as "there was nothing here" and not as a gap in the drawing. A lone deletion and a pure
+  insertion fall out of the same rule with one side empty.
+
+  A teammate's held lines are marked here too, exactly as they are in the single column.
+
 ## 0.29.1
 
 <!-- short

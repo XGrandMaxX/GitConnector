@@ -3333,9 +3333,172 @@ function claimMatcher(claim) {
   return (n) => n != null && regions.some((r) => n >= r.s && n <= (r.e >= 1e9 ? Infinity : r.e));
 }
 
+/** Which of the two the person picked, last time they picked. */
+function diffView() {
+  return appCfg && appCfg.diffView === 'split' ? 'split' : 'unified';
+}
+
+async function setDiffView(v) {
+  if (diffView() === v) return;
+  appCfg = { ...appCfg, diffView: v };
+  paintDiffViewButtons();
+  // Redraw what is already on screen, so the button shows its effect rather than applying to
+  // whatever gets opened next.
+  const sel = state.selected;
+  if (sel && sel.file) await selectFile(sel.file, sel.staged, true);
+  invoke('app:setSettings', { diffView: v }).catch(() => {});
+}
+
+function paintDiffViewButtons() {
+  const v = diffView();
+  const u = $('dv-unified');
+  const s = $('dv-split');
+  if (!u || !s) return;
+  u.classList.toggle('on', v === 'unified');
+  s.classList.toggle('on', v === 'split');
+}
+
+function wireDiffView() {
+  $('dv-unified').onclick = () => setDiffView('unified');
+  $('dv-split').onclick = () => setDiffView('split');
+  paintDiffViewButtons();
+}
+
+/**
+ * The same diff, drawn as two columns: what was there, and what is there now.
+ *
+ * Rider and Visual Studio both default to this, and for a rewritten line it is plainly better -
+ * unified stacks the old and the new versions three rows apart and leaves the eye to pair them
+ * up. Which one is right depends on the change and on the person, so both are here and the
+ * choice is remembered.
+ *
+ * Pairing is where the work is. A run of removals followed by a run of additions is one edit,
+ * so they are held back and flushed together, line i against line i; whichever run is shorter
+ * ends in blank cells. Anything else - a lone deletion, a pure insertion - falls out of the
+ * same rule with one side empty, which is exactly how it should read.
+ */
+function renderDiffSideBySide(container, text, hunkAction, claim) {
+  const held = claimMatcher(claim);
+  let clashes = 0;
+  const frag = document.createDocumentFragment();
+  const all = text.split('\n');
+  const lines = all.length > DIFF_LINE_CAP ? all.slice(0, DIFF_LINE_CAP) : all;
+  let oldNo = 0;
+  let newNo = 0;
+  let hunkIdx = -1;
+  let widest = 0;
+  for (const l of lines) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?/.exec(l);
+    if (m) widest = Math.max(widest, Number(m[1]) + Number(m[2] || 1), Number(m[3]) + Number(m[4] || 1));
+  }
+  container.style.setProperty('--gut', Math.max(2, String(Math.max(1, widest)).length) + 'ch');
+
+  const cell = (cls, no, body, extra) => {
+    const i = document.createElement('i');
+    i.className = 'lno';
+    i.textContent = no == null ? '' : String(no);
+    const s = document.createElement('span');
+    s.className = 'lc';
+    s.textContent = body == null ? '' : body;
+    const w = document.createElement('span');
+    w.className = 'sc ' + cls + (extra ? ' ' + extra : '');
+    w.appendChild(i);
+    w.appendChild(s);
+    return w;
+  };
+  const row = (left, right) => {
+    const r = document.createElement('span');
+    r.className = 'sr';
+    r.appendChild(left);
+    r.appendChild(right);
+    frag.appendChild(r);
+  };
+
+  let dels = [];
+  let adds = [];
+  const flush = () => {
+    const n = Math.max(dels.length, adds.length);
+    for (let i = 0; i < n; i++) {
+      const d = dels[i];
+      const a = adds[i];
+      // Their claim is recorded against the shared branch, so the OLD number is the axis.
+      const at = d ? d.no : (dels.length ? dels[dels.length - 1].no : oldNo);
+      const inClaim = held && held(at);
+      if (inClaim && (d || a)) clashes++;
+      const mark = inClaim ? 'clash' : '';
+      row(
+        d ? cell('del', d.no, d.text, mark) : cell('blank', null, ''),
+        a ? cell('add', a.no, a.text, mark) : cell('blank', null, '')
+      );
+    }
+    dels = [];
+    adds = [];
+  };
+
+  for (const line of lines) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/.exec(line);
+    if (hunk) {
+      flush();
+      hunkIdx++;
+      oldNo = Number(hunk[1]);
+      newNo = Number(hunk[2]);
+      const r = document.createElement('span');
+      r.className = 'sr hunk';
+      const body = document.createElement('span');
+      body.className = 'lc';
+      body.textContent = line;
+      r.appendChild(body);
+      if (hunkAction) {
+        const btn = document.createElement('button');
+        btn.className = 'hunk-btn';
+        btn.textContent = hunkAction.label;
+        const idx = hunkIdx;
+        btn.onclick = (e) => { e.stopPropagation(); hunkAction.fn(idx); };
+        body.appendChild(btn);
+      }
+      frag.appendChild(r);
+      continue;
+    }
+    const meta = /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(line);
+    if (meta) { flush(); continue; }          // the header says nothing about either column
+    if (line.startsWith('-')) { dels.push({ no: oldNo++, text: line.slice(1) }); continue; }
+    if (line.startsWith('+')) { adds.push({ no: newNo++, text: line.slice(1) }); continue; }
+    flush();
+    if (!oldNo && !newNo) continue;           // before the first hunk
+    const body = line.startsWith(' ') ? line.slice(1) : line;
+    const at = oldNo;
+    const same = held && held(at) ? 'claimed' : '';
+    row(cell('ctx', oldNo++, body, same), cell('ctx', newNo++, body, same));
+  }
+  flush();
+
+  if (all.length > lines.length) {
+    const more = document.createElement('span');
+    more.className = 'sr hunk';
+    const b = document.createElement('span');
+    b.className = 'lc';
+    b.textContent = `… ${all.length - lines.length} more lines not shown (diff too large to render)`;
+    more.appendChild(b);
+    frag.appendChild(more);
+  }
+  if (clashes) {
+    const warn = document.createElement('div');
+    warn.className = 'clash-note';
+    warn.textContent = t('diff.clash')
+      .replace('{n}', String(clashes))
+      .replace('{who}', claim.owner || '')
+      .replace('{where}', fmtRegionsShort(claim.regions));
+    container.appendChild(warn);
+  }
+  container.appendChild(frag);
+  return { shown: lines.length, total: all.length, clashes };
+}
+
 function renderDiff(container, text, hunkAction, claim) {
   container.innerHTML = '';
   if (!text) { container.innerHTML = '<span class="ln meta">(no changes)</span>'; return; }
+  container.classList.toggle('split', diffView() === 'split');
+  if (diffView() === 'split') return renderDiffSideBySide(container, text, hunkAction, claim);
   const held = claimMatcher(claim);
   let clashes = 0;
   const frag = document.createDocumentFragment();
@@ -6851,6 +7014,7 @@ loadAppSettings().then(() => {
   wireStallWatch();
   wireCommitTabs();
   wireHiddenPanel();
+  wireDiffView();
   wireTitlebar();
   if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open
 }); // apply theme ASAP
