@@ -24,6 +24,37 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.32.0
+
+<!-- short
+- **Access loss is explicit:** stale branches/team are hidden; inactive members and tasks expire safely.
+- **Sync is faster:** idle work is skipped, failed fetches are not tripled, and claims are checked in batches.
+- **Smoother UI:** AI usage scans moved off the main thread and are cached.
+-->
+
+- **Losing repository access no longer leaves a convincing stale workspace.** An explicit
+  authentication or permission denial replaces the cached branch lists and Coordination view
+  with **No access to this repository**. Timeouts, DNS failures and short offline periods remain
+  ordinary connection problems rather than being misreported as revoked access. A successful
+  Fetch or Sync restores the normal view immediately.
+
+- **The team now follows verified repository activity, not historical app records.** Successful
+  remote Sync renews a separate access lease. Historical tombstones no longer keep people in the
+  roster forever; after the existing 72-hour safety window without verified access, an inactive
+  member is removed and their locks and queue tasks are retired automatically. The longer window
+  is deliberate: sleep, lunch and a temporary VPN outage must not give live work away.
+
+- ⚡ **Sync does substantially less Git work.** An idle coordination pass launches no repository
+  probes. Published teammate claims are checked with one batched tree read instead of one process
+  per file, an authentication or network failure is not retried as three sequential fetches, and
+  an up-to-date push reads each ref tip once. Remote-existence checks are also reused across the
+  same pass.
+
+- ⚡ **Usage reporting no longer blocks the app window.** Claude and Codex transcript scans run in
+  a persistent worker, identical refreshes share one in-flight request, and recent results and
+  unchanged prompt tails are cached. Large local session histories can update without making
+  repository navigation or typing wait for synchronous disk scans.
+
 ## 0.31.1
 
 <!-- short

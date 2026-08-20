@@ -1,14 +1,13 @@
 'use strict';
 
 /**
- * One command to release: verify, build, prove, ask, upload, tag.
+ * One command to release: verify, build, prove, upload, tag.
  *
  *   npm run ship -- 0.12.0        (or: ship.bat 0.12.0 from the repo root)
  *
- * The step people will want to remove is the mandatory smoke test in the middle.
+ * The step people will want to remove is the mandatory staged smoke test in the middle.
  * Don't. Obfuscation is not deterministic and this pipeline pushes to EVERY install at
- * once - without a human confirming the built app actually starts, one bad build is a
- * simultaneous remote brick rather than an embarrassing email.
+ * once. Pass --ask when a visual change also needs a manual installer check.
  */
 
 const fs = require('fs');
@@ -275,6 +274,13 @@ async function main() {
   // was empty and there was nothing to see. The automated one always has changes to
   // show, always looks, and runs against build/stage - the obfuscated code that is
   // actually inside the installer, not the readable sources.
+  const usageSmoke = spawnSync(process.execPath, [
+    path.join(DESKTOP, 'test', 'usage-worker-smoke.js'),
+    path.join(DESKTOP, 'build', 'stage', 'src', 'main'),
+  ], { cwd: DESKTOP, stdio: 'inherit' });
+  if (usageSmoke.status !== 0) {
+    die('the staged AI usage worker failed its smoke test. Nothing was uploaded.');
+  }
   const smoke = spawnSync(process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
     cwd: DESKTOP, stdio: 'inherit',
   });

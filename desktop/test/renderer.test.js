@@ -68,6 +68,11 @@ const dupConsts = [...topConsts].filter(([, l]) => l.length > 1);
 check('no top-level const/let is declared twice', dupConsts.length === 0,
   dupConsts.map(([n, l]) => `${n} at lines ${l.join(' and ')}`).join('; '));
 
+// AI usage is read in a worker and can finish after the user has switched repositories or
+// changed a reset setting. The older result must not repaint the newer selection.
+check('usage painting is guarded against stale async results',
+  /const seq = \+\+usageRequestSeq;[\s\S]{0,700}?seq !== usageRequestSeq \|\| repo !== state\.repo/.test(APP));
+
 console.log('\n[renderer: element ids]');
 
 // Every $('...') has to name an element that exists, or the call returns null and the

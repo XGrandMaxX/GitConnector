@@ -420,10 +420,24 @@ function isExpired(rec, viewerTtlHours) {
 function allLocks(store) {
   const out = [];
   for (const p of store.listPrefix('locks/')) {
-    const raw = store.read(p);
+    const versioned = typeof store.readVersioned === 'function'
+      ? store.readVersioned(p)
+      : { content: store.read(p), oid: null };
+    const raw = versioned.content;
     if (!raw) continue;
     try {
-      out.push(JSON.parse(raw));
+      const rec = JSON.parse(raw);
+      // Internal snapshot metadata must never leak into the JSON record. GC passes the oid
+      // back as an expected version so a decision about this record cannot overwrite a newer
+      // claim that appeared while Git checks were running.
+      if (versioned.oid) {
+        Object.defineProperty(rec, '_storeOid', {
+          value: versioned.oid,
+          enumerable: false,
+          configurable: false,
+        });
+      }
+      out.push(rec);
     } catch {
       /* skip corrupt record */
     }

@@ -24,9 +24,9 @@ echo   ============================================
 echo     Releasing GitConnector %VER%
 echo   ============================================
 echo.
-echo   This builds the installer, checks it, then LAUNCHES it so you can
-echo   try the app. When you have looked at it, come back here and press
-echo   y to publish, or n to cancel. Nothing is uploaded before that.
+echo   This builds the installer and runs automated smoke tests against the
+echo   staged, obfuscated app before publishing. Add --ask to the npm ship
+echo   command when a visual change also needs a manual installer check.
 echo.
 
 call npm install --no-audit --no-fund

@@ -1092,6 +1092,19 @@ async function testRemote(repo, url) {
   return { ok: false, stderr: r.stderr || 'could not reach that repository' };
 }
 
+/**
+ * Cheap bounded access probe for a repository whose coordination registry is not enabled.
+ * An initialized repo gets the same answer from its normal Sync fetch, so this is not run
+ * there and never adds a second round trip to the hot path.
+ */
+async function probeRemoteAccess(repo, remote = 'origin', timeoutMs = 4000) {
+  // HEAD is enough to authenticate and avoids asking the host to enumerate every branch.
+  return runGit(repo, ['ls-remote', String(remote || 'origin').trim(), 'HEAD'], {
+    timeoutMs,
+    readOnly: true,
+  });
+}
+
 async function checkout(repo, branch, opts = {}) {
   const mode = opts.localChanges || 'keep';
   if (mode === 'discard') return runGitMut(repo, ['checkout', '--force', branch]);
@@ -1547,6 +1560,7 @@ module.exports = {
   sideFlag,
   remoteHasRegistry,
   testRemote,
+  probeRemoteAccess,
   remoteNameProblem,
   checkoutRemote,
   deleteBranch,

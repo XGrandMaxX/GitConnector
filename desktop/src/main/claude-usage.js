@@ -191,20 +191,24 @@ function addLines(rec, text) {
  */
 function primeBackwards(fd, rec, size, cutoff) {
   let end = size;
+  let carry = Buffer.alloc(0);
   while (end > 0) {
     const start = Math.max(0, end - CHUNK);
     const buf = Buffer.allocUnsafe(end - start);
     fs.readSync(fd, buf, 0, buf.length, start);
-    // Away from the file start, the chunk opens mid-line. That line is not dropped: the next
-    // read is made to end exactly at the newline before it, so it arrives whole.
-    let cut = 0;
+    // Away from the file start, the chunk opens mid-line. Carry that fragment backwards and
+    // prepend the preceding chunk until the complete line arrives. Merely moving `end` to
+    // the first newline can make no progress when one JSONL record is larger than CHUNK.
+    const joined = carry.length ? Buffer.concat([buf, carry]) : buf;
+    let textBuf = joined;
     if (start > 0) {
       const nl = buf.indexOf(0x0A);
-      if (nl < 0) { end = start; continue; }
-      cut = nl + 1;
+      if (nl < 0) { carry = joined; end = start; continue; }
+      textBuf = joined.subarray(nl + 1);
+      carry = buf.subarray(0, nl + 1);
     }
-    const oldest = addLines(rec, buf.toString('utf8', cut));
-    end = start + cut;
+    const oldest = addLines(rec, textBuf.toString('utf8'));
+    end = start;
     if (oldest < cutoff) break;
   }
 }
@@ -219,8 +223,12 @@ function readTail(file, dir, cutoff) {
   let st;
   try { st = fs.statSync(file); } catch { return; }
   let rec = seen.get(file);
-  const fresh = !rec || st.size < rec.size;
-  if (fresh) rec = { size: 0, dir, buckets: new Map(), ids: new Set() };
+  // A reset setting can move the boundary farther back. The persistent worker keeps this
+  // module state alive, so an unchanged file previously scanned only to a newer cutoff must
+  // be rebuilt; otherwise the newly included part remains invisible until app restart.
+  const expanded = rec && Number.isFinite(rec.cutoff) && cutoff < rec.cutoff;
+  const fresh = !rec || st.size < rec.size || expanded;
+  if (fresh) rec = { size: 0, dir, cutoff, buckets: new Map(), ids: new Set() };
   if (!fresh && st.size === rec.size) { seen.set(file, rec); return; }
 
   try {
@@ -365,6 +373,80 @@ function promptTextOf(j) {
   return text.replace(/\s+/g, ' ');
 }
 
+// Prompt attribution used to re-read and re-parse up to 1 MB per matching transcript on every
+// refresh, even though session logs are append-only and most files have not changed. Keep the
+// parsed tail by file identity and timestamps; the outer usage service adds a short result TTL,
+// while this cache still avoids repeated I/O when that TTL expires.
+const promptCache = new Map();
+const MAX_PROMPT_CACHE = 512;
+
+function samePromptFile(cached, st) {
+  return cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs &&
+    cached.ctimeMs === st.ctimeMs && cached.ino === st.ino;
+}
+
+function rememberPromptTurns(file, st, turns) {
+  promptCache.delete(file);
+  promptCache.set(file, {
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+    ctimeMs: st.ctimeMs,
+    ino: st.ino,
+    turns,
+  });
+  while (promptCache.size > MAX_PROMPT_CACHE) promptCache.delete(promptCache.keys().next().value);
+  return turns;
+}
+
+function promptTurnsForFile(file, st) {
+  const cached = promptCache.get(file);
+  if (samePromptFile(cached, st)) {
+    // Touch the entry so the bounded map behaves as a tiny LRU across many repositories.
+    promptCache.delete(file);
+    promptCache.set(file, cached);
+    return cached.turns;
+  }
+
+  let text = '';
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const start = Math.max(0, st.size - PROMPT_TAIL);
+      const buf = Buffer.allocUnsafe(st.size - start);
+      fs.readSync(fd, buf, 0, buf.length, start);
+      text = buf.toString('utf8');
+      if (start > 0) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
+    } finally { fs.closeSync(fd); }
+  } catch {
+    promptCache.delete(file);
+    return [];
+  }
+
+  const turns = [];
+  let cur = null;
+  const ids = new Set();
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    let j = null;
+    try { j = JSON.parse(line); } catch { continue; }
+    const p = promptTextOf(j);
+    if (p) {
+      cur = { at: Date.parse(j.timestamp || '') || 0, text: p, fresh: 0, cached: 0 };
+      turns.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    const u = j.message && j.message.usage ? j.message.usage : j.usage;
+    const n = tokensOf(u);
+    if (!n.fresh && !n.cached) continue;
+    // Same per-message dedupe as the totals: one usage object repeated across blocks.
+    const id = (j.message && j.message.id) || j.requestId || j.uuid;
+    if (id) { if (ids.has(id)) continue; ids.add(id); }
+    cur.fresh += n.fresh; cur.cached += n.cached;
+  }
+  return rememberPromptTurns(file, st, turns);
+}
+
 /**
  * The last few prompts on this repository, with what each one cost.
  *
@@ -378,39 +460,7 @@ function recentPrompts(files, limit) {
   for (const file of files) {
     let st;
     try { st = fs.statSync(file); } catch { continue; }
-    let text = '';
-    try {
-      const fd = fs.openSync(file, 'r');
-      try {
-        const start = Math.max(0, st.size - PROMPT_TAIL);
-        const buf = Buffer.allocUnsafe(st.size - start);
-        fs.readSync(fd, buf, 0, buf.length, start);
-        text = buf.toString('utf8');
-        if (start > 0) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
-      } finally { fs.closeSync(fd); }
-    } catch { continue; }
-
-    let cur = null;
-    const ids = new Set();
-    for (const line of text.split('\n')) {
-      if (!line) continue;
-      let j = null;
-      try { j = JSON.parse(line); } catch { continue; }
-      const p = promptTextOf(j);
-      if (p) {
-        cur = { at: Date.parse(j.timestamp || '') || 0, text: p, fresh: 0, cached: 0 };
-        turns.push(cur);
-        continue;
-      }
-      if (!cur) continue;
-      const u = j.message && j.message.usage ? j.message.usage : j.usage;
-      const n = tokensOf(u);
-      if (!n.fresh && !n.cached) continue;
-      // Same per-message dedupe as the totals: one usage object repeated across blocks.
-      const id = (j.message && j.message.id) || j.requestId || j.uuid;
-      if (id) { if (ids.has(id)) continue; ids.add(id); }
-      cur.fresh += n.fresh; cur.cached += n.cached;
-    }
+    turns.push(...promptTurnsForFile(file, st));
   }
   turns.sort((a, b) => a.at - b.at);
   return turns.slice(-Math.max(1, limit || 3)).reverse();

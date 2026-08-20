@@ -12,6 +12,7 @@
 const path = require('path');
 const H = require('./hook-common');
 const connector = require('./connector');
+const presence = require('./presence');
 const { isInitialized } = require('./config');
 
 /**
@@ -39,10 +40,12 @@ function main() {
 
   let granted = [];
   try {
-    store.fetch(cfg.hookNetTimeoutMs);
+    const fetched = store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
     granted = connector.runGc(root, cfg, store).granted || [];
     connector.refreshDeferred(root, cfg, store);
+    const beat = presence.touch(store, cfg, undefined, { verified: fetched });
+    if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     store.push(cfg.hookNetTimeoutMs);
   } catch {
     /* best effort */

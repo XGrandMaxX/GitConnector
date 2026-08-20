@@ -86,8 +86,20 @@ function readRecord(store, relPath, owner) {
 function allRecords(store) {
   const out = [];
   for (const p of store.listPrefix('queue/')) {
-    const rec = parse(store.read(p));
-    if (rec) out.push(rec);
+    const versioned = typeof store.readVersioned === 'function'
+      ? store.readVersioned(p)
+      : { content: store.read(p), oid: null };
+    const rec = parse(versioned.content);
+    if (rec) {
+      if (versioned.oid) {
+        Object.defineProperty(rec, '_storeOid', {
+          value: versioned.oid,
+          enumerable: false,
+          configurable: false,
+        });
+      }
+      out.push(rec);
+    }
   }
   return out;
 }

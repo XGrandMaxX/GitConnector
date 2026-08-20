@@ -121,14 +121,16 @@ function defaults(root, opts = {}) {
     liteLockTypes: ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py', '.java', '.cpp', '.cc', '.h', '.hpp', '.c', '.go', '.rs', '.css', '.json'],
     // Desktop app: show Windows notifications when teammates lock files (batched).
     notifications: true,
-    // Locks older than this (and not refreshed) are treated as stale.
+    // Locks older than this (and not refreshed) are treated as stale. It is also the
+    // conservative repository-access lease: only after this full window without a
+    // verified remote sync may another client retire an absent owner's locks.
     ttlHours: 72,
     // Heartbeat: while the app is open it re-stamps our active locks this often (minutes),
     // so teammates can tell we're still around.
     heartbeatMinutes: 3,
-    // After this many minutes without a heartbeat, the owner is shown as "away". A lock
-    // that still holds real unpushed work is NEVER auto-given-away (that would cause merge
-    // conflicts) - it's only flagged, so a human decides to wait / force-unlock / hand off.
+    // After this many minutes without a heartbeat, the owner is shown as "away". It is
+    // deliberately only a UI signal: lunch, sleep or a short VPN outage must not give
+    // somebody else's live work away. Destructive access-lease cleanup uses ttlHours.
     awayMinutes: 12,
     // ---- waiting queue + hand-off ----
     // When a file is busy you join a shared queue instead of just being blocked, and

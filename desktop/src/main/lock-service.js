@@ -22,6 +22,7 @@
 
 const path = require('path');
 const { Worker } = require('worker_threads');
+const repoAccess = require('./repo-access');
 
 const LANES = { read: null, net: null };
 const pending = new Map();
@@ -108,7 +109,13 @@ const LockService = {
   forceRelease: (repo, files, opts) => net('forceRelease', repo, files, opts),
   forceReleaseOwner: (repo, owner) => net('forceReleaseOwner', repo, owner),
   renameOwner: (repo, newOwner) => net('renameOwner', repo, newOwner),
-  sync: (repo, timeout) => net('sync', repo, timeout),
+  // Every route to Sync (poller and button alike) updates the main-process access verdict.
+  // An ordinary network outage returns "unknown" and deliberately leaves the last proven
+  // state alone; only an explicit denial or a successful remote operation changes it.
+  sync: (repo, timeout) => net('sync', repo, timeout).then((r) => {
+    repoAccess.note(repo, r);
+    return r;
+  }),
   rulesSet: (repo, text) => net('rulesSet', repo, text),
   // A machine-local file write: it must not queue behind an in-flight fetch or push,
   // which is what made saving Settings sit there for seconds at a time.

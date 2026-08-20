@@ -164,6 +164,11 @@ async function main() {
   else wanted = tags.slice(0, Math.max(1, parseInt(arg, 10) || 3));
 
   const tmp = fs.mkdtempSync(P.join(os.tmpdir(), 'gc-xver-'));
+  // LockService workers are intentionally unref'd in production so they never delay app
+  // shutdown. A pending Promise alone does not keep Node alive, though, which let this test
+  // exit 0 halfway through the first version while announceRemoteMove was still in flight.
+  // Keep the test process alive until every awaited interop check and teardown completes.
+  const keepAlive = setInterval(() => {}, 1000);
   console.log('cross-version interop against: ' + wanted.join(', '));
   try {
     for (const tag of wanted) {
@@ -176,6 +181,7 @@ async function main() {
       await dispose();
     } catch { /* worker teardown is not what this test judges */ }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* windows holds handles */ }
+    clearInterval(keepAlive);
   }
 
   console.log('');

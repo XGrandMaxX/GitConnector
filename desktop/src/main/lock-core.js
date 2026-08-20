@@ -187,6 +187,24 @@ function matchesIgnore(relPath, patterns) {
   return false;
 }
 
+/** Owners explicitly retired from the shared access roster. */
+function inactiveOwners(store) {
+  return new Set(
+    eng.presence.allRecords(store)
+      .filter((p) => p && p.owner && p.active === false)
+      .map((p) => p.owner)
+  );
+}
+
+/** A record timestamp, rejecting missing/invalid values instead of treating them as now. */
+function recordTime(...values) {
+  for (const value of values) {
+    const n = Date.parse(value || 0);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
 const core = {
   isInitialized(repo) {
     return isInitialized(repo);
@@ -201,9 +219,11 @@ const core = {
   lockMap(repo) {
     if (!isInitialized(repo)) return {};
     const { cfg, store } = ctx(repo, false);
+    const inactive = inactiveOwners(store);
     const map = {};
     for (const l of locks.allLocks(store)) {
       if (l.status !== 'active') continue;
+      if (inactive.has(l.owner)) continue;
       const mine = l.owner === cfg.owner;
       // A teammate's LINE ranges are information, not a wall: you can still edit other
       // parts of the file. Only a deliberate whole-file lock actually blocks you, and
@@ -277,7 +297,9 @@ const core = {
   summary(repo) {
     if (!isInitialized(repo)) return { initialized: false };
     const { cfg, store } = ctx(repo, false);
-    const all = locks.allLocks(store).filter((l) => l.status === 'active');
+    const inactive = inactiveOwners(store);
+    const all = locks.allLocks(store)
+      .filter((l) => l.status === 'active' && !inactive.has(l.owner));
     // One row per file, not one per record.
     //
     // A claimed .cs has two records under locks/: the whole-file claim, and the
@@ -493,20 +515,29 @@ const core = {
   _members(store, cfg) {
     const seen = new Map();
     const branchOf = new Map(); // owner -> the integration branch THEIR machine uses
+    const inactive = inactiveOwners(store);
     const note = (owner, ts, integ) => {
-      if (!owner) return;
+      if (!owner || inactive.has(owner)) return;
       const t = Date.parse(ts || 0) || 0;
       if (!seen.has(owner) || seen.get(owner) < t) {
         seen.set(owner, t);
         if (integ) branchOf.set(owner, integ);
       }
     };
-    for (const l of locks.allLocks(store)) note(l.owner, l.updatedAt, l.integrationBranch);
-    for (const q of queue.allRecords(store)) note(q.owner, q.updatedAt, q.integrationBranch);
+    // Historical tombstones are not teammates. They only prove that this installation
+    // existed once, which is the exact roster leak this access lease replaces.
+    for (const l of locks.allLocks(store)) {
+      if (l.status === 'active') note(l.owner, l.updatedAt, l.integrationBranch);
+    }
+    for (const q of queue.allRecords(store)) {
+      if (queue.isLive(q, cfg)) note(q.owner, q.updatedAt, q.integrationBranch);
+    }
     // The only one of the three that answers "are they here". The other two answer "when did
     // they last claim or release something", which stops moving the moment somebody holds
     // nothing - and then reads as an absence that was never real.
-    for (const p of eng.presence.allRecords(store)) note(p.owner, p.at, p.integrationBranch);
+    for (const p of eng.presence.allRecords(store)) {
+      if (p.active !== false) note(p.owner, p.at, p.integrationBranch);
+    }
     const awayMs = (cfg.awayMinutes || 12) * 60000;
     return [...seen]
       .map(([owner, ts]) => ({
@@ -521,6 +552,167 @@ const core = {
         integrationMismatch: !!branchOf.get(owner) && branchOf.get(owner) !== cfg.integrationBranch,
       }))
       .sort((a, b) => (a.away === b.away ? b.lastSeen - a.lastSeen : a.away ? 1 : -1));
+  },
+
+  /**
+   * Retire every coordination task owned by the named users in one registry commit.
+   * Tombstones are mandatory: deleting a blob lets an older clone resurrect it on union.
+   */
+  _retireOwners(store, cfg, owners, reason, options = {}) {
+    const targets = new Set((owners || []).filter(Boolean));
+    if (!targets.size) return { owners: [], released: [], dequeued: [] };
+    // Pin the whole decision before reading any individual record. If the registry moves
+    // while those reads are in progress (including before owner-set capture), every change
+    // is cancelled. Owner-set guards then provide the narrower second line of defence on
+    // each ref-CAS retry.
+    const hasExpectedTip = Object.prototype.hasOwnProperty.call(options, 'expectedTip');
+    const expectedTip = hasExpectedTip
+      ? options.expectedTip
+      : (typeof store.captureSnapshotTip === 'function' ? store.captureSnapshotTip() : undefined);
+    const lockRecords = locks.allLocks(store);
+    const queueRecords = queue.allRecords(store);
+    const presenceRecords = eng.presence.allRecords(store);
+    const presenceByOwner = new Map(presenceRecords.map((p) => [p.owner, p]));
+    // Retirement is one decision per owner, not a bag of independent tombstones. Every
+    // change carries the same snapshot conditions: if that owner renews presence, changes
+    // a known record, OR creates/re-owns a brand-new lock/queue path before our ref CAS
+    // lands, the whole stale retirement is skipped.
+    const conditionsByOwner = new Map();
+    for (const owner of targets) {
+      const expected = [];
+      const add = (path, oid) => {
+        if (!path || expected.some((x) => x.path === path)) return;
+        expected.push({ path, oid: oid || null });
+      };
+      const presencePath = eng.presence.presenceStorePath(owner);
+      const presence = presenceByOwner.get(owner);
+      if (presence && presence._storeOid) add(presencePath, presence._storeOid);
+      else if (typeof store.readVersioned === 'function') {
+        add(presencePath, store.readVersioned(presencePath).oid);
+      }
+      for (const l of lockRecords) {
+        if (l.owner === owner && l.status === 'active' && l._storeOid) {
+          add(queue.storePathFor(l), l._storeOid);
+        }
+      }
+      for (const q of queueRecords) {
+        if (q.owner === owner && q.status !== 'released' && q._storeOid) {
+          add(queue.queueStorePath(q.path, q.owner), q._storeOid);
+        }
+      }
+      const expectedOwnerSets = typeof store.captureOwnerRecordSet === 'function'
+        ? [store.captureOwnerRecordSet(owner, ['locks/', 'queue/'])]
+        : [];
+      conditionsByOwner.set(owner, { expectedOids: expected, expectedOwnerSets });
+    }
+    const changes = [];
+    const pathsByOwner = new Map();
+    const released = new Map();
+    const dequeued = new Map();
+    const append = (owner, change) => {
+      const conditions = conditionsByOwner.get(owner) || {};
+      if (expectedTip !== undefined) change.expectedTip = expectedTip;
+      const expectedOids = conditions.expectedOids || [];
+      if (expectedOids.length) change.expectedOids = expectedOids;
+      const expectedOwnerSets = conditions.expectedOwnerSets || [];
+      if (expectedOwnerSets.length) change.expectedOwnerSets = expectedOwnerSets;
+      changes.push(change);
+      if (!pathsByOwner.has(owner)) pathsByOwner.set(owner, []);
+      pathsByOwner.get(owner).push(change.path);
+      return change;
+    };
+    for (const l of lockRecords) {
+      if (l.status !== 'active' || !targets.has(l.owner)) continue;
+      const change = append(l.owner, {
+        path: queue.storePathFor(l),
+        content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n',
+      });
+      released.set(change.path, l.path);
+    }
+    for (const q of queueRecords) {
+      // Retire even an already-TTL-expired waiting record. It is not currently surfaced,
+      // but leaving a non-tombstone behind lets an older clone resurrect the task during a
+      // later union and fails the stronger guarantee that every departed owner's task is
+      // explicitly unlocked.
+      if (!targets.has(q.owner) || q.status === 'released') continue;
+      const tomb = { ...q, status: 'released', updatedAt: nowIso(), releaseReason: reason };
+      const change = append(q.owner, {
+        path: queue.queueStorePath(q.path, q.owner),
+        content: JSON.stringify(tomb, null, 2) + '\n',
+      });
+      dequeued.set(change.path, q.path);
+    }
+    for (const owner of targets) {
+      const prev = presenceByOwner.get(owner);
+      // Repeated denied polls must settle to a no-op, not mint a new local registry commit
+      // every time. Active locks/queue entries were already filtered above.
+      if (prev && prev.active === false) continue;
+      const ch = eng.presence.deactivate(prev || owner, reason);
+      if (ch) append(owner, ch);
+    }
+    let result = null;
+    if (changes.length) {
+      result = store.write(changes, `connector: retire ${targets.size} inactive member(s)`, { details: true });
+    }
+    const applied = result && Array.isArray(result.applied) ? new Set(result.applied) : null;
+    const didApply = (path) => !applied || applied.has(path);
+    return {
+      owners: [...targets].filter((owner) =>
+        (pathsByOwner.get(owner) || []).some((path) => didApply(path))),
+      released: [...released].filter(([path]) => didApply(path)).map(([, repoPath]) => repoPath),
+      dequeued: [...dequeued].filter(([path]) => didApply(path)).map(([, repoPath]) => repoPath),
+    };
+  },
+
+  /**
+   * Expire repository-access leases after `ttlHours` (72 hours by default).
+   *
+   * There is intentionally no host-specific members API here: GitConnector supports any
+   * Git remote and stores no account-wide API token. A successful sync renews verifiedAt;
+   * a revoked client cannot push that renewal. Legacy records without verifiedAt fall
+   * back to their heartbeat/active-task timestamp until every client has upgraded.
+   */
+  _expireAccessLeases(store, cfg, now = Date.now()) {
+    const expectedTip = typeof store.captureSnapshotTip === 'function'
+      ? store.captureSnapshotTip()
+      : undefined;
+    const latest = new Map();
+    const note = (owner, ts) => {
+      if (!owner || owner === cfg.owner || !ts) return;
+      latest.set(owner, Math.max(latest.get(owner) || 0, ts));
+    };
+    for (const p of eng.presence.allRecords(store)) {
+      if (!p || p.active === false || !p.owner) continue;
+      if (p.verifiedAt) {
+        note(p.owner, recordTime(p.verifiedAt));
+      } else {
+        // Upgrade bridge: older clients wrote only `at`.
+        note(p.owner, recordTime(p.at, p.updatedAt));
+      }
+    }
+    // Active lock/queue heartbeats remain a safety floor even after verified presence exists.
+    // This pass runs only after a successful fetch and ignores our own owner, so a fresh
+    // timestamp for somebody else reached this registry through a remote push - an offline
+    // or revoked client cannot renew it merely by changing its local clone. This also keeps
+    // CLI hook users safe when an older hook did not yet write verified presence.
+    for (const l of locks.allLocks(store)) {
+      if (l.status === 'active') {
+        note(l.owner, recordTime(l.updatedAt, l.createdAt));
+      }
+    }
+    for (const q of queue.allRecords(store)) {
+      if (queue.isLive(q, cfg)) {
+        note(q.owner, recordTime(q.updatedAt, q.createdAt));
+      }
+    }
+    // awayMinutes is only "show them as away". Using it here would unlock real work over
+    // lunch, sleep or a short VPN outage. ttlHours is the deliberately conservative bound
+    // already used for stale claims.
+    const leaseMs = Math.max(1, Number(cfg.ttlHours) || 72) * 3600000;
+    const expired = [...latest]
+      .filter(([, ts]) => ts && now - ts > leaseMs)
+      .map(([owner]) => owner);
+    return core._retireOwners(store, cfg, expired, 'access-lease-expired', { expectedTip });
   },
 
   /** Join the shared line for files someone else holds. */
@@ -887,17 +1079,79 @@ const core = {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     const { cfg, store } = ctx(repo);
     const hasRemote = store.hasRemote();
-    const fetched = store.fetch(timeout);
+    const fetched = store.fetch(timeout, { hasRemote });
+    const fetchResult = store.lastFetchResult || null;
+    // A split fallback can prove repository access by refreshing the integration branch
+    // while the coordination ref is missing or locally locked. That is enough to renew our
+    // own verified presence, but NOT enough to retire other owners from a stale registry.
+    const accessProven = fetchResult && typeof fetchResult.accessProven === 'boolean'
+      ? fetchResult.accessProven
+      : !!fetched;
+    const registryFetched = fetchResult && typeof fetchResult.registryFetched === 'boolean'
+      ? fetchResult.registryFetched
+      : !!fetched;
+    // Only explicit server/auth failures mean revoked access. DNS, timeout and an offline
+    // laptop remain unknown and keep the last proven UI verdict.
+    if (!accessProven && fetchResult && fetchResult.accessDenied) {
+      // Do not rewrite our own shared records while we cannot publish the rewrite. If the
+      // denial is temporary (credential rotation, classifier ambiguity), a later reconcile
+      // must not upload destructive tombstones for still-live work. Other clients retire
+      // this owner only after the conservative verified-access lease expires.
+      const retired = { owners: [], released: [], dequeued: [] };
+      return {
+        ok: false,
+        hasRemote,
+        fetched: false,
+        freed: retired.released,
+        granted: [],
+        pushed: { ok: false, skipped: true, reason: 'access-denied' },
+        retired,
+        access: {
+          state: 'denied',
+          checkedAt: nowIso(),
+          detail: String(fetchResult.detail || '').slice(0, 500),
+        },
+      };
+    }
     store.reconcile();
-    const { freed, granted } = engine.runGc(repo, cfg, store);
-    engine.refreshDeferred(repo, cfg, store);
+    // Do not act on a stale local registry after a network failure. Cleanup is safe only
+    // after this pass has actually read the remote.
+    const retired = registryFetched
+      ? core._expireAccessLeases(store, cfg)
+      : { owners: [], released: [], dequeued: [] };
+    // runGc writes release tombstones and refreshDeferred can promote a queued task into a
+    // lock. If a remote is configured but its coordination ref was NOT fetched, either can
+    // make a destructive decision from stale state and later beat a newer remote claim.
+    // A genuinely local/no-remote repository has no unseen peer state, so local GC remains
+    // useful and safe there.
+    let freed = [];
+    let granted = [];
+    if (!hasRemote || registryFetched) {
+      ({ freed, granted } = engine.runGc(repo, cfg, store));
+      engine.refreshDeferred(repo, cfg, store);
+    }
     // "Somebody is at this machine", written down rather than inferred from their claims -
     // a teammate holding nothing used to have no timestamp at all and read as long gone.
     // Rate-limited inside touch(), and it rides the push below.
-    const beat = eng.presence.touch(store, cfg);
+    const beat = eng.presence.touch(store, cfg, undefined, { verified: accessProven });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
-    const pushed = store.push(timeout);
-    return { ok: true, hasRemote, fetched, freed, granted, pushed };
+    const pushed = store.push(timeout, { hasRemote });
+    const grantedAccess = accessProven || !!(pushed && pushed.ok && !pushed.skipped);
+    return {
+      ok: true,
+      hasRemote,
+      fetched: accessProven,
+      registryFetched,
+      freed: [...new Set([...(freed || []), ...(retired.released || [])])],
+      granted,
+      pushed,
+      retired,
+      access: {
+        state: grantedAccess ? 'granted' : 'unknown',
+        checkedAt: grantedAccess ? nowIso() : null,
+        detail: '',
+      },
+    };
   },
 
   /** Local read only - never blocks on the network. */

@@ -567,66 +567,106 @@ function runQueue(root, cfg, store) {
  * turn on anything we are queued for. Returns { freed, granted }.
  */
 function runGc(root, cfg, store) {
-  const mine = locks.allLocks(store).filter((l) => l.owner === cfg.owner && l.status === 'active');
+  // Parse the registry once for the whole pass. Having the complete set up front also lets
+  // the git-backed checks below stay completely idle when there is no relevant claim.
+  const all = locks.allLocks(store);
+  const mine = all.filter((l) => l.owner === cfg.owner && l.status === 'active');
+  const mineWhole = mine.filter((l) => l.mode !== 'lite');
+  const foreignPublished = all.filter((l) =>
+    l.status === 'active' && l.owner !== cfg.owner && l.mode !== 'lite' && l.divergedBlob
+  );
   const changes = [];
   const freed = [];
+  const guarded = (rec, change) => rec && rec._storeOid
+    ? Object.assign(change, { expectedOid: rec._storeOid })
+    : change;
+  // Foreign releases are reported only after GitStore confirms their version guard applied.
+  // A tiny fake store used by callers/tests has no detailed result and is treated as applying
+  // everything, matching the historical write contract.
+  const pendingFreed = new Map();
   const now = Date.now();
   const hbMs = (cfg.heartbeatMinutes || 3) * 60000;
   const heartbeatStale = (rec) => now - Date.parse(rec.updatedAt || 0) > hbMs;
-  // Where the integration branch points. The same answer for every claim in this pass, so
-  // it is read once here rather than once per claim - at fifty claims that alone was fifty
-  // git processes per tick, asking the same question fifty times.
-  const intTip = util.gitOut(
-    ['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: root }
-  ) || '';
-  // One line summarising every remote-tracking ref: name and object id. One git call for
-  // the whole pass, and it changes exactly when somebody pushes - which is the event the
-  // cache above has to notice.
-  const headTip = util.gitOut(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root }) || '';
-  // The registry's own remote ref is EXCLUDED, and that exclusion is load-bearing.
-  //
-  // The registry lives at refs/remotes/<remote>/<syncBranch>, inside the very namespace
-  // this fingerprint scans. Persisting a verdict stamp writes the registry and pushes it,
-  // which moves that ref, which changes the fingerprint, which invalidates the stamp that
-  // was just written - a cache falsified by the act of saving it. Every tick would
-  // re-evaluate every claim, rewrite every record and push again, forever, on every
-  // machine. The same refs workIsShared refuses to count as "shared" are the ones that
-  // must not key the cache either: they say nothing about whether anyone's code arrived.
-  const remoteFingerprint = (util.gitOut(
-    ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
-  ) || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .filter((l) => {
-      const ref = l.split(' ')[0];
-      return !ref.endsWith('/HEAD') && !ref.endsWith('/' + cfg.syncBranch);
-    })
-    .join('\n');
-  // Every working hash in ONE spawn. The fast-path needs a hash per record just to ask
-  // "did this file move", and paying a process per file made a pass over 130 held claims
-  // cost seconds before it had decided anything.
-  const whAll = util.workingBlobHashBatch(root, mine.map((r) => r.path));
-  // Batch answers for the full evaluation too. The fast-path only helps while nothing
-  // moves - a commit moves HEAD, HEAD keys the cache, so one commit re-evaluates every
-  // claim, and per-claim git spawns made that 36 seconds at 130 files.
-  const pre = locks.gcPrecomp(root, cfg, mine.map((r) => r.path), {
-    intTip, remoteFingerprint, working: whAll,
-  });
-  // One branch for the whole pass - asking per record was 130 identical spawns.
-  const curBranch = util.currentBranch(root);
+  // Whole-file verdicts need repository-wide git state. A repository with no whole-file
+  // claims needs none of it: the former eager setup paid several git processes even when
+  // there was not a single claim to inspect. Lite claims calculate their own hunks.
+  let intTip = '';
+  let headTip = '';
+  let remoteFingerprint = '';
+  let whAll = new Map();
+  let pre = null;
+  let foreignPre = null;
+  if (mineWhole.length || foreignPublished.length) {
+    // Where the integration branch points. The same answer for every claim in this pass, so
+    // it is read once here rather than once per claim - at fifty claims that alone was fifty
+    // git processes per tick, asking the same question fifty times.
+    intTip = util.gitOut(
+      ['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: root }
+    ) || '';
+  }
+  if (mineWhole.length) {
+    // One line summarising every remote-tracking ref: name and object id. One git call for
+    // the whole pass, and it changes exactly when somebody pushes - which is the event the
+    // cache above has to notice.
+    headTip = util.gitOut(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root }) || '';
+    // The registry's own remote ref is EXCLUDED, and that exclusion is load-bearing.
+    //
+    // The registry lives at refs/remotes/<remote>/<syncBranch>, inside the very namespace
+    // this fingerprint scans. Persisting a verdict stamp writes the registry and pushes it,
+    // which moves that ref, which changes the fingerprint, which invalidates the stamp that
+    // was just written - a cache falsified by the act of saving it. Every tick would
+    // re-evaluate every claim, rewrite every record and push again, forever, on every
+    // machine. The same refs workIsShared refuses to count as "shared" are the ones that
+    // must not key the cache either: they say nothing about whether anyone's code arrived.
+    remoteFingerprint = (util.gitOut(
+      ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
+    ) || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .filter((l) => {
+        const ref = l.split(' ')[0];
+        return !ref.endsWith('/HEAD') && !ref.endsWith('/' + cfg.syncBranch);
+      })
+      .join('\n');
+    // Every working hash in ONE spawn. The fast-path needs a hash per record just to ask
+    // "did this file move", and paying a process per file made a pass over 130 held claims
+    // cost seconds before it had decided anything.
+    whAll = util.workingBlobHashBatch(root, mineWhole.map((r) => r.path));
+    // Batch answers for the full evaluation too. The fast-path only helps while nothing
+    // moves - a commit moves HEAD, HEAD keys the cache, so one commit re-evaluates every
+    // claim, and per-claim git spawns made that 36 seconds at 130 files.
+    // Keep this precomputation scoped to OUR claims. Its blobAt cache is consulted for many
+    // remote/local/stash refs; including every teammate path would multiply foreign work by
+    // every ref in the repository in a mixed workload.
+    const evalPaths = [...new Set(mineWhole.map((r) => r.path))];
+    pre = locks.gcPrecomp(root, cfg, evalPaths, {
+      intTip, remoteFingerprint, working: whAll,
+    });
+  }
+  if (foreignPublished.length && intTip) {
+    // Foreign cleanup asks exactly one question: which bytes are on the integration ref.
+    // A separate precomp keeps these paths out of every ref queried for our own claims.
+    foreignPre = locks.gcPrecomp(root, cfg, [...new Set(foreignPublished.map((r) => r.path))], {
+      intTip, remoteFingerprint: '', working: new Map(),
+    });
+  }
   for (const rec of mine) {
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
       const hunks = locks.fileHunks(root, cfg, rec.path);
       const spath = locks.regionStorePath(rec.path, rec.owner);
       if (!hunks.length) {
-        changes.push({ path: spath, content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
-        freed.push(rec.path);
+        const change = guarded(rec, {
+          path: spath,
+          content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n',
+        });
+        changes.push(change);
+        pendingFreed.set(change.path, rec.path);
       } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) || heartbeatStale(rec)) {
         rec.regions = hunks;
         rec.updatedAt = util.nowIso();
-        changes.push({ path: spath, content: JSON.stringify(rec, null, 2) + '\n' });
+        changes.push(guarded(rec, { path: spath, content: JSON.stringify(rec, null, 2) + '\n' }));
       }
       continue;
     }
@@ -660,7 +700,9 @@ function runGc(root, cfg, store) {
       // reached. Persisting them made it the common path.
       if (heartbeatStale(rec) && rec.checkedDiverging === true) {
         rec.updatedAt = util.nowIso();
-        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
+        changes.push(guarded(rec, {
+          path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n',
+        }));
       }
       continue;
     }
@@ -669,8 +711,11 @@ function runGc(root, cfg, store) {
     const diverging = locks.divergesFromShared(root, cfg, rec.path, pre);
     if (locks.isResolved(root, cfg, rec, diverging, pre)) {
       const tomb = locks.tombstoneRecord(rec);
-      changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n' });
-      freed.push(rec.path);
+      const change = guarded(rec, {
+        path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n',
+      });
+      changes.push(change);
+      pendingFreed.set(change.path, rec.path);
     } else {
       // Refresh workingHash + everDiverged, and re-stamp updatedAt as a heartbeat so
       // teammates can tell we're still around (a lock that still holds real work is
@@ -716,7 +761,8 @@ function runGc(root, cfg, store) {
         : '';
       if (rec.unmergedOn !== unmerged) { rec.unmergedOn = unmerged; changed = true; }
       if (diverging) {
-        const br = curBranch;
+        // Lazy inside gcPrecomp: an all-cache-hit pass never asks for the branch.
+        const br = pre.branch;
         if (br && br !== 'DETACHED' && br !== rec.workBranch) { rec.workBranch = br; changed = true; }
         // The content itself, while it still exists to be recorded. Once the working tree
         // matches the shared branch again there is nothing left to take a copy of.
@@ -728,14 +774,18 @@ function runGc(root, cfg, store) {
       // out - it just blocked the file until somebody went and asked.
       if (changed || (heartbeatStale(rec) && diverging)) {
         rec.updatedAt = util.nowIso();
-        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
+        changes.push(guarded(rec, {
+          path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n',
+        }));
       } else if (restamped) {
         // The verdict cache moved but the claim itself did not. Persist WITHOUT touching
         // updatedAt - these stamps are what lets the next pass skip this claim, and losing
         // them meant every pass after a commit re-evaluated all 130 records from scratch.
         // updatedAt stays put because nothing about the claim's life happened: bumping it
         // here would reset the 72-hour expiry on every commit anyone makes.
-        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n' });
+        changes.push(guarded(rec, {
+          path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n',
+        }));
       }
     }
   }
@@ -752,16 +802,17 @@ function runGc(root, cfg, store) {
   // guessed - a claim with no recorded content, or content not on the shared branch, is
   // left strictly alone.
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
-  if (util.refExists(root, intRef)) {
-    for (const rec of locks.allLocks(store)) {
-      if (rec.status !== 'active' || rec.owner === cfg.owner || rec.mode === 'lite') continue;
-      if (!rec.divergedBlob) continue;
-      if (util.blobAtRev(root, intRef, rec.path) !== rec.divergedBlob) continue;
-      changes.push({
+  if (intTip && foreignPre) {
+    for (const rec of foreignPublished) {
+      // All paths at this ref are answered by one cat-file process. The former
+      // blobAtRev() call spawned once per teammate claim.
+      if (foreignPre.blobAt(intRef, rec.path) !== rec.divergedBlob) continue;
+      const change = guarded(rec, {
         path: locks.lockStorePath(rec.path),
         content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n',
       });
-      freed.push(rec.path);
+      changes.push(change);
+      pendingFreed.set(change.path, rec.path);
     }
   }
 
@@ -769,7 +820,14 @@ function runGc(root, cfg, store) {
   // frees and is immediately re-claimed by the next in line costs one registry write.
   const q = runQueue(root, cfg, store);
   changes.push(...q.changes);
-  if (changes.length) store.write(changes, `connector: gc by ${cfg.owner}`);
+  let writeResult = null;
+  if (changes.length) writeResult = store.write(changes, `connector: gc by ${cfg.owner}`, { details: true });
+  const applied = writeResult && Array.isArray(writeResult.applied)
+    ? new Set(writeResult.applied)
+    : null;
+  for (const [storePath, repoPath] of pendingFreed) {
+    if (!applied || applied.has(storePath)) freed.push(repoPath);
+  }
   return { freed, granted: q.granted };
 }
 
@@ -793,7 +851,10 @@ function cmdSync() {
   const store = withStore(cfg, root);
 
   // Interactive sync: allow unbounded network (the user is waiting on purpose).
-  const fetched = store.fetch(0);
+  // The remote is local configuration, not network state. Read it once for this pass
+  // instead of spawning `git remote get-url` independently in fetch and push.
+  const hasRemote = store.hasRemote();
+  const fetched = store.fetch(0, { hasRemote });
   store.reconcile();
   const { freed, granted } = runGc(root, cfg, store);
 
@@ -801,10 +862,10 @@ function cmdSync() {
   refreshDeferred(root, cfg, store);
 
   // Say we were here, rate-limited, riding the push below rather than starting its own.
-  const beat = presence.touch(store, cfg);
+  const beat = presence.touch(store, cfg, undefined, { verified: fetched });
   if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
 
-  const pushed = store.push(0);
+  const pushed = store.push(0, { hasRemote });
   process.stdout.write(
     [
       `sync: fetch ${fetched ? 'ok' : 'skipped/offline'}, ` +

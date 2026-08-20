@@ -568,6 +568,10 @@ function cacheModel(repo, patch) {
   repoModels.set(repo, { ...(repoModels.get(repo) || {}), ...patch });
 }
 
+function repositoryAccessDenied(overview = state.overview) {
+  return !!(overview && overview.repositoryAccess && overview.repositoryAccess.state === 'denied');
+}
+
 async function selectRepo(r) {
   // Last click wins. Clicking a second tab while the first is still loading used to
   // interleave two loads, and the slower one would overwrite the newer one's data -
@@ -680,7 +684,11 @@ async function refreshActiveInner({ claim = true } = {}) {
   // cache, but do not paint it over the repo now on screen.
   cacheModel(forRepo, { overview });
   if (forRepo !== state.repo) return;
+  const accessBefore = state.overview && state.overview.repositoryAccess
+    ? state.overview.repositoryAccess.state : 'unknown';
   state.overview = overview;
+  const accessNow = overview && overview.repositoryAccess
+    ? overview.repositoryAccess.state : 'unknown';
   setStale((overview || {}).stale);
   // Redraw the branch/remote sidebar when the refs actually moved - a push, a fetch, a
   // deleted branch. Keyed off the cheap fingerprint in the overview, so the poll pays one
@@ -694,10 +702,13 @@ async function refreshActiveInner({ claim = true } = {}) {
     // hint checks against is re-read whenever the refs move.
     subjectCache.delete(state.repo);
   }
+  // Cached refs do not move when repository access is revoked or restored, so refsSig
+  // alone cannot repaint this transition. Redraw from the existing model immediately.
+  if (accessBefore !== accessNow && state.branches) renderSidebarBranchesFrom(state.branches);
   const { status, coordination } = state.overview;
   const changeCount = status.staged.length + status.unstaged.length + status.untracked.length + status.conflicted.length;
   setPill('n-changes', changeCount, false);
-  setPill('n-coord', coordination.initialized ? coordination.others.length : 0, true);
+  setPill('n-coord', !repositoryAccessDenied() && coordination.initialized ? coordination.others.length : 0, true);
   renderStatus(state.overview);
   renderReconnect(coordination);
   // Global, not per-view: the budget chip lives in the title bar and has to be right
@@ -714,6 +725,9 @@ async function refreshActiveInner({ claim = true } = {}) {
 /** Auto-claim every changed file that isn't ignored or already locked, in one batch. */
 function maybeAutoClaim() {
   if (autoClaiming || !state.overview) return;
+  // A denied client must not keep minting local-only claims under a repository it can no
+  // longer coordinate with. Existing working-tree changes remain visible and untouched.
+  if (repositoryAccessDenied()) return;
   const c = state.overview.coordination;
   if (!c || c.autoClaimLocalChanges === false) return;
   const s = state.overview.status;
@@ -791,6 +805,7 @@ function groupNum(n) {
 function renderStatus(ov) {
   const b = (ov && ov.branch) || {};
   const c = (ov && ov.coordination) || {};
+  const denied = repositoryAccessDenied(ov);
   // Total history size, next to the view it belongs to. The list itself is capped at
   // 300 rows, so this is the only place the real number appears.
   const total = ov && ov.commitCount;
@@ -798,6 +813,20 @@ function renderStatus(ov) {
   if (nHist) {
     nHist.textContent = total ? groupNum(total) : '';
     nHist.classList.toggle('show', !!total);
+  }
+
+  if (denied) {
+    $('behind').textContent = '';
+    $('ahead').textContent = '';
+    const pullBtn = document.querySelector('[data-act="pull"]');
+    if (pullBtn) {
+      pullBtn.title = t('access.noRepositoryDetail');
+      pullBtn.classList.remove('has-incoming');
+    }
+    $('sb-branch').textContent = t('access.noRepository');
+    $('sb-branch').title = t('access.noRepositoryDetail');
+    $('sb-sync').textContent = '⚠ ' + t('access.noRepository');
+    return;
   }
 
   // Behind WHAT, and say so on the button.
@@ -952,6 +981,12 @@ function renderSidebarBranchesFrom(b) {
   const br = $('side-remotes');
   bl.innerHTML = '';
   br.innerHTML = '';
+  if (repositoryAccessDenied()) {
+    const msg = `<li class="who">${esc(t('access.noRepository'))}</li>`;
+    bl.innerHTML = msg;
+    br.innerHTML = msg;
+    return;
+  }
   for (const x of b.local) {
     if (x.name === SYNC_BRANCH) continue; // hide the coordination registry
     const li = document.createElement('li');
@@ -5140,6 +5175,7 @@ const DEFAULT_RESET = { dow: 3, min: 17 * 60 + 59 };
 // The connectors whose per-machine settings this side owns. The main process is still the
 // authority on which are actually connected; this only decides whose reset to send.
 const KNOWN_CONNECTORS = ['claude', 'codex'];
+let usageRequestSeq = 0;
 
 function usageKey(id, what) { return 'gc-usage-' + what + '-' + id; }
 
@@ -5194,12 +5230,17 @@ function connectorIcon(id) {
 
 async function renderClaudeUsage() {
   if (!$('usage-chips') || !state.repo) return;
+  const repo = state.repo;
+  const seq = ++usageRequestSeq;
   // One reset per connector, not one for all of them. Sending Claude's to everybody meant
   // Codex's own setting was saved and then ignored - it showed Claude's boundary forever.
   const resets = {};
   for (const id of KNOWN_CONNECTORS) resets[id] = resetOf(id);
-  const res = await invoke('ai:usage', { repo: state.repo, resets })
+  const res = await invoke('ai:usage', { repo, resets })
     .catch(() => null);
+  // Repo switches and reset edits can overtake an older worker request. Last request wins;
+  // never paint prompts or spend from repository A into the already-selected repository B.
+  if (seq !== usageRequestSeq || repo !== state.repo) return;
   paintUsageChips(res && res.connectors ? res.connectors : []);
 }
 
@@ -5408,6 +5449,34 @@ const MERGEABLE_EXT = ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py',
 
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
+  const denied = repositoryAccessDenied();
+  $('integration-select').disabled = denied;
+  $('policy-select').disabled = denied;
+  $('rules-text').disabled = denied;
+  $('btn-rules-save').disabled = denied;
+  for (const sel of ['.coord-intro', '.policy-row', '.lock-sections', '.roster-block', '.rules-block']) {
+    const el = document.querySelector('#view-coord ' + sel);
+    if (el) el.classList.toggle('hidden', denied);
+  }
+  if (denied) {
+    const msg = t('access.noRepository');
+    $('coord-meta').textContent = msg;
+    $('coord-warn').classList.remove('hidden');
+    $('coord-warn-text').textContent = t('access.noRepositoryDetail');
+    $('btn-fix-integration').classList.add('hidden');
+    $('stale-section').classList.add('hidden');
+    $('transfers-section').classList.add('hidden');
+    fillLockCol('locks-mine', [], msg);
+    fillLockCol('locks-others', [], msg);
+    fillLockCol('locks-deferred', [], msg);
+    $('cnt-others').textContent = '';
+    $('cnt-mine').textContent = '';
+    $('cnt-queue').textContent = '';
+    $('btn-unlock-all').classList.add('hidden');
+    $('roster').innerHTML = `<li class="who">${esc(msg)}</li>`;
+    return;
+  }
+  $('btn-fix-integration').classList.remove('hidden');
   renderStaleSection();
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
@@ -6662,7 +6731,11 @@ async function toolbar(act) {
   await withBusy(async () => {
     if (act === 'sync') {
       const r = await invoke('lock:sync', { repo: state.repo });
-      toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
+      if (r && r.access && r.access.state === 'denied') {
+        toast(t('access.noRepository'), 'err');
+      } else {
+        toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
+      }
       // Pressing the button is a fresh start for the interval - otherwise the automatic
       // pass could land seconds later and do the same work twice.
       if (state.view === 'coord') restartCoordInterval();

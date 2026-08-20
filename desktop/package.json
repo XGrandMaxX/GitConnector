@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/services.test.js && node test/renderer.test.js",
+    "test": "node test/usage-service.test.js && node test/services.test.js && node test/renderer.test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "icon": "node build/make-icon.js",

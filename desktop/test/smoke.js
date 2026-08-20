@@ -30,10 +30,15 @@ const SRC = path.join(DESKTOP, 'src', 'renderer');
 // Parent: pick the renderer to test, then re-run under Electron.
 // ---------------------------------------------------------------------------
 if (!process.versions.electron) {
-  const useStage = fs.existsSync(path.join(STAGE, 'index.html'));
+  // `--source` is useful while developing: an existing stage intentionally represents the
+  // last built release and may not contain the source change being verified yet.
+  const sourceOnly = process.argv.includes('--source');
+  const useStage = !sourceOnly && fs.existsSync(path.join(STAGE, 'index.html'));
   if (!useStage) {
-    console.log('  · build/stage not found - testing src/renderer instead');
-    console.log('    (run `node build/stage.js` first to test what actually ships)');
+    console.log(sourceOnly
+      ? '  · --source requested - testing src/renderer'
+      : '  · build/stage not found - testing src/renderer instead');
+    if (!sourceOnly) console.log('    (run `node build/stage.js` first to test what actually ships)');
   }
   const electron = require('electron'); // resolves to the executable path
   const r = spawnSync(electron, [__filename, useStage ? STAGE : SRC], {
@@ -1319,6 +1324,28 @@ const DRIVE = `(() => {
   out.branchFromDataset = document.getElementById('branch-modal').dataset.from || '';
   closeBranchDialog();
 
+  // Explicit remote denial must replace cached branches and coordination, not leave a
+  // plausible-looking stale team assembled from refs/records still on this disk.
+  (function () {
+    var saved = state.overview;
+    state.overview = Object.assign({}, saved, {
+      repositoryAccess: { state: 'denied', detail: 'repository not found' },
+    });
+    renderSidebarBranchesFrom(state.branches);
+    renderStatus(state.overview);
+    renderCoord(); // the denied path completes synchronously (no IPC fallback)
+    out.noAccessBranches = (document.getElementById('side-branches').textContent || '').trim();
+    out.noAccessRemotes = (document.getElementById('side-remotes').textContent || '').trim();
+    out.noAccessCoord = (document.getElementById('coord-warn-text').textContent || '').trim();
+    out.noAccessStatus = (document.getElementById('sb-branch').textContent || '').trim();
+    var body = document.querySelector('#view-coord .lock-sections');
+    out.noAccessCoordBodyHidden = !!(body && body.classList.contains('hidden'));
+    state.overview = saved;
+    renderSidebarBranchesFrom(state.branches);
+    renderStatus(state.overview);
+    renderCoord();
+  })();
+
   ['settings-modal', 'push-modal', 'pull-modal', 'branch-modal', 'rename-modal', 'handoff-modal', 'hidden-modal'].forEach(function (id) {
     const el = document.getElementById(id);
     if (!el) { out.dialogs.push({ id: id, ok: false, why: 'missing' }); return; }
@@ -1460,6 +1487,14 @@ app.whenReady().then(async () => {
     check('...while Rename and Copy stay available there',
       off('Rename…') === false && off('Copy branch name') === false, JSON.stringify(cur));
   }
+  check('repository denial replaces both cached branch lists with no-access text',
+    /no access/i.test(out.noAccessBranches || '') && /no access/i.test(out.noAccessRemotes || ''),
+    JSON.stringify([out.noAccessBranches, out.noAccessRemotes]));
+  check('repository denial replaces Coordination instead of showing a stale team',
+    /denied repository access/i.test(out.noAccessCoord || '') && out.noAccessCoordBodyHidden === true,
+    JSON.stringify({ text: out.noAccessCoord, hidden: out.noAccessCoordBodyHidden }));
+  check('repository denial replaces the local branch status too',
+    /no access/i.test(out.noAccessStatus || ''), JSON.stringify(out.noAccessStatus));
   check('New branch from the menu starts from that branch',
     out.branchFromField === 'dev', JSON.stringify(out.branchFromField));
   check('New branch from the + button starts from the current branch',

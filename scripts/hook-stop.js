@@ -9,6 +9,7 @@
 
 const H = require('./hook-common');
 const connector = require('./connector');
+const presence = require('./presence');
 
 function main() {
   const input = H.readInput();
@@ -17,10 +18,12 @@ function main() {
   const { root, cfg, store } = ctx;
 
   try {
-    store.fetch(cfg.hookNetTimeoutMs);
+    const fetched = store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
     connector.runGc(root, cfg, store);
     connector.refreshDeferred(root, cfg, store);
+    const beat = presence.touch(store, cfg, undefined, { verified: fetched });
+    if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     store.push(cfg.hookNetTimeoutMs);
   } catch { /* ignore */ }
   process.exit(0);

@@ -49,8 +49,20 @@ function parse(text) {
 function allRecords(store) {
   const out = [];
   for (const p of store.listPrefix(PRESENCE_PREFIX)) {
-    const rec = parse(store.read(p));
-    if (rec && rec.owner) out.push(rec);
+    const versioned = typeof store.readVersioned === 'function'
+      ? store.readVersioned(p)
+      : { content: store.read(p), oid: null };
+    const rec = parse(versioned.content);
+    if (rec && rec.owner) {
+      if (versioned.oid) {
+        Object.defineProperty(rec, '_storeOid', {
+          value: versioned.oid,
+          enumerable: false,
+          configurable: false,
+        });
+      }
+      out.push(rec);
+    }
   }
   return out;
 }
@@ -61,19 +73,48 @@ function allRecords(store) {
  * Returns the change for the caller to write, or null when nothing is due - the caller is
  * mid-sync and already pushing, so this rides that push rather than starting its own.
  */
-function touch(store, cfg, everyMs = EVERY_MS) {
+function touch(store, cfg, everyMs = EVERY_MS, opts = {}) {
   if (!cfg || !cfg.owner) return null;
   const path = presenceStorePath(cfg.owner);
   const prev = parse(store.read(path));
   const last = prev ? Date.parse(prev.at || 0) || 0 : 0;
   // A record dated in the future is a clock disagreement, not a recent visit; overwrite it.
-  if (last && last <= Date.now() && Date.now() - last < everyMs) return null;
+  // An inactive lease is also always overwritten: this is how somebody who still has
+  // repository access rejoins after their machine was offline beyond the lease window.
+  if (prev && prev.active !== false && (!opts.verified || prev.verifiedAt) &&
+      last && last <= Date.now() && Date.now() - last < everyMs) return null;
+  const at = nowIso();
   const rec = {
     owner: cfg.owner,
-    at: nowIso(),
+    at,
+    // Presence is an access lease: this record reaches the shared registry only when the
+    // same sync can still push to the repository. A revoked client can update its local
+    // copy, but cannot renew the lease seen by teammates.
+    active: true,
+    updatedAt: at,
+    // Separate from "the app is alive". Only a successful remote exchange may advance
+    // this clock, so DNS/timeout/offline cannot masquerade as repository membership.
+    verifiedAt: opts.verified ? at : (prev && prev.verifiedAt) || null,
     integrationBranch: cfg.integrationBranch || null,
   };
   return { path, content: JSON.stringify(rec, null, 2) + '\n' };
 }
 
-module.exports = { PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch };
+/** Retire a presence lease without deleting it (a deletion can be resurrected by union). */
+function deactivate(ownerOrRecord, reason = 'access-lease-expired') {
+  const prev = typeof ownerOrRecord === 'object' && ownerOrRecord ? ownerOrRecord : {};
+  const owner = typeof ownerOrRecord === 'string' ? ownerOrRecord : prev.owner;
+  if (!owner) return null;
+  const at = nowIso();
+  const rec = {
+    ...prev,
+    owner,
+    at,
+    active: false,
+    reason,
+    updatedAt: at,
+  };
+  return { path: presenceStorePath(owner), content: JSON.stringify(rec, null, 2) + '\n' };
+}
+
+module.exports = { PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch, deactivate };

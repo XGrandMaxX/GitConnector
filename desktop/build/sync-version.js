@@ -16,8 +16,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
+const PACKAGE_LOCK = path.join(ROOT, 'desktop', 'package-lock.json');
 const MANIFESTS = [
   path.join(ROOT, 'desktop', 'package.json'),
+  PACKAGE_LOCK,
   path.join(ROOT, 'package.json'),
   path.join(ROOT, '.claude-plugin', 'plugin.json'),
 ];
@@ -77,6 +79,33 @@ function readManifests() {
   return out;
 }
 
+function isPackageLock(file) {
+  return path.resolve(file) === path.resolve(PACKAGE_LOCK);
+}
+
+/** Every version slot that must agree. package-lock has a second root-package slot. */
+function versionSlots(file, json) {
+  const rel = path.relative(ROOT, file);
+  const slots = [{ name: rel, version: json.version }];
+  if (isPackageLock(file)) {
+    slots.push({
+      name: `${rel} packages[\"\"]`,
+      version: json.packages && json.packages[''] && json.packages[''].version,
+    });
+  }
+  return slots;
+}
+
+function setManifestVersion(file, json, version) {
+  json.version = version;
+  if (isPackageLock(file)) {
+    if (!json.packages || !json.packages['']) {
+      throw new Error(`${path.relative(ROOT, file)} has no packages[\"\"] root entry`);
+    }
+    json.packages[''].version = version;
+  }
+}
+
 function currentVersion() {
   const desktop = readManifests().find((m) => m.file.endsWith(path.join('desktop', 'package.json')));
   return desktop ? desktop.json.version : null;
@@ -108,9 +137,9 @@ function lastPublished() {
 function main() {
   const arg = process.argv[2];
   if (!arg || arg === '--print') {
-    const found = readManifests().map((m) => `${path.relative(ROOT, m.file)}: ${m.json.version}`);
-    console.log(found.join('\n'));
-    const versions = new Set(readManifests().map((m) => m.json.version));
+    const found = readManifests().flatMap((m) => versionSlots(m.file, m.json));
+    console.log(found.map((s) => `${s.name}: ${s.version}`).join('\n'));
+    const versions = new Set(found.map((s) => s.version));
     if (versions.size > 1) {
       console.error('\nsync-version: manifests DISAGREE. Run `node build/sync-version.js <version>`.');
       process.exit(1);
@@ -133,17 +162,25 @@ function main() {
     // A distinct code so the caller can tell "nothing to release" from "the build broke".
     process.exit(3);
   }
-  if (currentVersion() === arg) {
+  const manifests = readManifests();
+  const allCurrent = manifests.flatMap((m) => versionSlots(m.file, m.json))
+    .every((slot) => slot.version === arg);
+  if (currentVersion() === arg && allCurrent) {
     console.log(`  already at ${arg} (resuming an earlier run)`);
     return;
   }
 
-  for (const m of readManifests()) {
-    m.json.version = arg;
+  for (const m of manifests) {
+    try {
+      setManifestVersion(m.file, m.json, arg);
+    } catch (err) {
+      console.error(`sync-version: ${err.message}`);
+      process.exit(1);
+    }
     fs.writeFileSync(m.file, JSON.stringify(m.json, null, 2) + '\n');
     console.log(`  set ${path.relative(ROOT, m.file)} -> ${arg}`);
   }
 }
 
 if (require.main === module) main();
-module.exports = { parse, cmp, fmt, cmpPre };
+module.exports = { parse, cmp, fmt, cmpPre, versionSlots, setManifestVersion };

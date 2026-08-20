@@ -170,6 +170,32 @@ async function main() {
   rm.remove(path.resolve(repo));
   check('remove drops repo', !rm.list().some((r) => r.path === path.resolve(repo)));
 
+  console.log('\n[repository access state]');
+  const repoAccess = require('../src/main/repo-access');
+  repoAccess.clear(repo);
+  check('access starts unknown', repoAccess.get(repo).state === 'unknown');
+  repoAccess.note(repo, { access: { state: 'granted' } });
+  repoAccess.noteGit(repo, { ok: false, stderr:
+    'ssh: Could not resolve hostname git.example: Temporary failure in name resolution\n' +
+    'fatal: Could not read from remote repository.\n\n' +
+    'Please make sure you have the correct access rights and the repository exists.' });
+  check('a timeout/offline result does not become revoked', repoAccess.get(repo).state === 'granted',
+    JSON.stringify(repoAccess.get(repo)));
+  repoAccess.noteGit(repo, { ok: false, stderr:
+    'remote: The project you were looking for could not be found or you do not have permission to view it.' });
+  check('an explicit repository denial is remembered', repoAccess.get(repo).state === 'denied');
+  repoAccess.noteGit(repo, { ok: true, stderr: '' });
+  check('a later successful remote exchange restores access', repoAccess.get(repo).state === 'granted');
+  const accessProbe = await gitSvc.probeRemoteAccess(repo, 'origin', 4000);
+  check('uninitialized repositories can probe remote access without coordination', accessProbe.ok === true,
+    accessProbe.stderr);
+  repoAccess.clear(repo);
+  check('uninitialized access probe runs immediately, then is rate-limited',
+    repoAccess.shouldProbe(repo, 1000, 120000) === true &&
+    repoAccess.shouldProbe(repo, 2000, 120000) === false &&
+    repoAccess.shouldProbe(repo, 122000, 120000) === true);
+  repoAccess.clear(repo);
+
   console.log('\n[lock-service]');
   const li = LockService.init(repo);
   check('init returns owner', !!li.owner, li.owner);
@@ -187,6 +213,122 @@ async function main() {
 
   const sync = LockService.sync(repo);
   check('sync ok', sync.ok === true, JSON.stringify(sync));
+
+  // Losing credentials is a local UI/access verdict, not permission to publish destructive
+  // tombstones. The remote-side verified lease performs cleanup after ttlHours; if access is
+  // restored sooner, this person's still-live work must remain intact.
+  {
+    const Store = eng.gitstore.GitStore;
+    const originalFetch = Store.prototype.fetch;
+    const tipBefore = new Store(repo, eng.config.loadConfig(repo)).localTip();
+    let deniedSync;
+    try {
+      Store.prototype.fetch = function () {
+        this.lastFetchResult = {
+          ok: false,
+          reason: 'access-denied',
+          accessDenied: true,
+          detail: 'remote: HTTP Basic: Access denied',
+        };
+        return false;
+      };
+      deniedSync = LockService.sync(repo);
+    } finally {
+      Store.prototype.fetch = originalFetch;
+    }
+    const afterDenied = LockService.summary(repo);
+    const tipAfter = new Store(repo, eng.config.loadConfig(repo)).localTip();
+    check('an explicit local denial is surfaced without unlocking local work',
+      deniedSync.access.state === 'denied' &&
+      deniedSync.freed.length === 0 &&
+      deniedSync.retired.owners.length === 0 &&
+      afterDenied.mine.some((l) => l.path === 'src/b.js'),
+      JSON.stringify({ deniedSync, mine: afterDenied.mine.map((l) => l.path) }));
+    check('an explicit local denial does not write a registry tombstone commit',
+      tipAfter === tipBefore, JSON.stringify({ tipBefore, tipAfter }));
+  }
+
+  // A split fetch can reach the repository through the integration ref while failing to
+  // refresh the coordination ref (missing branch or a persistent local ref lock). It may
+  // renew our access lease, but must not run destructive retirement against stale records.
+  {
+    const Store = eng.gitstore.GitStore;
+    const originalFetch = Store.prototype.fetch;
+    const originalPush = Store.prototype.push;
+    const originalHasRemote = Store.prototype.hasRemote;
+    const originalExpire = LockService._expireAccessLeases;
+    const originalRunGc = eng.connector.runGc;
+    const originalRefreshDeferred = eng.connector.refreshDeferred;
+    let expirationChecks = 0;
+    let gcChecks = 0;
+    let deferredChecks = 0;
+    let fetchMode = 'integration-only';
+    let partialSync;
+    let freshSync;
+    let localSync;
+    let afterPartial;
+    let afterFresh;
+    try {
+      Store.prototype.hasRemote = () => fetchMode !== 'no-remote';
+      Store.prototype.fetch = function () {
+        const noRemote = fetchMode === 'no-remote';
+        const registryFetched = fetchMode === 'registry';
+        this.lastFetchResult = {
+          ok: !noRemote,
+          accessProven: !noRemote,
+          registryFetched,
+          integrationFetched: !noRemote,
+          reason: noRemote ? 'no-remote' : 'ok',
+          accessDenied: false,
+          detail: fetchMode === 'integration-only'
+            ? "fatal: couldn't find remote ref claude-connector"
+            : '',
+        };
+        return !noRemote;
+      };
+      Store.prototype.push = () => ({ ok: true, skipped: true, reason: 'up-to-date' });
+      LockService._expireAccessLeases = () => {
+        expirationChecks++;
+        return { owners: ['must-not-run'], released: ['x'], dequeued: [] };
+      };
+      eng.connector.runGc = () => {
+        gcChecks++;
+        return { freed: [], granted: [] };
+      };
+      eng.connector.refreshDeferred = () => { deferredChecks++; };
+      partialSync = LockService.sync(repo);
+      afterPartial = { expirationChecks, gcChecks, deferredChecks };
+      fetchMode = 'registry';
+      freshSync = LockService.sync(repo);
+      afterFresh = { expirationChecks, gcChecks, deferredChecks };
+      fetchMode = 'no-remote';
+      localSync = LockService.sync(repo);
+    } finally {
+      Store.prototype.fetch = originalFetch;
+      Store.prototype.push = originalPush;
+      Store.prototype.hasRemote = originalHasRemote;
+      LockService._expireAccessLeases = originalExpire;
+      eng.connector.runGc = originalRunGc;
+      eng.connector.refreshDeferred = originalRefreshDeferred;
+    }
+    check('integration-only fetch proves access without retiring a stale coordination view',
+      afterPartial.expirationChecks === 0 && partialSync.fetched === true &&
+      partialSync.registryFetched === false && partialSync.retired.owners.length === 0 &&
+      partialSync.access.state === 'granted',
+      JSON.stringify({ afterPartial, partialSync }));
+    check('integration-only fetch cannot GC or promote tasks from a stale registry',
+      afterPartial.gcChecks === 0 && afterPartial.deferredChecks === 0 &&
+      partialSync.freed.length === 0 && partialSync.granted.length === 0,
+      JSON.stringify({ afterPartial, partialSync }));
+    check('a freshly fetched registry still runs GC and deferred promotion',
+      freshSync.registryFetched === true && afterFresh.expirationChecks === 1 &&
+      afterFresh.gcChecks === 1 && afterFresh.deferredChecks === 1,
+      JSON.stringify({ afterFresh, freshSync }));
+    check('a repository with no remote keeps local GC semantics',
+      localSync.hasRemote === false && localSync.registryFetched === false &&
+      gcChecks === 2 && deferredChecks === 2,
+      JSON.stringify({ gcChecks, deferredChecks, localSync }));
+  }
 
   LockService.release(repo, ['src/b.js']);
   sum = LockService.summary(repo);
@@ -804,6 +946,19 @@ async function main() {
     order('0.18.0-beta.10', '0.18.0-beta.2') === 1);
   check('...rc outranks beta', order('0.18.0-rc.1', '0.18.0-beta.9') === 1);
   check('...equal versions compare equal', order('0.18.0-beta.1', '0.18.0-beta.1') === 0);
+  {
+    const lockPath = require('path').join(__dirname, '..', 'package-lock.json');
+    const lock = JSON.parse(require('fs').readFileSync(lockPath, 'utf8'));
+    const desktopVersion = require('../package.json').version;
+    const slots = sv.versionSlots(lockPath, lock);
+    check('package-lock exposes both version slots', slots.length === 2, JSON.stringify(slots));
+    check('package-lock versions agree with the desktop manifest',
+      slots.every((slot) => slot.version === desktopVersion), JSON.stringify(slots));
+    const copy = JSON.parse(JSON.stringify(lock));
+    sv.setManifestVersion(lockPath, copy, '9.8.7');
+    check('sync-version updates both package-lock version slots',
+      copy.version === '9.8.7' && copy.packages[''].version === '9.8.7');
+  }
 
   // ---- updater: the check that runs at startup ---------------------------
   // It has to fire ONCE. It is wired to the window's did-finish-load, and closing to the
@@ -990,8 +1145,7 @@ async function main() {
       'inject a stale released claim'
     );
     const before = LockService.summary(repo).members.find((m) => m.owner === ghost);
-    check('a teammate whose only record is 15h old reads as away', !!before && before.away === true,
-      JSON.stringify(before));
+    check('a historical tombstone alone is not a team member', !before, JSON.stringify(before));
 
     // Their app is running and says so, though they hold nothing.
     storeR.write(
@@ -1010,6 +1164,71 @@ async function main() {
     check('...and they still hold nothing, which is the case that used to have no clock',
       !!after && !Object.values(LockService.summary(repo).byPath || {}).some((v) => v && v.owner === ghost),
       'holds something');
+  }
+
+  // ── Repository-access leases ─────────────────────────────────────────────────────────────
+  // Git itself cannot list host members, so a successful remote sync renews a separate
+  // verifiedAt lease. Short offline/VPN gaps must keep live work; only the conservative
+  // stale-lock window (ttlHours, 72h by default) retires an absent owner automatically.
+  {
+    const nap = 'nap@host#n1';
+    const hooked = 'hooked@host#h1';
+    const gone = 'gone@host#g1';
+    const now = Date.now();
+    const napAt = new Date(now - 60 * 60000).toISOString();
+    const goneAt = new Date(now - 73 * 3600 * 1000).toISOString();
+    const napLock = eng.locks.makeClaimRecord(repo, { ...cfgNow, owner: nap }, 'src/nap.asset', {});
+    napLock.owner = nap;
+    // CLI hooks historically refreshed locks but not presence. A fresh foreign heartbeat
+    // visible after our successful fetch was necessarily published, so it protects live work.
+    const hookedLock = eng.locks.makeClaimRecord(repo, { ...cfgNow, owner: hooked }, 'src/hooked.asset', {});
+    hookedLock.owner = hooked;
+    const goneLock = eng.locks.makeClaimRecord(repo, { ...cfgNow, owner: gone }, 'src/gone.asset', {});
+    goneLock.owner = gone;
+    goneLock.createdAt = goneAt;
+    goneLock.updatedAt = goneAt;
+    const goneQueue = eng.queue.makeRecord(repo, { ...cfgNow, owner: gone }, 'src/waiting.asset', {});
+    goneQueue.createdAt = goneAt;
+    goneQueue.updatedAt = goneAt;
+    storeR.write([
+      { path: eng.locks.lockStorePath('src/nap.asset'), content: JSON.stringify(napLock, null, 2) + '\n' },
+      { path: eng.locks.lockStorePath('src/hooked.asset'), content: JSON.stringify(hookedLock, null, 2) + '\n' },
+      { path: eng.locks.lockStorePath('src/gone.asset'), content: JSON.stringify(goneLock, null, 2) + '\n' },
+      { path: eng.queue.queueStorePath('src/waiting.asset', gone), content: JSON.stringify(goneQueue, null, 2) + '\n' },
+      { path: eng.presence.presenceStorePath(nap), content: JSON.stringify({
+        owner: nap, active: true, at: napAt, verifiedAt: napAt, updatedAt: napAt,
+        integrationBranch: cfgNow.integrationBranch,
+      }, null, 2) + '\n' },
+      { path: eng.presence.presenceStorePath(gone), content: JSON.stringify({
+        owner: gone, active: true, at: goneAt, verifiedAt: goneAt, updatedAt: goneAt,
+        integrationBranch: cfgNow.integrationBranch,
+      }, null, 2) + '\n' },
+      { path: eng.presence.presenceStorePath(hooked), content: JSON.stringify({
+        owner: hooked, active: true, at: goneAt, verifiedAt: goneAt, updatedAt: goneAt,
+        integrationBranch: cfgNow.integrationBranch,
+      }, null, 2) + '\n' },
+    ], 'inject access leases');
+
+    const retired = LockService._expireAccessLeases(storeR, cfgNow, now);
+    check('a short offline/VPN gap keeps the member and lock',
+      !retired.owners.includes(nap) && LockService.summary(repo).others.some((l) => l.owner === nap),
+      JSON.stringify(retired));
+    check('a fresh published CLI lock protects work even if presence verification is old',
+      !retired.owners.includes(hooked) && LockService.summary(repo).others.some((l) => l.owner === hooked),
+      JSON.stringify(retired));
+    check('an access lease older than ttlHours retires the member',
+      retired.owners.includes(gone) && !LockService.summary(repo).members.some((m) => m.owner === gone),
+      JSON.stringify(retired));
+    check('expired member locks are automatically unlocked',
+      retired.released.includes('src/gone.asset') && !LockService.summary(repo).others.some((l) => l.owner === gone),
+      JSON.stringify(retired));
+    check('expired member queue tasks are removed too',
+      retired.dequeued.includes('src/waiting.asset') &&
+      !eng.queue.allRecords(storeR).some((q) => q.owner === gone && eng.queue.isLive(q, cfgNow)),
+      JSON.stringify(retired));
+    const settledTip = storeR.localTip();
+    LockService._retireOwners(storeR, cfgNow, [gone], 'access-lease-expired');
+    check('repeated cleanup of an inactive member is a registry no-op', storeR.localTip() === settledTip);
   }
 
   // Hand-off of a lock we hold, on a file with no local changes -> immediate.
@@ -1735,6 +1954,389 @@ async function main() {
       locksMod.divergesFromShared(bp, bpCfg, 'Assets/Real.asset'));
   }
 
+  console.log('\n[sync hot path stays proportional to real work]');
+  {
+    // Most sync passes have no active claims. The old GC still asked for integration tip,
+    // HEAD, every remote ref, current branch, and integration-ref existence: five needless
+    // git processes on Windows before it concluded that there was nothing to inspect.
+    const connector = eng.connector;
+    const locksMod = eng.locks;
+    const util = eng.util;
+    const original = {
+      gitOut: util.gitOut,
+      workingBlobHashBatch: util.workingBlobHashBatch,
+      currentBranch: util.currentBranch,
+      refExists: util.refExists,
+      blobAtRev: util.blobAtRev,
+      gcPrecomp: locksMod.gcPrecomp,
+    };
+    const probes = [];
+    const note = (name, value) => (...args) => { probes.push({ name, args }); return value; };
+    const emptyStore = {
+      listPrefix: () => [],
+      read: () => null,
+      write: () => { throw new Error('idle gc must not write'); },
+    };
+    try {
+      util.gitOut = note('gitOut', 'tip');
+      util.workingBlobHashBatch = note('workingBlobHashBatch', new Map());
+      util.currentBranch = note('currentBranch', 'main');
+      util.refExists = note('refExists', true);
+      util.blobAtRev = note('blobAtRev', null);
+      locksMod.gcPrecomp = note('gcPrecomp', null);
+      const idle = connector.runGc('unused', {
+        owner: 'me', remote: 'origin', integrationBranch: 'main', syncBranch: 'claude-connector',
+      }, emptyStore);
+      check('idle GC launches zero repository probes', probes.length === 0,
+        JSON.stringify(probes.map((p) => p.name)));
+      check('...and still reports no releases', idle.freed.length === 0 && idle.granted.length === 0,
+        JSON.stringify(idle));
+    } finally {
+      Object.assign(util, {
+        gitOut: original.gitOut,
+        workingBlobHashBatch: original.workingBlobHashBatch,
+        currentBranch: original.currentBranch,
+        refExists: original.refExists,
+        blobAtRev: original.blobAtRev,
+      });
+      locksMod.gcPrecomp = original.gcPrecomp;
+    }
+
+    // A teammate may have hundreds of claims after a large Unity edit. Whether their work
+    // reached main is one tree query, not one `rev-parse ref:path` process per record.
+    const N = 80;
+    const raw = new Map();
+    for (let i = 0; i < N; i++) {
+      raw.set('locks/' + i + '.json', JSON.stringify({
+        path: 'Assets/F' + i + '.asset', owner: 'them', mode: 'file', status: 'active',
+        divergedBlob: 'blob-' + i, updatedAt: new Date().toISOString(),
+      }));
+    }
+    const writes = [];
+    const foreignStore = {
+      listPrefix: (prefix) => [...raw.keys()].filter((p) => p.startsWith(prefix)),
+      read: (p) => raw.get(p) || null,
+      write: (changes) => writes.push(changes),
+    };
+    let tipReads = 0, batches = 0, blobLookups = 0;
+    try {
+      util.gitOut = () => { tipReads++; return 'integration-tip'; };
+      util.workingBlobHashBatch = note('unexpected-working-hash', new Map());
+      util.currentBranch = note('unexpected-current-branch', 'main');
+      util.refExists = note('unexpected-ref-exists', true);
+      util.blobAtRev = note('unexpected-single-blob', null);
+      locksMod.gcPrecomp = (_root, cfg, paths, opts) => {
+        batches++;
+        check('foreign cleanup prepares every path in one batch',
+          paths.length === N && new Set(paths).size === N && opts.working.size === 0,
+          JSON.stringify({ paths: paths.length, unique: new Set(paths).size, working: opts.working.size }));
+        return {
+          blobAt: (_ref, rel) => { blobLookups++; return 'blob-' + /F(\d+)/.exec(rel)[1]; },
+        };
+      };
+      const swept = connector.runGc('unused', {
+        owner: 'me', remote: 'origin', integrationBranch: 'main', syncBranch: 'claude-connector',
+      }, foreignStore);
+      check('80 foreign claims use one tip read and one batched tree reader',
+        tipReads === 1 && batches === 1 && blobLookups === N,
+        JSON.stringify({ tipReads, batches, blobLookups }));
+      check('...and all demonstrably published claims still release',
+        swept.freed.length === N && writes.length === 1 && writes[0].length === N,
+        JSON.stringify({ freed: swept.freed.length, writes: writes.map((x) => x.length) }));
+      check('...without falling back to per-file git probes',
+        !probes.some((p) => p.name.startsWith('unexpected')),
+        JSON.stringify(probes.map((p) => p.name)));
+    } finally {
+      Object.assign(util, {
+        gitOut: original.gitOut,
+        workingBlobHashBatch: original.workingBlobHashBatch,
+        currentBranch: original.currentBranch,
+        refExists: original.refExists,
+        blobAtRev: original.blobAtRev,
+      });
+      locksMod.gcPrecomp = original.gcPrecomp;
+    }
+
+    // Mixed work is the dangerous shape for batching: our claims inspect several refs, while
+    // foreign claims need only the integration tree. Their path sets must stay separate or
+    // every local/remote/stash ref hashes every teammate file too.
+    {
+      const mixedRaw = new Map(raw);
+      mixedRaw.set('locks/mine.json', JSON.stringify({
+        path: 'Assets/Mine.asset', owner: 'me', mode: 'file', status: 'active',
+        updatedAt: new Date().toISOString(), checkedWorking: null,
+        checkedInt: 'integration-tip', checkedHead: 'head-tip',
+        checkedRemotes: 'origin/main remote-tip', checkedHeld: true,
+        checkedDiverging: true, unmergedOn: '',
+      }));
+      const mixedWrites = [];
+      const mixedStore = {
+        listPrefix: (prefix) => [...mixedRaw.keys()].filter((p) => p.startsWith(prefix)),
+        read: (p) => mixedRaw.get(p) || null,
+        write: (changes) => mixedWrites.push(changes),
+      };
+      const precompPaths = [];
+      try {
+        util.gitOut = (args) => {
+          if (args[0] === 'for-each-ref') return 'origin/main remote-tip';
+          if (args.includes('HEAD')) return 'head-tip';
+          return 'integration-tip';
+        };
+        util.workingBlobHashBatch = (_root, paths) => new Map(paths.map((p) => [p, null]));
+        locksMod.gcPrecomp = (_root, _cfg, paths) => {
+          precompPaths.push(paths.slice());
+          return {
+            blobAt: (_ref, rel) => rel === 'Assets/Mine.asset'
+              ? null : 'blob-' + /F(\d+)/.exec(rel)[1],
+          };
+        };
+        connector.runGc('unused', {
+          owner: 'me', remote: 'origin', integrationBranch: 'main', syncBranch: 'claude-connector',
+        }, mixedStore);
+        check('mixed GC keeps own and foreign batched paths separate',
+          precompPaths.length === 2 &&
+          precompPaths[0].length === 1 && precompPaths[0][0] === 'Assets/Mine.asset' &&
+          precompPaths[1].length === N && !precompPaths[1].includes('Assets/Mine.asset'),
+          JSON.stringify(precompPaths.map((p) => p.length)));
+      } finally {
+        Object.assign(util, {
+          gitOut: original.gitOut,
+          workingBlobHashBatch: original.workingBlobHashBatch,
+          currentBranch: original.currentBranch,
+          refExists: original.refExists,
+          blobAtRev: original.blobAtRev,
+        });
+        locksMod.gcPrecomp = original.gcPrecomp;
+      }
+    }
+
+    // Deterministic ref race: a newer claim lands after GC captured X but before its first
+    // update-ref. The retry must preserve Y and apply only the unrelated change.
+    {
+      const guardRepo = P.join(tmp, 'guarded-write');
+      fs.mkdirSync(guardRepo, { recursive: true });
+      git(guardRepo, ['init', '-q', '-b', 'main', '.']);
+      const GuardStore = eng.gitstore.GitStore;
+      const guardCfg = { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main' };
+      const first = new GuardStore(guardRepo, guardCfg);
+      first.ensureBranch({ allowFetch: false });
+      const lockPath = 'locks/race.json';
+      const record = (blob, status = 'active') => JSON.stringify({
+        path: 'Assets/Race.asset', owner: 'them', mode: 'file', status,
+        divergedBlob: blob, updatedAt: new Date().toISOString(),
+      }, null, 2) + '\n';
+      first.write([{ path: lockPath, content: record('X') }], 'test: seed X');
+      const captured = first.readVersioned(lockPath);
+      const second = new GuardStore(guardRepo, guardCfg);
+      const realCas = first._casLocal.bind(first);
+      let injected = false, casCalls = 0;
+      first._casLocal = (commit, expected) => {
+        casCalls++;
+        if (!injected) {
+          injected = true;
+          second.write([{ path: lockPath, content: record('Y') }], 'test: concurrent Y');
+        }
+        return realCas(commit, expected);
+      };
+      const guardedResult = first.write([
+        { path: lockPath, content: record('X', 'released'), expectedOid: captured.oid },
+        { path: 'settings/independent.json', content: '{"ok":true}\n' },
+      ], 'test: stale guarded release', { details: true });
+      const survived = JSON.parse(first.read(lockPath));
+      check('record guard preserves a newer claim across a ref CAS retry',
+        casCalls >= 2 && survived.status === 'active' && survived.divergedBlob === 'Y' &&
+        guardedResult.skipped.includes(lockPath) &&
+        guardedResult.applied.includes('settings/independent.json'),
+        JSON.stringify({ casCalls, survived, guardedResult }));
+      const current = first.readVersioned(lockPath);
+      const control = first.write([
+        { path: lockPath, content: record('Y', 'released'), expectedOid: current.oid },
+      ], 'test: current guarded release', { details: true });
+      check('record guard still applies when the captured version is current',
+        JSON.parse(first.read(lockPath)).status === 'released' && control.applied.includes(lockPath),
+        JSON.stringify(control));
+
+      const presencePath = 'presence/race-owner.json';
+      const presence = (at) => JSON.stringify({
+        owner: 'them', active: true, at, verifiedAt: at, updatedAt: at,
+      }, null, 2) + '\n';
+      const oldPresence = new Date(Date.now() - 73 * 3600e3).toISOString();
+      first._casLocal = realCas;
+      first.write([
+        { path: lockPath, content: record('Z') },
+        { path: presencePath, content: presence(oldPresence) },
+      ], 'test: seed owner group');
+      const groupLock = first.readVersioned(lockPath);
+      const groupPresence = first.readVersioned(presencePath);
+      let groupInjected = false;
+      first._casLocal = (commit, expected) => {
+        if (!groupInjected) {
+          groupInjected = true;
+          second.write([{ path: presencePath, content: presence(new Date().toISOString()) }],
+            'test: owner regains access');
+        }
+        return realCas(commit, expected);
+      };
+      const groupResult = first.write([{
+        path: lockPath,
+        content: record('Z', 'released'),
+        expectedOid: groupLock.oid,
+        expectedOids: [{ path: presencePath, oid: groupPresence.oid }],
+      }], 'test: stale owner retirement', { details: true });
+      check('an access renewal cancels the whole stale owner retirement',
+        groupInjected && JSON.parse(first.read(lockPath)).status === 'active' &&
+        groupResult.skipped.includes(lockPath),
+        JSON.stringify({ groupInjected, groupResult, lock: first.read(lockPath) }));
+
+      // A path/OID list guards only records visible in the stale snapshot. Prove the
+      // stronger owner-set guard catches an entirely NEW lock path created during CAS and
+      // cancels every tombstone in that owner's retirement group.
+      first._casLocal = realCas;
+      const retiringOwner = 'retiring-them';
+      const retirementPresencePath = eng.presence.presenceStorePath(retiringOwner);
+      const retirementOldRel = 'Assets/RetirementRace.asset';
+      const retirementOldPath = locksMod.lockStorePath(retirementOldRel);
+      const ownerLock = (rel, blob) => {
+        const at = new Date().toISOString();
+        return JSON.stringify({
+          path: rel, owner: retiringOwner, mode: 'file', status: 'active',
+          divergedBlob: blob, createdAt: at, updatedAt: at,
+        }, null, 2) + '\n';
+      };
+      const retirementAt = new Date().toISOString();
+      first.write([
+        { path: retirementOldPath, content: ownerLock(retirementOldRel, 'OLD') },
+        { path: retirementPresencePath, content: JSON.stringify({
+          owner: retiringOwner, active: true, at: retirementAt,
+          verifiedAt: retirementAt, updatedAt: retirementAt,
+        }, null, 2) + '\n' },
+      ], 'test: seed valid retirement owner');
+      const newLockRel = 'Assets/NewRace.asset';
+      const newLockPath = locksMod.lockStorePath(newLockRel);
+      let newLockInjected = false;
+      first._casLocal = (commit, expected) => {
+        if (!newLockInjected) {
+          newLockInjected = true;
+          second.write([{
+            path: newLockPath,
+            content: ownerLock(newLockRel, 'NEW'),
+          }], 'test: owner creates a new lock path');
+        }
+        return realCas(commit, expected);
+      };
+      const setGuardResult = LockService._retireOwners(first, {
+        owner: 'me', ttlHours: 72, queueTtlHours: 24,
+      }, [retiringOwner], 'test-stale-owner');
+      const oldAfterSetRace = JSON.parse(first.read(retirementOldPath));
+      const newAfterSetRace = JSON.parse(first.read(newLockPath));
+      const presenceAfterSetRace = JSON.parse(first.read(retirementPresencePath));
+      check('a brand-new owner lock cancels the whole stale retirement',
+        newLockInjected && oldAfterSetRace.status === 'active' &&
+        newAfterSetRace.status === 'active' && presenceAfterSetRace.active === true &&
+        setGuardResult.owners.length === 0 && setGuardResult.released.length === 0,
+        JSON.stringify({ setGuardResult, oldAfterSetRace, newAfterSetRace, presenceAfterSetRace }));
+      first._casLocal = realCas;
+
+      // Earlier window: the ref moves immediately AFTER the decision tip is pinned but
+      // BEFORE retirement reads records or captures the owner set. Even if those later
+      // reads see the new state, the stale decision itself must not be allowed to retire it.
+      const realCaptureTip = first.captureSnapshotTip.bind(first);
+      const preReadLockRel = 'Assets/PreReadRace.asset';
+      const preReadLockPath = locksMod.lockStorePath(preReadLockRel);
+      let preReadInjected = false;
+      first.captureSnapshotTip = () => {
+        const capturedTip = realCaptureTip();
+        if (!preReadInjected) {
+          preReadInjected = true;
+          second.write([{
+            path: preReadLockPath,
+            content: ownerLock(preReadLockRel, 'PRE-READ'),
+          }], 'test: ref moves after retirement decision tip');
+        }
+        return capturedTip;
+      };
+      const preReadResult = LockService._retireOwners(first, {
+        owner: 'me', ttlHours: 72, queueTtlHours: 24,
+      }, [retiringOwner], 'test-stale-owner');
+      first.captureSnapshotTip = realCaptureTip;
+      check('a ref move between decision-tip capture and record reads cancels retirement',
+        preReadInjected && JSON.parse(first.read(retirementOldPath)).status === 'active' &&
+        JSON.parse(first.read(newLockPath)).status === 'active' &&
+        JSON.parse(first.read(preReadLockPath)).status === 'active' &&
+        JSON.parse(first.read(retirementPresencePath)).active === true &&
+        preReadResult.owners.length === 0 && preReadResult.released.length === 0,
+        JSON.stringify({ preReadInjected, preReadResult }));
+    }
+
+    const { GitStore, fetchAccessDenied, fetchMissingRemoteRef } = require('../../scripts/gitstore');
+    const networkStore = new GitStore('unused', {
+      remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main',
+    });
+    networkStore.hasRemote = () => true;
+    let fetches = 0;
+    networkStore._runFetch = () => {
+      fetches++;
+      return { ok: false, stderr: 'remote: HTTP Basic: Access denied\nfatal: Authentication failed' };
+    };
+    check('access failure is one fetch, not three sequential retries',
+      networkStore.fetch(20000) === false && fetches === 1,
+      JSON.stringify({ fetches, result: networkStore.lastFetchResult }));
+    check('...and the failure is preserved for the access-loss UI',
+      networkStore.lastFetchResult.accessDenied === true &&
+      networkStore.lastFetchResult.reason === 'access-denied' &&
+      fetchAccessDenied(networkStore.lastFetchResult.detail) &&
+      fetchAccessDenied('remote: The project you were looking for could not be found or you do not have permission') &&
+      !fetchAccessDenied("fatal: cannot lock ref 'refs/remotes/origin/main': Permission denied") &&
+      !fetchAccessDenied('ssh: Could not resolve hostname git.example: Temporary failure in name resolution\n' +
+        'fatal: Could not read from remote repository.\nPlease make sure you have the correct access rights') &&
+      fetchAccessDenied('ssh: Could not resolve hostname old.example: Name or service not known\n' +
+        'remote: HTTP Basic: Access denied\nfatal: Authentication failed') &&
+      fetchAccessDenied('fatal: unable to access https://git.example/repo: The requested URL returned error: 403') &&
+      !fetchAccessDenied('ssh: connect to host git.example port 403: Connection timed out') &&
+      !fetchAccessDenied('fatal: Could not read from remote repository.\n' +
+        'Please make sure you have the correct access rights and the repository exists.') &&
+      !fetchMissingRemoteRef(networkStore.lastFetchResult.detail),
+      JSON.stringify(networkStore.lastFetchResult));
+
+    const fallback = [
+      { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },
+      { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },
+      { ok: true, stderr: '' },
+    ];
+    fetches = 0;
+    networkStore._runFetch = () => { fetches++; return fallback.shift(); };
+    check('a genuinely missing registry branch still fetches the integration branch',
+      networkStore.fetch(20000) === true && fetches === 3 &&
+      networkStore.lastFetchResult.accessProven === true &&
+      networkStore.lastFetchResult.registryFetched === false &&
+      networkStore.lastFetchResult.integrationFetched === true,
+      JSON.stringify({ fetches, left: fallback.length, result: networkStore.lastFetchResult }));
+
+    const lockedFallback = [
+      { ok: false, stderr: "fatal: cannot lock ref 'refs/remotes/origin/claude-connector'" },
+      { ok: false, stderr: "fatal: cannot lock ref 'refs/remotes/origin/claude-connector'" },
+      { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },
+      { ok: true, stderr: '' },
+    ];
+    fetches = 0;
+    networkStore._runFetch = () => { fetches++; return lockedFallback.shift(); };
+    check('a persistently locked registry ref still refreshes the integration ref',
+      networkStore.fetch(20000) === true && fetches === 4 &&
+      networkStore.lastFetchResult.accessProven === true &&
+      networkStore.lastFetchResult.registryFetched === false &&
+      networkStore.lastFetchResult.integrationFetched === true,
+      JSON.stringify({ fetches, left: lockedFallback.length, result: networkStore.lastFetchResult }));
+
+    let localReads = 0, remoteReads = 0, remoteChecks = 0;
+    networkStore.localTip = () => { localReads++; return 'same-tip'; };
+    networkStore.remoteTip = () => { remoteReads++; return 'same-tip'; };
+    networkStore.hasRemote = () => { remoteChecks++; return true; };
+    const upToDate = networkStore.push(20000, { hasRemote: true });
+    check('up-to-date push reads each tip once and reuses the remote verdict',
+      upToDate.skipped === true && localReads === 1 && remoteReads === 1 && remoteChecks === 0,
+      JSON.stringify({ upToDate, localReads, remoteReads, remoteChecks }));
+  }
+
   console.log('\n[the verdict cache settles]');
   {
     const st = P.join(tmp, 'settle');
@@ -2325,6 +2927,22 @@ async function main() {
       const winL = st._resolveConflict('locks/deadbeef.json', eFut, eReal, true);
       check('...but locks keep plain newest-wins - the guard is settings-only', winL.sha === eFut.sha);
       check('...and a locks resolution is not flagged clock-dependent', st._timeResolved === false);
+
+      const oldInactiveAt = new Date(Date.now() - 60000).toISOString();
+      const newerLegacyAt = new Date().toISOString();
+      const eInactive = {
+        sha: hashObj({ owner: 'legacy', active: false, at: oldInactiveAt,
+          updatedAt: oldInactiveAt, tag: 'inactive-presence' }), mode: '100644',
+      };
+      const eLegacyActive = {
+        // 0.31.x wrote `at` but no `updatedAt`.
+        sha: hashObj({ owner: 'legacy', active: true, at: newerLegacyAt,
+          tag: 'legacy-active-presence' }), mode: '100644',
+      };
+      const winPresence = st._resolveConflict('presence/legacy.json', eInactive, eLegacyActive, true);
+      check('a newer legacy presence heartbeat can rejoin after an inactive tombstone',
+        winPresence.sha === eLegacyActive.sha,
+        JSON.stringify({ oldInactiveAt, newerLegacyAt, winner: winPresence.sha }));
     }
 
     const nope = await LockService.announceRemoteMove(mv, 'not a url at all');
@@ -3714,4 +4332,3 @@ async function main() {
 }
 
 main();
-

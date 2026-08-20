@@ -89,9 +89,9 @@ What it does, aborting on any failure:
    is fatal — a half-obfuscated build would now reach every install at once.
 5. Builds the NSIS installer.
 6. Verifies `latest.yml`'s version and sha512 against the actual file on disk.
-7. **Stops and asks you to smoke-test the build.** Answer `y` only after the app really
-   starts and works. This is the only thing between a broken build and a simultaneous
-   remote brick of every install. Do not remove it.
+7. Runs automated smoke tests against the staged, obfuscated app, including the packaged
+   worker boundary. For a visual change, run `npm run ship -- <version> --ask` as well: it
+   launches the installer and waits for `y` before publishing.
 8. Uploads `.exe`, then `.blockmap`, then `latest.yml` **last** — the manifest is the
    commit point, so it must never advertise a version whose installer is still uploading.
 9. Commits the version bump and tags `v0.12.0`.

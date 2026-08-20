@@ -12,6 +12,8 @@ const fs = require('fs');
 const { RepoManager } = require('./repo-manager');
 const { registerIpc, mutationsInFlight } = require('./ipc');
 const { LockService, dispose: disposeLockWorkers } = require('./lock-service');
+const gitSvc = require('./git-service');
+const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
@@ -371,7 +373,8 @@ async function pollActiveRepo() {
   polling = true;
   try {
     let granted = [];
-    if (await LockService.isInitialized(repo) && netReady(repo)) {
+    const initialized = await LockService.isInitialized(repo);
+    if (initialized && netReady(repo)) {
       // fetch+gc+push on the NET worker (reads use a separate one, so this can never
       // delay the UI). gc is also where the queue promotes us, so `granted` is
       // "files that just became yours".
@@ -379,6 +382,17 @@ async function pollActiveRepo() {
       granted = (r && r.granted) || [];
       noteNetResult(repo, r);
       notePushRefused(repo, r);
+    } else if (!initialized && netReady(repo) && repoAccess.shouldProbe(repo)) {
+      // Without coordination there is no registry fetch to reveal revoked credentials.
+      // Probe once on the existing poll cadence so cached remote-tracking branches cannot
+      // impersonate live access forever. Bounded and async: it never blocks local status.
+      const remotes = await gitSvc.remotes(repo).catch(() => []);
+      const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+      if (remote) {
+        const probe = await gitSvc.probeRemoteAccess(repo, remote, 4000);
+        repoAccess.noteGit(repo, probe);
+        noteNetResult(repo, { hasRemote: true, fetched: !!(probe && probe.ok), pushed: null });
+      }
     }
     const summary = await LockService.summary(repo);
     // Publish the working copy of everything this person holds, so teammates opening one of
@@ -682,6 +696,9 @@ function shutdown() {
   if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
   try { updater.stop(); } catch { /* ignore */ }
   try { disposeLockWorkers(); } catch { /* ignore */ }
+  // Usage scans live in their own persistent worker too. Reject pending IPC promptly and
+  // ask it to stop; the hard exit below remains the final bound for a synchronous read.
+  try { require('./usage-service').dispose(); } catch { /* ignore */ }
   if (tray) {
     try { tray.destroy(); } catch { /* ignore */ }
     tray = null;

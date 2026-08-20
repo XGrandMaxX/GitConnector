@@ -54,6 +54,39 @@ function runFetch(argv, opts) {
   return runGit(['fetch', '--quiet', '--no-tags', ...argv], opts);
 }
 
+/** A combined fetch only needs splitting when one requested branch is genuinely absent. */
+function fetchMissingRemoteRef(detail) {
+  return /couldn['’]?t find remote ref|remote ref .* not found|no such ref was fetched/i
+    .test(String(detail || ''));
+}
+
+/** A local remote-tracking ref lost a race or is temporarily locked by another Git process. */
+function fetchRefLockFailure(detail) {
+  return /incorrect old value provided|cannot lock ref|failed to lock/i.test(String(detail || ''));
+}
+
+/** Authentication/authorisation failures are surfaced separately from ordinary outages. */
+function fetchAccessDenied(detail) {
+  const text = String(detail || '');
+  // SSH appends the generic "Could not read from remote repository / correct access
+  // rights" footer to DNS and transport failures too. Those are reachability failures,
+  // not evidence that somebody's repository membership was revoked, so the allowlist
+  // below deliberately does not include that footer. Do not reject a combined log just
+  // because it also contains a network error: a later retry can contain a definitive
+  // authentication failure, which must win.
+  return [
+    /authentication failed|access denied|not authorized|unauthorized/i,
+    /permission denied\s*\([^)]*(?:publickey|password|keyboard-interactive)[^)]*\)/i,
+    /remote:.*permission denied/i,
+    // Bare numbers are not auth verdicts: SSH can report "port 403: Connection timed
+    // out". Require an HTTP/error/status context (or the standard reason phrase).
+    /(?:\bhttp(?:\/[\d.]+)?(?:\s+status)?|\b(?:status(?:\s+code)?|response\s+code|returned\s+error|error))\s*[:=]?\s*40[13]\b/i,
+    /\b(?:401\s+unauthorized|403\s+forbidden)\b|could not read username|repository not found|project not found/i,
+    /project .* could not be found|could not be found.*permission/i,
+    /does not exist or you do not have access|not allowed to download/i,
+  ].some((re) => re.test(text));
+}
+
 /**
  * Is this a well-formed ref name, by git's own rules?
  *
@@ -352,6 +385,12 @@ class GitStore {
     if (!sha) return false;
     return runGit(['update-ref', this.localRef, sha], { cwd: this.root }).ok;
   }
+
+  /** Compare-and-swap the local registry ref. Kept separate for deterministic race tests. */
+  _casLocal(commit, expected) {
+    return runGit(['update-ref', this.localRef, commit, expected || ''], { cwd: this.root });
+  }
+
   remoteTip() {
     return this._rev(this.remoteRef);
   }
@@ -361,19 +400,64 @@ class GitStore {
 
   // ---- network -----------------------------------------------------------
 
+  /** Kept as a method so the failure/retry policy can be tested without touching a server. */
+  _runFetch(argv, opts) {
+    return runFetch(argv, opts);
+  }
+
   /**
    * Fetch the sync branch + integration branch. Best-effort, tolerant of a branch
    * not existing yet on the remote (each refspec is fetched independently so a
    * missing sync branch doesn't stop the integration branch from refreshing).
-   * Returns true if at least one refspec fetched.
+   * Returns true when the remote accepted at least one refspec (proof that repository
+   * access still exists). `lastFetchResult.registryFetched` is stricter: it is true only
+   * when this pass actually refreshed the coordination ref, which destructive cleanup
+   * must require before acting on the registry snapshot.
    */
-  fetch(timeoutMs) {
-    if (!this.hasRemote()) return false;
+  fetch(timeoutMs, opts = {}) {
+    if (typeof opts === 'boolean') opts = { hasRemote: opts };
+    const hasRemote = typeof opts.hasRemote === 'boolean' ? opts.hasRemote : this.hasRemote();
+    if (!hasRemote) {
+      this.lastFetchResult = {
+        ok: false,
+        accessProven: false,
+        registryFetched: false,
+        integrationFetched: false,
+        reason: 'no-remote',
+        accessDenied: false,
+        detail: '',
+      };
+      return false;
+    }
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
     const sync = `+${this.branch}:${this.remoteRef}`;
     const integ = this.integrationBranch
       ? `+${this.integrationBranch}:refs/remotes/${this.remote}/${this.integrationBranch}`
       : null;
+    const tried = [];
+    const attempt = (refspecs) => {
+      const r = this._runFetch([this.remote, ...refspecs], { cwd: this.root, timeoutMs: t });
+      tried.push(r);
+      return r;
+    };
+    let registryFetched = false;
+    let integrationFetched = false;
+    const finish = (accessProven, reason) => {
+      const detail = tried.map((r) => r.stderr || '').filter(Boolean).join('\n');
+      const accessDenied = !accessProven && fetchAccessDenied(detail);
+      this.lastFetchResult = {
+        // `ok` remains the broad, backwards-compatible reachability verdict. Callers that
+        // mutate coordination state use the two explicit fields below.
+        ok: accessProven,
+        accessProven,
+        registryFetched,
+        integrationFetched,
+        reason: accessDenied ? 'access-denied' : reason,
+        accessDenied,
+        detail,
+      };
+      return accessProven;
+    };
     // One connection instead of two. Measured on this project's real remote, two
     // sequential fetches cost ~5s and a single combined one ~2.5s - and this runs on
     // every poll, so it is half the delay before you see a teammate's lock.
@@ -381,35 +465,52 @@ class GitStore {
     // fetched history, and on a repository that tags releases that is real extra
     // negotiation and objects on every poll. The registry has no tags to miss.
     if (integ) {
-      let both = runFetch([this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      let both = attempt([sync, integ]);
       // A lost ref race is not a reason to give up on the combined form. It used to be
       // read as "the combined fetch failed", which sent the pass down the fallback path
       // and spent TWO more fetches on work the first one had already done - a race
       // costing three round trips instead of one, on a poll that runs every eight
       // seconds. One retry first; only a real failure falls through.
-      if (!both.ok && /incorrect old value provided|cannot lock ref|failed to lock/i.test(both.stderr || '')) {
-        both = runFetch([this.remote, sync, integ], { cwd: this.root, timeoutMs: t });
+      if (!both.ok && fetchRefLockFailure(both.stderr)) {
+        both = attempt([sync, integ]);
       }
-      if (both.ok) return true;
+      if (both.ok) {
+        registryFetched = true;
+        integrationFetched = true;
+        return finish(true, 'ok');
+      }
       // A branch that does not exist on the remote yet fails the whole combined fetch,
-      // so fall back to fetching each independently (the original behaviour).
+      // so fall back to fetching each independently (the original behaviour). Every
+      // OTHER failure applies to the whole remote: retrying both refspecs separately only
+      // turns one authentication error or network timeout into three sequential waits.
+      // A persistent lock belongs to one local destination ref, not to the remote. Split
+      // after the combined retry too: the integration ref can still refresh even while the
+      // registry ref is held by a concurrent app/hook process. Treating that as a total
+      // fetch failure would stop the verified-access lease despite a healthy repository.
+      if (!fetchMissingRemoteRef(both.stderr) && !fetchRefLockFailure(both.stderr)) {
+        return finish(false, 'failed');
+      }
     }
     let any = false;
-    const one = (refspec) => {
-      let r = runFetch([this.remote, refspec], { cwd: this.root, timeoutMs: t });
+    const one = (refspec, kind) => {
+      let r = attempt([refspec]);
       // Somebody else moved the same remote-tracking ref between git reading it and
       // writing it. Somebody else is the desktop app's Fetch button, or a Claude Code
       // hook in its own process - nothing an in-process lock can reach. Nothing is
       // damaged either way; the loser simply read a stale value. One more go.
-      if (!r.ok && /incorrect old value provided|cannot lock ref|failed to lock/i.test(r.stderr || '')) {
-        r = runFetch([this.remote, refspec], { cwd: this.root, timeoutMs: t });
+      if (!r.ok && fetchRefLockFailure(r.stderr)) {
+        r = attempt([refspec]);
       }
-      if (r.ok) any = true;
+      if (r.ok) {
+        any = true;
+        if (kind === 'registry') registryFetched = true;
+        if (kind === 'integration') integrationFetched = true;
+      }
       return r.ok;
     };
-    one(sync);
-    if (integ) one(integ);
-    return any;
+    one(sync, 'registry');
+    if (integ) one(integ, 'integration');
+    return finish(any, any ? 'ok' : 'failed');
   }
 
   /**
@@ -419,20 +520,25 @@ class GitStore {
    * the same race safety as a fast-forward: if someone pushed in between, the lease
    * fails, we fetch + union + retry, so no one's locks are lost.
    */
-  push(timeoutMs, attempts = 5) {
-    if (!this.hasRemote()) return { ok: false, reason: 'no-remote' };
+  push(timeoutMs, attempts = 5, opts = {}) {
+    // Options may be supplied as the second argument by ordinary callers; keep the numeric
+    // retry argument for the internal/testing API that predates it.
+    if (attempts && typeof attempts === 'object') { opts = attempts; attempts = 5; }
+    if (typeof opts === 'boolean') opts = { hasRemote: opts };
+    const hasRemote = typeof opts.hasRemote === 'boolean' ? opts.hasRemote : this.hasRemote();
+    if (!hasRemote) return { ok: false, reason: 'no-remote' };
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
     // Nothing of ours to publish: skip the network entirely. Two local rev-parse calls
     // replace a ~2s push on every idle poll. `skipped` matters to the caller - a skipped
     // push must not be counted as "the remote is reachable", or an offline machine would
     // look healthy forever and never back off.
-    if (this.localTip() && this.localTip() === this.remoteTip()) {
+    let tip = this.localTip();
+    if (!tip) return { ok: true, reason: 'nothing-to-push' };
+    let remoteExpected = this.remoteTip();
+    if (tip === remoteExpected) {
       return { ok: true, reason: 'up-to-date', skipped: true };
     }
     for (let i = 0; i < attempts; i++) {
-      const tip = this.localTip();
-      if (!tip) return { ok: true, reason: 'nothing-to-push' };
-      const remoteExpected = this.remoteTip();
       const args = ['push', '--quiet'];
       if (remoteExpected) args.push(`--force-with-lease=${this.remotePushRef}:${remoteExpected}`);
       args.push(this.remote, `${this.localRef}:${this.remotePushRef}`);
@@ -440,11 +546,14 @@ class GitStore {
       if (r.ok) return { ok: true };
       if (r.timedOut) return { ok: false, reason: 'timeout' };
       // Lease failed or rejected: pull the other side in, union, and retry.
-      this.fetch(t);
+      this.fetch(t, { hasRemote: true });
       const merged = this.reconcile();
       if (!merged.changed && i > 0) {
         return { ok: false, reason: 'rejected', detail: r.stderr };
       }
+      tip = this.localTip();
+      if (!tip) return { ok: true, reason: 'nothing-to-push' };
+      remoteExpected = this.remoteTip();
     }
     return { ok: false, reason: 'exhausted-retries' };
   }
@@ -574,8 +683,17 @@ class GitStore {
     if (p.endsWith('.json')) {
       const ra = this._readBlobJson(ea.sha);
       const rb = this._readBlobJson(eb.sha);
-      let ua = ra && ra.updatedAt ? Date.parse(ra.updatedAt) : 0;
-      let ub = rb && rb.updatedAt ? Date.parse(rb.updatedAt) : 0;
+      // Presence records from 0.31.x predate `updatedAt` and heartbeat with `at` only.
+      // A newer legacy active heartbeat must be able to beat an inactive lease tombstone
+      // written by a new client; otherwise an upgraded teammate can permanently erase a
+      // still-authorised old client from the team roster on every union.
+      const recordStamp = (record) => {
+        if (!record) return 0;
+        const raw = record.updatedAt || (p.startsWith('presence/') ? record.at : null);
+        return raw ? Date.parse(raw) || 0 : 0;
+      };
+      let ua = recordStamp(ra);
+      let ub = recordStamp(rb);
       // A shared-settings record dated well into the future cannot be allowed to WIN the
       // merge: that is precisely how a bad clock or a forged record shrugs off every later
       // retraction (config.sharedFile refuses such a record on read - the merge has to
@@ -614,6 +732,32 @@ class GitStore {
     } catch {
       return null;
     }
+  }
+
+  /** Read many JSON blobs with one git process (owner-set CAS guards can cover hundreds). */
+  _readBlobJsonBatch(shas) {
+    const wanted = [...new Set((shas || []).filter(Boolean))];
+    const out = new Map();
+    if (!wanted.length) return out;
+    const r = runGitBuffer(['cat-file', '--batch'], {
+      cwd: this.root,
+      input: wanted.join('\n') + '\n',
+    });
+    const buf = r.stdout;
+    let off = 0;
+    while (off < buf.length) {
+      const nl = buf.indexOf(0x0a, off);
+      if (nl < 0) break;
+      const header = buf.slice(off, nl).toString('utf8').split(' ');
+      if (header.length < 3) break;
+      const size = parseInt(header[2], 10);
+      if (!Number.isFinite(size)) break;
+      const start = nl + 1;
+      const raw = buf.slice(start, start + size).toString('utf8');
+      try { out.set(header[0], JSON.parse(raw)); } catch { out.set(header[0], null); }
+      off = start + size + 1;
+    }
+    return out;
   }
 
   /** Build a tree object from a Map<path, {mode, sha}> using a temp index. */
@@ -725,7 +869,7 @@ class GitStore {
     }
     const tip = this.localTip();
     if (!tip) {
-      this._snap = { tip: null, at: now, stamp, map: new Map() };
+      this._snap = { tip: null, at: now, stamp, map: new Map(), entries: new Map() };
       return this._snap.map;
     }
     if (this._snap && this._snap.tip === tip) {
@@ -760,7 +904,7 @@ class GitStore {
     }
     // Re-stamp AFTER reading: if the ref moved while we were reading, the stamp we
     // store is the old one and the next call re-reads rather than trusting a torn view.
-    this._snap = { tip, at: now, stamp, map };
+    this._snap = { tip, at: now, stamp, map, entries };
     return map;
   }
 
@@ -775,6 +919,53 @@ class GitStore {
     return v === undefined ? null : v;
   }
 
+  /**
+   * Read content together with the tree object id that versions it.
+   *
+   * A caller can pass the oid back as `expectedOid` on a write. write() checks it inside
+   * every compare-and-swap attempt, so a decision made from an old GC snapshot can never
+   * overwrite a newer claim that appeared while the decision was being computed.
+   */
+  readVersioned(storePath) {
+    const map = this._snapshot();
+    const entry = this._snap && this._snap.entries && this._snap.entries.get(storePath);
+    const content = map.get(storePath);
+    return {
+      content: content === undefined ? null : content,
+      oid: entry && entry.sha ? entry.sha : null,
+    };
+  }
+
+  /** Tip backing the current coherent snapshot, for whole-decision CAS guards. */
+  captureSnapshotTip() {
+    this._snapshot();
+    return this._snap ? this._snap.tip : null;
+  }
+
+  /**
+   * Capture the exact set of JSON records owned by `owner` under the supplied prefixes.
+   *
+   * This is a predicate/set guard, not just a list of paths the caller already knows.
+   * Access-lease retirement uses it so a brand-new or re-owned lock path created after
+   * the stale-owner snapshot is visible on the next ref-CAS attempt and cancels the WHOLE
+   * retirement. A list of expected OIDs alone cannot notice a path that did not exist yet.
+   */
+  captureOwnerRecordSet(owner, prefixes) {
+    const map = this._snapshot();
+    const wanted = (Array.isArray(prefixes) ? prefixes : [prefixes]).filter(Boolean);
+    const entries = [];
+    for (const [p, content] of map) {
+      if (!wanted.some((prefix) => p.startsWith(prefix))) continue;
+      let record = null;
+      try { record = JSON.parse(content); } catch { /* a corrupt record is not activity */ }
+      if (!record || record.owner !== owner) continue;
+      const entry = this._snap && this._snap.entries && this._snap.entries.get(p);
+      entries.push({ path: p, oid: entry && entry.sha ? entry.sha : null });
+    }
+    entries.sort((a, b) => a.path.localeCompare(b.path));
+    return { owner, prefixes: wanted, entries };
+  }
+
   /** List store paths under a prefix (e.g. "locks/"). */
   listPrefix(prefix) {
     const out = [];
@@ -787,19 +978,110 @@ class GitStore {
   /**
    * Apply a batch of changes to the store as one commit, updating the local ref
    * with compare-and-swap so concurrent writers on the same machine can't lose data.
-   * changes: Array<{ path, content } | { path, remove:true }>
-   * Returns the new commit sha.
+   * changes: Array<{ path, content } | { path, remove:true }>, optionally with
+   * `expectedTip` for the snapshot backing an entire decision,
+   * `expectedOid` for a compare-and-swap guard on that individual record,
+   * `expectedOids: [{path, oid}]` for a multi-record decision guard, and/or
+   * `expectedOwnerSets` containing snapshots returned by captureOwnerRecordSet().
+   * Returns the new commit sha, or `{sha, applied, skipped}` with `details:true`.
    */
-  write(changes, message) {
-    // A domain on top of this store may need to keep a derived file in step with what is
-    // being written. Doing it here means it rides in the SAME commit and cannot be
-    // forgotten by one of the many call sites.
-    if (typeof this.augment === 'function') {
-      try { changes = this.augment(changes) || changes; } catch { /* never block a write */ }
-    }
+  write(changes, message, options = {}) {
+    const requested = Array.isArray(changes) ? changes.slice() : [];
+    const detailed = !!(options && options.details);
     this._invalidate();
     for (let attempt = 0; attempt < 8; attempt++) {
       const tip = this.localTip(); // may be null on first ever write
+      // Record-level guards close the gap between a GC decision and this write. They are
+      // checked AGAIN on every ref-CAS retry: if another process replaces claim X with a new
+      // claim Y, the failed ref CAS moves us to Y's tip and its different blob oid causes the
+      // stale tombstone for X to be skipped. One ls-tree covers the whole guarded batch.
+      const ownerSetGuards = requested.flatMap((ch) =>
+        Array.isArray(ch.expectedOwnerSets) ? ch.expectedOwnerSets : []);
+      let guardedEntries = null;
+      if (requested.some((ch) =>
+        Object.prototype.hasOwnProperty.call(ch, 'expectedOid') ||
+        (Array.isArray(ch.expectedOids) && ch.expectedOids.length) ||
+        (Array.isArray(ch.expectedOwnerSets) && ch.expectedOwnerSets.length))) {
+        guardedEntries = tip ? this._lsTree(tip) : new Map();
+      }
+      // Build one parsed view for every owner-set guard in this attempt. The descriptor
+      // deliberately selects records by JSON owner rather than by known paths: whole-file
+      // locks are keyed only by file, so a newly claimed path cannot be predicted from the
+      // stale-owner snapshot. cat-file --batch keeps this at one Git process even for a
+      // large registry.
+      let guardedOwnerRecords = [];
+      if (ownerSetGuards.length) {
+        const prefixes = [...new Set(ownerSetGuards.flatMap((set) =>
+          Array.isArray(set && set.prefixes) ? set.prefixes : []))].filter(Boolean);
+        const candidates = [...(guardedEntries || new Map())]
+          .filter(([p]) => prefixes.some((prefix) => p.startsWith(prefix)));
+        const parsed = this._readBlobJsonBatch(candidates.map(([, entry]) => entry && entry.sha));
+        guardedOwnerRecords = candidates.map(([p, entry]) => ({
+          path: p,
+          oid: entry && entry.sha ? entry.sha : null,
+          record: entry && entry.sha ? parsed.get(entry.sha) : null,
+        }));
+      }
+      const ownerSetMatches = new Map();
+      const matchesOwnerSet = (set) => {
+        if (ownerSetMatches.has(set)) return ownerSetMatches.get(set);
+        const prefixes = Array.isArray(set && set.prefixes) ? set.prefixes.filter(Boolean) : [];
+        if (!set || !set.owner || !prefixes.length || !Array.isArray(set.entries)) {
+          ownerSetMatches.set(set, false);
+          return false;
+        }
+        const expected = new Map(set.entries
+          .filter((entry) => entry && entry.path)
+          .map((entry) => [entry.path, entry.oid || null]));
+        const current = new Map(guardedOwnerRecords
+          .filter((entry) => entry.record && entry.record.owner === set.owner &&
+            prefixes.some((prefix) => entry.path.startsWith(prefix)))
+          .map((entry) => [entry.path, entry.oid]));
+        const matches = expected.size === current.size &&
+          [...expected].every(([p, oid]) => current.get(p) === oid);
+        ownerSetMatches.set(set, matches);
+        return matches;
+      };
+      const active = [];
+      const skipped = [];
+      for (const ch of requested) {
+        if (Object.prototype.hasOwnProperty.call(ch, 'expectedTip') && tip !== ch.expectedTip) {
+          skipped.push(ch.path);
+          continue;
+        }
+        if (Object.prototype.hasOwnProperty.call(ch, 'expectedOid')) {
+          const entry = guardedEntries && guardedEntries.get(ch.path);
+          const currentOid = entry && entry.sha ? entry.sha : null;
+          if (currentOid !== ch.expectedOid) { skipped.push(ch.path); continue; }
+        }
+        let relatedChanged = false;
+        for (const expected of Array.isArray(ch.expectedOids) ? ch.expectedOids : []) {
+          if (!expected || !expected.path) continue;
+          const entry = guardedEntries && guardedEntries.get(expected.path);
+          const currentOid = entry && entry.sha ? entry.sha : null;
+          if (currentOid !== expected.oid) { relatedChanged = true; break; }
+        }
+        if (!relatedChanged) {
+          for (const expectedSet of Array.isArray(ch.expectedOwnerSets) ? ch.expectedOwnerSets : []) {
+            if (!matchesOwnerSet(expectedSet)) { relatedChanged = true; break; }
+          }
+        }
+        if (relatedChanged) { skipped.push(ch.path); continue; }
+        active.push(ch);
+      }
+      if (!active.length) {
+        const result = { sha: tip, applied: [], skipped };
+        return detailed ? result : tip;
+      }
+
+      // A domain on top of this store may need to keep a derived file in step with what is
+      // being written. Augment AFTER filtering guards and on every retry, so the derived
+      // index describes the actual new tip rather than a stale tombstone that was skipped.
+      let attemptChanges = active;
+      if (typeof this.augment === 'function') {
+        try { attemptChanges = this.augment(active) || active; } catch { /* never block a write */ }
+      }
+
       const idx = this._tempIndexPath();
       const env = { GIT_INDEX_FILE: idx };
       try {
@@ -814,7 +1096,7 @@ class GitStore {
         // so the bytes stay exactly what --stdin used to hash), and --index-info applies
         // every add and removal in one process. Removing an absent path is a no-op, same
         // as --force-remove was.
-        const writes = changes.filter((ch) => !ch.remove);
+        const writes = attemptChanges.filter((ch) => !ch.remove);
         let shas = [];
         if (writes.length) {
           const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gcstore-'));
@@ -837,10 +1119,10 @@ class GitStore {
             throw new Error(`GitStore.write: hashed ${shas.length} of ${writes.length} blobs`);
           }
         }
-        if (changes.length) {
+        if (attemptChanges.length) {
           const lines = [];
           let w = 0;
-          for (const ch of changes) {
+          for (const ch of attemptChanges) {
             if (ch.remove) lines.push(`0 0000000000000000000000000000000000000000\t${ch.path}`);
             else lines.push(`100644 ${shas[w++]} 0\t${ch.path}`);
           }
@@ -858,13 +1140,14 @@ class GitStore {
 
         // Compare-and-swap: only move the ref if it still points at `tip`
         // (empty oldvalue = "must not exist yet" for the first-ever write).
-        const casArgs = ['update-ref', this.localRef, commit, tip || ''];
-        const cas = runGit(casArgs, { cwd: this.root });
+        const cas = this._casLocal(commit, tip);
         if (cas.ok) {
           this._invalidate(); // the very next read must see what we just wrote
-          return commit;
+          const result = { sha: commit, applied: active.map((ch) => ch.path), skipped };
+          return detailed ? result : commit;
         }
         // Someone else moved the ref; retry on the new tip.
+        this._invalidate();
       } finally {
         try { fs.unlinkSync(idx); } catch { /* ignore */ }
       }
@@ -953,4 +1236,4 @@ class GitStore {
   }
 }
 
-module.exports = { GitStore };
+module.exports = { GitStore, fetchAccessDenied, fetchMissingRemoteRef };

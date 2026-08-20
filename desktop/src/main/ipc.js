@@ -6,6 +6,7 @@
  */
 
 const path = require('path');
+const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
 const hidden = require('./hidden');
@@ -134,7 +135,12 @@ function registerIpc(ipcMain, { repoManager }) {
         })
         .catch(() => []);
     }
-    return { branch, status, locks, coordination, commitCount, refsSig, stale };
+    return {
+      branch, status, locks, coordination, commitCount, refsSig, stale,
+      // Never infer access from cached remote-tracking refs: those stay on disk forever
+      // after an account is removed, which is exactly why the stale branch/team UI lied.
+      repositoryAccess: repoAccess.get(repo),
+    };
   });
 
   // ---- git reads ---------------------------------------------------------
@@ -229,11 +235,26 @@ function registerIpc(ipcMain, { repoManager }) {
   handleMut('git:stashPush', ({ repo, files }) => gitSvc.stashPush(repo, files));
   handleMut('git:stashRestore', ({ repo, sha, files, drop }) => gitSvc.stashRestore(repo, sha, files, { drop }));
   handleMut('git:stashDrop', ({ repo, sha }) => gitSvc.stashDrop(repo, sha));
-  handle('git:fetch', ({ repo, remote, all }) => gitSvc.fetch(repo, { remote, all }));
-  handle('git:pull', ({ repo, remote, branch, rebase, stash }) =>
-    gitSvc.pull(repo, { remote, branch, rebase, stash }));
-  handle('git:push', ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) =>
-    gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }));
+  handle('git:fetch', async ({ repo, remote, all }) => {
+    const r = await gitSvc.fetch(repo, { remote, all });
+    repoAccess.noteGit(repo, r);
+    return r;
+  });
+  handle('git:pull', async ({ repo, remote, branch, rebase, stash }) => {
+    const r = await gitSvc.pull(repo, { remote, branch, rebase, stash });
+    // A failed pull may be a merge conflict or a local filesystem permission error,
+    // neither of which says repository access was revoked. Its successful fetch does
+    // prove access, but on failure only a pure Fetch/Sync/ls-remote may classify denial.
+    if (r && r.ok) repoAccess.grant(repo);
+    return r;
+  });
+  handle('git:push', async ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) => {
+    const r = await gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource });
+    // Success proves access. A push-only 403 can be branch protection rather than loss of
+    // repository access, so failures are left for Fetch/Sync to classify.
+    if (r && r.ok) repoAccess.grant(repo);
+    return r;
+  });
   // Free-form git, typed by the user in the console view.
   handle('git:run', ({ repo, argv }) => gitSvc.runUserGit(repo, argv));
   // The git hook that protects people who never open this app.
@@ -263,13 +284,21 @@ function registerIpc(ipcMain, { repoManager }) {
   });
   handle('hooks:uninstall', ({ repo }) => gitHooks.uninstall(repo));
   handle('git:remotes', ({ repo }) => gitSvc.remotes(repo));
-  handle('git:addRemote', ({ repo, name, url }) => gitSvc.addRemote(repo, name, url));
-  handleMut('git:setRemoteUrl', ({ repo, name, url }) => gitSvc.setRemoteUrl(repo, name, url));
+  handle('git:addRemote', async ({ repo, name, url }) => {
+    const r = await gitSvc.addRemote(repo, name, url);
+    if (r && r.ok) repoAccess.clear(repo);
+    return r;
+  });
+  handleMut('git:setRemoteUrl', async ({ repo, name, url }) => {
+    const r = await gitSvc.setRemoteUrl(repo, name, url);
+    if (r && r.ok) repoAccess.clear(repo);
+    return r;
+  });
   handleMut('git:deleteRemoteBranch', ({ repo, remote, branch }) => gitSvc.deleteRemoteBranch(repo, remote, branch));
   // Not 'claude:*': the reader is one connector among however many come later, and the
   // renderer draws whatever the list returns.
   handle('ai:usage', ({ repo, resets }) =>
-    require('./connectors').usageAll(repo, { resets }));
+    require('./usage-service').get(repo, { resets }));
   handle('git:wipRead', ({ repo, owner, file }) => require('./wip').read(repo, owner, file));
   handle('git:conflictInfo', ({ repo, file }) => gitSvc.conflictInfo(repo, file));
   handleMut('git:resolveConflict', ({ repo, file, side }) => gitSvc.resolveConflict(repo, file, side));
