@@ -57,6 +57,12 @@ async function main() {
   let st = await gitSvc.status(repo);
   check('detects modified file', st.unstaged.some((f) => f.path === 'src/a.js'), JSON.stringify(st.unstaged));
   check('detects untracked file', st.untracked.includes('src/b.js'), JSON.stringify(st.untracked));
+  const combined = await gitSvc.statusAndBranch(repo);
+  check('combined overview returns branch and status in one read',
+    combined.branch.branch === 'main' &&
+      combined.status.unstaged.some((f) => f.path === 'src/a.js') &&
+      combined.status.untracked.includes('src/b.js'),
+    JSON.stringify(combined));
 
   await gitSvc.stage(repo, ['src/a.js']);
   st = await gitSvc.status(repo);
@@ -98,6 +104,21 @@ async function main() {
     JSON.stringify(brHidden.remote.map((b) => b.name)));
   check('other remote branches still listed', brHidden.remote.some((b) => b.name === 'origin/main'),
     JSON.stringify(brHidden.remote.map((b) => b.name)));
+
+  const sourceSig = await gitSvc.refsSignature(repo);
+  const sourceCount = await gitSvc.commitCount(repo);
+  const headForBeat = git(repo, ['rev-parse', 'HEAD']);
+  const treeForBeat = git(repo, ['rev-parse', 'HEAD^{tree}']);
+  const heartbeatCommit = git(repo, ['commit-tree', treeForBeat, '-p', headForBeat, '-m', 'coord heartbeat']);
+  git(repo, ['update-ref', 'refs/remotes/origin/claude-connector', heartbeatCommit]);
+  check('coordination heartbeat does not invalidate the source refs signature',
+    (await gitSvc.refsSignature(repo)) === sourceSig);
+  check('coordination heartbeat does not inflate the commit count',
+    (await gitSvc.commitCount(repo)) === sourceCount);
+  git(repo, ['update-ref', 'refs/heads/signature-probe', 'HEAD']);
+  check('a real source ref still changes the refs signature',
+    (await gitSvc.refsSignature(repo)) !== sourceSig);
+  git(repo, ['update-ref', '-d', 'refs/heads/signature-probe']);
 
   // remote name + URL for the Push dialog dropdown
   const rinfo = await gitSvc.remoteInfo(repo);
@@ -3993,8 +4014,24 @@ async function main() {
     check('wip: ...and is told when it was published', !!got.at, JSON.stringify(got.at));
 
     // Nothing changed since: no push at all, so the poll costs nothing while somebody thinks.
-    pr = await wip.publish(A, OWNER, mine);
+    const traceFile = P.join(wroot, 'idle-wip-trace.json');
+    const oldTrace = process.env.GIT_TRACE2_EVENT;
+    process.env.GIT_TRACE2_EVENT = traceFile;
+    try { pr = await wip.publish(A, OWNER, mine); }
+    finally {
+      if (oldTrace === undefined) delete process.env.GIT_TRACE2_EVENT;
+      else process.env.GIT_TRACE2_EVENT = oldTrace;
+    }
     check('wip: an unchanged file is not republished', pr.pushed === 0, JSON.stringify(pr));
+    const idleTrace = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8') : '';
+    check('wip: an unchanged poll does not hash, build commits or push',
+      !/hash-object|commit-tree|\"push\"/.test(idleTrace),
+      idleTrace.split('\n').filter((line) => /hash-object|commit-tree|\"push\"/.test(line)).join('\n').slice(0, 500));
+
+    // Displacing the heavier stat/hash cache must not forget the tiny ownership ledger for
+    // a ref that is really live on the server. Otherwise returning to this repo could never
+    // withdraw that old WIP copy. Empty fake roots exercise LRU eviction without more Git.
+    for (let i = 0; i < 30; i++) await wip.publish(P.join(wroot, `cache-evict-${i}`), OWNER, []);
 
     // Back to what HEAD holds: there is no work in progress, so the copy is withdrawn.
     fs.writeFileSync(P.join(A, 'Player.cs'), 'class Player {}\n');

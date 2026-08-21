@@ -204,11 +204,12 @@ async function upstreamStale(repo, { remote = 'origin', integrationBranch = '' }
   return files;
 }
 
-async function status(repo) {
-  const raw = await out(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+function emptyStatus() {
+  return { staged: [], unstaged: [], untracked: [], conflicted: [] };
+}
+
+function parseStatusParts(parts) {
   const res = { staged: [], unstaged: [], untracked: [], conflicted: [] };
-  if (!raw) return res;
-  const parts = raw.split(NUL);
   for (let i = 0; i < parts.length; i++) {
     const entry = parts[i];
     if (!entry) continue;
@@ -233,6 +234,54 @@ async function status(repo) {
   return res;
 }
 
+async function status(repo) {
+  const raw = await out(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  return raw ? parseStatusParts(raw.split(NUL)) : emptyStatus();
+}
+
+/**
+ * Branch counters and working-tree status from one git process.
+ *
+ * `git status --branch` already computes the current branch, upstream and ahead/behind while
+ * walking the index. Asking branchInfo() and status() separately repeated that setup and used
+ * three or four git.exe launches on every overview poll. The v1 -z body is exactly the format
+ * status() already parses, prefixed by one NUL-terminated `##` record.
+ */
+async function statusAndBranch(repo) {
+  const raw = await out(repo, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all']);
+  if (raw === null) return { branch: { branch: 'HEAD', ahead: 0, behind: 0, upstream: null }, status: emptyStatus() };
+  const parts = raw ? raw.split(NUL) : [];
+  let header = parts.shift() || '## HEAD (no branch)';
+  header = header.replace(/^##\s*/, '')
+    .replace(/^No commits yet on\s+/, '')
+    .replace(/^Initial commit on\s+/, '');
+  const info = { branch: '(detached)', ahead: 0, behind: 0, upstream: null };
+  if (!/^HEAD \(no branch\)/.test(header)) {
+    const tracking = /^(.*?)\.\.\.(.*?)(?: \[(.*?)\])?$/.exec(header);
+    if (tracking) {
+      info.branch = tracking[1];
+      info.upstream = tracking[2];
+      for (const bit of String(tracking[3] || '').split(',')) {
+        if (/\bgone\b/.test(bit)) info.upstream = null;
+        const m = /\b(ahead|behind)\s+(\d+)/.exec(bit);
+        if (m) info[m[1]] = parseInt(m[2], 10) || 0;
+      }
+    } else {
+      info.branch = header || '(detached)';
+    }
+  }
+  // Match branchInfo's useful no-upstream badge. This is the uncommon path; repositories
+  // with an upstream finish after the single status process above.
+  if (!info.upstream && info.branch !== '(detached)') {
+    const remotes = await out(repo, ['remote']);
+    if (remotes) {
+      const n = await out(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes']);
+      info.ahead = parseInt(n, 10) || 0;
+    }
+  }
+  return { branch: info, status: parseStatusParts(parts) };
+}
+
 /**
  * Commits on one side of the sync line but not the other.
  *
@@ -251,8 +300,10 @@ async function syncState(repo) {
     out(repo, ['rev-list', '--branches', '--not', '--remotes']),
     // The registry branch is our own bookkeeping and is excluded from the graph, so it
     // must not be counted as something waiting to be pulled either.
-    out(repo, ['rev-list', '--remotes', '--not', '--branches',
-      '--exclude=refs/remotes/*/claude-connector']),
+    // `--exclude` applies to the NEXT pseudo-ref option, so it has to precede
+    // `--remotes`; after it, Git silently ignored the exclusion.
+    out(repo, ['rev-list', '--exclude=refs/remotes/*/claude-connector',
+      '--remotes', '--not', '--branches']),
   ]);
   return { unpushed: toSet(mine), incoming: toSet(theirs) };
 }
@@ -264,9 +315,12 @@ async function syncState(repo) {
  * showing it is to say how much history there is, and a capped list cannot.
  */
 async function commitCount(repo) {
-  const raw = await out(repo, ['rev-list', '--count', '--all',
+  // As with log(), exclusions must come before --all. Besides making the number correct,
+  // this keeps coordination heartbeats from making an otherwise idle repository appear
+  // to gain commits forever.
+  const raw = await out(repo, ['rev-list', '--count',
     '--exclude=refs/remotes/*/claude-connector', '--exclude=refs/claude-connector/*',
-    '--exclude=refs/heads/claude-connector', '--exclude=refs/remotes/*/HEAD']);
+    '--exclude=refs/heads/claude-connector', '--exclude=refs/remotes/*/HEAD', '--all']);
   const n = parseInt(raw, 10);
   return Number.isFinite(n) ? n : 0;
 }
@@ -345,7 +399,18 @@ async function log(repo, limit = 200) {
 
 /** A cheap fingerprint of every branch ref and its tip - one git call, no per-branch work. */
 async function refsSignature(repo) {
-  return (await out(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes'])) || '';
+  const raw = (await out(repo, [
+    'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes',
+  ])) || '';
+  // The coordination registry advances for presence heartbeats even when no source ref
+  // moved. Including it invalidated the branch sidebar, history and commit-count caches on
+  // every sync, turning an eight-second heartbeat into several unnecessary Git processes.
+  return raw.split('\n').filter((line) => {
+    const ref = line.split(' ', 1)[0];
+    return !/^refs\/heads\/claude-connector$/.test(ref) &&
+      !/^refs\/remotes\/[^/]+\/claude-connector$/.test(ref) &&
+      !/^refs\/claude-connector\//.test(ref);
+  }).join('\n');
 }
 
 async function branches(repo) {
@@ -1523,6 +1588,7 @@ module.exports = {
   aheadBehind,
   upstreamStale,
   status,
+  statusAndBranch,
   log,
   subjects,
   branches,

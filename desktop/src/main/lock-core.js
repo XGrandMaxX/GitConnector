@@ -32,6 +32,17 @@ function displayName(owner) {
 }
 
 /**
+ * Hooks must fail open quickly, but these operations are explicit button clicks already
+ * isolated in the network worker. Reusing the 4s hook ceiling here caused healthy local
+ * pushes to be rolled back on busy/virus-scanned Windows machines. A larger ceiling does
+ * not slow a successful command; it only stops a transiently slow one being called a
+ * network failure while the UI remains responsive.
+ */
+function interactiveNetTimeout(cfg) {
+  return Math.max(Number(cfg && cfg.hookNetTimeoutMs) || 0, 15000);
+}
+
+/**
  * Two git URLs that address the same repository, compared as strings, differ over a
  * trailing slash, a trailing .git, or scp-vs-ssh form. Normalise those away so an origin
  * that is ALREADY at the new address is recognised and the banner does not nag.
@@ -1186,7 +1197,8 @@ const core = {
   setIntegrationBranch(repo, name) {
     if (!isInitialized(repo)) core.init(repo);
     const { cfg, store } = ctx(repo);
-    store.fetch(cfg.hookNetTimeoutMs);
+    const netTimeout = interactiveNetTimeout(cfg);
+    store.fetch(netTimeout);
     store.reconcile();
     const body = JSON.stringify({ integrationBranch: name, setBy: cfg.owner, setAt: new Date().toISOString() }, null, 2);
     // Where the registry stood before this write, so a failed push can be undone. write()
@@ -1194,7 +1206,7 @@ const core = {
     // without this, a push that never left the machine still changed that machine.
     const beforeTip = store.localTip();
     store.write([{ path: SETTINGS_STORE_PATH, content: body + '\n' }], `connector: integration branch -> ${name} (by ${cfg.owner})`);
-    const pushed = store.push(cfg.hookNetTimeoutMs);
+    const pushed = store.push(netTimeout);
     // A project has ONE integration branch. If the team could not be told, this machine
     // does not get to change its own either - that is precisely how two machines end up
     // disagreeing about when a claim is finished, and the one that is wrong holds every
@@ -1242,7 +1254,8 @@ const core = {
     const bad = urlProblem(newUrl);
     if (bad) return { ok: false, error: bad };
 
-    store.fetch(cfg.hookNetTimeoutMs);
+    const netTimeout = interactiveNetTimeout(cfg);
+    store.fetch(netTimeout);
     store.reconcile();
     const owner = sharedOwner(repo);
     if (owner && owner.ownerId && owner.ownerId !== cfg.owner) {
@@ -1266,7 +1279,7 @@ const core = {
 
     const beforeTip = store.localTip();
     store.write(changes, `connector: origin moved -> ${newUrl} (by ${cfg.owner})`);
-    const pushed = store.push(cfg.hookNetTimeoutMs);
+    const pushed = store.push(netTimeout);
     if (!pushed || pushed.ok !== true) {
       store.resetLocal(beforeTip);
       storeCache.delete(repo);
@@ -1286,7 +1299,8 @@ const core = {
   clearRemoteMove(repo) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     const { cfg, store } = ctx(repo);
-    store.fetch(cfg.hookNetTimeoutMs);
+    const netTimeout = interactiveNetTimeout(cfg);
+    store.fetch(netTimeout);
     store.reconcile();
     const owner = sharedOwner(repo);
     if (owner && owner.ownerId && owner.ownerId !== cfg.owner) {
@@ -1304,7 +1318,7 @@ const core = {
     const beforeTip = store.localTip();
     store.write([{ path: REMOTE_MOVE_STORE_PATH, content: JSON.stringify(record, null, 2) + '\n' }],
       `connector: origin move withdrawn (by ${cfg.owner})`);
-    const pushed = store.push(cfg.hookNetTimeoutMs);
+    const pushed = store.push(netTimeout);
     if (!pushed || pushed.ok !== true) {
       store.resetLocal(beforeTip);
       storeCache.delete(repo);

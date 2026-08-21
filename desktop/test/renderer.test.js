@@ -72,6 +72,12 @@ check('no top-level const/let is declared twice', dupConsts.length === 0,
 // changed a reset setting. The older result must not repaint the newer selection.
 check('usage painting is guarded against stale async results',
   /const seq = \+\+usageRequestSeq;[\s\S]{0,700}?seq !== usageRequestSeq \|\| repo !== state\.repo/.test(APP));
+check('filesystem saves use the local overview fast path',
+  /repo:changed[\s\S]{0,180}?localOnly[\s\S]{0,180}?refreshActive\(\{ localOnly: !!localOnly \}\)/.test(APP) &&
+  /useLocal \? 'repo:localOverview' : 'repo:overview'/.test(APP));
+check('history loads are deduplicated by source refs',
+  /historyLoadedSig\.has\(repo\)[\s\S]{0,180}?historyLoadedSig\.get\(repo\) === refsSig/.test(APP) &&
+  /historyJobs\.get\(repo\)/.test(APP));
 
 console.log('\n[renderer: element ids]');
 

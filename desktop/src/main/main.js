@@ -354,10 +354,10 @@ function watchActiveRepo() {
   if (!activeRepo) return;
   unwatch = watchRepo(activeRepo, (repo) => {
     // Same message the poll sends: the renderer re-reads local state (status, locks) on
-    // the read worker and repaints. No network, so this stays cheap enough to fire on
-    // every burst of saves.
+    // the read worker and repaints. Mark it local so a save does not also walk history,
+    // refs and commit counts; the network poll still sends a full refresh separately.
     if (repo === activeRepo && win && !win.isDestroyed()) {
-      win.webContents.send('repo:changed', { repo });
+      win.webContents.send('repo:changed', { repo, localOnly: true });
     }
   });
 }
@@ -653,7 +653,7 @@ app.whenReady().then(() => {
     // on the old contents for as long as the fetch took - the app looking like it had not
     // noticed an edit that was already on disk.
     if (activeRepo && win && !win.isDestroyed()) {
-      win.webContents.send('repo:changed', { repo: activeRepo });
+      win.webContents.send('repo:changed', { repo: activeRepo, localOnly: true });
     }
     pollActiveRepo();
   });

@@ -24,6 +24,44 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.33.0
+
+<!-- short
+- **Faster everyday UI: lightweight saves and reused history.**
+- **Much faster startup: no per-project Git process storm.**
+- **Lower Windows load: bounded caches and cleaned workers.**
+-->
+
+- ⚡ **Everyday repository navigation does substantially less work.** Branch state and local
+  changes now come from one Git pass, commit counts and history are reused until source refs
+  actually move, and Coordination heartbeats no longer invalidate source-derived views. A
+  filesystem save refreshes only local status and locks instead of reloading branches, history,
+  usage and the full coordination model. Unchanged Changes and Coordination panels also keep
+  their existing DOM rather than rebuilding every row and listener on every poll.
+
+- ⚡ **Opening and switching repositories is much faster on Windows.** The repository tab list
+  reads the small Git metadata files directly instead of synchronously spawning two `git.exe`
+  processes per project on Electron's main thread. On the release machine, listing ten projects
+  fell from roughly 862 ms to 3 ms, while the combined branch/status overview was about twice as
+  fast. Linked worktrees and submodules remain supported.
+
+- ⚡ **Idle WIP publishing is now close to free.** Unchanged locked files reuse verified file and
+  blob state instead of hashing them, rebuilding commits and attempting another push. Overlapping
+  poll publications are coalesced per repository, failed pushes remain eligible for retry, and
+  live remote WIP ownership is retained until its deletion is accepted, so the speed-up cannot
+  leave a stale teammate copy behind.
+
+- **Long Windows sessions retain less memory and recover cleanly from stalled work.** Repository,
+  history, avatar and Claude/Codex transcript caches are bounded and old entries are pruned.
+  Worker requests now clear timers and reject on exit, unresponsive workers are replaced, and a
+  timed-out WIP Git process is terminated as a Windows process tree so helpers cannot accumulate
+  in the background.
+
+- **Git's temporary coordination index is more robust on protected Windows installations.** It
+  now lives inside the repository's administration directory, outside the working tree, instead
+  of relying on `%TEMP%` accepting Git's adjacent lock file. Crash leftovers also receive unique
+  names, avoiding false "unable to write new index file" failures after Windows reuses a PID.
+
 ## 0.32.0
 
 <!-- short

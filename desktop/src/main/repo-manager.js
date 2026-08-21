@@ -9,25 +9,55 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawnSync } = require('child_process');
 const gitSvc = require('./git-service');
 
-/** Classify a repo's origin host: 'github' | 'gitlab' | 'bitbucket' | 'git' | null. */
-function originHost(repoPath) {
+function classifyHost(url) {
+  const low = String(url || '').trim().toLowerCase();
+  if (!low) return null;
+  if (low.includes('github')) return 'github';
+  if (low.includes('gitlab')) return 'gitlab';
+  if (low.includes('bitbucket')) return 'bitbucket';
+  return 'git';
+}
+
+/** Resolve .git for ordinary repositories, submodules and linked worktrees. */
+function gitDirFor(repoPath) {
   try {
-    const r = spawnSync('git', ['-C', repoPath, 'config', '--get', 'remote.origin.url'], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    const url = (r.stdout || '').trim().toLowerCase();
-    if (!url) return null;
-    if (url.includes('github')) return 'github';
-    if (url.includes('gitlab')) return 'gitlab';
-    if (url.includes('bitbucket')) return 'bitbucket';
-    return 'git'; // some other / self-hosted remote
-  } catch {
-    return null;
-  }
+    if (!fs.statSync(repoPath).isDirectory()) return null;
+    const dot = path.join(repoPath, '.git');
+    const st = fs.statSync(dot);
+    if (st.isDirectory()) return dot;
+    if (!st.isFile()) return null;
+    const m = /^gitdir:\s*(.+)$/im.exec(fs.readFileSync(dot, 'utf8'));
+    return m ? path.resolve(repoPath, m[1].trim()) : null;
+  } catch { return null; }
+}
+
+/** The shared config directory of a linked worktree, otherwise the git dir itself. */
+function commonGitDir(gitDir) {
+  try {
+    const rel = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim();
+    return rel ? path.resolve(gitDir, rel) : gitDir;
+  } catch { return gitDir; }
+}
+
+/** Read origin.url from the tiny config file without spawning Git in Electron's main thread. */
+function originHost(repoPath) {
+  const gitDir = gitDirFor(repoPath);
+  if (!gitDir) return null;
+  try {
+    const text = fs.readFileSync(path.join(commonGitDir(gitDir), 'config'), 'utf8');
+    const section = /\[remote\s+"origin"\]([\s\S]*?)(?=\n\s*\[|$)/i.exec(text);
+    const url = section && /^\s*url\s*=\s*(.*?)\s*$/im.exec(section[1]);
+    return classifyHost(url && url[1]);
+  } catch { return null; }
+}
+
+function quickRepoExists(repoPath) {
+  const gitDir = gitDirFor(repoPath);
+  if (!gitDir) return false;
+  const common = commonGitDir(gitDir);
+  return fs.existsSync(path.join(gitDir, 'HEAD')) || fs.existsSync(path.join(common, 'HEAD'));
 }
 
 /** Where Fork stores its settings on this OS (best effort). */
@@ -63,8 +93,15 @@ class RepoManager {
   }
 
   list() {
-    // annotate with existence + origin host so the UI can badge them
-    return this.repos.map((r) => ({ ...r, exists: gitSvc.isRepo(r.path), host: originHost(r.path) }));
+    // This runs at startup and after every tab reorder. The old version synchronously
+    // spawned TWO git.exe processes per repository (isRepo + config) on Electron's main
+    // thread. Reading .git and its small config file answers the same display-only questions
+    // without process creation or a frozen title bar.
+    return this.repos.map((r) => ({
+      ...r,
+      exists: quickRepoExists(r.path),
+      host: originHost(r.path),
+    }));
   }
 
   /** Reorder the saved list to match `orderedPaths` (drag & drop of tabs). */

@@ -54,6 +54,10 @@ function save() {
   try {
     // Keep the newest; an avatar cache is a convenience, not a record worth growing forever.
     const entries = [...MEM.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_ENTRIES);
+    const keep = new Set(entries.map(([email]) => email));
+    for (const email of MEM.keys()) {
+      if (!keep.has(email)) MEM.delete(email);
+    }
     fs.writeFileSync(cachePath, JSON.stringify(Object.fromEntries(entries)));
   } catch { /* a cache that cannot be written is still a working cache in memory */ }
 }

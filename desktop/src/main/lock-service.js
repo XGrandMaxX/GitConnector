@@ -27,28 +27,45 @@ const repoAccess = require('./repo-access');
 const LANES = { read: null, net: null };
 const pending = new Map();
 let seq = 0;
+const READ_TIMEOUT_MS = 30000;
+const NET_TIMEOUT_MS = 120000;
+
+function finishPending(id, fn) {
+  const p = pending.get(id);
+  if (!p) return false;
+  pending.delete(id);
+  if (p.timer) clearTimeout(p.timer);
+  fn(p);
+  return true;
+}
+
+function rejectLane(lane, err, worker = null) {
+  for (const [id, p] of [...pending]) {
+    if (p.lane !== lane || (worker && p.worker !== worker)) continue;
+    finishPending(id, (request) => request.reject(err));
+  }
+}
 
 function ensureWorker(lane) {
   if (LANES[lane]) return LANES[lane];
   const w = new Worker(path.join(__dirname, 'lock-worker.js'));
   w.on('message', (m) => {
-    const p = pending.get(m.id);
-    if (!p) return;
-    pending.delete(m.id);
-    if (m.ok) p.resolve(m.data);
-    else p.reject(new Error(m.error));
+    finishPending(m.id, (p) => {
+      if (m.ok) p.resolve(m.data);
+      else p.reject(new Error(m.error));
+    });
   });
   w.on('error', (err) => {
     // Reject only the calls that belong to THIS lane; the other lane is unaffected.
-    for (const [id, p] of [...pending]) {
-      if (p.lane !== lane) continue;
-      pending.delete(id);
-      p.reject(err);
-    }
-    LANES[lane] = null; // recreated on the next call
+    rejectLane(lane, err, w);
+    if (LANES[lane] === w) LANES[lane] = null; // recreated on the next call
   });
-  w.on('exit', () => {
-    LANES[lane] = null;
+  w.on('exit', (code) => {
+    // A clean worker exit is still a failure for requests it had accepted. Previously those
+    // Promises stayed in `pending` forever, retaining IPC closures and leaving UI actions
+    // permanently busy until the whole app restarted.
+    rejectLane(lane, new Error(`lock worker stopped${code ? ` (${code})` : ''}`), w);
+    if (LANES[lane] === w) LANES[lane] = null;
   });
   // A worker is a servant, never a reason for the app to be alive: unref'd, it still takes
   // messages and answers them, but it no longer holds the process open on its own. The app
@@ -62,8 +79,23 @@ function call(lane, op, ...args) {
   const w = ensureWorker(lane);
   return new Promise((resolve, reject) => {
     const id = ++seq;
-    pending.set(id, { resolve, reject, lane });
-    w.postMessage({ id, op, args });
+    const timeoutMs = lane === 'net' ? NET_TIMEOUT_MS : READ_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      if (!finishPending(id, (p) => p.reject(new Error(`${op} timed out after ${timeoutMs} ms`)))) return;
+      // A worker that stopped answering must not receive more work. Termination is best
+      // effort; the app-wide quit deadline still handles a synchronous native call.
+      if (LANES[lane] === w) LANES[lane] = null;
+      try { w.terminate(); } catch { /* already stopped */ }
+    }, timeoutMs);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    pending.set(id, { resolve, reject, lane, worker: w, timer });
+    try {
+      w.postMessage({ id, op, args });
+    } catch (err) {
+      finishPending(id, (p) => p.reject(err));
+      if (LANES[lane] === w) LANES[lane] = null;
+      try { w.terminate(); } catch { /* already stopped */ }
+    }
   });
 }
 
@@ -162,8 +194,7 @@ function dispose() {
     }
   }
   for (const [id, p] of pending) {
-    pending.delete(id);
-    p.reject(new Error('shutting down'));
+    finishPending(id, (request) => request.reject(new Error('shutting down')));
   }
 }
 

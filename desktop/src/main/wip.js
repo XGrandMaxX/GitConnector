@@ -38,27 +38,35 @@ const { pathKey } = require('../../../scripts/util');
  * pushes over the network from the main process - a synchronous push would freeze the window
  * for as long as the remote takes to answer.
  */
-function git(args, cwd, timeout = 20000) {
+function killTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } else child.kill('SIGKILL');
+  } catch { /* already gone */ }
+}
+
+function runGit(args, cwd, timeout, extraEnv = {}) {
   return new Promise((resolve) => {
-    execFile('git', args, {
-      cwd, timeout, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+    let timer = null;
+    const child = execFile('git', args, {
+      cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...extraEnv },
     }, (err, stdout, stderr) => {
+      if (timer) clearTimeout(timer);
       resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, stdout: stdout || '', stderr: stderr || '' });
     });
+    timer = setTimeout(() => killTree(child), timeout);
+    if (timer && typeof timer.unref === 'function') timer.unref();
   });
 }
 
+function git(args, cwd, timeout = 20000) { return runGit(args, cwd, timeout); }
+
 /** Same, with extra environment - used to build a commit against a scratch index. */
 function gitEnv(args, cwd, extra) {
-  return new Promise((resolve) => {
-    execFile('git', args, {
-      cwd, timeout: 20000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extra },
-    }, (err, stdout, stderr) => {
-      resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, stdout: stdout || '', stderr: stderr || '' });
-    });
-  });
+  return runGit(args, cwd, 20000, extra);
 }
 
 /** stdout of a git command, trimmed, or '' when it failed. */
@@ -80,6 +88,10 @@ const REF_ROOT = 'refs/gitconnector/wip';
 const PUBLISH_MAX = 3 * 1024 * 1024;
 /** How much DIFF is worth drawing. Past this it stops answering "what changed here". */
 const MAX_BYTES = 400 * 1024;
+// Stat identity is an excellent hot-path signal, but not an eternal proof: a tool can restore
+// timestamps after replacing a file. Re-hash periodically so the optimisation can delay no
+// real edit indefinitely even on a filesystem that drops watcher events.
+const CACHE_VERIFY_MS = 5 * 60 * 1000;
 
 /** A stable, filesystem-safe piece of an owner id ("GrandMax#21ca0a9f" -> "GrandMax-21ca0a9f"). */
 function ownerKey(ownerId) {
@@ -90,11 +102,17 @@ function refFor(ownerId, relPath) {
   return `${REF_ROOT}/${ownerKey(ownerId)}/${pathKey(relPath)}`;
 }
 
-/** Text-ish and small enough to be worth publishing at all. */
-function publishable(root, relPath) {
+function inspectPublishable(root, relPath, previous = null) {
   let st;
-  try { st = fs.statSync(path.join(root, relPath)); } catch { return false; }
-  if (!st.isFile() || st.size > PUBLISH_MAX) return false;
+  try { st = fs.statSync(path.join(root, relPath)); } catch { return null; }
+  if (!st.isFile()) return null;
+  const sig = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  if (st.size > PUBLISH_MAX) return { sig, st, publishable: false };
+  // Most polls see the same locked files. A stable stat identity means the first 8 KB was
+  // already classified and the blob hash below was already computed; avoid opening it again.
+  if (previous && previous.sig === sig && Date.now() - (previous.checkedAt || 0) < CACHE_VERIFY_MS) {
+    return { sig, st, publishable: previous.publishable !== false, checkedAt: previous.checkedAt };
+  }
   // A NUL byte in the first block is git's own test for "binary", and it is the right one:
   // a diff of binary content is noise at any size.
   try {
@@ -102,9 +120,15 @@ function publishable(root, relPath) {
     try {
       const buf = Buffer.allocUnsafe(Math.min(8000, st.size));
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      return buf.slice(0, n).indexOf(0) < 0;
+      return { sig, st, publishable: buf.slice(0, n).indexOf(0) < 0, checkedAt: Date.now() };
     } finally { fs.closeSync(fd); }
-  } catch { return false; }
+  } catch { return null; }
+}
+
+/** Text-ish and small enough to be worth publishing at all. */
+function publishable(root, relPath) {
+  const info = inspectPublishable(root, relPath);
+  return !!(info && info.publishable);
 }
 
 /**
@@ -130,6 +154,25 @@ async function commitSingleFile(root, relPath, blob) {
 
 // repo -> Map<relPath, blob> already published, so an unchanged file costs nothing.
 const published = new Map();
+// repo -> Map<relPath, {sig, blob, base, matchesBase, commit, publishable}>.
+// This turns an idle poll into stats plus one base-tip read instead of hash-object and
+// rev-parse per claimed file. It is bounded because the app may stay in the tray for weeks.
+const fileState = new Map();
+const flights = new Map();
+const queued = new Map();
+const MAX_CACHED_REPOS = 24;
+
+function stateFor(root) {
+  const state = fileState.get(root) || new Map();
+  fileState.delete(root);
+  fileState.set(root, state);
+  while (fileState.size > MAX_CACHED_REPOS) {
+    const oldest = fileState.keys().next().value;
+    fileState.delete(oldest);
+    queued.delete(oldest);
+  }
+  return state;
+}
 
 /**
  * Publish the current bytes of every file this person holds that differs from HEAD.
@@ -139,10 +182,18 @@ const published = new Map();
  * @param mine    the caller's own active claims ([{ path }])
  * @param remote  where to push
  */
-async function publish(root, owner, mine, remote = 'origin', integrationBranch = '') {
+async function publishOnce(root, owner, mine, remote = 'origin', integrationBranch = '') {
   const seen = published.get(root) || new Map();
+  const nextSeen = new Map(seen);
+  const cached = stateFor(root);
   const specs = [];
   const live = new Set();
+  const cacheLive = new Set();
+  const hasClaimPaths = (mine || []).some((lock) => lock && lock.path);
+  if (!hasClaimPaths && !seen.size) {
+    cached.clear();
+    return { ok: true, pushed: 0 };
+  }
 
   /**
    * What "unchanged" is measured against: the branch the TEAM shares, not this machine's HEAD.
@@ -154,27 +205,67 @@ async function publish(root, owner, mine, remote = 'origin', integrationBranch =
    * against the shared branch, work that has left neither your editor nor your machine both
    * count as work in progress, because to everybody else they are the same thing.
    */
-  const base = integrationBranch
+  const base = hasClaimPaths && integrationBranch
     ? (await out(['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${integrationBranch}`], root)) ||
       (await out(['rev-parse', '--verify', '--quiet', integrationBranch], root)) || 'HEAD'
     : 'HEAD';
 
   for (const lock of mine || []) {
     const rel = lock && lock.path;
-    if (!rel || !publishable(root, rel)) continue;
+    if (!rel) continue;
+    const previous = cached.get(rel) || null;
+    const info = inspectPublishable(root, rel, previous);
+    if (!info) { cached.delete(rel); continue; }
+    cacheLive.add(rel);
+    if (!info.publishable) {
+      cached.set(rel, { sig: info.sig, publishable: false, checkedAt: info.checkedAt || Date.now() });
+      continue;
+    }
     live.add(rel);
-    const blob = await out(['hash-object', '-w', '--', rel], root);
+    const sameBytes = previous && previous.sig === info.sig &&
+      Date.now() - (previous.hashedAt || 0) < CACHE_VERIFY_MS;
+    const blob = sameBytes && previous.blob
+      ? previous.blob
+      : await out(['hash-object', '-w', '--', rel], root);
     if (!blob) continue;
+    const rec = {
+      sig: info.sig,
+      blob,
+      base,
+      matchesBase: !!(sameBytes && previous.base === base && previous.matchesBase),
+      commit: sameBytes ? previous.commit : null,
+      publishable: true,
+      checkedAt: info.checkedAt || Date.now(),
+      hashedAt: sameBytes ? previous.hashedAt : Date.now(),
+    };
+    cached.set(rel, rec);
+    // A previous comparison proved the bytes equal to this exact base. If a WIP ref still
+    // exists, retry its withdrawal; otherwise this path is an all-filesystem no-op.
+    if (rec.matchesBase) {
+      if (seen.has(rel)) {
+        specs.push(`:${refFor(owner, rel)}`);
+        nextSeen.delete(rel);
+      }
+      continue;
+    }
     // Identical to what is already on the server: nothing to say.
     if (seen.get(rel) === blob) continue;
     // Identical to what the team already has: there is no work in progress to show, and
     // publishing it would be noise. Any previously published copy is withdrawn below.
     const head = await out(['rev-parse', '--verify', '--quiet', `${base}:${rel}`], root);
-    if (head === blob) { seen.delete(rel); specs.push(`:${refFor(owner, rel)}`); continue; }
-    const commit = await commitSingleFile(root, rel, blob);
+    if (head === blob) {
+      rec.matchesBase = true;
+      if (seen.has(rel)) {
+        nextSeen.delete(rel);
+        specs.push(`:${refFor(owner, rel)}`);
+      }
+      continue;
+    }
+    const commit = rec.commit || await commitSingleFile(root, rel, blob);
     if (!commit) continue;
+    rec.commit = commit;
     specs.push(`+${commit}:${refFor(owner, rel)}`);
-    seen.set(rel, blob);
+    nextSeen.set(rel, blob);
   }
 
   // Claims that are gone take their published copy with them: leaving it up would show a
@@ -182,16 +273,60 @@ async function publish(root, owner, mine, remote = 'origin', integrationBranch =
   for (const rel of [...seen.keys()]) {
     if (live.has(rel)) continue;
     specs.push(`:${refFor(owner, rel)}`);
-    seen.delete(rel);
+    nextSeen.delete(rel);
+    cached.delete(rel);
+  }
+  for (const rel of [...cached.keys()]) {
+    if (!cacheLive.has(rel)) cached.delete(rel);
   }
 
-  published.set(root, seen);
   if (!specs.length) return { ok: true, pushed: 0 };
   // One push for everything, because a push per file on a busy claim list is a stall the
   // person feels. Failure is not worth reporting: this is a convenience, and the next poll
   // tries again.
   const r = await git(['push', '--porcelain', remote, ...specs], root, 25000);
+  // Only call something "published" after the server accepted it. Remembering a failed
+  // attempt made every later poll skip the retry until the file changed again.
+  if (r.code === 0) {
+    // `published` is not a speculative cache: it is the minimum ownership ledger needed
+    // to withdraw remote WIP refs later. Never evict a live entry merely because another
+    // repository displaced its heavier stat/hash cache; drop it exactly after the remote
+    // accepted the deletion.
+    if (nextSeen.size) published.set(root, nextSeen);
+    else published.delete(root);
+  }
   return { ok: r.code === 0, pushed: specs.length, stderr: r.code === 0 ? '' : (r.stderr || '').trim() };
+}
+
+/**
+ * Coalesce overlapping poll publications per repository.
+ *
+ * The main poll intentionally does not await WIP publishing. Without this gate, a slow push
+ * could still be running when the next poll launched another full hash/commit/push pass. The
+ * latest request is retained and runs once after the current one, so no file change is lost.
+ */
+function publish(root, owner, mine, remote = 'origin', integrationBranch = '') {
+  const args = [root, owner, mine, remote, integrationBranch];
+  const active = flights.get(root);
+  if (active) {
+    queued.set(root, args);
+    return active;
+  }
+  const flight = (async () => {
+    let current = args;
+    let result = { ok: true, pushed: 0 };
+    while (current) {
+      queued.delete(root);
+      result = await publishOnce(...current);
+      current = queued.get(root) || null;
+    }
+    return result;
+  })().finally(() => {
+    if (flights.get(root) === flight) flights.delete(root);
+    queued.delete(root);
+  });
+  flights.set(root, flight);
+  return flight;
 }
 
 /**

@@ -45,6 +45,13 @@ function sessionsRoot() {
 
 // file -> { size, cwd, buckets: Map<bucketStart, {fresh, cached}> }
 const seen = new Map();
+const MAX_SEEN_FILES = 2048;
+
+function rememberSeen(file, rec) {
+  seen.delete(file);
+  seen.set(file, rec);
+  while (seen.size > MAX_SEEN_FILES) seen.delete(seen.keys().next().value);
+}
 
 /**
  * One `last_token_usage` object, split the way it has to be reported.
@@ -93,6 +100,14 @@ function addLines(rec, text) {
 
 // file -> cwd, so the head of each session is read at most once per run.
 const cwds = new Map();
+const MAX_CWD_CACHE = 4096;
+
+function rememberCwd(file, cwd) {
+  cwds.delete(file);
+  cwds.set(file, cwd);
+  while (cwds.size > MAX_CWD_CACHE) cwds.delete(cwds.keys().next().value);
+  return cwd;
+}
 
 /**
  * The session's working directory, from the `session_meta` line at the top of the file.
@@ -104,7 +119,7 @@ const cwds = new Map();
  * back intact.
  */
 function cwdOf(file) {
-  if (cwds.has(file)) return cwds.get(file);
+  if (cwds.has(file)) return rememberCwd(file, cwds.get(file));
   let cwd = '';
   try {
     const fd = fs.openSync(file, 'r');
@@ -116,8 +131,7 @@ function cwdOf(file) {
       if (m) cwd = JSON.parse('"' + m[1] + '"');
     } finally { fs.closeSync(fd); }
   } catch { cwd = ''; }
-  cwds.set(file, cwd);
-  return cwd;
+  return rememberCwd(file, cwd);
 }
 
 /**
@@ -189,7 +203,7 @@ function readTail(file, cutoff, deadline) {
   const expanded = rec && Number.isFinite(rec.cutoff) && cutoff < rec.cutoff;
   const fresh = !rec || st.size < rec.size || expanded;
   if (fresh) rec = { size: 0, back: st.size, from: st.size, cutoff, buckets: new Map() };
-  if (!fresh && st.size === rec.size && !rec.back) { seen.set(file, rec); return; }
+  if (!fresh && st.size === rec.size && !rec.back) { rememberSeen(file, rec); return; }
 
   try {
     const fd = fs.openSync(file, 'r');
@@ -213,7 +227,10 @@ function readTail(file, cutoff, deadline) {
       }
     } finally { fs.closeSync(fd); }
   } catch { return; }
-  seen.set(file, rec);
+  for (const slot of [...rec.buckets.keys()]) {
+    if (slot + BUCKET < cutoff) rec.buckets.delete(slot);
+  }
+  rememberSeen(file, rec);
 }
 
 /** Every rollout file under sessions/YYYY/MM/DD that could still be inside the window. */
@@ -229,7 +246,12 @@ function rolloutFiles(now) {
       let st;
       try { st = fs.statSync(full); } catch { continue; }
       // Untouched since before the window, and never read: it cannot hold anything inside it.
-      if (now - st.mtimeMs > WEEK && !seen.has(full)) continue;
+      if (now - st.mtimeMs > WEEK) {
+        seen.delete(full);
+        cwds.delete(full);
+        promptCache.delete(full);
+        continue;
+      }
       out.push(full);
     }
   };

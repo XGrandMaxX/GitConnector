@@ -26,6 +26,21 @@ const mutationsInFlight = () => inFlight;
 
 const gitHooks = require('./git-hooks');
 
+// A commit count changes only when a source ref moves. The overview is polled every few
+// seconds, while rev-list --count --all can walk a large graph for hundreds of milliseconds.
+// Keep the answer against the already-computed refs signature and bound the map so closing
+// many repositories during one long Windows session cannot retain them forever.
+const commitCountCache = new Map();
+const MAX_OVERVIEW_CACHE = 48;
+function rememberCommitCount(repo, refsSig, count) {
+  commitCountCache.delete(repo);
+  commitCountCache.set(repo, { refsSig, count });
+  while (commitCountCache.size > MAX_OVERVIEW_CACHE) {
+    commitCountCache.delete(commitCountCache.keys().next().value);
+  }
+  return count;
+}
+
 /** The hidden set for a repository, or an empty one if it cannot be read. */
 async function hiddenSet(repo) {
   try { return new Set(await hidden.list(repo, gitSvc.out)); } catch { return new Set(); }
@@ -41,6 +56,10 @@ async function hiddenSet(repo) {
  */
 async function statusFiltered(repo) {
   const [st, gone] = await Promise.all([gitSvc.status(repo), hiddenSet(repo)]);
+  return filterStatus(st, gone);
+}
+
+function filterStatus(st, gone) {
   if (!gone.size) return st;
   const keep = (e) => !gone.has(typeof e === 'string' ? e : e.path);
   return {
@@ -97,18 +116,23 @@ function registerIpc(ipcMain, { repoManager }) {
 
   // ---- one-shot overview for the Changes view ----------------------------
   handle('repo:overview', async ({ repo }) => {
-    const [branch, status, locks, coordination, commitCount, refsSig] = await Promise.all([
-      gitSvc.branchInfo(repo),
-      statusFiltered(repo),
+    const [gitOverview, gone, locks, coordination, refsSig] = await Promise.all([
+      gitSvc.statusAndBranch(repo),
+      hiddenSet(repo),
       LockService.lockMap(repo),
       LockService.summary(repo),
-      gitSvc.commitCount(repo),
       // One line naming every branch and its tip. The sidebar only needs redrawing when
       // this changes; the poll can compare it and skip the multi-command branches() read
       // otherwise - which is why a deleted branch lingered in the list until the next
       // manual action instead of vanishing on the next tick.
       gitSvc.refsSignature(repo),
     ]);
+    const branch = gitOverview.branch;
+    const status = filterStatus(gitOverview.status, gone);
+    const cachedCount = commitCountCache.get(repo);
+    const commitCount = cachedCount && cachedCount.refsSig === refsSig
+      ? cachedCount.count
+      : rememberCommitCount(repo, refsSig, await gitSvc.commitCount(repo));
     // A branch that tracks nothing has no "behind" of its own, so the Pull badge stayed
     // empty while the shared branch moved on - and the first word about it was a push
     // being refused. Measure against the shared branch instead, and say which one it is.
@@ -141,6 +165,19 @@ function registerIpc(ipcMain, { repoManager }) {
       // after an account is removed, which is exactly why the stale branch/team UI lied.
       repositoryAccess: repoAccess.get(repo),
     };
+  });
+
+  // A filesystem watcher means "working-tree bytes changed", not "the repository graph,
+  // remotes and coordination registry all changed". The old route rebuilt that entire
+  // overview for every Unity/Rider save burst. This fast route is deliberately mergeable
+  // into the last full overview in the renderer: local status and lock ownership are the
+  // only pieces a disk save can make immediately relevant.
+  handle('repo:localOverview', async ({ repo }) => {
+    const [status, locks] = await Promise.all([
+      statusFiltered(repo),
+      LockService.lockMap(repo),
+    ]);
+    return { status, locks };
   });
 
   // ---- git reads ---------------------------------------------------------

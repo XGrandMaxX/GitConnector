@@ -89,6 +89,35 @@ function dirsFor(repoPath) {
 
 // file -> { size, dir, buckets: Map<bucketStart, {fresh, cached}> }
 const seen = new Map();
+const MAX_SEEN_FILES = 2048;
+const MAX_IDS_PER_FILE = 8192;
+
+function rememberSeen(file, rec) {
+  seen.delete(file);
+  seen.set(file, rec);
+  while (seen.size > MAX_SEEN_FILES) seen.delete(seen.keys().next().value);
+}
+
+function firstMessageId(rec, id) {
+  if (!id) return true;
+  if (rec.ids.has(id)) return false;
+  rec.ids.add(id);
+  if (!Array.isArray(rec.idOrder)) rec.idOrder = [];
+  rec.idOrder.push(id);
+  // Duplicate content blocks for one message are adjacent. Retaining the whole week's
+  // identifiers consumed tens of MB in the persistent usage worker on long sessions;
+  // a generous rolling window preserves dedupe across chunk boundaries without a leak.
+  let cursor = rec.idCursor || 0;
+  while (rec.idOrder.length - cursor > MAX_IDS_PER_FILE) {
+    rec.ids.delete(rec.idOrder[cursor++]);
+  }
+  if (cursor > 4096) {
+    rec.idOrder.splice(0, cursor);
+    cursor = 0;
+  }
+  rec.idCursor = cursor;
+  return true;
+}
 
 /**
  * One usage object, split the way it has to be reported. Cache reads are kept apart: they are
@@ -167,10 +196,7 @@ function addLines(rec, text) {
     // (x3.99) and 10694 for 6500 (x2.70). The message id settles it; requestId agrees with it
     // exactly, and the per-record uuid does not (it is per block).
     const id = (j.message && j.message.id) || j.requestId || j.uuid;
-    if (id) {
-      if (rec.ids.has(id)) continue;
-      rec.ids.add(id);
-    }
+    if (!firstMessageId(rec, id)) continue;
     const at = Date.parse(j.timestamp || '') || 0;
     if (!at) continue;
     if (at < oldest) oldest = at;
@@ -228,8 +254,8 @@ function readTail(file, dir, cutoff) {
   // be rebuilt; otherwise the newly included part remains invisible until app restart.
   const expanded = rec && Number.isFinite(rec.cutoff) && cutoff < rec.cutoff;
   const fresh = !rec || st.size < rec.size || expanded;
-  if (fresh) rec = { size: 0, dir, cutoff, buckets: new Map(), ids: new Set() };
-  if (!fresh && st.size === rec.size) { seen.set(file, rec); return; }
+  if (fresh) rec = { size: 0, dir, cutoff, buckets: new Map(), ids: new Set(), idOrder: [], idCursor: 0 };
+  if (!fresh && st.size === rec.size) { rememberSeen(file, rec); return; }
 
   try {
     const fd = fs.openSync(file, 'r');
@@ -252,7 +278,10 @@ function readTail(file, dir, cutoff) {
       }
     } finally { fs.closeSync(fd); }
   } catch { return; }
-  seen.set(file, rec);
+  for (const slot of [...rec.buckets.keys()]) {
+    if (slot + BUCKET < cutoff) rec.buckets.delete(slot);
+  }
+  rememberSeen(file, rec);
 }
 
 /**
@@ -274,7 +303,13 @@ function scanRepo(dirs, now, cutoff) {
       // first pass that is most of them.
       let st;
       try { st = fs.statSync(full); } catch { continue; }
-      if (now - st.mtimeMs > WEEK && !seen.has(full)) continue;
+      if (now - st.mtimeMs > WEEK) {
+        // Once a transcript is wholly outside every possible weekly window, retaining its
+        // buckets and message IDs only grows the worker across months of app uptime.
+        seen.delete(full);
+        promptCache.delete(full);
+        continue;
+      }
       readTail(full, dir, cutoff);
       read.push(full);
     }

@@ -806,7 +806,19 @@ class GitStore {
 
   _tempIndexPath() {
     GitStore._idxCounter = (GitStore._idxCounter || 0) + 1;
-    return path.join(os.tmpdir(), `cc-index-${process.pid}-${GitStore._idxCounter}`);
+    // Some managed Windows installations allow the app to create ordinary files in
+    // %TEMP% but prevent git.exe from creating the adjacent lock file used for an
+    // alternate index. The repository's own administration directory is necessarily
+    // writable whenever update-ref can work, keeps the temporary index off the working
+    // tree, and also avoids cross-volume/security-product surprises.
+    if (this._gitDir === undefined) this._refFile();
+    const base = this._gitDir || os.tmpdir();
+    // Windows reuses process ids quickly. If the app/test is killed between read-tree and
+    // finally, a later process can otherwise generate the same name and Git refuses the
+    // stale index with "unable to write new index file". Time + pid + counter keeps crash
+    // leftovers isolated; successful paths still unlink the file in their finally blocks.
+    return path.join(base,
+      `cc-index-${Date.now().toString(36)}-${process.pid}-${GitStore._idxCounter}`);
   }
 
   _commitTree(tree, parents, message) {
@@ -835,6 +847,7 @@ class GitStore {
   _refFile() {
     if (this._refPath === undefined) {
       const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
+      this._gitDir = gitDir || null;
       this._refPath = gitDir ? path.join(gitDir, ...this.localRef.split('/')) : null;
     }
     return this._refPath;

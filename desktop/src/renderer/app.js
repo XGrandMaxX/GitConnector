@@ -512,14 +512,15 @@ function renderTabs() {
  * folder path reads like it might.
  */
 async function closeRepoTab(r) {
+  dropRepoCaches(r.path);
   await invoke('repos:remove', { path: r.path });
   if (state.repo === r.path) resetToEmpty();
   await loadRepos();
 }
 
 async function closeRepoTabs(list) {
-  for (const r of list) repoModels.delete(r.path);
   if (list.length > 1 && !(await confirmDialog(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`))) return;
+  for (const r of list) dropRepoCaches(r.path);
   for (const r of list) await invoke('repos:remove', { path: r.path });
   if (list.some((r) => r.path === state.repo)) resetToEmpty();
   await loadRepos();
@@ -563,9 +564,22 @@ let switchSeq = 0;
  * for each path; the switch paints them at once and refreshes in the background.
  */
 const repoModels = new Map();
+const MAX_REPO_MODELS = 24;
 function cacheModel(repo, patch) {
   if (!repo) return;
-  repoModels.set(repo, { ...(repoModels.get(repo) || {}), ...patch });
+  const next = { ...(repoModels.get(repo) || {}), ...patch };
+  // Touch on every update: this is an LRU, not an archive of every repository opened
+  // during a weeks-long tray session. Eviction only loses the instant tab-switch paint;
+  // the normal refresh recreates it without losing any repository state.
+  repoModels.delete(repo);
+  repoModels.set(repo, next);
+  while (repoModels.size > MAX_REPO_MODELS) repoModels.delete(repoModels.keys().next().value);
+}
+
+function dropRepoCaches(repo) {
+  repoModels.delete(repo);
+  if (typeof historyLoadedSig !== 'undefined') historyLoadedSig.delete(repo);
+  if (typeof historyJobs !== 'undefined') historyJobs.delete(repo);
 }
 
 function repositoryAccessDenied(overview = state.overview) {
@@ -622,8 +636,11 @@ async function selectRepo(r) {
     // (~150 ms). The branch sidebar needs a for-each-ref plus an ahead/behind per branch
     // (~560 ms on a busy repo), and nothing in the file list depends on it. So the list
     // paints as soon as it is ready and the sidebar fills in behind it.
+    const refsBeforeRefresh = lastRefsSig;
     await refreshActive();
-    renderSidebarBranches().catch(() => {});
+    // A changed signature already scheduled the sidebar inside refreshActive. When the
+    // cached signature is still current, refresh extras once here; never launch both copies.
+    if (lastRefsSig === refsBeforeRefresh) renderSidebarBranches().catch(() => {});
     if (seq !== switchSeq) return; // a newer switch started; drop this result
     setView('changes');
   } catch (e) {
@@ -650,8 +667,59 @@ async function selectRepo(r) {
  * the newer one - and how the work doubles just when the machine is already behind.
  */
 let refreshBusy = false;
-let refreshAgain = false;
-async function refreshActive(opts) {
+let refreshQueued = null;
+let refreshPaintRepo = null;
+let lastChangesPaint = '';
+let lastCoordPaint = '';
+
+function paintChangesOnRefresh() {
+  const o = state.overview || {};
+  if (refreshPaintRepo !== state.repo) {
+    refreshPaintRepo = state.repo;
+    lastChangesPaint = '';
+    lastCoordPaint = '';
+  }
+  const c = o.coordination || {};
+  const sig = JSON.stringify([
+    o.status || null,
+    o.locks || null,
+    o.stale || null,
+    c.remote || '', c.integrationBranch || '',
+    o.repositoryAccess && o.repositoryAccess.state,
+  ]);
+  if (sig === lastChangesPaint) return;
+  lastChangesPaint = sig;
+  renderChanges();
+}
+
+function paintCoordOnRefresh() {
+  const o = state.overview || {};
+  if (refreshPaintRepo !== state.repo) {
+    refreshPaintRepo = state.repo;
+    lastChangesPaint = '';
+    lastCoordPaint = '';
+  }
+  const sig = JSON.stringify([
+    o.coordination || null,
+    o.repositoryAccess && o.repositoryAccess.state,
+  ]);
+  if (sig === lastCoordPaint) return;
+  lastCoordPaint = sig;
+  renderCoord();
+}
+
+function mergeRefreshRequests(a, b) {
+  if (!a) return b;
+  // A full refresh subsumes a local one. Auto-claim is kept if ANY caller asked for it;
+  // the old boolean follow-up always forced claim:false and could quietly miss a new file.
+  return {
+    localOnly: !!a.localOnly && !!b.localOnly,
+    claim: a.claim !== false || b.claim !== false,
+  };
+}
+
+async function refreshActive(opts = {}) {
+  const request = { localOnly: !!opts.localOnly, claim: opts.claim !== false };
   // Coalesce, do not drop.
   //
   // The guard used to return immediately while one was running, which throws that update
@@ -661,25 +729,36 @@ async function refreshActive(opts) {
   //
   // Now a request that arrives during a refresh is remembered and runs once at the end, so
   // the screen always converges on the latest state without the work piling up.
-  if (refreshBusy) { refreshAgain = true; return undefined; }
+  if (refreshBusy) {
+    refreshQueued = mergeRefreshRequests(refreshQueued, request);
+    return undefined;
+  }
   refreshBusy = true;
   try {
-    return await refreshActiveInner(opts);
+    return await refreshActiveInner(request);
   } finally {
     refreshBusy = false;
-    if (refreshAgain) {
-      refreshAgain = false;
+    if (refreshQueued) {
+      const queued = refreshQueued;
+      refreshQueued = null;
       // Not awaited: the caller asked for one refresh, and this is the app catching up.
-      refreshActive({ claim: false });
+      refreshActive(queued);
     }
   }
 }
 
 let lastRefsSig = null;
-async function refreshActiveInner({ claim = true } = {}) {
+async function refreshActiveInner({ claim = true, localOnly = false } = {}) {
   if (!state.repo) return;
   const forRepo = state.repo;
-  const overview = await invoke('repo:overview', { repo: forRepo });
+  const cachedOverview = forRepo === state.repo
+    ? state.overview
+    : ((repoModels.get(forRepo) || {}).overview || null);
+  // A watcher event can arrive during the very first load. With no full model to merge
+  // into, fall back to the full route once; every later save uses the two-read fast path.
+  const useLocal = localOnly && !!cachedOverview;
+  const fresh = await invoke(useLocal ? 'repo:localOverview' : 'repo:overview', { repo: forRepo });
+  const overview = useLocal ? { ...cachedOverview, ...fresh } : fresh;
   // A switch may have landed while this was in flight: keep the fresh data in that repo's
   // cache, but do not paint it over the repo now on screen.
   cacheModel(forRepo, { overview });
@@ -687,6 +766,19 @@ async function refreshActiveInner({ claim = true } = {}) {
   const accessBefore = state.overview && state.overview.repositoryAccess
     ? state.overview.repositoryAccess.state : 'unknown';
   state.overview = overview;
+  if (useLocal) {
+    const status = overview.status || { staged: [], unstaged: [], untracked: [], conflicted: [] };
+    const coordination = overview.coordination || {};
+    const changeCount = status.staged.length + status.unstaged.length +
+      status.untracked.length + status.conflicted.length;
+    setPill('n-changes', changeCount, false);
+    setPill('n-coord', !repositoryAccessDenied() && coordination.initialized
+      ? (coordination.others || []).length : 0, true);
+    renderStatus(overview);
+    if (state.view === 'changes') paintChangesOnRefresh();
+    if (claim) maybeAutoClaim();
+    return;
+  }
   const accessNow = overview && overview.repositoryAccess
     ? overview.repositoryAccess.state : 'unknown';
   setStale((overview || {}).stale);
@@ -714,8 +806,8 @@ async function refreshActiveInner({ claim = true } = {}) {
   // Global, not per-view: the budget chip lives in the title bar and has to be right
   // whichever view happens to be open.
   renderClaudeUsage();
-  if (state.view === 'changes') renderChanges();
-  if (state.view === 'coord') renderCoord();
+  if (state.view === 'changes') paintChangesOnRefresh();
+  if (state.view === 'coord') paintCoordOnRefresh();
   // A fetch or pull changes which commits are still unsynced. The history kept showing
   // the answer from before it until the view happened to be re-entered.
   if (state.view === 'history') loadHistory(false);
@@ -3869,9 +3961,31 @@ function clearCommitDetail() {
 
 async function loadHistory(showLoad) {
   if (!state.repo) return;
-  if (showLoad) showLoading(true, 'Loading history…');
+  const repo = state.repo;
+  const refsSig = (state.overview && state.overview.refsSig) || '';
+  // The poll and setView used to launch the same four Git reads back-to-back. Reuse a
+  // completed result while source refs are unchanged, and let concurrent callers share one
+  // in-flight Promise. Coordination heartbeats are filtered out of refsSig in main.
+  if (historyStateRepo === repo && historyLoadedSig.has(repo) && historyLoadedSig.get(repo) === refsSig) {
+    return;
+  }
+  let job = historyJobs.get(repo);
+  const ownsJob = !job;
+  if (!job) {
+    job = loadHistoryInner().then((applied) => {
+      if (applied) rememberHistorySignature(repo, refsSig);
+      return applied;
+    }).finally(() => {
+      if (historyJobs.get(repo) === job) historyJobs.delete(repo);
+    });
+    historyJobs.set(repo, job);
+  }
+  if (showLoad && ownsJob) showLoading(true, 'Loading history…');
   try {
-    await loadHistoryInner();
+    const applied = await job;
+    // The first caller owns selection/detail work. Everyone else awaited the same load and
+    // would only repeat commit detail IPC calls here.
+    if (!ownsJob || !applied) return;
     // Keep whatever the user picked, as long as it still exists in this window; only
     // pick for them when there is nothing selected. Doing this here rather than inside
     // loadHistoryInner matters: selectCommit used to call the inner function back, so
@@ -3887,10 +4001,22 @@ async function loadHistory(showLoad) {
     // (setView calls loadHistory without awaiting it).
     console.error('history load failed', e);
   } finally {
-    if (showLoad) showLoading(false);
+    if (showLoad && ownsJob) showLoading(false);
   }
 }
 let historySeq = 0;
+let historyStateRepo = null;
+const historyLoadedSig = new Map();
+const historyJobs = new Map();
+const MAX_HISTORY_REPOS = 24;
+
+function rememberHistorySignature(repo, sig) {
+  historyLoadedSig.delete(repo);
+  historyLoadedSig.set(repo, sig);
+  while (historyLoadedSig.size > MAX_HISTORY_REPOS) {
+    historyLoadedSig.delete(historyLoadedSig.keys().next().value);
+  }
+}
 /**
  * Levenshtein distance, abandoned as soon as it passes `limit`.
  *
@@ -4222,16 +4348,18 @@ async function loadHistoryInner() {
   const commits = await invoke('git:log', { repo: forRepo, limit: 300 });
   // Two loads can interleave (setView does not await). Whoever started last owns the
   // table - and a load started before a repo switch must never paint into the new one.
-  if (seq !== historySeq || state.repo !== forRepo) return;
+  if (seq !== historySeq || state.repo !== forRepo) return false;
   // A repository git cannot read yet - mid-clone, a bad path, no commits at all - answers
   // with something that is not a list. Storing it turned the next step into "commits is
   // not iterable" and left History showing the previous repository's rows.
   state.commits = Array.isArray(commits) ? commits : [];
+  historyStateRepo = forRepo;
   state.graph = computeGraph(state.commits);
   // The history reloaded under an open search (a fetch, a poll): recompute against the new
   // list so highlights and the count follow it rather than pointing at rows that moved.
   if (commitSearch.q.trim()) { computeSearch(); updateSearchCount(); }
   renderCommitRows(true);
+  return true;
 }
 
 const ROW_BUFFER = 12; // drawn above and below the viewport, so scrolling is not blank
@@ -6742,7 +6870,6 @@ async function toolbar(act) {
     }
     $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     await refreshActive();
-    if (state.view === 'history') loadHistory(false);
   });
 }
 
@@ -7066,8 +7193,8 @@ function wire() {
     toast(msg, 'err');
     logEvent('err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
-  window.api.on('repo:changed', ({ repo }) => {
-    if (repo === state.repo) refreshActive();
+  window.api.on('repo:changed', ({ repo, localOnly } = {}) => {
+    if (repo === state.repo) refreshActive({ localOnly: !!localOnly });
   });
 }
 
