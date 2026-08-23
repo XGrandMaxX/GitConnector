@@ -770,12 +770,19 @@ function mergeRefreshRequests(a, b) {
   // the old boolean follow-up always forced claim:false and could quietly miss a new file.
   return {
     localOnly: !!a.localOnly && !!b.localOnly,
+    // A lock-aware local refresh subsumes a status-only refresh. Keep the narrow route
+    // only when every coalesced caller asked for it.
+    statusOnly: !!a.statusOnly && !!b.statusOnly,
     claim: a.claim !== false || b.claim !== false,
   };
 }
 
 async function refreshActive(opts = {}) {
-  const request = { localOnly: !!opts.localOnly, claim: opts.claim !== false };
+  const request = {
+    localOnly: !!opts.localOnly || !!opts.statusOnly,
+    statusOnly: !!opts.statusOnly,
+    claim: opts.claim !== false,
+  };
   // Coalesce, do not drop.
   //
   // The guard used to return immediately while one was running, which throws that update
@@ -804,7 +811,7 @@ async function refreshActive(opts = {}) {
 }
 
 let lastRefsSig = null;
-async function refreshActiveInner({ claim = true, localOnly = false } = {}) {
+async function refreshActiveInner({ claim = true, localOnly = false, statusOnly = false } = {}) {
   if (!state.repo) return;
   const forRepo = state.repo;
   const cachedOverview = forRepo === state.repo
@@ -813,7 +820,10 @@ async function refreshActiveInner({ claim = true, localOnly = false } = {}) {
   // A watcher event can arrive during the very first load. With no full model to merge
   // into, fall back to the full route once; every later save uses the two-read fast path.
   const useLocal = localOnly && !!cachedOverview;
-  const fresh = await invoke(useLocal ? 'repo:localOverview' : 'repo:overview', { repo: forRepo });
+  const fresh = await invoke(useLocal ? 'repo:localOverview' : 'repo:overview', {
+    repo: forRepo,
+    statusOnly: useLocal && statusOnly,
+  });
   const overview = useLocal ? { ...cachedOverview, ...fresh } : fresh;
   // A switch may have landed while this was in flight: keep the fresh data in that repo's
   // cache, but do not paint it over the repo now on screen.
@@ -2896,6 +2906,12 @@ function renderChangeTree(ul, items, staged) {
   walk(buildFileTree(items), '', 0);
 }
 
+// Rebuilding a large Unity change tree already visits every row once. Index it during that
+// pass so move feedback can find N moved files in O(N), without querying and filtering the
+// entire destination DOM after it has been attached.
+const changeRowIndex = new Map();
+const changeRowKey = (path, staged) => (staged ? 's:' : 'u:') + path;
+
 function fileRow(f, staged, depth = 0, nested = false) {
   const code = typeof f === 'string' ? '?' : f.code;
   const p = typeof f === 'string' ? f : f.path;
@@ -2970,6 +2986,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
   li.onclick = (e) => pickFile(p, staged, e);
   li.dataset.path = p;
   li.dataset.staged = staged ? '1' : '';
+  changeRowIndex.set(changeRowKey(p, staged), li);
   if (isPicked(p, staged)) li.classList.add('selected');
   li.ondblclick = () => rowAction(staged ? 'unstage' : 'stage', p);
   return li;
@@ -2986,6 +3003,10 @@ function asItem(f) {
 const pendingStageMoveHighlights = [];
 const STAGE_MOVE_HIGHLIGHT_TTL = 8000;
 const STAGE_MOVE_HIGHLIGHT_MS = 1900;
+// Animating thousands of rows at once makes Chromium recompute style and paint for rows no
+// human can see simultaneously. Ordinary operations still mark every moved row; bulk moves
+// are bounded so the confirmation effect can never become the operation's bottleneck.
+const MAX_STAGE_MOVE_ANIMATIONS = 120;
 
 function queueStageMoveHighlight(toStaged, files) {
   if (appCfg.stageMoveHighlight === false || !state.repo) return;
@@ -3007,6 +3028,15 @@ function stageMovedFiles(requested, res) {
   return requested.filter((path) => !blocked.has(path));
 }
 
+/** Old halves of staged renames are already in the model; pass them to Unstage so main does
+ *  not scan the complete working tree once before reset and once again after it. */
+function stagedRenameSources(files) {
+  const wanted = new Set(files || []);
+  return (((state.overview || {}).status || {}).staged || [])
+    .filter((f) => f && f.from && wanted.has(f.path))
+    .map((f) => f.from);
+}
+
 function paintPendingStageMoveHighlights() {
   if (appCfg.stageMoveHighlight === false || !state.repo) return;
   const now = Date.now();
@@ -3017,9 +3047,12 @@ function paintPendingStageMoveHighlights() {
       continue;
     }
     if (move.repo !== state.repo) continue;
-    const list = $(move.toStaged ? 'list-staged' : 'list-unstaged');
-    const rows = [...list.querySelectorAll('li[data-path]')]
-      .filter((row) => move.paths.has(row.dataset.path));
+    const rows = [];
+    for (const path of move.paths) {
+      const row = changeRowIndex.get(changeRowKey(path, move.toStaged));
+      if (row) rows.push(row);
+      if (rows.length >= MAX_STAGE_MOVE_ANIMATIONS) break;
+    }
     if (!rows.length) continue;
     const direction = move.toStaged ? 'to-staged' : 'to-unstaged';
     for (const row of rows) {
@@ -3033,9 +3066,9 @@ function paintPendingStageMoveHighlights() {
         row.classList.remove('stage-move-feedback', 'to-staged', 'to-unstaged');
       }
     }, STAGE_MOVE_HIGHLIGHT_MS);
-    if (typeof rows[0].scrollIntoView === 'function') {
-      rows[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
+    // Do not scroll automatically. scrollIntoView synchronously lays out the entire
+    // content-visibility tree on Chromium/Windows; that single line caused the regression
+    // where a visual confirmation made Stage itself appear to take seconds.
     pendingStageMoveHighlights.splice(i, 1);
   }
 }
@@ -3052,9 +3085,10 @@ function renderChanges() {
   const { status } = state.overview;
   const stagedList = $('list-staged');
   const unstaged = $('list-unstaged');
-  stagedList.innerHTML = '';
-  unstaged.innerHTML = '';
-  renderChangeTree(stagedList, status.staged.map(asItem), true);
+  changeRowIndex.clear();
+  const stagedTree = document.createDocumentFragment();
+  const unstagedTree = document.createDocumentFragment();
+  renderChangeTree(stagedTree, status.staged.map(asItem), true);
   const changed = [
     ...status.unstaged,
     ...status.conflicted.map((p) => ({ path: p, code: 'U' })),
@@ -3063,7 +3097,11 @@ function renderChanges() {
     // and it rendered as an unstyled grey glyph next to properly coloured M and D rows.
     ...status.untracked.map((p) => ({ path: p, code: 'A', untracked: true })),
   ];
-  renderChangeTree(unstaged, changed.map(asItem), false);
+  renderChangeTree(unstagedTree, changed.map(asItem), false);
+  // Attach each complete tree once. Appending thousands of rows to a live list one by one
+  // repeatedly dirtied style/layout and made the refresh dominate a quick git add/reset.
+  stagedList.replaceChildren(stagedTree);
+  unstaged.replaceChildren(unstagedTree);
   // Both sections always visible, with live counts.
   $('h-staged').textContent = `${t('ui.staged')} (${status.staged.length})`;
   $('h-unstaged').textContent = `${t('ui.unstaged')} (${changed.length})`;
@@ -3212,12 +3250,17 @@ async function rowAction(action, file, opts = {}) {
     }
     else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
     else if (action === 'unstage') {
-      const moved = await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
+      const renameSources = stagedRenameSources(files);
+      const moved = await gitMut('git:unstage', { repo: state.repo, files, renameSources }, `Unstaged${many}`);
       if (moved) queueStageMoveHighlight(false, files);
     }
     clearPicked();
-    // Staging does not change which files are modified, so skip the auto-claim pass.
-    await refreshActive({ claim: action !== 'stage' && action !== 'unstage' });
+    // Stage / Unstage changes only the index. Refresh just status: branch graph, remote
+    // access, coordination and lock ownership are already current and can be preserved.
+    const indexOnly = action === 'stage' || action === 'unstage';
+    await refreshActive(indexOnly
+      ? { claim: false, statusOnly: true }
+      : { claim: true });
   });
 }
 /** Types worth looking at rather than reading. */
@@ -3540,7 +3583,7 @@ async function applyHunk(file, staged, idx) {
     if (res && res.ok === false) { toast(res.stderr || 'apply failed', 'err'); return; }
     toast(staged ? 'Unstaged hunk' : 'Staged hunk', 'ok');
     queueStageMoveHighlight(!staged, [file]);
-    await refreshActive();
+    await refreshActive({ claim: false, statusOnly: true });
     selectFile(file, staged, true);
   });
 }
@@ -7320,17 +7363,18 @@ function wire() {
       reportStageBlocked(res);
       clearPicked();
       state.selected = null;
-      await refreshActive({ claim: false });
+      await refreshActive({ claim: false, statusOnly: true });
     }
   };
   $('btn-unstage').onclick = async () => {
     const files = picked.staged.size ? [...picked.staged] : state.overview.status.staged.map((f) => f.path);
     if (files.length) {
-      const moved = await gitMut('git:unstage', { repo: state.repo, files });
+      const renameSources = stagedRenameSources(files);
+      const moved = await gitMut('git:unstage', { repo: state.repo, files, renameSources });
       if (moved) queueStageMoveHighlight(false, files);
       clearPicked();
       state.selected = null;
-      await refreshActive({ claim: false });
+      await refreshActive({ claim: false, statusOnly: true });
     }
   };
   // The server refused to take our claims. Loud, because the failure mode is silence: locks

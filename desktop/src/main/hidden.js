@@ -38,8 +38,25 @@ const path = require('path');
 
 const MARK = '# gitconnector: hidden files (local only, not committed)';
 
-function gitDirOf(repo, out) {
-  return out(repo, ['rev-parse', '--absolute-git-dir']);
+// Hidden filtering is on the hottest status path. The Git directory of an open checkout is
+// stable, while resolving it through `git rev-parse` for every Stage and again for its status
+// refresh starts two needless git.exe processes on Windows. Keep a small, validated cache;
+// the existence check handles a removed checkout and the bound prevents a long session from
+// retaining every repository ever opened.
+const gitDirCache = new Map();
+const MAX_GIT_DIR_CACHE = 64;
+async function gitDirOf(repo, out) {
+  const key = path.resolve(repo);
+  const cached = gitDirCache.get(key);
+  if (cached && fs.existsSync(cached)) return cached;
+  if (cached) gitDirCache.delete(key);
+  const gitDir = await out(repo, ['rev-parse', '--absolute-git-dir']);
+  if (!gitDir) return gitDir;
+  gitDirCache.set(key, gitDir);
+  while (gitDirCache.size > MAX_GIT_DIR_CACHE) {
+    gitDirCache.delete(gitDirCache.keys().next().value);
+  }
+  return gitDir;
 }
 
 function listFile(gitDir) {

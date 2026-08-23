@@ -659,13 +659,23 @@ const stage = (repo, files) => runGitMut(repo, ['add', '--', ...files]);
  * those files and nothing in the UI could reach them. A Unity rename moves the .meta file
  * too, so they always turned up in pairs.
  */
-async function unstage(repo, files) {
+async function unstage(repo, files, { renameSources = null } = {}) {
   const wanted = new Set(files);
   const extra = [];
-  const st = await status(repo).catch(() => null);
-  if (st) {
-    for (const f of st.staged) {
-      if (f.from && wanted.has(f.path) && !wanted.has(f.from)) extra.push(f.from);
+  if (Array.isArray(renameSources)) {
+    // The Changes model already carries the old half of every rename. Reusing it avoids
+    // a complete working-tree scan immediately before reset; the status refresh after the
+    // mutation remains the authoritative result. Older callers omit this field and keep
+    // the safe discovery fallback below.
+    for (const from of renameSources) {
+      if (typeof from === 'string' && from && !wanted.has(from) && !extra.includes(from)) extra.push(from);
+    }
+  } else {
+    const st = await status(repo).catch(() => null);
+    if (st) {
+      for (const f of st.staged) {
+        if (f.from && wanted.has(f.path) && !wanted.has(f.from)) extra.push(f.from);
+      }
     }
   }
   return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra]);

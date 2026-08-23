@@ -2523,7 +2523,9 @@ async function main() {
     git(rn, ['add', '-A']);
     const st3 = await gitSvc.status(rn);
     const one = st3.staged.filter((f) => f.code === 'R')[0];
-    await gitSvc.unstage(rn, [one.path]);
+    // The UI already knows `from`; supplying it must take the no-pre-scan fast path while
+    // preserving the same two-half rename behaviour.
+    await gitSvc.unstage(rn, [one.path], { renameSources: [one.from] });
     const st4 = await gitSvc.status(rn);
     check('unstaging one rename does not strand its other half',
       !st4.staged.some((f) => f.path === one.from),
@@ -3836,6 +3838,15 @@ async function main() {
     fs.writeFileSync(P.join(hroot2, 'AGENTS.md'), 'agents');
 
     await (async () => {
+      let dirResolves = 0;
+      const countedOut = async (repo, args) => {
+        if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') dirResolves++;
+        return out(repo, args);
+      };
+      await hid.list(hroot2, countedOut);
+      await hid.list(hroot2, countedOut);
+      check('hidden: repeated status filtering reuses the resolved Git directory',
+        dirResolves === 1, String(dirResolves));
       check('hidden: an untracked file shows up to begin with',
         /CLAUDE\.md/.test(G('status', '--porcelain')), G('status', '--porcelain'));
       const h = await hid.hide(hroot2, ['CLAUDE.md', 'AGENTS.md'], out);

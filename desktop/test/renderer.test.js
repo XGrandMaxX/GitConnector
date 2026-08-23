@@ -82,6 +82,17 @@ check('history loads are deduplicated by source refs',
 check('Stage / Unstage move feedback survives the list refresh',
   /queueStageMoveHighlight\(true,[\s\S]{0,240}?refreshActive/.test(APP) &&
   /paintPendingStageMoveHighlights\(\);/.test(APP));
+check('Stage / Unstage uses the status-only refresh path',
+  (APP.match(/statusOnly:\s*true/g) || []).length >= 4 &&
+  /repo:localOverview[\s\S]{0,180}?statusOnly/.test(APP));
+check('move feedback does not force layout or animate an unbounded bulk operation',
+  !/\.scrollIntoView\s*\(/.test(APP) &&
+  /MAX_STAGE_MOVE_ANIMATIONS/.test(APP) &&
+  /changeRowIndex\.get/.test(APP));
+check('large change trees are attached atomically',
+  /createDocumentFragment\(\)/.test(APP) && /replaceChildren\(stagedTree\)/.test(APP));
+check('Unstage reuses known rename sources instead of pre-scanning status',
+  /stagedRenameSources\(files\)[\s\S]{0,180}?git:unstage[\s\S]{0,180}?renameSources/.test(APP));
 check('Stage / Unstage move feedback is optional and defaults on',
   /stageMoveHighlight:\s*true/.test(APP) &&
   /stageMoveHighlight:\s*true/.test(APP_SETTINGS) &&

@@ -24,6 +24,25 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.34.1
+
+<!-- short
+- **Stage and Unstage are responsive again, even in large repositories.**
+-->
+
+- ⚡ **Stage and Unstage no longer stall while a large Changes list is being refreshed.**
+  Their follow-up refresh now reads only local Git status instead of rebuilding branches,
+  repository access, coordination and lock state. Independent staging guards run in parallel,
+  the hidden-file filter reuses its resolved Git directory, and Unstage reuses the rename
+  source already present in the model instead of scanning the working tree twice.
+
+- ⚡ **Move feedback stays visible without becoming the slowest part of the operation.**
+  Change trees are assembled away from the live DOM and attached atomically, destination rows
+  are found through a direct index rather than a full-list query, and the forced layout caused
+  by automatic scrolling has been removed. Bulk operations cap simultaneous animations while
+  preserving the green Stage and amber Unstage confirmation, including Unity `.meta` companions
+  and two-path renames.
+
 ## 0.34.0
 
 <!-- short

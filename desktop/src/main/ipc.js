@@ -172,7 +172,11 @@ function registerIpc(ipcMain, { repoManager }) {
   // overview for every Unity/Rider save burst. This fast route is deliberately mergeable
   // into the last full overview in the renderer: local status and lock ownership are the
   // only pieces a disk save can make immediately relevant.
-  handle('repo:localOverview', async ({ repo }) => {
+  handle('repo:localOverview', async ({ repo, statusOnly }) => {
+    // Stage / Unstage only moves index entries. Lock ownership cannot change as a
+    // consequence, so do not rebuild the (potentially remote-backed) coordination map
+    // before the moved row can appear. Filesystem saves still use the wider local route.
+    if (statusOnly) return { status: await statusFiltered(repo) };
     const [status, locks] = await Promise.all([
       statusFiltered(repo),
       LockService.lockMap(repo),
@@ -231,11 +235,15 @@ function registerIpc(ipcMain, { repoManager }) {
    */
   handleMut('git:stage', async ({ repo, files }) => {
     const list = Array.isArray(files) ? files : [];
-    let map = {};
-    try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
     // Hidden means hidden from the repository, not merely from the list. "Stage all" is the
     // path that would otherwise sweep one back in without anybody choosing it.
-    const hide = await hiddenSet(repo);
+    // These checks are independent. Running them serially made every Stage pay both costs,
+    // which is particularly visible on Windows where each helper can start git.exe.
+    const [lockMap, hide] = await Promise.all([
+      LockService.lockMap(repo).catch(() => ({})),
+      hiddenSet(repo),
+    ]);
+    const map = lockMap || {};
     const held = (f) => (map[f] && map[f].state === 'busy') || hide.has(f);
     const blocked = list.filter(held);
     const allowed = list.filter((f) => !held(f));
@@ -245,7 +253,8 @@ function registerIpc(ipcMain, { repoManager }) {
       blocked: blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' })),
     };
   });
-  handleMut('git:unstage', ({ repo, files }) => gitSvc.unstage(repo, files));
+  handleMut('git:unstage', ({ repo, files, renameSources }) =>
+    gitSvc.unstage(repo, Array.isArray(files) ? files : [], { renameSources }));
   /**
    * Discard, with hidden files carved out of it.
    *
