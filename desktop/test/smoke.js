@@ -70,7 +70,7 @@ const PRELOAD = `
 'use strict';
 const { contextBridge } = require('electron');
 const CANNED = {
-  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, autoStart: true, installId: 'x', layout: {} },
+  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, autoStart: true, stageMoveHighlight: true, installId: 'x', layout: {} },
   'repos:list': [],
   'claude:status': { installed: true },
   'app:version': '0.0.0-test',
@@ -1245,6 +1245,26 @@ const DRIVE = `(() => {
   out.hasBuildsButton = !!document.getElementById('set-show-builds');
   out.autostartPresent = !!document.getElementById('set-autostart');
   out.autostartChecked = document.getElementById('set-autostart').checked;
+  out.stageMoveHighlightPresent = !!document.getElementById('set-stage-move-highlight');
+  out.stageMoveHighlightChecked = document.getElementById('set-stage-move-highlight').checked;
+  out.settingsSectionCount = document.querySelectorAll('.settings-nav-item').length;
+  out.settingsGeneralActive = !!document.querySelector('.settings-nav-item[data-settings-page="general"].active');
+  showSettingsPage('profile');
+  out.settingsProfileVisible = !document.querySelector('[data-settings-panel="profile"]').classList.contains('hidden');
+  out.settingsProfileIsLocal = /local team profile|локальн/.test(
+    document.querySelector('[data-i18n="settings.identityDesc"]').textContent || '');
+  var profileName = document.getElementById('set-username');
+  profileName.value = 'Maxim Developer';
+  profileName.dispatchEvent(new Event('input', { bubbles: true }));
+  out.settingsProfileInitials = document.getElementById('set-profile-avatar').textContent;
+  out.settingsNoProjectNamed = (document.getElementById('settings-project-name').textContent || '').trim();
+  out.settingsProjectRepo = state.repo || '';
+  out.settingsProjectTitle = document.getElementById('settings-project-name').title || '';
+  var switchTrack = document.querySelector('#set-stage-move-highlight + span');
+  out.settingsToggleDrawn = switchTrack ? getComputedStyle(switchTrack).borderRadius : '';
+  profileName.value = appCfg.username || '';
+  profileName.dispatchEvent(new Event('input', { bubbles: true }));
+  showSettingsPage('general');
   closeSettings();
   // ---- interface language ----
   var label = function () {
@@ -1360,9 +1380,8 @@ const DRIVE = `(() => {
     el.classList.add('hidden');
   });
 
-  // Settings must not run off its own edge. The two-column grid used a bare 1fr, which will
-  // not shrink below its content, so the wordier column (worse in Russian) pushed past the
-  // modal and was clipped. Measured in Russian, against the modal's right edge.
+  // Every settings page must fit its scrolling content area. Measured in Russian, because
+  // it has the longest labels and catches both a wide segmented control and a long nav item.
   (function () {
     var prevLang = document.documentElement.lang || 'en';
     applyLanguage('ru');
@@ -1371,20 +1390,29 @@ const DRIVE = `(() => {
     var modal = m.querySelector('.modal');
     var mr = modal.getBoundingClientRect();
     var spill = 0;
-    m.querySelectorAll('.set-grid *').forEach(function (el) {
-      var r = el.getBoundingClientRect();
-      if (r.width && r.right > mr.right + 0.5) spill++;
+    var pageBox = m.querySelector('.settings-pages');
+    ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'].forEach(function (page) {
+      showSettingsPage(page);
+      var panel = m.querySelector('[data-settings-panel="' + page + '"]');
+      var pr = pageBox.getBoundingClientRect();
+      panel.querySelectorAll('*').forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.width && r.right > pr.right + 1) spill++;
+      });
     });
     out.settingsSpill = spill;
-    // ...and nothing may hang out of its own grid cell either: that is not a clipped edge,
-    // it is one column drawn on top of the next. The text-size control overhung by 61px.
+    out.settingsWindowFits = mr.top >= 0 && mr.left >= 0 &&
+      mr.right <= window.innerWidth + 1 && mr.bottom <= window.innerHeight + 1;
+    // A segmented control must stay inside its own row as well as inside the modal.
     var cellSpill = 0;
-    m.querySelectorAll('.set-grid .seg').forEach(function (el) {
+    showSettingsPage('appearance');
+    m.querySelectorAll('[data-settings-panel="appearance"] .seg').forEach(function (el) {
       var p = el.parentElement; if (!p) return;
       var r = el.getBoundingClientRect(), pr = p.getBoundingClientRect();
       if (r.width && pr.width && r.right > pr.right + 1) cellSpill++;
     });
     out.settingsCellSpill = cellSpill;
+    showSettingsPage('general');
     m.classList.add('hidden');
     applyLanguage(prevLang);
   })();
@@ -1404,6 +1432,51 @@ const DRIVE = `(() => {
     // A .meta on its own must not drag its asset in - that is the other direction.
     out.metaAloneStaysAlone = withMetaSiblings(['Assets/Snd.wav.meta']).join('|');
     state.overview = saved;
+  })();
+
+  // ---- Stage / Unstage paints the exact destination rows, unless disabled ----
+  (function () {
+    var savedOverview = state.overview, savedRepo = state.repo, savedSelected = state.selected;
+    var savedHighlight = appCfg.stageMoveHighlight;
+    state.repo = 'D:/move-feedback';
+    state.selected = null;
+    appCfg.stageMoveHighlight = true;
+
+    queueStageMoveHighlight(true, ['Assets/Moved.cs']);
+    state.overview = { status: {
+      staged: [{ path: 'Assets/Moved.cs', code: 'M' }], unstaged: [], untracked: [], conflicted: [],
+    } };
+    renderChanges();
+    var stagedRow = document.querySelector('#list-staged li[data-path="Assets/Moved.cs"]');
+    out.stageMovePainted = !!(stagedRow && stagedRow.classList.contains('stage-move-feedback') &&
+      stagedRow.classList.contains('to-staged'));
+
+    queueStageMoveHighlight(false, ['Assets/Moved.cs']);
+    state.overview = { status: {
+      staged: [], unstaged: [{ path: 'Assets/Moved.cs', code: 'M' }], untracked: [], conflicted: [],
+    } };
+    renderChanges();
+    var unstagedRow = document.querySelector('#list-unstaged li[data-path="Assets/Moved.cs"]');
+    out.unstageMovePainted = !!(unstagedRow && unstagedRow.classList.contains('stage-move-feedback') &&
+      unstagedRow.classList.contains('to-unstaged'));
+
+    clearStageMoveHighlights();
+    appCfg.stageMoveHighlight = false;
+    queueStageMoveHighlight(true, ['Assets/Moved.cs']);
+    state.overview = { status: {
+      staged: [{ path: 'Assets/Moved.cs', code: 'M' }], unstaged: [], untracked: [], conflicted: [],
+    } };
+    renderChanges();
+    stagedRow = document.querySelector('#list-staged li[data-path="Assets/Moved.cs"]');
+    out.stageMoveDisabled = !!stagedRow && !stagedRow.classList.contains('stage-move-feedback');
+    out.stageMoveBlockedFilter = stageMovedFiles(['Assets/Moved.cs', 'Assets/Held.cs'], {
+      staged: 1, blocked: [{ path: 'Assets/Held.cs' }],
+    }).join('|');
+
+    clearStageMoveHighlights();
+    appCfg.stageMoveHighlight = savedHighlight;
+    state.overview = savedOverview; state.repo = savedRepo; state.selected = savedSelected;
+    renderChanges();
   })();
 
   // ---- restore last repo on launch ----
@@ -1458,6 +1531,29 @@ app.whenReady().then(async () => {
   }
 
   const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  // The sidebar becomes a horizontal section strip in a narrow window. Exercise the real
+  // media query rather than merely checking that one exists in the stylesheet.
+  w.setSize(720, 700);
+  await new Promise((r) => setTimeout(r, 120));
+  const compactSettings = await w.webContents.executeJavaScript(`(() => {
+    applyLanguage('ru');
+    openSettings();
+    showSettingsPage('appearance');
+    const modal = document.querySelector('#settings-modal .settings-window');
+    const nav = document.querySelector('.settings-sidebar');
+    const pages = document.querySelector('.settings-pages');
+    const segs = Array.from(document.querySelectorAll('[data-settings-panel="appearance"] .seg'));
+    const mr = modal.getBoundingClientRect(), nr = nav.getBoundingClientRect(), pr = pages.getBoundingClientRect();
+    const result = {
+      fits: mr.left >= 0 && mr.top >= 0 && mr.right <= innerWidth + 1 && mr.bottom <= innerHeight + 1,
+      navAbove: nr.bottom <= pr.top + 1,
+      controlsFit: segs.every((el) => el.getBoundingClientRect().right <= pr.right + 1),
+    };
+    closeSettings();
+    return result;
+  })()`).catch((e) => ({ error: e.message }));
+  w.setSize(1280, 800);
+  await new Promise((r) => setTimeout(r, 80));
   {
     const L = out.lang || {};
     const cyr = (s) => /[А-Яа-яЁё]/.test(s || '');
@@ -1663,6 +1759,30 @@ app.whenReady().then(async () => {
   check('Settings has a launch-on-startup toggle, on by default',
     out.autostartPresent === true && out.autostartChecked === true,
     JSON.stringify({ present: out.autostartPresent, checked: out.autostartChecked }));
+  check('Settings has Stage / Unstage highlighting enabled by default',
+    out.stageMoveHighlightPresent === true && out.stageMoveHighlightChecked === true,
+    JSON.stringify({ present: out.stageMoveHighlightPresent, checked: out.stageMoveHighlightChecked }));
+  check('Settings is organised into six navigable sections',
+    out.settingsSectionCount === 6 && out.settingsGeneralActive === true && out.settingsProfileVisible === true,
+    JSON.stringify({ sections: out.settingsSectionCount, general: out.settingsGeneralActive, profile: out.settingsProfileVisible }));
+  check('the profile is explicitly local and previews the entered initials',
+    out.settingsProfileIsLocal === true && out.settingsProfileInitials === 'MD',
+    JSON.stringify({ local: out.settingsProfileIsLocal, initials: out.settingsProfileInitials }));
+  check('project settings name the repository their rules will modify',
+    out.settingsProjectRepo
+      ? !!out.settingsNoProjectNamed && out.settingsProjectTitle === out.settingsProjectRepo
+      : /no project|проект не открыт/i.test(out.settingsNoProjectNamed || ''),
+    JSON.stringify({ shown: out.settingsNoProjectNamed, repo: out.settingsProjectRepo }));
+  check('boolean settings are rendered as switches',
+    out.settingsToggleDrawn === '999px', JSON.stringify(out.settingsToggleDrawn));
+  check('staging highlights the exact destination row', out.stageMovePainted === true,
+    JSON.stringify(out.stageMovePainted));
+  check('unstaging uses its own destination highlight', out.unstageMovePainted === true,
+    JSON.stringify(out.unstageMovePainted));
+  check('the Stage / Unstage highlight can be disabled', out.stageMoveDisabled === true,
+    JSON.stringify(out.stageMoveDisabled));
+  check('blocked files are not included in staging feedback',
+    out.stageMoveBlockedFilter === 'Assets/Moved.cs', JSON.stringify(out.stageMoveBlockedFilter));
   check('a beta build is drawn in red', /rgb\(229/.test(focusSeen.betaIsRed || ''), focusSeen.betaIsRed);
   check('installing a beta warns first, and cancelling it installs nothing',
     /beta/i.test(focusSeen.betaWarnShown || '') && focusSeen.betaCancelledInstalls === 0,
@@ -1960,6 +2080,11 @@ app.whenReady().then(async () => {
   }
   check('Settings does not run off its right edge (Russian)', out.settingsSpill === 0,
     (out.settingsSpill || 0) + ' element(s) past the modal');
+  check('the sectioned Settings window fits inside the viewport', out.settingsWindowFits === true,
+    JSON.stringify(out.settingsWindowFits));
+  check('Settings rearranges cleanly in a narrow window',
+    compactSettings.fits === true && compactSettings.navAbove === true && compactSettings.controlsFit === true,
+    JSON.stringify(compactSettings));
   check('...and no control is drawn over the column beside it', out.settingsCellSpill === 0,
     (out.settingsCellSpill || 0) + ' control(s) past their own cell');
 

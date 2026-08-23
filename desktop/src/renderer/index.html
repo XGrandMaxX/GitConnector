@@ -601,78 +601,153 @@
         </div>
       </div>
 
-      <!-- wide: two columns of settings need the room. At the standard 440px the cells came
-           out at 186px, which is narrower than the controls inside them. -->
+      <!-- Settings is deliberately a small sectioned workspace rather than one growing form.
+           New switches get a home without making every existing setting harder to find. -->
       <div id="settings-modal" class="modal-backdrop hidden">
-        <div class="modal wide">
-          <div class="modal-head"><span data-i18n="ui.settings">Settings</span><span class="x" id="set-close">✕</span></div>
-          <div class="modal-body">
-            <div class="set-grid">
-            <div class="set-row">
-              <label data-i18n="ui.theme">Theme</label>
-              <div class="seg" id="theme-seg">
-                <button data-theme="dark" data-i18n="ui.dark">Dark</button>
-                <button data-theme="light" data-i18n="ui.light">Light</button>
+        <div class="modal settings-window">
+          <div class="modal-head settings-head">
+            <div class="settings-title">
+              <span data-i18n="ui.settings">Settings</span>
+              <small data-i18n="settings.manageDesc">Everything about GitConnector, organised by purpose.</small>
+            </div>
+            <span class="x" id="set-close">✕</span>
+          </div>
+          <div class="modal-body settings-body">
+            <div class="settings-layout">
+              <nav class="settings-sidebar" role="tablist" aria-label="Settings sections" data-i18n-aria-label="settings.sectionsAria">
+                <button type="button" class="settings-nav-item active" data-settings-page="general" role="tab" aria-selected="true">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg>
+                  <span data-i18n="settings.general">General</span>
+                </button>
+                <button type="button" class="settings-nav-item" data-settings-page="appearance" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                  <span data-i18n="settings.appearance">Appearance</span>
+                </button>
+                <button type="button" class="settings-nav-item" data-settings-page="profile" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 3.5-6 8-6s7.2 1.8 8 6"/></svg>
+                  <span data-i18n="settings.profile">Profile</span>
+                </button>
+                <button type="button" class="settings-nav-item" data-settings-page="project" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/></svg>
+                  <span data-i18n="settings.project">Project</span>
+                </button>
+                <button type="button" class="settings-nav-item" data-settings-page="integrations" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
+                  <span data-i18n="settings.integrations">AI integrations</span>
+                </button>
+                <button type="button" class="settings-nav-item" data-settings-page="updates" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 8A7 7 0 0 1 18.5 6.5L20 8M4 16l1.5 1.5A7 7 0 0 0 17.9 16"/></svg>
+                  <span data-i18n="settings.updates">Updates</span>
+                </button>
+              </nav>
+
+              <div class="settings-pages">
+                <section class="settings-page" data-settings-panel="general" role="tabpanel">
+                  <header class="settings-page-head">
+                    <h2 data-i18n="settings.general">General</h2>
+                    <p data-i18n="settings.generalDesc">Everyday behaviour on this computer.</p>
+                  </header>
+                  <div class="settings-card settings-toggle-list">
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.notifications">Desktop notifications</b><small data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-notif" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.autoStart">Launch on system startup</b><small data-i18n="ui.autoStartHint">Starts into the tray when Windows starts, so your locks are published even before you open the app.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-autostart" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.stageMoveHighlight">Highlight Stage / Unstage moves</b><small data-i18n="ui.stageMoveHighlightHint">Briefly marks the files that just moved into the other list.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-stage-move-highlight" /><span aria-hidden="true"></span></span>
+                    </label>
+                  </div>
+                </section>
+
+                <section class="settings-page hidden" data-settings-panel="appearance" role="tabpanel">
+                  <header class="settings-page-head">
+                    <h2 data-i18n="settings.appearance">Appearance</h2>
+                    <p data-i18n="settings.appearanceDesc">Theme, language and interface density.</p>
+                  </header>
+                  <div class="settings-card settings-option-list">
+                    <div class="settings-option-row">
+                      <span class="settings-option-copy"><b data-i18n="ui.theme">Theme</b><small data-i18n="ui.themeHint">Applies to GitConnector only - Fork and other apps are not affected.</small></span>
+                      <div class="seg" id="theme-seg"><button data-theme="dark" data-i18n="ui.dark">Dark</button><button data-theme="light" data-i18n="ui.light">Light</button></div>
+                    </div>
+                    <div class="settings-option-row">
+                      <span class="settings-option-copy"><b data-i18n="ui.language">Language</b><small data-i18n="ui.languageHint">Preview is live; Cancel puts it back. Untranslated text stays in English.</small></span>
+                      <div class="seg" id="lang-seg"><button data-lang="en">English</button><button data-lang="ru">Русский</button></div>
+                    </div>
+                    <div class="settings-option-row">
+                      <span class="settings-option-copy"><b data-i18n="ui.interfaceText">Interface text</b><small data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</small></span>
+                      <div class="seg" id="textsize-seg"><button data-scale="100" data-i18n="ui.sizeNormal">Normal</button><button data-scale="85" data-i18n="ui.sizeCompact">Compact</button><button data-scale="75" data-i18n="ui.sizeSmall">Small</button></div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-page hidden" data-settings-panel="profile" role="tabpanel">
+                  <header class="settings-page-head">
+                    <h2 data-i18n="settings.profile">Profile</h2>
+                    <p data-i18n="settings.profileDesc">How teammates see you in Coordination.</p>
+                  </header>
+                  <div class="settings-profile-card">
+                    <div id="set-profile-avatar" class="settings-avatar" aria-hidden="true">GC</div>
+                    <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
+                  </div>
+                  <div class="settings-card">
+                    <div class="set-row">
+                      <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
+                      <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />
+                      <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-page hidden" data-settings-panel="project" role="tabpanel">
+                  <header class="settings-page-head">
+                    <h2 data-i18n="settings.project">Project</h2>
+                    <p data-i18n="settings.projectDesc">Rules stored only for the repository open now.</p>
+                  </header>
+                  <div class="settings-project-context"><span data-i18n="settings.currentProject">Current project</span><strong id="settings-project-name"></strong></div>
+                  <div class="settings-card">
+                    <div class="set-row">
+                      <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project." data-i18n-title="tip.autolockIgnore">!</span></label>
+                      <textarea id="ignore-text" class="set-area" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
+                      <div class="set-hint" data-i18n="ui.autolockHint">One glob per line. Applies to the current project only; saved with Save.</div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-page hidden" data-settings-panel="integrations" role="tabpanel">
+                  <header class="settings-page-head">
+                    <h2 data-i18n="settings.integrations">AI integrations</h2>
+                    <p data-i18n="settings.integrationsDesc">Agents that can claim files on this computer.</p>
+                  </header>
+                  <!-- Several agents can be connected at once; each keeps its own hooks. -->
+                  <div class="settings-card set-connectors">
+                    <div class="settings-card-title"><span data-i18n="ui.aiConnectors">AI connectors</span><span class="info" tabindex="0" data-i18n-title="tip.aiConnectors" title="GitConnector coordinates by hooking into the AI agents on this machine. An agent that is not connected still edits files, but without claiming them - so teammates get no warning. Connect every agent you actually use. Removing them all keeps the app working; only the Coordination tab switches off.">!</span></div>
+                    <div id="settings-agents" class="setup-agents"></div>
+                    <div class="set-hint" data-i18n="ui.aiConnectorsHint">Adds hooks to each agent's own config (reversible, backed up). Nothing is sent anywhere.</div>
+                  </div>
+                </section>
+
+                <section class="settings-page hidden" data-settings-panel="updates" role="tabpanel">
+                  <header class="settings-page-head">
+                    <h2 data-i18n="settings.updates">Updates</h2>
+                    <p data-i18n="settings.updatesDesc">Installed version and available builds.</p>
+                  </header>
+                  <div class="settings-card">
+                    <div class="settings-card-title" data-i18n="ui.version">Version</div>
+                    <div class="row-inline settings-version-row">
+                      <span id="set-version" class="set-readonly"></span>
+                      <button id="set-check-update" data-i18n="ui.checkUpdates">Check for updates</button>
+                      <button id="set-show-builds" data-i18n="ui.otherBuilds">Other builds…</button>
+                    </div>
+                    <div id="set-update-hint" class="set-hint"></div>
+                    <ul id="build-list" class="build-list hidden"></ul>
+                    <div id="build-hint" class="set-hint hidden" data-i18n="ui.buildsHint">Beta builds carry a suffix such as -beta.1 and are published before they have been used for long. Installing one closes the app and runs its installer.</div>
+                  </div>
+                </section>
               </div>
-              <div class="set-hint" data-i18n="ui.themeHint">Applies to GitConnector only - Fork and other apps are not affected.</div>
-            </div>
-            <div class="set-row">
-              <label data-i18n="ui.language">Language</label>
-              <div class="seg" id="lang-seg">
-                <button data-lang="en">English</button>
-                <button data-lang="ru">Русский</button>
-              </div>
-              <div class="set-hint" data-i18n="ui.languageHint">Preview is live; Cancel puts it back. Untranslated text stays in English.</div>
-            </div>
-            <div class="set-row">
-              <label data-i18n="ui.interfaceText">Interface text</label>
-              <div class="seg" id="textsize-seg">
-                <button data-scale="100" data-i18n="ui.sizeNormal">Normal</button>
-                <button data-scale="85" data-i18n="ui.sizeCompact">Compact</button>
-                <button data-scale="75" data-i18n="ui.sizeSmall">Small</button>
-              </div>
-              <div class="set-hint" data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</div>
-            </div>
-            <div class="set-row">
-              <label class="set-check"><input type="checkbox" id="set-notif" /> <span data-i18n="ui.notifications">Desktop notifications</span></label>
-              <div class="set-hint" data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</div>
-            </div>
-            <div class="set-row">
-              <label class="set-check"><input type="checkbox" id="set-autostart" /> <span data-i18n="ui.autoStart">Launch on system startup</span></label>
-              <div class="set-hint" data-i18n="ui.autoStartHint">Starts into the tray when Windows starts, so your locks are published even before you open the app.</div>
-            </div>
-            </div>
-            <div class="set-row">
-              <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
-              <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />
-              <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
-            </div>
-            <div class="set-row">
-              <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project." data-i18n-title="tip.autolockIgnore">!</span></label>
-              <textarea id="ignore-text" class="set-area" spellcheck="false" placeholder="*.tmp&#10;TMPText*&#10;**/Temp/**"></textarea>
-              <div class="set-hint" data-i18n="ui.autolockHint">One glob per line. Applies to the current project only; saved with Save.</div>
-            </div>
-            <!-- AI connectors. A per-machine install, not a coordination setting, so it lives
-                 here with the other machine-level switches. Several can be on at once, and
-                 that is the normal case: locks are enforced by each agent's hooks, so an agent
-                 left unconnected edits files without claiming them. -->
-            <div class="set-row set-connectors">
-              <label><span data-i18n="ui.aiConnectors">AI connectors</span>
-                <span class="info" tabindex="0" data-i18n-title="tip.aiConnectors" title="GitConnector coordinates by hooking into the AI agents on this machine. An agent that is not connected still edits files, but without claiming them - so teammates get no warning. Connect every agent you actually use. Removing them all keeps the app working; only the Coordination tab switches off.">!</span>
-              </label>
-              <div id="settings-agents" class="setup-agents"></div>
-              <div class="set-hint" data-i18n="ui.aiConnectorsHint">Adds hooks to each agent's own config (reversible, backed up). Nothing is sent anywhere.</div>
-            </div>
-            <div class="set-row">
-              <label data-i18n="ui.version">Version</label>
-              <div class="row-inline">
-                <span id="set-version" class="set-readonly"></span>
-                <button id="set-check-update" data-i18n="ui.checkUpdates">Check for updates</button>
-                <button id="set-show-builds" data-i18n="ui.otherBuilds">Other builds…</button>
-              </div>
-              <div id="set-update-hint" class="set-hint"></div>
-              <ul id="build-list" class="build-list hidden"></ul>
-              <div id="build-hint" class="set-hint hidden" data-i18n="ui.buildsHint">Beta builds carry a suffix such as -beta.1 and are published before they have been used for long. Installing one closes the app and runs its installer.</div>
             </div>
           </div>
           <div class="modal-foot">

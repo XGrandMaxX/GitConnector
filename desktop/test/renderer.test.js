@@ -30,6 +30,7 @@ function check(name, cond, detail) {
 const R = path.join(__dirname, '..', 'src', 'renderer');
 const APP = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
 const HTML = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
+const APP_SETTINGS = fs.readFileSync(path.join(R, '..', 'main', 'app-settings.js'), 'utf8');
 // Comments are stripped first: a note like `/* darker than --red: 4.5:1 */` otherwise
 // parses as a declaration and swallows the real one that follows it.
 const CSS = fs.readFileSync(path.join(R, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -78,6 +79,25 @@ check('filesystem saves use the local overview fast path',
 check('history loads are deduplicated by source refs',
   /historyLoadedSig\.has\(repo\)[\s\S]{0,180}?historyLoadedSig\.get\(repo\) === refsSig/.test(APP) &&
   /historyJobs\.get\(repo\)/.test(APP));
+check('Stage / Unstage move feedback survives the list refresh',
+  /queueStageMoveHighlight\(true,[\s\S]{0,240}?refreshActive/.test(APP) &&
+  /paintPendingStageMoveHighlights\(\);/.test(APP));
+check('Stage / Unstage move feedback is optional and defaults on',
+  /stageMoveHighlight:\s*true/.test(APP) &&
+  /stageMoveHighlight:\s*true/.test(APP_SETTINGS) &&
+  HTML.includes('id="set-stage-move-highlight"') &&
+  /appCfg\.stageMoveHighlight\s*!==\s*false/.test(APP));
+{
+  const pages = ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'];
+  check('Settings is split into scalable navigation sections',
+    pages.every((page) => HTML.includes(`data-settings-page="${page}"`) &&
+      HTML.includes(`data-settings-panel="${page}"`)), pages.join(', '));
+  check('Settings sections support keyboard and screen-reader navigation',
+    /ArrowDown[\s\S]{0,300}?showSettingsPage/.test(APP) &&
+    /aria-selected/.test(APP) && HTML.includes('role="tablist"'));
+  check('the local identity is presented as a profile, not an online account',
+    HTML.includes('id="set-profile-avatar"') && HTML.includes('settings.identityDesc'));
+}
 
 console.log('\n[renderer: element ids]');
 
@@ -361,7 +381,7 @@ console.log('\n[renderer: translations]');
   const B = global.window.i18n.BUNDLES;
   global.window = prev;
   const used = [...new Set([...APP.matchAll(/\bt\('([a-zA-Z0-9_.]+)'/g)].map((m) => m[1]))];
-  const markup = [...new Set([...HTML.matchAll(/data-i18n(?:-title)?="([^"]+)"/g)].map((m) => m[1]))];
+  const markup = [...new Set([...HTML.matchAll(/data-i18n(?:-(?:title|placeholder|html|aria-label))?="([^"]+)"/g)].map((m) => m[1]))];
   const all = [...new Set([...used, ...markup])];
   const missEn = all.filter((k) => !B.en[k]);
   const missRu = all.filter((k) => !B.ru[k]);

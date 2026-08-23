@@ -320,6 +320,18 @@ textarea { resize: none; }
 .group-head .link { font-weight: 500; }
 .filelist li:hover { background: var(--hover); }
 .filelist li.selected { background: var(--sel); }
+/* Stage / Unstage redraws both lists, so the row otherwise appears to teleport with no
+   confirmation of what the click changed. A short inset edge plus tint keeps the file name
+   readable, does not move layout, and gives each direction its own meaning. */
+.filelist li.stage-move-feedback { --stage-move-color: var(--green); animation: stage-move-feedback 1.8s ease-out both; }
+.filelist li.stage-move-feedback.to-unstaged { --stage-move-color: var(--gold); }
+@keyframes stage-move-feedback {
+  0%, 24% {
+    background-color: color-mix(in srgb, var(--stage-move-color) 25%, transparent);
+    box-shadow: inset 3px 0 0 var(--stage-move-color), inset 0 0 0 1px color-mix(in srgb, var(--stage-move-color) 48%, transparent);
+  }
+  100% { background-color: transparent; box-shadow: inset 0 0 0 transparent; }
+}
 .filelist .code { width: 14px; text-align: center; font-family: var(--mono); font-weight: 700; }
 .filelist .code.M { color: var(--gold); }
 .filelist .code.A { color: var(--green); }
@@ -995,6 +1007,118 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 22px; }
 .set-grid > * { min-width: 0; }
 
+/* Settings is a sectioned workspace, not a form that grows forever. The navigation stays
+   still while one page scrolls; adding another group later does not make today's controls
+   harder to find. */
+#settings-modal .settings-window {
+  width: min(880px, calc(100vw - 48px)); height: min(650px, calc(100vh - 48px));
+  max-width: none; max-height: none;
+}
+.settings-head { min-height: 59px; padding: 10px 16px 10px 20px; }
+.settings-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-title > span { font-size: calc(14px * var(--fs)); }
+.settings-title small { color: var(--text-faint); font-size: calc(10.5px * var(--fs)); font-weight: 400; }
+.settings-body { flex: 1; min-height: 0; padding: 0; display: block; overflow: hidden; }
+.settings-layout { display: grid; grid-template-columns: 194px minmax(0, 1fr); height: 100%; min-height: 0; }
+.settings-sidebar {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 14px 10px;
+  overflow: auto; background: var(--sidebar); border-right: 1px solid var(--line);
+}
+.settings-nav-item {
+  position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px;
+  padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim);
+  text-align: left; white-space: nowrap;
+}
+.settings-nav-item:hover { background: var(--hover); color: var(--text); }
+.settings-nav-item.active { background: var(--sel); color: var(--text); font-weight: 600; }
+.settings-nav-item.active::before {
+  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
+  border-radius: 3px; background: var(--accent);
+}
+.settings-nav-item svg {
+  width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.settings-nav-item.active svg { color: var(--accent); }
+.settings-pages { min-width: 0; min-height: 0; overflow: auto; background: var(--panel); }
+.settings-page { max-width: 680px; margin: 0 auto; padding: 27px 30px 36px; animation: settings-page-in .14s ease-out; }
+@keyframes settings-page-in { from { opacity: .35; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.settings-page-head { margin-bottom: 18px; }
+.settings-page-head h2 { margin: 0 0 4px; font-size: calc(19px * var(--fs)); font-weight: 650; letter-spacing: -.01em; }
+.settings-page-head p { margin: 0; color: var(--text-faint); font-size: calc(11.5px * var(--fs)); line-height: 1.45; }
+.settings-card {
+  padding: 16px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--panel-2); box-shadow: 0 1px 0 rgba(0, 0, 0, .08);
+}
+.settings-card-title { display: flex; align-items: center; gap: 5px; margin-bottom: 10px; font-size: calc(12px * var(--fs)); font-weight: 600; }
+.settings-toggle-list, .settings-option-list { padding: 0; overflow: hidden; }
+.settings-toggle-row, .settings-option-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  min-height: 67px; padding: 13px 16px;
+}
+.settings-toggle-row { cursor: pointer; }
+.settings-toggle-row + .settings-toggle-row, .settings-option-row + .settings-option-row { border-top: 1px solid var(--line); }
+.settings-toggle-row:hover { background: color-mix(in srgb, var(--hover) 75%, transparent); }
+.settings-toggle-copy, .settings-option-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.settings-toggle-copy b, .settings-option-copy b { color: var(--text); font-size: calc(12px * var(--fs)); font-weight: 600; }
+.settings-toggle-copy small, .settings-option-copy small {
+  color: var(--text-faint); font-size: calc(10.5px * var(--fs)); font-weight: 400; line-height: 1.4;
+}
+.settings-option-row .seg { flex: none; }
+.settings-option-row .seg button { padding: 5px 11px; }
+
+/* Native checkboxes remain the source of truth and keyboard target; the drawn track gives a
+   growing list of boolean settings one consistent, easy-to-scan shape. */
+.settings-switch { position: relative; width: 38px; height: 22px; flex: none; }
+.settings-switch input { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.settings-switch > span {
+  position: absolute; inset: 0; border: 1px solid var(--line-2); border-radius: 999px;
+  background: var(--line-2); transition: background .14s ease, border-color .14s ease;
+}
+.settings-switch > span::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--text-dim); box-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+  transition: transform .14s ease, background .14s ease;
+}
+.settings-switch input:checked + span { background: var(--accent); border-color: var(--accent); }
+.settings-switch input:checked + span::after { transform: translateX(16px); background: #fff; }
+.settings-switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.settings-profile-card {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 12px; padding: 15px 16px;
+  border: 1px solid var(--info-bd); border-radius: 9px; background: var(--info-bg);
+}
+.settings-profile-card b { font-size: calc(12.5px * var(--fs)); }
+.settings-profile-card p { margin: 4px 0 0; color: var(--text-dim); font-size: calc(10.5px * var(--fs)); line-height: 1.45; }
+.settings-avatar {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 12px;
+  background: linear-gradient(145deg, var(--accent), var(--purple)); color: #fff;
+  font-size: calc(14px * var(--fs)); font-weight: 750; letter-spacing: .03em;
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.settings-project-context {
+  display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; color: var(--text-faint);
+  font-size: calc(10.5px * var(--fs));
+}
+.settings-project-context strong {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 8px; border-radius: 999px; background: var(--sel); color: var(--text); font-weight: 600;
+}
+.settings-project-context.empty strong { color: var(--gold); background: color-mix(in srgb, var(--gold) 10%, transparent); }
+.settings-version-row { flex-wrap: wrap; }
+.settings-version-row .set-readonly { margin-right: auto; font-family: var(--mono); font-weight: 600; }
+#settings-modal .modal-foot { flex: none; background: var(--panel); }
+
+@media (max-width: 760px) {
+  #settings-modal .settings-window { width: calc(100vw - 24px); height: calc(100vh - 24px); }
+  .settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .settings-sidebar { flex-direction: row; gap: 4px; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .settings-nav-item { width: auto; min-width: max-content; }
+  .settings-nav-item.active::before { left: 10px; right: 10px; top: auto; bottom: 2px; width: auto; height: 2px; }
+  .settings-page { padding: 22px 18px 30px; }
+  .settings-option-row { align-items: flex-start; flex-direction: column; gap: 10px; }
+}
+
 /* Builds available to install, newest first. Shown on request rather than always: most
    of the time the only interesting version is the one already running. */
 .build-list {
@@ -1392,6 +1516,13 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* Somebody who has asked the system for less motion has asked for it here too. */
 @media (prefers-reduced-motion: reduce) {
   .wn-ver.major::before { animation: none; background-position: 50% 0; }
+  .settings-page { animation: none; }
+  .settings-switch > span, .settings-switch > span::after { transition: none; }
+  .filelist li.stage-move-feedback {
+    animation: none;
+    background-color: color-mix(in srgb, var(--stage-move-color) 18%, transparent);
+    box-shadow: inset 3px 0 0 var(--stage-move-color);
+  }
 }
 
 /* Somebody else's claim, drawn on the diff.

@@ -22,6 +22,9 @@ function defaults() {
     theme: 'dark',
     username: '',
     notifications: true,
+    // Briefly mark the destination row after Stage / Unstage. This is visual feedback only
+    // and stays optional for people who prefer a completely still changes list.
+    stageMoveHighlight: true,
     // Size of every piece of text in the interface, as a percentage of the designed
     // sizes. 90 by default: the app's own sizes were noticeably larger than the git
     // clients it sits next to, which reads as clumsy when both are open at once.

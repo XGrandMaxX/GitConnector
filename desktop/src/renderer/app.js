@@ -230,7 +230,7 @@ function matchesIgnore(p, patterns) {
 let autoClaiming = false;
 
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
-let appCfg = { theme: 'dark', username: '', notifications: true, installId: '', textScale: 90 };
+let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, installId: '', textScale: 90 };
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
   // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
@@ -275,6 +275,56 @@ function applyLanguage(lang) {
   }
   renderSidebarBranchesFrom(state.branches);
 }
+
+const SETTINGS_PAGES = ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'];
+let settingsPage = 'general';
+
+/** Switch one settings category without rebuilding the controls inside it. */
+function showSettingsPage(page, { focus = false } = {}) {
+  if (!SETTINGS_PAGES.includes(page)) page = 'general';
+  const changed = page !== settingsPage;
+  settingsPage = page;
+  for (const button of document.querySelectorAll('.settings-nav-item')) {
+    const on = button.dataset.settingsPage === page;
+    button.classList.toggle('active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+    button.tabIndex = on ? 0 : -1;
+    if (on && focus) button.focus();
+  }
+  for (const panel of document.querySelectorAll('[data-settings-panel]')) {
+    const on = panel.dataset.settingsPanel === page;
+    panel.classList.toggle('hidden', !on);
+    panel.setAttribute('aria-hidden', on ? 'false' : 'true');
+  }
+  if (changed) {
+    const pages = document.querySelector('.settings-pages');
+    if (pages) pages.scrollTop = 0;
+  }
+}
+
+/** Initials make the identity page read as a profile without pretending there is an account. */
+function paintSettingsProfile() {
+  const avatar = $('set-profile-avatar');
+  if (!avatar) return;
+  const words = $('set-username').value.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1
+    ? words.slice(0, 2).map((word) => [...word][0])
+    : [...(words[0] || '')].slice(0, 2);
+  avatar.textContent = letters.join('').toUpperCase() || 'GC';
+}
+
+/** The ignore list is project-local, so name the repository it will actually modify. */
+function paintSettingsProject() {
+  const label = $('settings-project-name');
+  if (!label) return;
+  const repo = state.repo || '';
+  const known = (state.repos || []).find((item) => item.path === repo);
+  const leaf = repo.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
+  label.textContent = repo ? ((known && known.name) || leaf || repo) : t('settings.noProject');
+  label.title = repo;
+  label.parentElement.classList.toggle('empty', !repo);
+}
+
 function openSettings() {
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.classList.toggle('active', b.dataset.theme === (appCfg.theme || 'dark'));
@@ -294,13 +344,17 @@ function openSettings() {
     b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
   }
   $('set-username').value = appCfg.username || '';
+  paintSettingsProfile();
+  paintSettingsProject();
   $('set-notif').checked = appCfg.notifications !== false;
   $('set-autostart').checked = appCfg.autoStart !== false;
+  $('set-stage-move-highlight').checked = appCfg.stageMoveHighlight !== false;
   // Per-project, so it is only meaningful with a repo open.
   const ign = $('ignore-text');
   const cur = state.overview && state.overview.coordination;
   ign.value = cur && cur.lockIgnore ? cur.lockIgnore.join('\n') : '';
   ign.disabled = !state.repo;
+  showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
   refreshVersionRow();
 }
@@ -380,6 +434,7 @@ async function saveSettings() {
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
   const autoStart = $('set-autostart').checked;
+  const stageMoveHighlight = $('set-stage-move-highlight').checked;
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
   // that is instant. The dialog used to vanish the moment the button was pressed, so a
   // slow save looked like a dialog that closed without doing anything.
@@ -389,7 +444,8 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, autoStart, textScale, language, updateChannel });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, autoStart, stageMoveHighlight, textScale, language, updateChannel });
+    if (!stageMoveHighlight) clearStageMoveHighlights();
     if (state.repo) await saveIgnore({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
@@ -2924,6 +2980,73 @@ function asItem(f) {
   return typeof f === 'string' ? { path: f, code: '?' } : f;
 }
 
+// A git refresh rebuilds both lists from scratch. Keep the just-completed move separately
+// until that new DOM exists, then mark the destination rows - otherwise a fast refresh can
+// erase feedback before the browser has painted even one frame.
+const pendingStageMoveHighlights = [];
+const STAGE_MOVE_HIGHLIGHT_TTL = 8000;
+const STAGE_MOVE_HIGHLIGHT_MS = 1900;
+
+function queueStageMoveHighlight(toStaged, files) {
+  if (appCfg.stageMoveHighlight === false || !state.repo) return;
+  const paths = new Set((files || []).map((f) => typeof f === 'string' ? f : f.path).filter(Boolean));
+  if (!paths.size) return;
+  const now = Date.now();
+  for (let i = pendingStageMoveHighlights.length - 1; i >= 0; i--) {
+    if (now - pendingStageMoveHighlights[i].created > STAGE_MOVE_HIGHLIGHT_TTL) {
+      pendingStageMoveHighlights.splice(i, 1);
+    }
+  }
+  pendingStageMoveHighlights.push({ repo: state.repo, toStaged: !!toStaged, paths, created: now });
+}
+
+/** Return only paths the staging gate actually allowed through. */
+function stageMovedFiles(requested, res) {
+  if (!res || Number(res.staged) <= 0) return [];
+  const blocked = new Set((res.blocked || []).map((b) => b.path));
+  return requested.filter((path) => !blocked.has(path));
+}
+
+function paintPendingStageMoveHighlights() {
+  if (appCfg.stageMoveHighlight === false || !state.repo) return;
+  const now = Date.now();
+  for (let i = pendingStageMoveHighlights.length - 1; i >= 0; i--) {
+    const move = pendingStageMoveHighlights[i];
+    if (now - move.created > STAGE_MOVE_HIGHLIGHT_TTL) {
+      pendingStageMoveHighlights.splice(i, 1);
+      continue;
+    }
+    if (move.repo !== state.repo) continue;
+    const list = $(move.toStaged ? 'list-staged' : 'list-unstaged');
+    const rows = [...list.querySelectorAll('li[data-path]')]
+      .filter((row) => move.paths.has(row.dataset.path));
+    if (!rows.length) continue;
+    const direction = move.toStaged ? 'to-staged' : 'to-unstaged';
+    for (const row of rows) {
+      row.classList.add('stage-move-feedback', direction);
+    }
+    // One timer per move, not per file: Stage All can contain thousands of rows and visual
+    // feedback must not turn that into thousands of live timers. Reduced-motion mode has no
+    // animationend, so time-based cleanup also keeps that static highlight temporary.
+    setTimeout(() => {
+      for (const row of rows) {
+        row.classList.remove('stage-move-feedback', 'to-staged', 'to-unstaged');
+      }
+    }, STAGE_MOVE_HIGHLIGHT_MS);
+    if (typeof rows[0].scrollIntoView === 'function') {
+      rows[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    pendingStageMoveHighlights.splice(i, 1);
+  }
+}
+
+function clearStageMoveHighlights() {
+  pendingStageMoveHighlights.length = 0;
+  for (const row of document.querySelectorAll('.stage-move-feedback')) {
+    row.classList.remove('stage-move-feedback', 'to-staged', 'to-unstaged');
+  }
+}
+
 function renderChanges() {
   if (!state.overview) return;
   const { status } = state.overview;
@@ -2963,6 +3086,7 @@ function renderChanges() {
   const emptyU = $('empty-unstaged');
   if (emptyS) emptyS.classList.toggle('hidden', status.staged.length > 0);
   if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
+  paintPendingStageMoveHighlights();
   // A file that left every list is no longer a change to show. Committing it, discarding it,
   // or unstaging-then-committing all take it out of staged AND unstaged - but its working
   // copy is unchanged and still on disk, so a preview would happily keep drawing it. That is
@@ -3081,11 +3205,16 @@ async function rowAction(action, file, opts = {}) {
   }
   await withBusy(async () => {
     if (action === 'stage') {
-      const res = await invoke('git:stage', { repo: state.repo, files: withMetaSiblings(files) }).catch(() => null);
+      const requested = withMetaSiblings(files);
+      const res = await invoke('git:stage', { repo: state.repo, files: requested }).catch(() => null);
+      queueStageMoveHighlight(true, stageMovedFiles(requested, res));
       if (!reportStageBlocked(res) && res) toast(`Staged${many}`, 'ok');
     }
     else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
-    else if (action === 'unstage') await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
+    else if (action === 'unstage') {
+      const moved = await gitMut('git:unstage', { repo: state.repo, files }, `Unstaged${many}`);
+      if (moved) queueStageMoveHighlight(false, files);
+    }
     clearPicked();
     // Staging does not change which files are modified, so skip the auto-claim pass.
     await refreshActive({ claim: action !== 'stage' && action !== 'unstage' });
@@ -3410,6 +3539,7 @@ async function applyHunk(file, staged, idx) {
     if (reportStageBlocked(res)) return;
     if (res && res.ok === false) { toast(res.stderr || 'apply failed', 'err'); return; }
     toast(staged ? 'Unstaged hunk' : 'Staged hunk', 'ok');
+    queueStageMoveHighlight(!staged, [file]);
     await refreshActive();
     selectFile(file, staged, true);
   });
@@ -7018,6 +7148,19 @@ function wire() {
   $('set-close').onclick = closeSettings;
   $('set-cancel').onclick = closeSettings;
   $('set-save').onclick = saveSettings;
+  $('set-username').oninput = paintSettingsProfile;
+  const settingsNav = [...document.querySelectorAll('.settings-nav-item')];
+  for (const button of settingsNav) {
+    button.onclick = () => showSettingsPage(button.dataset.settingsPage);
+    button.onkeydown = (e) => {
+      if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+      e.preventDefault();
+      const step = (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : -1;
+      const at = settingsNav.indexOf(button);
+      const next = settingsNav[(at + step + settingsNav.length) % settingsNav.length];
+      showSettingsPage(next.dataset.settingsPage, { focus: true });
+    };
+  }
   $('pull-close').onclick = $('pull-cancel').onclick = () => $('pull-modal').classList.add('hidden');
   $('pull-go').onclick = runPull;
   $('sb-sync').onclick = () => setView('coord');
@@ -7160,6 +7303,7 @@ function wire() {
       for (const x of document.querySelectorAll('#lang-seg button')) x.classList.remove('active');
       b.classList.add('active');
       applyLanguage(b.dataset.lang); // live preview
+      paintSettingsProject();
     };
   }
   // The single "Enable" button is gone: each agent connects from its own row, drawn by
@@ -7170,7 +7314,9 @@ function wire() {
       ? [...picked.unstaged]
       : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
     if (files.length) {
-      const res = await invoke('git:stage', { repo: state.repo, files: withMetaSiblings(files) }).catch(() => null);
+      const requested = withMetaSiblings(files);
+      const res = await invoke('git:stage', { repo: state.repo, files: requested }).catch(() => null);
+      queueStageMoveHighlight(true, stageMovedFiles(requested, res));
       reportStageBlocked(res);
       clearPicked();
       state.selected = null;
@@ -7180,7 +7326,8 @@ function wire() {
   $('btn-unstage').onclick = async () => {
     const files = picked.staged.size ? [...picked.staged] : state.overview.status.staged.map((f) => f.path);
     if (files.length) {
-      await gitMut('git:unstage', { repo: state.repo, files });
+      const moved = await gitMut('git:unstage', { repo: state.repo, files });
+      if (moved) queueStageMoveHighlight(false, files);
       clearPicked();
       state.selected = null;
       await refreshActive({ claim: false });

@@ -24,6 +24,27 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.34.0
+
+<!-- short
+- **Settings are now organised into clear, scalable sections.**
+- **Stage and Unstage now show exactly which files moved.**
+-->
+
+- **Settings are now organised by purpose instead of growing as one long form.** General
+  behaviour, appearance, the local team profile, project-only rules, AI integrations and
+  updates each have their own section. Boolean choices use consistent switches, the Project
+  page names the repository its rules will modify, and the layout rearranges cleanly for a
+  narrow window. Russian and English labels, keyboard navigation and reduced-motion mode are
+  supported throughout.
+
+- **Stage and Unstage now make their result visible immediately.** Files moving into Stage
+  receive a brief green edge and tint; files returning to Unstage use an amber one, with the
+  destination scrolled into view when necessary. Multi-file operations, folders, Unity `.meta`
+  companions and individual diff hunks are covered, while files refused by the coordination
+  gate are never marked as moved. The feedback is enabled by default and can be disabled under
+  General settings.
+
 ## 0.33.0
 
 <!-- short
