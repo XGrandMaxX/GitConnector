@@ -216,6 +216,61 @@ function recordTime(...values) {
   return 0;
 }
 
+function normalizeRanges(value) {
+  const out = [];
+  for (const raw of Array.isArray(value) ? value : []) {
+    const s = Math.max(1, Math.floor(Number(raw && raw.s)) || 1);
+    const e = Math.max(s, Math.floor(Number(raw && raw.e)) || s);
+    if (!out.some((r) => r.s === s && r.e === e)) out.push({ s, e });
+  }
+  return out.sort((a, b) => a.s - b.s || a.e - b.e);
+}
+
+/** Unity's asset and its .meta sidecar are one logical edit even though git sees two files. */
+function unityInfo(relPath) {
+  const rel = String(relPath || '').replace(/\\/g, '/');
+  const lower = rel.toLowerCase();
+  const inAssets = lower === 'assets' || lower.startsWith('assets/');
+  const meta = lower.endsWith('.meta');
+  const assetPath = meta ? rel.slice(0, -5) : rel;
+  const ext = path.posix.extname(assetPath).toLowerCase();
+  let kind = 'file';
+  if (ext === '.unity') kind = 'unity-scene';
+  else if (ext === '.prefab') kind = 'unity-prefab';
+  else if (ext === '.asset') kind = 'unity-asset';
+  else if (meta && inAssets) kind = 'unity-meta';
+  return {
+    kind,
+    isUnity: inAssets && (meta || ['.unity', '.prefab', '.asset'].includes(ext)),
+    assetPath,
+    metaPath: meta ? rel : `${rel}.meta`,
+    relatedPaths: inAssets ? [meta ? assetPath : `${rel}.meta`] : [],
+  };
+}
+
+function unityRelation(a, b) {
+  if (!a || !b || a === b) return null;
+  const ai = unityInfo(a);
+  if (ai.relatedPaths.includes(b)) return 'unity-meta-sidecar';
+  const bi = unityInfo(b);
+  return bi.relatedPaths.includes(a) ? 'unity-meta-sidecar' : null;
+}
+
+function incomingRecordFor(store, cfg, relPath, blob) {
+  return locks.allLocks(store).find((rec) =>
+    rec &&
+    rec.path === relPath &&
+    (
+      (rec.handoffTo === cfg.owner && rec.transferBlob && (!blob || rec.transferBlob === blob)) ||
+      (rec.owner === cfg.owner && rec.receivedTransferBlob && (!blob || rec.receivedTransferBlob === blob))
+    )
+  ) || null;
+}
+
+function severityRank(value) {
+  return ({ critical: 4, high: 3, medium: 2, low: 1, info: 0 })[value] || 0;
+}
+
 const core = {
   isInitialized(repo) {
     return isInitialized(repo);
@@ -414,6 +469,222 @@ const core = {
       // Still a plain list of paths for anything reading the summary - the version each
       // was excepted at is bookkeeping, not something a caller needs.
       exceptions: Object.keys(readExceptions(repo)),
+    };
+  },
+
+  /**
+   * Normalised coordination facts for a pre-flight Conflict Forecast.
+   *
+   * This is deliberately local-only: the caller decides when to sync, then combines this
+   * snapshot with its own working-tree and incoming-branch paths. `paths` scopes the risk
+   * list; `localRanges[path]` makes lite-lock overlap exact instead of merely possible.
+   * Claims themselves are returned even without a scope so a multi-repo dashboard can cache
+   * and join the data without reverse-engineering summary().
+   */
+  conflictForecast(repo, options = {}) {
+    if (!isInitialized(repo)) {
+      return {
+        schemaVersion: 1, initialized: false, generatedAt: nowIso(), owner: '',
+        integrationBranch: '', targets: [], team: [], claims: [], handoffs: [], relations: [], risks: [],
+        counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0, blocking: 0 },
+      };
+    }
+    const { cfg, store } = ctx(repo, false);
+    const inactive = inactiveOwners(store);
+    const members = core._members(store, cfg);
+    const memberByOwner = new Map(members.map((m) => [m.owner, m]));
+    const includeSelf = options.includeSelf === true;
+    const localRanges = {};
+    for (const [p, ranges] of Object.entries(options.localRanges || options.rangesByPath || {})) {
+      localRanges[String(p).replace(/\\/g, '/')] = normalizeRanges(ranges);
+    }
+    const explicitTargets = Array.isArray(options.paths) ? options.paths : [];
+    const targets = [...new Set([...explicitTargets, ...Object.keys(localRanges)]
+      .filter(Boolean).map((p) => String(p).replace(/\\/g, '/')))];
+
+    // A lite file commonly has an advisory whole-file record plus a line record. Merge by
+    // owner+path so consumers never double-count one person's work.
+    const grouped = new Map();
+    for (const rec of locks.allLocks(store)) {
+      if (!rec || rec.status !== 'active' || inactive.has(rec.owner)) continue;
+      if (!includeSelf && rec.owner === cfg.owner) continue;
+      const key = `${rec.owner}\0${rec.path}`;
+      const cur = grouped.get(key) || null;
+      const regions = normalizeRanges([...(cur && cur.regions || []), ...(rec.regions || [])]);
+      const newer = !cur || recordTime(rec.updatedAt, rec.createdAt) >= recordTime(cur.updatedAt, cur.createdAt) ? rec : cur;
+      grouped.set(key, {
+        ...(cur || {}),
+        ...newer,
+        regions,
+        escalated: !!((cur && cur.escalated) || rec.escalated),
+      });
+    }
+
+    const claims = [...grouped.values()].map((rec) => {
+      const mergeable = locks.lockModeFor(rec.path, cfg) === 'lite';
+      const regions = normalizeRanges(rec.regions);
+      const wholeFile = !mergeable || rec.escalated === true;
+      const member = memberByOwner.get(rec.owner) || null;
+      const stale = locks.isExpired(rec, cfg.ttlHours);
+      const lastSeen = member && member.lastSeen
+        ? new Date(member.lastSeen).toISOString()
+        : rec.updatedAt || rec.createdAt || null;
+      const away = member ? !!member.away : Date.now() - recordTime(lastSeen) > (cfg.awayMinutes || 12) * 60000;
+      const unity = unityInfo(rec.path);
+      return {
+        path: rec.path,
+        owner: rec.owner,
+        ownerName: displayName(rec.owner),
+        branch: rec.branch || '',
+        integrationBranch: rec.integrationBranch || null,
+        integrationMismatch: !!(member && member.integrationMismatch),
+        note: rec.note || '',
+        scope: wholeFile ? 'whole-file' : regions.length ? 'line-ranges' : 'advisory-file',
+        mode: rec.mode === 'lite' ? 'lite' : 'file',
+        mergeable,
+        escalated: rec.escalated === true,
+        regions,
+        stale,
+        away,
+        lastSeen,
+        unity,
+        wip: {
+          state: rec.transferBlob ? 'handoff' : rec.divergedBlob ? 'advertised' : 'unknown',
+          blob: rec.transferBlob || rec.divergedBlob || null,
+          branch: rec.workBranch || rec.branch || '',
+          // A divergedBlob says what their work produced. It does not prove this checkout
+          // has fetched the optional WIP ref, so consumers must not label it downloaded.
+          availableLocally: !!(rec.transferBlob && eng.util.refExists(repo, rec.transferRef || transfer.refFor(rec.path))),
+        },
+        handoff: rec.handoffTo ? {
+          to: rec.handoffTo,
+          note: rec.handoffNote || '',
+          at: rec.transferAt || rec.handoffAt || null,
+          blob: rec.transferBlob || null,
+        } : null,
+      };
+    }).sort((a, b) => a.path.localeCompare(b.path) || a.owner.localeCompare(b.owner));
+
+    const relations = [];
+    const relationKeys = new Set();
+    for (const claim of claims) {
+      for (const related of claim.unity.relatedPaths) {
+        const key = [claim.path, related].sort().join('\0');
+        if (relationKeys.has(key)) continue;
+        relationKeys.add(key);
+        relations.push({ from: claim.path, to: related, kind: 'unity-meta-sidecar' });
+      }
+    }
+
+    const risks = [];
+    const scope = targets.length ? targets : claims.map((c) => c.path);
+    for (const claim of claims) {
+      for (const target of scope) {
+        const relation = claim.path === target ? 'direct' : unityRelation(target, claim.path);
+        if (!relation) continue;
+        const ours = localRanges[target] || [];
+        const overlaps = relation === 'direct' && claim.scope === 'line-ranges' && ours.length
+          ? claim.regions.filter((theirs) => ours.some((mine) => locks.rangesOverlap(theirs, mine)))
+          : [];
+        let kind;
+        let severity;
+        let blocking;
+        if (claim.stale) {
+          kind = 'stale-claim'; severity = 'low'; blocking = false;
+        } else if (relation !== 'direct') {
+          kind = 'unity-related-claim'; severity = 'high'; blocking = true;
+        } else if (claim.scope === 'whole-file') {
+          kind = claim.unity.kind === 'unity-scene' || claim.unity.kind === 'unity-prefab'
+            ? 'unity-whole-file-claim'
+            : 'whole-file-claim';
+          severity = claim.unity.isUnity ? 'critical' : 'high';
+          blocking = true;
+        } else if (overlaps.length) {
+          kind = 'overlapping-lines'; severity = 'critical'; blocking = true;
+        } else if (claim.scope === 'line-ranges' && ours.length) {
+          kind = 'non-overlapping-lines'; severity = 'info'; blocking = false;
+        } else {
+          kind = 'claimed-lines'; severity = 'medium'; blocking = false;
+        }
+        risks.push({
+          targetPath: target,
+          claimPath: claim.path,
+          relation,
+          kind,
+          severity,
+          blocking,
+          owner: claim.owner,
+          ownerName: claim.ownerName,
+          branch: claim.branch,
+          note: claim.note,
+          scope: claim.scope,
+          regions: claim.regions,
+          localRanges: ours,
+          overlapRegions: overlaps,
+          stale: claim.stale,
+          away: claim.away,
+          lastSeen: claim.lastSeen,
+          wip: claim.wip,
+          unity: claim.unity,
+        });
+      }
+    }
+
+    const handoffs = [];
+    for (const rec of locks.allLocks(store)) {
+      if (!rec || rec.handoffTo !== cfg.owner || !rec.transferBlob) continue;
+      const state = transfer.inspect(repo, rec.path, rec.transferBlob);
+      const row = {
+        path: rec.path,
+        from: rec.transferFrom || rec.owner,
+        fromName: displayName(rec.transferFrom || rec.owner),
+        note: rec.handoffNote || '',
+        at: rec.transferAt || rec.handoffAt || null,
+        blob: rec.transferBlob,
+        size: rec.transferSize || 0,
+        binary: rec.transferBinary === true,
+        additions: rec.transferAdditions ?? null,
+        deletions: rec.transferDeletions ?? null,
+        localState: state.localState || 'unknown',
+        wouldOverwrite: !!state.wouldOverwrite,
+      };
+      handoffs.push(row);
+      if (targets.includes(rec.path) && state.wouldOverwrite) {
+        risks.push({
+          targetPath: rec.path,
+          claimPath: rec.path,
+          relation: 'direct',
+          kind: 'incoming-handoff-overwrite',
+          severity: 'critical',
+          blocking: true,
+          owner: row.from,
+          ownerName: row.fromName,
+          branch: '', note: row.note, scope: 'handoff', regions: [], localRanges: localRanges[rec.path] || [],
+          overlapRegions: [], stale: false, away: false, lastSeen: row.at, wip: { state: 'handoff', blob: row.blob },
+          unity: unityInfo(rec.path),
+        });
+      }
+    }
+
+    risks.sort((a, b) => severityRank(b.severity) - severityRank(a.severity) || a.targetPath.localeCompare(b.targetPath));
+    const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0, blocking: 0 };
+    for (const risk of risks) {
+      counts[risk.severity]++;
+      if (risk.blocking) counts.blocking++;
+    }
+    return {
+      schemaVersion: 1,
+      initialized: true,
+      generatedAt: nowIso(),
+      owner: cfg.owner,
+      integrationBranch: cfg.integrationBranch,
+      targets,
+      team: members.map((m) => ({ ...m, ownerName: displayName(m.owner) })),
+      claims,
+      handoffs,
+      relations,
+      risks,
+      counts,
     };
   },
 
@@ -810,6 +1081,8 @@ const core = {
     if (!toOwner) return { ok: false, error: 'no recipient' };
     const { cfg, store } = ctx(repo);
     const sent = [];
+    const registryChanges = [];
+    const deliverable = [];
     for (const rel of files) {
       const rec = queue.lockRecordFor(store, rel, cfg.owner);
       if (!rec || rec.status !== 'active' || rec.owner !== cfg.owner) {
@@ -827,21 +1100,75 @@ const core = {
         transferSize: out.size,
         transferFrom: cfg.owner,
         transferAt: out.sentAt,
+        // Additive v2 fields. Old clients ignore them and still use transferBlob/ref.
+        transferVersion: 2,
+        transferBaseBlob: out.baseBlob || null,
+        transferBinary: out.binary === true,
+        transferAdditions: out.additions ?? null,
+        transferDeletions: out.deletions ?? null,
+        transferFileMode: out.fileMode || '100644',
+        transferMode: rec.mode || 'file',
+        transferRegions: rec.regions || null,
+        transferEscalated: rec.escalated === true,
       };
-      store.write(
-        [{ path: locks.lockStorePath(rel), content: JSON.stringify({ ...locks.tombstoneRecord(rec), ...stamp }, null, 2) + '\n' }],
-        `connector: handover ${rel} to ${toOwner}`
-      );
-      // The sender's copy goes now that the wire has it, so the file is not live in two
-      // places at once - which is the whole point of handing it over.
-      const cleared = transfer.clearAfterSend(repo, rel);
-      sent.push({ path: rel, ok: true, to: toOwner, size: out.size, cleared: !!cleared.restored });
+      // A lite claim lives at its per-owner region path. Writing the tombstone at the
+      // whole-file path left the real region active, so the sender still appeared to own it.
+      registryChanges.push({
+        path: queue.storePathFor(rec),
+        content: JSON.stringify({ ...locks.tombstoneRecord(rec), ...stamp }, null, 2) + '\n',
+      });
+      const row = {
+        path: rel,
+        ok: true,
+        packaged: true,
+        delivered: false,
+        pending: true,
+        to: toOwner,
+        size: out.size,
+        binary: out.binary === true,
+        additions: out.additions ?? null,
+        deletions: out.deletions ?? null,
+        blob: out.blob,
+        ref: out.ref,
+        cleared: false,
+      };
+      sent.push(row);
+      deliverable.push({ row, out });
     }
-    const pushed = store.push(cfg.hookNetTimeoutMs);
-    // Do not re-claim what we just gave away on the next auto-claim pass.
-    const given = sent.filter((s) => s.ok).map((s) => s.path);
+    if (!registryChanges.length) return { ok: false, sent, pushed: false };
+
+    // One registry commit for the whole hand-off. The previous per-file loop made a large
+    // transfer rewrite and re-index the registry N times before it even began to push.
+    store.write(registryChanges, `connector: handover ${deliverable.length} file(s) to ${toOwner}`);
+    const pushResult = store.push(interactiveNetTimeout(cfg));
+    const delivered = !!(pushResult && pushResult.ok);
+    const given = [];
+    for (const item of deliverable) {
+      item.row.delivered = delivered;
+      item.row.pending = !delivered;
+      if (!delivered) {
+        item.row.error = `work uploaded, coordination pending${pushResult && pushResult.reason ? `: ${pushResult.reason}` : ''}`;
+        continue;
+      }
+      // The registry pointer is visible before the sender is cleaned. If the editor saved
+      // again during the network round trips, expectedBlob prevents clearing those newer,
+      // unsent bytes.
+      const cleared = transfer.clearAfterSend(repo, item.row.path, item.out.blob);
+      item.row.cleared = !!cleared.restored;
+      item.row.kept = cleared.kept || null;
+      item.row.changedAfterSend = !!cleared.changed;
+      if (!cleared.changed) given.push(item.row.path);
+    }
+    // Do not re-claim what we just gave away on the next auto-claim pass. Untracked files
+    // stay as a second safety copy, but are still excepted so the transfer is not cancelled.
     if (given.length) writeExceptions(repo, given);
-    return { ok: sent.some((s) => s.ok), sent, pushed: !!(pushed && pushed.ok) };
+    return {
+      ok: deliverable.length > 0 && delivered && sent.every((s) => s.ok),
+      partial: sent.some((s) => s.ok) && sent.some((s) => !s.ok),
+      sent,
+      pushed: delivered,
+      pushResult,
+    };
   },
 
   /** Transfers addressed to us that have not been taken yet. */
@@ -861,6 +1188,20 @@ const core = {
         at: rec.transferAt || rec.handoffAt || null,
         blob: rec.transferBlob,
         conflict: state.localModified,
+        wouldOverwrite: !!state.wouldOverwrite,
+        localState: state.localState || 'unknown',
+        previewAvailable: rec.transferBinary !== true,
+        metadata: {
+          version: rec.transferVersion || 1,
+          baseBlob: rec.transferBaseBlob || null,
+          binary: rec.transferBinary === true,
+          additions: rec.transferAdditions ?? null,
+          deletions: rec.transferDeletions ?? null,
+          fileMode: rec.transferFileMode || '100644',
+          mode: rec.transferMode || rec.mode || 'file',
+          regions: rec.transferRegions || rec.regions || null,
+          escalated: rec.transferEscalated === true,
+        },
       });
     }
     return out;
@@ -869,8 +1210,93 @@ const core = {
   /** Take one, or say why it cannot be taken without a decision. */
   receive(repo, relPath, blob, opts) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
-    const { cfg } = ctx(repo);
-    return transfer.receive(repo, cfg, relPath, blob, { force: !!(opts && opts.force) });
+    const { cfg, store } = ctx(repo);
+    const rec = incomingRecordFor(store, cfg, relPath, blob);
+    if (!rec) return { ok: false, error: 'this hand-off is no longer addressed to this machine' };
+    const result = transfer.receive(repo, cfg, relPath, blob, {
+      force: !!(opts && opts.force),
+      expectedLocalBlob: opts && Object.prototype.hasOwnProperty.call(opts, 'expectedLocalBlob')
+        ? opts.expectedLocalBlob
+        : undefined,
+      ref: rec.transferRef || rec.receivedTransferRef,
+      fileMode: rec.transferFileMode || rec.receivedTransferFileMode || '100644',
+    });
+    if (!result.ok) return result;
+
+    // Content and ownership arrive together from the recipient's point of view. The write
+    // is already safely backed up; now publish a fresh claim under the recipient identity.
+    const sourceOwner = rec.transferFrom || rec.receivedTransferFrom || rec.owner;
+    const note = rec.handoffNote ? `hand-off: ${rec.handoffNote}` : `hand-off from ${displayName(sourceOwner)}`;
+    const changes = [];
+    const lite = (rec.transferMode || rec.mode) === 'lite' && rec.transferEscalated !== true &&
+      locks.lockModeFor(relPath, cfg) === 'lite';
+    if (lite) {
+      const regions = locks.fileHunks(repo, cfg, relPath);
+      const claim = locks.makeRegionRecord(repo, cfg, relPath, regions.length ? regions : normalizeRanges(rec.transferRegions), {
+        note,
+        origin: 'handoff-received',
+      });
+      claim.receivedTransferBlob = rec.transferBlob || rec.receivedTransferBlob;
+      claim.receivedTransferRef = rec.transferRef || rec.receivedTransferRef || transfer.refFor(relPath);
+      claim.receivedTransferFrom = sourceOwner;
+      claim.receivedTransferFileMode = rec.transferFileMode || rec.receivedTransferFileMode || '100644';
+      changes.push({ path: locks.regionStorePath(relPath, cfg.owner), content: JSON.stringify(claim, null, 2) + '\n' });
+    } else {
+      const claim = locks.makeClaimRecord(repo, cfg, relPath, {
+        note,
+        origin: 'handoff-received',
+        escalated: rec.transferEscalated === true || locks.lockModeFor(relPath, cfg) === 'file',
+      });
+      claim.receivedTransferBlob = rec.transferBlob || rec.receivedTransferBlob;
+      claim.receivedTransferRef = rec.transferRef || rec.receivedTransferRef || transfer.refFor(relPath);
+      claim.receivedTransferFrom = sourceOwner;
+      claim.receivedTransferFileMode = rec.transferFileMode || rec.receivedTransferFileMode || '100644';
+      changes.push({ path: locks.lockStorePath(relPath), content: JSON.stringify(claim, null, 2) + '\n' });
+    }
+    store.write(changes, `connector: receive handover ${relPath} by ${cfg.owner}`);
+    const pushed = store.push(interactiveNetTimeout(cfg));
+    dropExceptions(repo, [relPath]);
+    return {
+      ...result,
+      claimed: true,
+      claimMode: lite ? 'lite' : 'file',
+      claimPushed: !!(pushed && pushed.ok),
+      claimPushResult: pushed,
+    };
+  },
+
+  /** Fetch a verified hand-off and build a diff/overwrite preview without applying it. */
+  handoffPreview(repo, relPath, blob) {
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
+    const { cfg, store } = ctx(repo);
+    const rec = incomingRecordFor(store, cfg, relPath, blob);
+    if (!rec) return { ok: false, error: 'this hand-off is no longer addressed to this machine' };
+    const result = transfer.preview(repo, cfg, relPath, blob, { ref: rec.transferRef || rec.receivedTransferRef });
+    return result.ok ? {
+      ...result,
+      from: rec.transferFrom || rec.receivedTransferFrom || rec.owner,
+      note: rec.handoffNote || '',
+      at: rec.transferAt || rec.handoffAt || null,
+    } : result;
+  },
+
+  /** Undo a receive and retire the claim that receive created. */
+  undoReceive(repo, undoToken, opts = {}) {
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
+    const { cfg, store } = ctx(repo);
+    const result = transfer.undo(repo, undoToken, { force: opts.force === true });
+    if (!result.ok || result.already || !result.path) return result;
+    const changes = [];
+    for (const rec of locks.allLocks(store)) {
+      if (rec.status !== 'active' || rec.owner !== cfg.owner || rec.path !== result.path) continue;
+      if (rec.origin !== 'handoff-received') continue;
+      changes.push({ path: queue.storePathFor(rec), content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
+    }
+    if (changes.length) {
+      store.write(changes, `connector: undo received handover ${result.path}`);
+      if (opts.push !== false) store.push(interactiveNetTimeout(cfg));
+    }
+    return { ...result, releasedClaim: changes.length > 0 };
   },
 
   handoff(repo, files, toOwner, note, opts) {

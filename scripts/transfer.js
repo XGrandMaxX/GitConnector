@@ -21,12 +21,110 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { runGit, gitOut, pathKey, nowIso, workingBlobHash } = require('./util');
+const crypto = require('crypto');
+const {
+  runGit, runGitBuffer, gitOut, pathKey, nowIso, workingBlobHash, isOutsideRepo,
+} = require('./util');
 
 const REF_ROOT = 'refs/gitconnector/transfer';
+const UNDO_ROOT = '.claude-connector/handoff-undo';
+const UNDO_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_UNDO_SNAPSHOTS = 30;
+const MAX_PREVIEW_BYTES = 400 * 1024;
+const BLOB_RE = /^[0-9a-f]{40,64}$/i;
 
 function refFor(relPath) {
   return `${REF_ROOT}/${pathKey(relPath)}`;
+}
+
+/**
+ * Resolve an untrusted registry path without ever letting it escape the checkout.
+ *
+ * A hand-off record is shared data. Treating its `path` as trusted made `path.join(root,
+ * "../../file")` a write outside the repository, and an in-repo symlink could do the same
+ * thing indirectly. Both are refused here, before fetch, inspect, backup, or write.
+ */
+function targetFor(root, relPath, { allowMissing = true } = {}) {
+  const rel = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!rel || rel.includes('\0') || path.posix.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
+    return { ok: false, error: 'unsafe transfer path' };
+  }
+  const abs = path.resolve(root, ...rel.split('/'));
+  const back = path.relative(path.resolve(root), abs);
+  if (isOutsideRepo(back) || back.split(path.sep).join('/') !== rel) {
+    return { ok: false, error: 'transfer path leaves the repository' };
+  }
+  if (rel === '.git' || rel.startsWith('.git/') || rel === '.claude-connector' || rel.startsWith('.claude-connector/')) {
+    return { ok: false, error: 'connector internals cannot be transferred' };
+  }
+
+  // Refuse a symlink at the destination or in any existing parent. Writing through one
+  // could modify a file outside the checkout even though the lexical path above is safe.
+  let cursor = abs;
+  while (cursor !== path.resolve(root)) {
+    try {
+      if (fs.lstatSync(cursor).isSymbolicLink()) return { ok: false, error: 'symlink transfer targets are not supported' };
+    } catch {
+      if (!allowMissing && cursor === abs) return { ok: false, error: 'no such file here' };
+    }
+    cursor = path.dirname(cursor);
+  }
+  return { ok: true, rel, abs };
+}
+
+function blobSize(root, blob) {
+  const n = Number(gitOut(['cat-file', '-s', blob], { cwd: root }));
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function blobBytes(root, blob) {
+  if (!BLOB_RE.test(String(blob || ''))) return null;
+  const out = runGitBuffer(['cat-file', 'blob', blob], { cwd: root });
+  return out.ok ? out.stdout : null;
+}
+
+function binaryBuffer(buf) {
+  return !!buf && buf.slice(0, Math.min(buf.length, 8000)).indexOf(0) >= 0;
+}
+
+function diffStats(root, before, after) {
+  if (!before || !after) return { additions: null, deletions: null };
+  const r = runGit(['diff', '--no-ext-diff', '--numstat', before, after], { cwd: root });
+  if (!r.ok || !r.stdout) return { additions: null, deletions: null };
+  const fields = r.stdout.trim().split(/\s+/);
+  if (fields[0] === '-' || fields[1] === '-') return { additions: null, deletions: null };
+  const additions = Number(fields[0]);
+  const deletions = Number(fields[1]);
+  return {
+    additions: Number.isFinite(additions) ? additions : null,
+    deletions: Number.isFinite(deletions) ? deletions : null,
+  };
+}
+
+function emptyBlob(root) {
+  return gitOut(['hash-object', '-w', '--stdin'], { cwd: root, input: '' });
+}
+
+/** Metadata cheap enough to publish in the additive v2 fields of the registry record. */
+function describe(root, relPath, blob) {
+  const target = targetFor(root, relPath, { allowMissing: false });
+  if (!target.ok || !BLOB_RE.test(String(blob || ''))) return { ok: false, error: target.error || 'invalid blob' };
+  const bytes = blobBytes(root, blob);
+  if (!bytes) return { ok: false, error: 'could not inspect transferred content' };
+  const baseBlob = gitOut(['rev-parse', `HEAD:${target.rel}`], { cwd: root });
+  const stats = diffStats(root, baseBlob || emptyBlob(root), blob);
+  let fileMode = '100644';
+  const index = gitOut(['ls-files', '--stage', '--', target.rel], { cwd: root });
+  const modeMatch = /^(100644|100755)\s/.exec(index || '');
+  if (modeMatch) fileMode = modeMatch[1];
+  return {
+    ok: true,
+    baseBlob: baseBlob || null,
+    size: bytes.length,
+    binary: binaryBuffer(bytes),
+    fileMode,
+    ...stats,
+  };
 }
 
 /**
@@ -35,11 +133,11 @@ function refFor(relPath) {
  * GIT_INDEX_FILE points update-index at a scratch file, so the user's staged work is
  * untouched - building this must never show up as something they staged.
  */
-function commitSingleFile(root, relPath, blob, message) {
+function commitSingleFile(root, relPath, blob, message, fileMode = '100644') {
   const idx = path.join(os.tmpdir(), `gc-xfer-${process.pid}-${Date.now()}`);
   try {
     const env = { GIT_INDEX_FILE: idx };
-    const add = runGit(['update-index', '--add', '--cacheinfo', `100644,${blob},${relPath}`], { cwd: root, env });
+    const add = runGit(['update-index', '--add', '--cacheinfo', `${fileMode},${blob},${relPath}`], { cwd: root, env });
     if (!add.ok) return null;
     const tree = gitOut(['write-tree'], { cwd: root, env });
     if (!tree) return null;
@@ -56,15 +154,21 @@ function commitSingleFile(root, relPath, blob, message) {
  * size, so the other side can show what is coming before it arrives.
  */
 function send(root, cfg, relPath, { message } = {}) {
-  const abs = path.join(root, relPath);
-  if (!fs.existsSync(abs)) return { ok: false, error: 'no such file here' };
-  const blob = gitOut(['hash-object', '-w', '--', abs], { cwd: root });
-  if (!blob) return { ok: false, error: 'could not read the file into git' };
+  const target = targetFor(root, relPath, { allowMissing: false });
+  if (!target.ok) return target;
+  let stat;
+  try { stat = fs.lstatSync(target.abs); } catch { return { ok: false, error: 'no such file here' }; }
+  if (!stat.isFile()) return { ok: false, error: 'only regular files can be handed off' };
 
-  const commit = commitSingleFile(root, relPath, blob, message || `transfer ${relPath}`);
+  const blob = gitOut(['hash-object', '-w', '--', target.abs], { cwd: root });
+  if (!blob) return { ok: false, error: 'could not read the file into git' };
+  const metadata = describe(root, target.rel, blob);
+  if (!metadata.ok) return metadata;
+
+  const commit = commitSingleFile(root, target.rel, blob, message || `transfer ${target.rel}`, metadata.fileMode);
   if (!commit) return { ok: false, error: 'could not package the file' };
 
-  const ref = refFor(relPath);
+  const ref = refFor(target.rel);
   const upd = runGit(['update-ref', ref, commit], { cwd: root });
   if (!upd.ok) return { ok: false, error: 'could not record the transfer locally' };
 
@@ -73,26 +177,226 @@ function send(root, cfg, relPath, { message } = {}) {
   const push = runGit(['push', '--force', cfg.remote, `${ref}:${ref}`], { cwd: root, timeoutMs: cfg.hookNetTimeoutMs || 20000 });
   if (!push.ok) return { ok: false, error: `could not send it: ${(push.stderr || '').trim().split('\n').pop()}` };
 
-  let size = 0;
-  try { size = fs.statSync(abs).size; } catch { /* size is decoration */ }
-  return { ok: true, ref, blob, commit, size, sentAt: nowIso() };
+  return { ok: true, ref, blob, commit, ...metadata, sentAt: nowIso() };
 }
 
 /** What the recipient would be overwriting, if anything. */
 function inspect(root, relPath, blob) {
-  const abs = path.join(root, relPath);
-  const here = fs.existsSync(abs) ? workingBlobHash(root, relPath) : null;
-  const head = gitOut(['rev-parse', `HEAD:${relPath}`], { cwd: root });
+  const target = targetFor(root, relPath);
+  if (!target.ok) {
+    return {
+      path: String(relPath || ''), incomingBlob: blob, safe: false, unsafe: true,
+      error: target.error, identical: false, localModified: true, wouldOverwrite: true,
+    };
+  }
+  let exists = false;
+  try { exists = fs.lstatSync(target.abs).isFile(); } catch { exists = false; }
+  const here = exists ? workingBlobHash(root, target.rel) : null;
+  const head = gitOut(['rev-parse', `HEAD:${target.rel}`], { cwd: root });
+  const index = gitOut(['rev-parse', `:${target.rel}`], { cwd: root });
+  const identical = here !== null && here === blob;
+  const deleted = here === null && head !== null;
+  const untracked = here !== null && head === null;
+  const modified = here !== null && head !== null && here !== head;
+  const wouldOverwrite = !identical && (deleted || untracked || modified);
+  const localState = identical
+    ? 'identical'
+    : deleted
+    ? 'deleted'
+    : untracked
+    ? 'untracked'
+    : modified
+    ? 'modified'
+    : here !== null
+    ? 'clean'
+    : 'missing';
   return {
-    path: relPath,
+    path: target.rel,
     incomingBlob: blob,
+    localBlob: here,
+    headBlob: head,
+    indexBlob: index,
+    indexModified: index !== head,
+    safe: true,
     // Same bytes: there is nothing to decide, whatever the file's history.
-    identical: here !== null && here === blob,
-    // Present and locally modified: taking the transfer would throw that away, so it is a
-    // choice the person has to make rather than something to do quietly.
-    localModified: here !== null && head !== null && here !== head,
+    identical,
+    // Kept for old renderer clients. It now correctly includes untracked files and a
+    // locally deleted tracked file, both of which contain a decision that must not vanish.
+    localModified: wouldOverwrite,
+    wouldOverwrite,
+    localState,
+    deleted,
+    untracked,
+    modified,
     exists: here !== null,
   };
+}
+
+function fetchAndVerify(root, cfg, relPath, blob, expectedRef) {
+  const target = targetFor(root, relPath);
+  if (!target.ok) return target;
+  if (!BLOB_RE.test(String(blob || ''))) return { ok: false, error: 'invalid transfer blob' };
+  const ref = expectedRef || refFor(target.rel);
+  // Never let a forged registry record turn this into an arbitrary-ref fetch.
+  if (ref !== refFor(target.rel)) return { ok: false, error: 'invalid transfer ref' };
+  const fetched = runGit(['fetch', '--force', cfg.remote, `${ref}:${ref}`], {
+    cwd: root, timeoutMs: cfg.hookNetTimeoutMs || 20000,
+  });
+  if (!fetched.ok) return { ok: false, error: 'could not fetch the transfer' };
+  const actual = gitOut(['rev-parse', `${ref}:${target.rel}`], { cwd: root });
+  if (!actual || actual.toLowerCase() !== String(blob).toLowerCase()) {
+    return {
+      ok: false,
+      changed: true,
+      error: 'the transfer changed on the server; refresh before applying it',
+      expectedBlob: blob,
+      actualBlob: actual || null,
+    };
+  }
+  return { ok: true, target, ref, blob: actual };
+}
+
+/** Fetch and describe a transfer without touching the worktree. */
+function preview(root, cfg, relPath, blob, opts = {}) {
+  const fetched = fetchAndVerify(root, cfg, relPath, blob, opts.ref);
+  if (!fetched.ok) return fetched;
+  const state = inspect(root, fetched.target.rel, fetched.blob);
+  if (!state.safe) return { ok: false, ...state };
+  const bytes = blobBytes(root, fetched.blob);
+  if (!bytes) return { ok: false, error: 'the transferred content is unavailable' };
+  const binary = binaryBuffer(bytes);
+  let before = state.headBlob || emptyBlob(root);
+  if (state.exists) {
+    // Store the current bytes as an unreachable git object so diff can compare the exact
+    // worktree version, including an unstaged edit. This never touches the index or a ref.
+    before = gitOut(['hash-object', '-w', '--', fetched.target.abs], { cwd: root }) || before;
+  }
+  const stats = diffStats(root, before, fetched.blob);
+  let diff = '';
+  let truncated = false;
+  if (!binary && before && before !== fetched.blob) {
+    const d = runGit(['diff', '--no-color', '--no-ext-diff', '--unified=3', before, fetched.blob], { cwd: root });
+    diff = d.stdout || '';
+    if (Buffer.byteLength(diff, 'utf8') > MAX_PREVIEW_BYTES) {
+      diff = Buffer.from(diff, 'utf8').subarray(0, MAX_PREVIEW_BYTES).toString('utf8');
+      truncated = true;
+    }
+  }
+  return {
+    ok: true,
+    verified: true,
+    ref: fetched.ref,
+    path: fetched.target.rel,
+    incomingBlob: fetched.blob,
+    size: bytes.length,
+    binary,
+    additions: stats.additions,
+    deletions: stats.deletions,
+    diff,
+    truncated,
+    canApply: !state.wouldOverwrite,
+    needsConfirmation: state.wouldOverwrite,
+    ...state,
+  };
+}
+
+function undoDir(root, token) {
+  return path.join(root, UNDO_ROOT, token);
+}
+
+function pruneUndo(root) {
+  const base = path.join(root, UNDO_ROOT);
+  let entries = [];
+  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return; }
+  const now = Date.now();
+  const live = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(base, entry.name);
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+      const createdAt = Date.parse(manifest.createdAt || '');
+      if (!Number.isFinite(createdAt) || now - createdAt > UNDO_TTL_MS) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } else live.push({ dir, createdAt });
+    } catch {
+      try {
+        const createdAt = fs.statSync(dir).mtimeMs;
+        if (now - createdAt > UNDO_TTL_MS) fs.rmSync(dir, { recursive: true, force: true });
+        else live.push({ dir, createdAt });
+      } catch { /* best effort */ }
+    }
+  }
+  // A tray app may run for weeks and receive hundreds of files. Keep a bounded recovery
+  // window rather than letting ignored backup folders grow for the life of the checkout.
+  live.sort((a, b) => b.createdAt - a.createdAt);
+  for (const old of live.slice(MAX_UNDO_SNAPSHOTS)) {
+    try { fs.rmSync(old.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+}
+
+function writeManifest(file, value) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+/** Persist the exact pre-apply state. The token survives a restart. */
+function createBackup(root, target, incomingBlob, state) {
+  pruneUndo(root);
+  const token = crypto.randomBytes(16).toString('hex');
+  const dir = undoDir(root, token);
+  const contentFile = path.join(dir, 'content.bin');
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  fs.mkdirSync(dir, { recursive: false });
+  try {
+    let mode = null;
+    if (state.exists) {
+      const st = fs.lstatSync(target.abs);
+      mode = st.mode;
+      fs.copyFileSync(target.abs, contentFile);
+      // If an editor replaced the file while it was being copied, do not accept a backup
+      // that is neither the before nor after version.
+      const copiedBlob = gitOut(['hash-object', '--', contentFile], { cwd: root });
+      const afterBlob = workingBlobHash(root, target.rel);
+      if (!copiedBlob || copiedBlob !== afterBlob || afterBlob !== state.localBlob) {
+        throw Object.assign(new Error('the local file changed while the hand-off was being applied'), { changed: true });
+      }
+    } else if (workingBlobHash(root, target.rel) !== null) {
+      throw Object.assign(new Error('the local file appeared while the hand-off was being applied'), { changed: true });
+    }
+    const createdAt = nowIso();
+    const manifest = {
+      version: 1,
+      token,
+      path: target.rel,
+      createdAt,
+      expiresAt: new Date(Date.parse(createdAt) + UNDO_TTL_MS).toISOString(),
+      existed: state.exists,
+      originalBlob: state.localBlob || null,
+      originalMode: mode,
+      appliedBlob: incomingBlob,
+    };
+    writeManifest(path.join(dir, 'manifest.json'), manifest);
+    return { ok: true, token, dir, manifest };
+  } catch (err) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    return { ok: false, changed: !!err.changed, error: err.message || String(err) };
+  }
+}
+
+function atomicWrite(abs, content, mode) {
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const tmp = path.join(path.dirname(abs), `.gitconnector-receive-${process.pid}-${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmp, content);
+    if (mode === '100755') {
+      try { fs.chmodSync(tmp, 0o755); } catch { /* Windows / filesystem without modes */ }
+    }
+    fs.renameSync(tmp, abs);
+  } finally {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* renamed, or cleanup */ }
+  }
 }
 
 /**
@@ -101,35 +405,118 @@ function inspect(root, relPath, blob) {
  * `force` is the answer to "keep theirs"; without it a locally modified file is refused
  * and reported, so the choice happens in the interface instead of in a lost afternoon.
  */
-function receive(root, cfg, relPath, blob, { force = false } = {}) {
-  const ref = refFor(relPath);
-  const fetched = runGit(['fetch', '--force', cfg.remote, `${ref}:${ref}`], { cwd: root, timeoutMs: cfg.hookNetTimeoutMs || 20000 });
-  if (!fetched.ok) return { ok: false, error: 'could not fetch the transfer' };
-
-  const state = inspect(root, relPath, blob);
+function receive(root, cfg, relPath, blob, opts = {}) {
+  const force = opts.force === true;
+  const fetched = fetchAndVerify(root, cfg, relPath, blob, opts.ref);
+  if (!fetched.ok) return fetched;
+  const state = inspect(root, fetched.target.rel, fetched.blob);
+  if (!state.safe) return { ok: false, ...state };
   if (state.identical) return { ok: true, already: true, ...state };
-  if (state.localModified && !force) return { ok: false, conflict: true, ...state };
-
-  const content = require('./util').runGitBuffer(['cat-file', 'blob', blob], { cwd: root });
-  if (!content.ok) return { ok: false, error: 'the transferred file is not here yet' };
-  const abs = path.join(root, relPath);
-  try {
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, content.stdout);
-  } catch (e) {
-    return { ok: false, error: String(e.message || e) };
+  if (opts.expectedLocalBlob !== undefined && opts.expectedLocalBlob !== state.localBlob) {
+    return { ok: false, conflict: true, changed: true, error: 'the local file changed after preview', ...state };
   }
-  return { ok: true, ...state, written: true };
+  if (state.wouldOverwrite && !force) return { ok: false, conflict: true, ...state };
+
+  const backup = createBackup(root, fetched.target, fetched.blob, state);
+  if (!backup.ok) return { ok: false, conflict: !!backup.changed, changed: !!backup.changed, error: backup.error, ...state };
+  const content = blobBytes(root, fetched.blob);
+  if (!content) return { ok: false, error: 'the transferred file is not here yet' };
+  try {
+    atomicWrite(fetched.target.abs, content, opts.fileMode);
+  } catch (e) {
+    return {
+      ok: false,
+      error: String(e.message || e),
+      // The backup is deliberately retained even if applying failed: if a platform's
+      // replace operation partially touched the destination, Undo can still recover it.
+      undoToken: backup.token,
+      undoExpiresAt: backup.manifest.expiresAt,
+    };
+  }
+  return {
+    ok: true,
+    ...state,
+    written: true,
+    undoToken: backup.token,
+    undoExpiresAt: backup.manifest.expiresAt,
+  };
+}
+
+/** Restore a received file, unless it has been edited again since receipt. */
+function undo(root, token, { force = false } = {}) {
+  if (!/^[0-9a-f]{32}$/i.test(String(token || ''))) return { ok: false, error: 'invalid undo token' };
+  const dir = undoDir(root, token);
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')); }
+  catch { return { ok: false, error: 'undo backup not found or expired' }; }
+  if (manifest.token !== token || manifest.version !== 1) return { ok: false, error: 'invalid undo backup' };
+  const target = targetFor(root, manifest.path);
+  if (!target.ok) return target;
+  const current = workingBlobHash(root, target.rel);
+  if (manifest.undoneAt) return { ok: true, already: true, path: target.rel };
+  if (current === manifest.originalBlob || (!manifest.existed && current === null)) {
+    manifest.undoneAt = nowIso();
+    writeManifest(path.join(dir, 'manifest.json'), manifest);
+    return { ok: true, already: true, path: target.rel };
+  }
+  if (current !== manifest.appliedBlob && !force) {
+    return {
+      ok: false,
+      conflict: true,
+      changed: true,
+      path: target.rel,
+      error: 'the received file was edited after applying; force is required to undo',
+      currentBlob: current,
+      appliedBlob: manifest.appliedBlob,
+    };
+  }
+  try {
+    if (manifest.existed) {
+      const saved = fs.readFileSync(path.join(dir, 'content.bin'));
+      atomicWrite(target.abs, saved, null);
+      if (manifest.originalMode != null) {
+        try { fs.chmodSync(target.abs, manifest.originalMode); } catch { /* Windows */ }
+      }
+    } else {
+      fs.rmSync(target.abs, { force: true });
+    }
+    manifest.undoneAt = nowIso();
+    writeManifest(path.join(dir, 'manifest.json'), manifest);
+    return { ok: true, path: target.rel, restored: true, removed: !manifest.existed };
+  } catch (err) {
+    return { ok: false, path: target.rel, error: err.message || String(err) };
+  }
 }
 
 /** Drop the sender's copy once it is safely on the wire, so it stops being in two places. */
-function clearAfterSend(root, relPath) {
-  const head = gitOut(['rev-parse', `HEAD:${relPath}`], { cwd: root });
+function clearAfterSend(root, relPath, expectedBlob) {
+  const target = targetFor(root, relPath);
+  if (!target.ok) return target;
+  const current = workingBlobHash(root, target.rel);
+  // Sending and publishing can take seconds. If the editor saved again during that time,
+  // those NEW bytes were never transferred and must stay exactly where they are.
+  if (expectedBlob && current !== expectedBlob) {
+    return { ok: false, changed: true, kept: 'changed-after-send', currentBlob: current };
+  }
+  const head = gitOut(['rev-parse', `HEAD:${target.rel}`], { cwd: root });
   // Tracked: restore the committed version. Untracked: it only ever existed here, and the
   // transfer ref is now the only copy - removing it would be destroying the sole original.
   if (head === null) return { ok: true, kept: 'untracked' };
-  const r = runGit(['checkout', '--', relPath], { cwd: root });
+  const r = runGit(['checkout', '--', target.rel], { cwd: root });
   return r.ok ? { ok: true, restored: true } : { ok: false, error: (r.stderr || '').trim() };
 }
 
-module.exports = { REF_ROOT, refFor, send, receive, inspect, clearAfterSend };
+module.exports = {
+  REF_ROOT,
+  UNDO_ROOT,
+  MAX_UNDO_SNAPSHOTS,
+  MAX_PREVIEW_BYTES,
+  refFor,
+  send,
+  receive,
+  preview,
+  inspect,
+  undo,
+  describe,
+  clearAfterSend,
+};

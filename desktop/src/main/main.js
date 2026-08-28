@@ -539,8 +539,13 @@ app.whenReady().then(() => {
 
   // Renderer tells us which repo is in focus (drives the background poller).
   ipcMain.on('app:setActiveRepo', (_e, repo) => {
+    const previousRepo = activeRepo;
     const changed = repo !== activeRepo;
     activeRepo = repo;
+    // Reads requested for the old tab must not keep git.exe/credential helpers alive and
+    // later paint a stale answer. Mutations and interactive network operations are never
+    // cancelled by this API; only replaceable read-only work for the repo we just left.
+    if (changed && previousRepo && gitSvc.cancelRepoReads) gitSvc.cancelRepoReads(previousRepo);
     // Remember it so the next launch re-opens it and syncs at once. Only a real repo -
     // clearing the view to none must not erase which one to restore.
     if (repo) { try { appSettings.set({ lastRepo: repo }); } catch { /* best effort */ } }

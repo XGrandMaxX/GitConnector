@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const transfer = require('../../scripts/transfer');
+const { core } = require('../src/main/lock-core');
+const eng = require('../src/main/engine');
+
+let pass = 0;
+function check(name, condition, detail = '') {
+  if (!condition) throw new Error(`${name}${detail ? `: ${detail}` : ''}`);
+  pass++;
+  console.log('  ✓ ' + name);
+}
+function git(cwd, args) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr || r.stdout}`);
+  return (r.stdout || '').trim();
+}
+function write(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-handoff-safety-'));
+  const remote = path.join(tmp, 'remote.git');
+  const sender = path.join(tmp, 'sender');
+  const receiver = path.join(tmp, 'receiver');
+  git(tmp, ['init', '-q', '--bare', '-b', 'main', remote]);
+  git(tmp, ['clone', '-q', remote, sender]);
+  for (const [repo, who] of [[sender, 'sender'], [receiver, 'receiver']]) {
+    if (repo === receiver) git(tmp, ['clone', '-q', remote, receiver]);
+    git(repo, ['config', 'user.email', `${who}@test.invalid`]);
+    git(repo, ['config', 'user.name', who]);
+  }
+  write(path.join(sender, 'README.md'), 'seed\n');
+  git(sender, ['add', '-A']);
+  git(sender, ['commit', '-qm', 'seed']);
+  git(sender, ['push', '-q', 'origin', 'main']);
+  git(receiver, ['pull', '-q', 'origin', 'main']);
+
+  const cfg = { remote: 'origin', hookNetTimeoutMs: 15000 };
+  const rel = 'Assets/New.prefab';
+  write(path.join(sender, rel), 'incoming prefab\n');
+  const sent = transfer.send(sender, cfg, rel, { message: 'safety test' });
+  check('an uncommitted file is packaged without a branch commit', sent.ok, JSON.stringify(sent));
+  write(path.join(receiver, rel), 'my untracked prefab\n');
+
+  const preview = transfer.preview(receiver, cfg, rel, sent.blob);
+  check('preview verifies the transfer ref and returns a diff', preview.ok && preview.verified && preview.diff,
+    JSON.stringify(preview));
+  check('an untracked destination is an explicit overwrite conflict',
+    preview.localState === 'untracked' && preview.needsConfirmation === true, JSON.stringify(preview));
+  const refused = transfer.receive(receiver, cfg, rel, sent.blob);
+  check('receive refuses to overwrite the untracked file by default', refused.conflict === true);
+  check('the refused receive leaves local bytes untouched', fs.readFileSync(path.join(receiver, rel), 'utf8') === 'my untracked prefab\n');
+
+  const applied = transfer.receive(receiver, cfg, rel, sent.blob, {
+    force: true,
+    expectedLocalBlob: preview.localBlob,
+  });
+  check('forced receive creates a persistent undo token', applied.ok && /^[0-9a-f]{32}$/.test(applied.undoToken || ''), JSON.stringify(applied));
+  check('forced receive applies the incoming bytes', fs.readFileSync(path.join(receiver, rel), 'utf8') === 'incoming prefab\n');
+  const undone = transfer.undo(receiver, applied.undoToken);
+  check('undo restores the exact untracked bytes', undone.ok && fs.readFileSync(path.join(receiver, rel), 'utf8') === 'my untracked prefab\n');
+
+  const appliedAgain = transfer.receive(receiver, cfg, rel, sent.blob, { force: true });
+  write(path.join(receiver, rel), 'edited after receive\n');
+  const guardedUndo = transfer.undo(receiver, appliedAgain.undoToken);
+  check('undo refuses to erase edits made after receiving', guardedUndo.conflict === true);
+  check('post-receive edits remain on disk', fs.readFileSync(path.join(receiver, rel), 'utf8') === 'edited after receive\n');
+
+  // `null` is the optimistic-concurrency token for a path that did not exist during the
+  // preview. It must not be collapsed to "no token": an editor may create that file while
+  // the confirmation UI is still open, and even a forced receive must then stop.
+  const raceRel = 'Assets/Appeared.prefab';
+  write(path.join(sender, raceRel), 'incoming appeared prefab\n');
+  const raceSent = transfer.send(sender, cfg, raceRel, { message: 'missing path race' });
+  check('a second transfer is available for the missing-path race', raceSent.ok, JSON.stringify(raceSent));
+  const absentPreview = transfer.preview(receiver, cfg, raceRel, raceSent.blob);
+  check('preview represents an absent destination with a null blob token',
+    absentPreview.ok && absentPreview.localState === 'missing' && absentPreview.localBlob === null,
+    JSON.stringify(absentPreview));
+  write(path.join(receiver, raceRel), 'created while the dialog was open\n');
+  const racedReceive = transfer.receive(receiver, cfg, raceRel, raceSent.blob, {
+    force: true,
+    expectedLocalBlob: absentPreview.localBlob,
+  });
+  check('a file created after preview is never overwritten, even on the forced route',
+    racedReceive.conflict === true && racedReceive.changed === true, JSON.stringify(racedReceive));
+  check('the newly-created bytes survive the refused receive',
+    fs.readFileSync(path.join(receiver, raceRel), 'utf8') === 'created while the dialog was open\n');
+
+  const unsafe = transfer.inspect(receiver, '../outside.txt', sent.blob);
+  check('a forged traversal path is rejected before any write', unsafe.unsafe === true && unsafe.wouldOverwrite === true);
+
+  write(path.join(sender, rel), 'newer unsent edit\n');
+  const kept = transfer.clearAfterSend(sender, rel, sent.blob);
+  check('sender cleanup preserves bytes changed after the upload', kept.changed === true);
+  check('the newer sender edit is still present', fs.readFileSync(path.join(sender, rel), 'utf8') === 'newer unsent edit\n');
+
+  // Coordination-only forecast: line overlaps and Unity asset/.meta coupling are both
+  // normalised without asking the caller to understand the registry layout.
+  const forecastRepo = receiver;
+  core.init(forecastRepo);
+  const own = eng.config.loadConfig(forecastRepo);
+  const store = eng.locks.attachIndex(new eng.gitstore.GitStore(forecastRepo, own));
+  store.ensureBranch({ allowFetch: false });
+  const mate = 'mate@host#forecast';
+  const prefabClaim = eng.locks.makeClaimRecord(forecastRepo, { ...own, owner: mate }, 'Assets/Hero.prefab', {
+    note: 'editing hero', escalated: true,
+  });
+  prefabClaim.owner = mate;
+  const lineClaim = eng.locks.makeRegionRecord(forecastRepo, { ...own, owner: mate }, 'src/Game.cs', [{ s: 10, e: 20 }], {
+    note: 'combat logic',
+  });
+  lineClaim.owner = mate;
+  lineClaim.divergedBlob = 'a'.repeat(40);
+  store.write([
+    { path: eng.locks.lockStorePath(prefabClaim.path), content: JSON.stringify(prefabClaim) + '\n' },
+    { path: eng.locks.regionStorePath(lineClaim.path, mate), content: JSON.stringify(lineClaim) + '\n' },
+  ], 'inject forecast claims');
+  const forecast = core.conflictForecast(forecastRepo, {
+    paths: ['Assets/Hero.prefab.meta', 'src/Game.cs'],
+    localRanges: { 'src/Game.cs': [{ s: 15, e: 25 }] },
+  });
+  check('forecast links a claimed Unity asset to its .meta sidecar',
+    forecast.risks.some((r) => r.kind === 'unity-related-claim' && r.blocking));
+  check('forecast reports the exact claimed-line overlap',
+    forecast.risks.some((r) => r.kind === 'overlapping-lines' && r.overlapRegions[0].s === 10));
+  check('forecast carries WIP and team-ready normalized claim data',
+    forecast.claims.some((c) => c.path === 'src/Game.cs' && c.wip.state === 'advertised'));
+
+  console.log(`\nALL PASS: ${pass} passed`);
+})()

@@ -16,6 +16,10 @@
         <div class="brand" id="brand" role="button" tabindex="0" title="What's new - recent versions and what changed" data-i18n-title="tip.whatsNew">Git<span>Connector</span><em id="brand-version"></em></div>
         <ul id="repo-tabs" class="repo-tabs"></ul>
         <button id="btn-add" class="tab-add" title="Add repository folder" data-i18n-title="tip.addRepo">＋</button>
+        <button id="btn-radar" class="tab-radar" title="All projects that need attention" data-i18n-title="radar.tip">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><circle cx="10" cy="10" r="3.4"/><path d="M10 10 15.6 5.2"/></svg>
+          <span data-i18n="radar.title">Team Radar</span><span id="radar-badge" class="pill warn"></span>
+        </button>
         <div class="spacer"></div>
 
         <!-- One chip per AI connector whose spend can be read on this machine. It lives in
@@ -125,6 +129,23 @@
             </div>
           </section>
 
+          <!-- Global and local-only: no extra network poll is started for closed projects. -->
+          <section id="view-radar" class="view hidden">
+            <div class="radar-wrap">
+              <div class="radar-head">
+                <div>
+                  <h1 data-i18n="radar.title">Team Radar</h1>
+                  <p data-i18n="radar.subtitle">Every saved project in one local snapshot. Network sync continues only for the active project.</p>
+                </div>
+                <button id="radar-refresh" class="accent" data-i18n="radar.refresh">Refresh</button>
+              </div>
+              <div id="radar-summary" class="radar-summary"></div>
+              <div id="radar-loading" class="radar-loading hidden" data-i18n="radar.loading">Checking local projects…</div>
+              <div id="radar-grid" class="radar-grid"></div>
+              <div id="radar-empty" class="radar-empty hidden" data-i18n="radar.empty">No saved projects yet.</div>
+            </div>
+          </section>
+
           <!-- LOCAL CHANGES -->
           <section id="view-changes" class="view hidden">
             <div class="split">
@@ -175,6 +196,15 @@
                     <button class="seg-btn" id="ct-vs" data-i18n="code.vs" data-i18n-title="code.vsTip" title="Visual Studio colours">Visual Studio</button>
                   </div>
                   <button id="diff-mode" class="hbtn hidden" data-i18n="diff.fullBtn" data-i18n-title="diff.fullTip" title="Show the whole file with the changes highlighted, not just the changed parts">Full file</button>
+                </div>
+                <!-- Appears only while changed lines are selected in an ordinary unified
+                     working-tree diff. It stays above the scrolling diff, close to the
+                     existing per-hunk action, so a line-level choice never disappears just
+                     because its source lines have scrolled away. -->
+                <div id="diff-line-actions" class="diff-line-actions hidden" role="status" aria-live="polite">
+                  <span id="diff-line-count"></span>
+                  <button id="diff-lines-clear" class="link-btn" data-i18n="diff.clearSelection">Clear</button>
+                  <button id="diff-lines-apply" class="accent"></button>
                 </div>
                 <pre id="diff" class="diff"></pre>
               </div>
@@ -287,6 +317,17 @@
                   <button data-act="sync" class="accent" data-i18n="ui.syncNow">⟳ Sync now</button>
                 </span>
               </div>
+              <section id="forecast-section" class="forecast-card">
+                <div class="forecast-head">
+                  <div>
+                    <h3><span data-i18n="forecast.title">Conflict Forecast</span> <span id="forecast-count" class="sec-count"></span></h3>
+                    <p data-i18n="forecast.subtitle">Checks your working tree and branch against incoming shared work and active claims before a merge becomes a conflict.</p>
+                  </div>
+                  <button id="forecast-refresh" data-i18n="forecast.refresh">Analyze</button>
+                </div>
+                <div id="forecast-state" class="forecast-state" data-i18n="forecast.notRun">Not analyzed yet.</div>
+                <ul id="forecast-list" class="forecast-list"></ul>
+              </section>
               <!-- Full width, stacked. Three side-by-side columns left a third of the
                    window for a file path plus an owner id plus buttons, so all three
                    were permanently truncated. -->
@@ -572,7 +613,10 @@
       <!-- Right-click menu for file rows -->
       <div id="ctx-menu" class="ctx-menu hidden"></div>
 
-      <div id="toast" class="toast hidden"></div>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite">
+        <span id="toast-message"></span>
+        <button id="toast-action" class="toast-action hidden"></button>
+      </div>
 
       <!-- Settings (GitConnector-only; never touches git config or Fork) -->
       <!-- Reading a file somebody else is holding: their change, not yours. -->
@@ -891,18 +935,31 @@
               <ul id="ho-owner" class="picker"></ul>
             </div>
             <div class="set-row"><label data-i18n="ui.noteOptional">Note (optional)</label><input id="ho-note" data-i18n-placeholder="ui.phHandoffNote" type="text" placeholder="what still needs doing" /></div>
-            <!-- Only shown when the file has uncommitted changes, because only then is
-                 there anything to send. Handing over the claim without them leaves the
-                 recipient looking at the shared version and wondering where the work is. -->
-            <label id="ho-deliver-row" class="set-check hidden" title="Commits this one file on your current branch and pushes it, so the person taking over actually receives your work. Without this they get the right to edit the file, but not your changes - those exist only on this machine until they are pushed." data-i18n-title="tip.handoffSend">
-              <input type="checkbox" id="ho-deliver" checked /><span class="opt-title" data-i18n="ui.sendChangesToo">Send my changes too</span>
-              <span class="info" tabindex="0" title="A claim is permission, not content. Uncommitted changes live on this machine only, so unless they are committed and pushed the person taking over starts from the shared version of the file." data-i18n-title="tip.claimNotContent">!</span>
-            </label>
+            <div class="handoff-transfer-note" data-i18n-html="handoff.senderInfo">
+              The current file bytes are uploaded through a dedicated transfer ref. No commit is added to your branch.
+            </div>
             <div id="ho-hint" class="set-hint"></div>
           </div>
           <div class="modal-foot">
             <button id="ho-cancel" data-i18n="common.cancel">Cancel</button>
             <button id="ho-go" class="accent" data-i18n="ui.handOff">Hand off</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="handoff-receive-modal" class="modal-backdrop hidden">
+        <div class="modal modal-wide receive-modal">
+          <div class="modal-head"><span data-i18n="handoff.previewTitle">Incoming hand-off</span><span class="x" id="receive-close">✕</span></div>
+          <div class="modal-body receive-body">
+            <div class="receive-title" id="receive-file"></div>
+            <div class="receive-meta" id="receive-meta"></div>
+            <div class="receive-warning hidden" id="receive-warning"></div>
+            <pre class="diff receive-preview" id="receive-preview"></pre>
+            <div class="receive-note" id="receive-note"></div>
+          </div>
+          <div class="modal-foot">
+            <button id="receive-cancel" data-i18n="common.cancel">Cancel</button>
+            <button id="receive-go" class="accent" data-i18n="handoff.take">Take file</button>
           </div>
         </div>
       </div>

@@ -9,6 +9,8 @@ const path = require('path');
 const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
+const discardUndo = require('./discard-undo');
+const conflictForecast = require('./conflict-forecast');
 const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
@@ -92,17 +94,31 @@ function registerIpc(ipcMain, { repoManager }) {
    * (the lock worker, Claude Code hooks) is handled by the retry in git-service, since
    * no in-process mutex can reach another process.
    */
-  let gate = Promise.resolve();
+  // One writer per repository, rather than one writer for the whole application.
+  //
+  // A global gate made an index operation in project A wait behind a stash/commit in
+  // project B. Besides feeling inexplicably slow, it still did not protect Pull in the
+  // SAME repository because Pull used a different path. Keying the queue by the resolved
+  // repository keeps index/ref mutations ordered where they can collide and lets unrelated
+  // repositories make progress independently.
+  const repoGates = new Map();
   const handleMut = (channel, fn) => {
     handle(channel, (payload) => {
+      const repo = payload && payload.repo ? path.resolve(payload.repo) : '__app__';
       const run = () => {
         inFlight++;
         return Promise.resolve()
           .then(() => fn(payload))
           .finally(() => { inFlight--; });
       };
-      gate = gate.then(run, run); // a rejection must not wedge the queue
-      return gate;
+      const before = repoGates.get(repo) || Promise.resolve();
+      const current = before.then(run, run); // a rejection must not wedge the queue
+      repoGates.set(repo, current);
+      current.finally(() => {
+        // Do not delete a newer operation that joined while this one was running.
+        if (repoGates.get(repo) === current) repoGates.delete(repo);
+      }).catch(() => {}); // cleanup's derived Promise must not become unhandled
+      return current;
     });
   };
 
@@ -113,6 +129,65 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('repos:add', ({ path, name }) => repoManager.add(path, name));
   handle('repos:remove', ({ path }) => repoManager.remove(path));
   handle('repos:reorder', ({ order }) => repoManager.reorder(order));
+
+  /**
+   * A cheap, local-only overview of every saved project for Team Radar.
+   *
+   * Radar is opened deliberately; it never adds a second background network poller. Two
+   * repositories are inspected at once so a large list cannot start a git.exe/Defender
+   * storm, and a short cache makes closing/reopening the screen instant.
+   */
+  const radarCache = new Map();
+  const RADAR_TTL_MS = 15000;
+  const radarOne = async (entry, force) => {
+    const cached = radarCache.get(entry.path);
+    if (!force && cached && Date.now() - cached.at < RADAR_TTL_MS) return cached.value;
+    if (entry.exists === false) {
+      const value = { ...entry, missing: true, refreshedAt: Date.now() };
+      radarCache.set(entry.path, { at: Date.now(), value });
+      return value;
+    }
+    try {
+      const [gitOverview, coordination] = await Promise.all([
+        gitSvc.statusAndBranch(entry.path),
+        LockService.summary(entry.path).catch(() => ({ initialized: false })),
+      ]);
+      const status = gitOverview.status || { staged: [], unstaged: [], untracked: [], conflicted: [] };
+      const value = {
+        ...entry,
+        branch: gitOverview.branch || null,
+        changes: (status.staged || []).length + (status.unstaged || []).length +
+          (status.untracked || []).length,
+        staged: (status.staged || []).length,
+        conflicts: (status.conflicted || []).length,
+        mine: (coordination.mine || []).length,
+        others: (coordination.others || []).length,
+        waiting: (coordination.queue || []).length,
+        initialized: coordination.initialized === true,
+        access: repoAccess.get(entry.path),
+        refreshedAt: Date.now(),
+      };
+      radarCache.set(entry.path, { at: Date.now(), value });
+      // A weeks-long tray session must not remember every repository ever removed.
+      while (radarCache.size > 48) radarCache.delete(radarCache.keys().next().value);
+      return value;
+    } catch (err) {
+      return { ...entry, error: err && err.message ? err.message : String(err), refreshedAt: Date.now() };
+    }
+  };
+  handle('repos:radar', async ({ force }) => {
+    const entries = repoManager.list();
+    const result = new Array(entries.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < entries.length) {
+        const i = cursor++;
+        result[i] = await radarOne(entries[i], force === true);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, entries.length) }, () => worker()));
+    return result;
+  });
 
   // ---- one-shot overview for the Changes view ----------------------------
   handle('repo:overview', async ({ repo }) => {
@@ -182,6 +257,51 @@ function registerIpc(ipcMain, { repoManager }) {
       LockService.lockMap(repo),
     ]);
     return { status, locks };
+  });
+
+  // Explicit and local-only: Conflict Forecast does a few deeper comparisons, so it runs
+  // when the person opens/refreshes the forecast rather than on the eight-second poll.
+  handle('repo:forecast', async ({ repo }) => {
+    const [gitOverview, gone, coordination] = await Promise.all([
+      gitSvc.statusAndBranch(repo),
+      hiddenSet(repo),
+      LockService.summary(repo).catch(() => ({ initialized: false })),
+    ]);
+    gitOverview.status = filterStatus(gitOverview.status, gone);
+    const paths = [...new Set([
+      ...(gitOverview.status.staged || []),
+      ...(gitOverview.status.unstaged || []),
+      ...(gitOverview.status.untracked || []),
+      ...(gitOverview.status.conflicted || []),
+    ].map((item) => typeof item === 'string' ? item : item && item.path).filter(Boolean))];
+    // The git-side forecast knows about local/branch/incoming overlap. The coordination
+    // engine additionally knows about transfer refs waiting to be received; ask both in
+    // parallel and add only that non-overlapping fact, so claim risks are not duplicated.
+    const [result, coordinationFacts] = await Promise.all([
+      conflictForecast.build(repo, { gitSvc, gitOverview, coordination }),
+      LockService.conflictForecast(repo, { paths }).catch(() => null),
+    ]);
+    for (const risk of (coordinationFacts && coordinationFacts.risks) || []) {
+      if (risk.kind !== 'incoming-handoff-overwrite') continue;
+      result.risks.push({
+        level: risk.severity || 'critical',
+        kind: risk.kind,
+        path: risk.targetPath,
+        relatedPath: risk.claimPath !== risk.targetPath ? risk.claimPath : '',
+        owner: risk.owner || '',
+        regions: risk.regions || null,
+        overlap: risk.overlapRegions || [],
+        message: 'An incoming hand-off would overwrite local work in this file.',
+      });
+    }
+    const rank = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+    result.risks.sort((a, b) =>
+      (rank[a.level] ?? 9) - (rank[b.level] ?? 9) || String(a.path).localeCompare(String(b.path)));
+    result.counts = result.risks.reduce((acc, risk) => {
+      acc[risk.level] = (acc[risk.level] || 0) + 1;
+      return acc;
+    }, {});
+    return result;
   });
 
   // ---- git reads ---------------------------------------------------------
@@ -268,9 +388,13 @@ function registerIpc(ipcMain, { repoManager }) {
     const hide = await hiddenSet(repo);
     const kept = list.filter((f) => hide.has(f));
     const go = list.filter((f) => !hide.has(f));
-    const res = go.length ? await gitSvc.discard(repo, go) : { ok: true, discarded: [] };
+    const res = go.length
+      ? await discardUndo.discard(repo, go, gitSvc.discard)
+      : { ok: true, discarded: [] };
     return kept.length ? { ...res, keptHidden: kept } : res;
   });
+  handleMut('git:undoDiscard', ({ repo, undoToken, force }) =>
+    discardUndo.undo(repo, undoToken, { force: force === true }));
   handleMut('git:commit', ({ repo, message, amend }) => gitSvc.commit(repo, message, { amend }));
   // ---- stash -------------------------------------------------------------
   // Reads are plain; anything that touches the working tree or the index goes through
@@ -286,7 +410,7 @@ function registerIpc(ipcMain, { repoManager }) {
     repoAccess.noteGit(repo, r);
     return r;
   });
-  handle('git:pull', async ({ repo, remote, branch, rebase, stash }) => {
+  handleMut('git:pull', async ({ repo, remote, branch, rebase, stash }) => {
     const r = await gitSvc.pull(repo, { remote, branch, rebase, stash });
     // A failed pull may be a merge conflict or a local filesystem permission error,
     // neither of which says repository access was revoked. Its successful fetch does
@@ -382,6 +506,28 @@ function registerIpc(ipcMain, { repoManager }) {
     }
     return gitSvc.applyPatch(repo, patch, { reverse });
   });
+  /**
+   * Partial Stage/Unstage. The renderer sends stable row ids from the exact diff it drew;
+   * the main process constructs and applies the patch so correctness does not depend on
+   * DOM state. A stale diff is harmless: git apply rejects it atomically.
+   */
+  handleMut('git:applyLines', async ({ repo, file, diff, selections, reverse }) => {
+    if (!reverse) {
+      let map = {};
+      try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
+      const hide = await hiddenSet(repo);
+      const blocked = (map[file] && map[file].state === 'busy') || hide.has(file);
+      if (blocked) {
+        return {
+          ok: false,
+          blocked: [{ path: file, owner: (map[file] || {}).owner || '' }],
+        };
+      }
+    }
+    return reverse
+      ? gitSvc.unstageSelectedLines(repo, diff, selections)
+      : gitSvc.stageSelectedLines(repo, diff, selections);
+  });
 
   // ---- coordination ------------------------------------------------------
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
@@ -395,7 +541,19 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('lock:handoff', ({ repo, files, toOwner, note }) => LockService.handoff(repo, files, toOwner, note));
   handle('lock:handoffSend', ({ repo, files, toOwner, note }) => LockService.handoffSend(repo, files, toOwner, note));
   handle('lock:incoming', ({ repo }) => LockService.incoming(repo));
-  handle('lock:receive', ({ repo, path: p, blob, force }) => LockService.receive(repo, p, blob, { force }));
+  // Receiving starts with a read-only preview. Besides making the decision visible in the
+  // UI, the returned localBlob is an optimistic-concurrency token: if an editor saves the
+  // file between preview and Apply, receive refuses instead of overwriting the newer bytes.
+  handle('lock:handoffPreview', ({ repo, path: p, blob }) => LockService.handoffPreview(repo, p, blob));
+  handle('lock:receive', ({ repo, path: p, blob, force, expectedLocalBlob }) =>
+    LockService.receive(repo, p, blob, {
+      force: force === true,
+      // null is a meaningful preview token: the path did not exist. Preserve it so a
+      // file created by an editor during the confirmation dialog is detected too.
+      expectedLocalBlob,
+    }));
+  handle('lock:undoReceive', ({ repo, undoToken, force }) =>
+    LockService.undoReceive(repo, undoToken, { force: force === true }));
   handle('lock:forceRelease', ({ repo, files, takeOver }) =>
     LockService.forceRelease(repo, files, { takeOver: takeOver === true }));
   handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));

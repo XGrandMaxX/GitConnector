@@ -13,7 +13,7 @@ const state = {
   repos: [],
   repo: null,
   repoName: null,
-  view: 'changes', // changes | history | coord
+  view: 'changes', // changes | history | coord | radar
   overview: null,
   selected: null,
   commits: [],
@@ -39,12 +39,52 @@ async function gitMut(channel, payload, okMsg) {
   return true;
 }
 let toastTimer = null;
-function toast(msg, type = '') {
-  const t = $('toast');
-  t.textContent = msg;
-  t.className = 'toast ' + type;
+let toastGeneration = 0;
+/**
+ * Show a toast, optionally with one short-lived action.
+ *
+ * The action is part of the same status surface rather than a second modal: Discard has
+ * already completed, so Undo should be one click without interrupting the next thing the
+ * person is doing. A generation guard stops an old async action hiding a newer toast.
+ */
+function toast(msg, type = '', action = null) {
+  const box = $('toast');
+  const message = $('toast-message');
+  const button = $('toast-action');
+  const generation = ++toastGeneration;
+  message.textContent = msg;
+  box.className = 'toast ' + type;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), 3200);
+  button.onclick = null;
+  button.disabled = false;
+  button.classList.add('hidden');
+  let visibleMs = 3200;
+  if (action && action.label && typeof action.run === 'function') {
+    button.textContent = action.label;
+    button.classList.remove('hidden');
+    const parsedExpiry = typeof action.expiresAt === 'number'
+      ? action.expiresAt : Date.parse(action.expiresAt || '');
+    if (Number.isFinite(parsedExpiry)) {
+      visibleMs = Math.max(1200, Math.min(60000, parsedExpiry - Date.now()));
+    } else {
+      visibleMs = 10000;
+    }
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      clearTimeout(toastTimer);
+      try {
+        await action.run();
+      } finally {
+        // action.run normally replaces this with a success/error toast. If it did not,
+        // dismiss the spent action so it cannot be used twice.
+        if (generation === toastGeneration) box.classList.add('hidden');
+      }
+    };
+  }
+  toastTimer = setTimeout(() => {
+    if (generation === toastGeneration) box.classList.add('hidden');
+  }, visibleMs);
   // Anything shown in red or amber is worth keeping; a plain success toast is not.
   if (type === 'err' || type === 'warn') logEvent(type, msg);
 }
@@ -274,6 +314,9 @@ function applyLanguage(lang) {
     if (state.view === 'coord') renderCoord();
   }
   renderSidebarBranchesFrom(state.branches);
+  updateDiffLineActionBar();
+  if (state.view === 'radar') renderTeamRadar();
+  if (state.view === 'coord') renderConflictForecast();
 }
 
 const SETTINGS_PAGES = ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'];
@@ -495,6 +538,116 @@ async function applyIdentity() {
 async function loadRepos() {
   state.repos = await invoke('repos:list');
   renderTabs();
+  if (state.view === 'radar') renderTeamRadar();
+}
+
+// ---- Team Radar ----------------------------------------------------------
+// A deliberate, local snapshot. Nothing here owns an interval: opening Radar reads once,
+// and the Refresh button is the only thing that forces another all-repository scan.
+let radarSnapshot = null;
+let radarLoading = false;
+let radarError = '';
+let radarSeq = 0;
+
+function radarNeedsAttention(repo) {
+  return !!(repo.missing || repo.error || (repo.access && repo.access.state === 'denied') ||
+    Number(repo.changes) || Number(repo.conflicts) || Number(repo.others) || Number(repo.waiting) ||
+    Number(repo.branch && repo.branch.ahead) || Number(repo.branch && repo.branch.behind));
+}
+
+function radarMetric(label, value, tone = '') {
+  if (!Number(value)) return '';
+  return `<span class="radar-metric ${tone}"><b>${Number(value)}</b>${esc(label)}</span>`;
+}
+
+function renderTeamRadar() {
+  const grid = $('radar-grid');
+  const empty = $('radar-empty');
+  const loading = $('radar-loading');
+  if (!grid || !empty || !loading) return;
+  loading.classList.toggle('hidden', !radarLoading);
+  $('radar-refresh').disabled = radarLoading;
+  const known = new Set((state.repos || []).map((repo) => repo.path));
+  const repos = (radarSnapshot || []).filter((repo) => known.has(repo.path));
+  empty.classList.toggle('hidden', radarLoading || repos.length > 0 || !!radarError);
+  grid.innerHTML = '';
+
+  const attention = repos.filter(radarNeedsAttention).length;
+  const conflicts = repos.reduce((n, repo) => n + (Number(repo.conflicts) || 0), 0);
+  const team = repos.reduce((n, repo) => n + (Number(repo.others) || 0) + (Number(repo.waiting) || 0), 0);
+  setPill('radar-badge', attention, true);
+  if (radarError) {
+    $('radar-summary').innerHTML = `<span class="radar-summary-error">${esc(t('radar.failed'))}</span>`;
+  } else if (radarSnapshot) {
+    $('radar-summary').innerHTML =
+      `<span><b>${repos.length}</b>${esc(t('radar.projects'))}</span>` +
+      `<span class="${attention ? 'warn' : ''}"><b>${attention}</b>${esc(t('radar.attention'))}</span>` +
+      `<span class="${conflicts ? 'critical' : ''}"><b>${conflicts}</b>${esc(t('radar.conflicts'))}</span>` +
+      `<span><b>${team}</b>${esc(t('radar.teamActivity'))}</span>`;
+  } else {
+    $('radar-summary').textContent = '';
+  }
+
+  for (const repo of repos) {
+    const denied = repo.access && repo.access.state === 'denied';
+    const critical = !!(repo.missing || repo.error || denied || Number(repo.conflicts));
+    const attentionCard = radarNeedsAttention(repo);
+    const card = document.createElement('article');
+    card.className = `radar-card${critical ? ' critical' : attentionCard ? ' attention' : ''}`;
+    const branch = repo.branch && (repo.branch.branch || repo.branch.name);
+    const statuses = [];
+    if (repo.missing) statuses.push(`<span class="radar-flag critical">${esc(t('radar.missing'))}</span>`);
+    if (denied) statuses.push(`<span class="radar-flag critical">${esc(t('radar.accessDenied'))}</span>`);
+    if (repo.error) statuses.push(`<span class="radar-flag critical">${esc(t('radar.failed'))}</span>`);
+    if (!critical && !attentionCard) statuses.push(`<span class="radar-flag ok">${esc(t('radar.clean'))}</span>`);
+    if (!repo.initialized && !repo.missing && !repo.error) statuses.push(`<span class="radar-flag">${esc(t('radar.noCoord'))}</span>`);
+    card.innerHTML =
+      `<div class="radar-card-head"><div class="radar-card-title"><strong>${esc(repo.name || repo.path)}</strong>` +
+        `<span title="${esc(repo.path)}">${esc(repo.path)}</span></div><div class="radar-flags">${statuses.join('')}</div></div>` +
+      `<div class="radar-branch">${esc(branch ? t('radar.branch', { branch }) : t('radar.noBranch'))}</div>` +
+      `<div class="radar-metrics">` +
+        radarMetric(t('radar.changes'), repo.changes) +
+        radarMetric(t('radar.staged'), repo.staged) +
+        radarMetric(t('radar.ahead'), repo.branch && repo.branch.ahead) +
+        radarMetric(t('radar.behind'), repo.branch && repo.branch.behind, 'warn') +
+        radarMetric(t('radar.conflicts'), repo.conflicts, 'critical') +
+        radarMetric(t('radar.yourLocks'), repo.mine) +
+        radarMetric(t('radar.otherLocks'), repo.others, 'warn') +
+        radarMetric(t('radar.waiting'), repo.waiting, 'warn') +
+      `</div>` +
+      (repo.error ? `<div class="radar-card-error">${esc(repo.error)}</div>` : '') +
+      `<div class="radar-card-foot"><span>${esc(t('radar.updated', { time: repo.refreshedAt ? new Date(repo.refreshedAt).toLocaleTimeString() : '—' }))}</span></div>`;
+    const open = document.createElement('button');
+    open.className = 'radar-open';
+    open.textContent = t('radar.open');
+    open.disabled = !!repo.missing;
+    open.onclick = () => {
+      const target = (state.repos || []).find((item) => item.path === repo.path);
+      if (target && target.exists !== false) selectRepo(target);
+    };
+    card.querySelector('.radar-card-foot').appendChild(open);
+    grid.appendChild(card);
+  }
+}
+
+async function loadTeamRadar(force = false) {
+  if (radarLoading) return;
+  const seq = ++radarSeq;
+  radarLoading = true;
+  radarError = '';
+  renderTeamRadar();
+  try {
+    const data = await invoke('repos:radar', { force: force === true });
+    if (seq !== radarSeq) return;
+    radarSnapshot = Array.isArray(data) ? data : [];
+  } catch (err) {
+    if (seq === radarSeq) radarError = String(err && err.message || err || 'error');
+  } finally {
+    if (seq === radarSeq) {
+      radarLoading = false;
+      renderTeamRadar();
+    }
+  }
 }
 
 /**
@@ -527,7 +680,7 @@ function renderTabs() {
   ul.innerHTML = '';
   for (const r of state.repos) {
     const li = document.createElement('li');
-    li.className = (r.path === state.repo ? 'active' : '') + (r.exists ? '' : ' missing');
+    li.className = (r.path === state.repo && state.view !== 'radar' ? 'active' : '') + (r.exists ? '' : ' missing');
     li.title =
       r.path + (r.exists ? '' : '  (missing)') + (r.host ? `\norigin: ${r.host}` : '\nno remote') + '\n(drag to reorder)';
     li.innerHTML = `${hostIcon(r.host)}<span class="rn">${esc(r.name)}</span><span class="x" title="Remove">✕</span>`;
@@ -593,13 +746,18 @@ async function reorderTabs(from, to) {
   await loadRepos();
 }
 function resetToEmpty() {
+  const keepRadar = state.view === 'radar';
   state.repo = null;
   window.api.setActiveRepo(null);
   $('sidebar').classList.add('hidden');
   $('split-sidebar').classList.add('hidden');
   $('toolbar').classList.add('hidden');
   for (const v of document.querySelectorAll('.view')) v.classList.add('hidden');
-  $('empty').classList.remove('hidden');
+  $('empty').classList.toggle('hidden', keepRadar);
+  if (keepRadar) {
+    $('view-radar').classList.remove('hidden');
+    renderTeamRadar();
+  }
 }
 
 function showLoading(on, text) {
@@ -634,6 +792,8 @@ function cacheModel(repo, patch) {
 
 function dropRepoCaches(repo) {
   repoModels.delete(repo);
+  forecastCache.delete(repo);
+  forecastJobs.delete(repo);
   if (typeof historyLoadedSig !== 'undefined') historyLoadedSig.delete(repo);
   if (typeof historyJobs !== 'undefined') historyJobs.delete(repo);
 }
@@ -1037,18 +1197,32 @@ function setView(view) {
   // Coordination without a connector has nothing to enforce, so the tab refuses rather than
   // opening onto controls that cannot do anything.
   if (view === 'coord' && state.coordOn === false) { toast(t('coord.needsConnector'), 'warn'); return; }
+  const wasRadar = state.view === 'radar';
+  const isRadar = view === 'radar';
   state.view = view;
   for (const it of document.querySelectorAll('.nav-item')) it.classList.toggle('active', it.dataset.view === view);
+  $('btn-radar').classList.toggle('active', isRadar);
   for (const v of document.querySelectorAll('.view')) v.classList.add('hidden');
   $('view-' + view).classList.remove('hidden');
+  // Radar is app-wide and needs the width. Repo tabs remain available as the fast way back.
+  $('sidebar').classList.toggle('hidden', isRadar || !state.repo);
+  $('split-sidebar').classList.toggle('hidden', isRadar || !state.repo);
+  $('toolbar').classList.toggle('hidden', isRadar || !state.repo);
+  if (isRadar) $('empty').classList.add('hidden');
+  if (wasRadar !== isRadar) renderTabs();
   if (view === 'changes') renderChanges();
   if (view === 'history') loadHistory(true);
   if (view === 'coord') {
     renderCoord();
     refreshCoordSettings();
+    ensureConflictForecast();
     startCoordSync();
   } else {
     stopCoordSync();
+  }
+  if (isRadar) {
+    renderTeamRadar();
+    if (!radarSnapshot && !radarLoading) loadTeamRadar(false);
   }
   if (view === 'history' && window.api.pollNow) window.api.pollNow();
 }
@@ -2591,9 +2765,9 @@ function fileMenuItems(p, staged, lock) {
   // between them is who it applies to: hiding is yours alone and reversible, ignoring is a
   // rule the whole team gets and a change they will have to pull.
   //
-  // ABOVE Discard, not below it. Discard is the one item here that cannot be undone and it
-  // keeps the bottom of the menu to itself - a rule the smoke test enforces, and it caught
-  // these two sitting underneath it.
+  // ABOVE Discard, not below it. Discard changes the working tree immediately (even though
+  // a short Undo is now offered), and keeps the bottom of the menu to itself - a rule the
+  // smoke test enforces, and it caught these two sitting underneath it.
   items.push('sep');
   items.push({
     label: t('menu.hide') + n,
@@ -2606,12 +2780,12 @@ function fileMenuItems(p, staged, lock) {
     action: () => rowAction('gitignore', targets),
   });
 
-  // Last, behind a rule of its own. It is the one item here that cannot be undone, so it
-  // sits where nothing else follows it - away from Stage, which is one row up in every
-  // other menu and is what the hand is usually reaching for.
+  // Last, behind a rule of its own. Its Undo is intentionally short-lived, so it sits where
+  // nothing else follows it - away from Stage, which is one row up in every other menu and
+  // is what the hand is usually reaching for.
   //
   // Unstaged only: in the Staged pane the answer is Unstage, which loses nothing, and a
-  // second irreversible option beside it would be a trap.
+  // second destructive option beside it would be a trap.
   if (!staged) {
     items.push('sep');
     items.push({
@@ -2693,7 +2867,7 @@ function clearPicked() {
  *   unstaged - only the second of those exists; there is no index entry to remove
  *
  * The names are listed, not just counted. "Discard 12 files?" is a number to agree with;
- * a list is a decision, and this is the one action in the app that cannot be undone.
+ * a list is a decision, and Discard changes the working copy immediately.
  */
 
 
@@ -3151,6 +3325,7 @@ function fileStillListed(file) {
 function clearFilePreview() {
   state.selected = null;
   shownDiffSig = null;
+  clearDiffLineSelection(true);
   previewSeq++;   // cancel any preview still reading from disk
   painted = null; // and drop the "this file is already shown" memo
   const pane = $('diff');
@@ -3184,6 +3359,35 @@ function withMetaSiblings(files) {
     if (stageable.has(meta)) out.add(meta);
   }
   return [...out];
+}
+
+/** Restore the snapshot produced by git:discard while its short-lived token is valid. */
+async function undoDiscard(repo, undoToken) {
+  try {
+    const res = await invoke('git:undoDiscard', { repo, undoToken });
+    if (res && res.ok === false) {
+      toast(res.error || t('discard.undoFailed'), 'err');
+      return;
+    }
+    toast(t('discard.restored'), 'ok');
+    if (repo === state.repo) {
+      clearPicked();
+      clearFilePreview();
+      await refreshActive({ claim: true, statusOnly: true });
+    }
+  } catch {
+    // invoke() already surfaces transport/main-process errors. Keep the action spent.
+  }
+}
+
+function showDiscardUndo(repo, result, count) {
+  const token = result && result.undoToken;
+  const action = token ? {
+    label: t('discard.undo'),
+    expiresAt: result.undoExpiresAt,
+    run: () => undoDiscard(repo, token),
+  } : null;
+  toast(t('discard.done', { n: count }), 'ok', action);
 }
 
 /** `file` may be one path or several - every action here works on a set. */
@@ -3248,7 +3452,15 @@ async function rowAction(action, file, opts = {}) {
       queueStageMoveHighlight(true, stageMovedFiles(requested, res));
       if (!reportStageBlocked(res) && res) toast(`Staged${many}`, 'ok');
     }
-    else if (action === 'discard') await gitMut('git:discard', { repo: state.repo, files }, `Discarded${many}`);
+    else if (action === 'discard') {
+      const repo = state.repo;
+      const res = await invoke('git:discard', { repo, files });
+      if (res && res.ok === false) {
+        toast(res.stderr || res.error || 'discard failed', 'err');
+        return;
+      }
+      showDiscardUndo(repo, res, files.length);
+    }
     else if (action === 'unstage') {
       const renameSources = stagedRenameSources(files);
       const moved = await gitMut('git:unstage', { repo: state.repo, files, renameSources }, `Unstaged${many}`);
@@ -3502,6 +3714,7 @@ async function renderConflictPane(file) {
 }
 
 async function selectFile(file, staged, keep) {
+  const repo = state.repo;
   state.selected = { file, staged };
   // Record what is now on screen, so the poll's renderChanges leaves it alone until this
   // file's own status changes. Set here rather than only in renderChanges so a click and a
@@ -3510,6 +3723,9 @@ async function selectFile(file, staged, keep) {
   if (!keep) renderChanges();
   $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
   updateDiffModeBtn();
+  // Every preview mode reuses the same pane. Drop a selection before an await so a click
+  // cannot apply lines from the previous file while the next preview is loading.
+  clearDiffLineSelection(true);
   // A conflicted file gets a decision, not a diff. Until now the only way out of one was
   // Discard, which silently means "take the server's copy and lose mine" - the destructive
   // choice, offered as if it were the only one.
@@ -3519,7 +3735,8 @@ async function selectFile(file, staged, keep) {
   // Untracked files aside: their ordinary view is already the whole file.
   const isUntrackedRow = !staged && (state.overview && state.overview.status.untracked || []).includes(file);
   if (diffFullMode && !isUntrackedRow) return renderFullFile(file, staged);
-  const d = await invoke('git:diff', { repo: state.repo, file, staged });
+  const d = await invoke('git:diff', { repo, file, staged });
+  if (repo !== state.repo || !state.selected || state.selected.file !== file || state.selected.staged !== staged) return;
   // Too big to be worth drawing unasked. A Unity .asset with a texture inside it is
   // megabytes of "0000000..." - not an answer to "what changed here", just a slower way
   // of not answering. Offered rather than imposed: the button is there for the rare
@@ -3544,9 +3761,17 @@ async function selectFile(file, staged, keep) {
     pane.appendChild(box);
     return;
   }
+  const lineSelection = !d.untracked && !/^(?:new file mode|deleted file mode|Binary files)/m.test(d.text)
+    ? { repo, file, staged, text: d.text }
+    : null;
   const hunkAction = d.untracked
     ? null
-    : { label: staged ? 'Unstage hunk' : 'Stage hunk', fn: (i) => applyHunk(file, staged, i) };
+    : {
+        label: t(staged ? 'diff.unstageHunk' : 'diff.stageHunk'),
+        i18nKey: staged ? 'diff.unstageHunk' : 'diff.stageHunk',
+        fn: (i) => applyHunk(file, staged, i),
+        lineSelection,
+      };
   // Only somebody ELSE's claim is worth drawing here: our own lines are not a collision.
   const lk = lockFor(file);
   const theirs = lk && lk.owner && (lk.state === 'lines' || lk.state === 'busy') && lk.regions
@@ -3569,6 +3794,162 @@ function splitDiff(text) {
   }
   if (cur) hunks.push(cur);
   return { header, hunks: hunks.map((h) => h.join('\n')) };
+}
+
+// Line selection belongs only to the live Local Changes diff. Commit diffs and plain/full
+// file previews share renderDiff(), so the context is explicit instead of inferred later.
+const diffLineSelection = {
+  enabled: false,
+  repo: null,
+  file: null,
+  staged: false,
+  text: '',
+  selected: new Set(),
+  anchor: null,
+  dragging: false,
+  dragValue: true,
+};
+
+function clearDiffLineSelection(disable = false) {
+  diffLineSelection.selected.clear();
+  diffLineSelection.anchor = null;
+  diffLineSelection.dragging = false;
+  if (disable) {
+    diffLineSelection.enabled = false;
+    diffLineSelection.repo = null;
+    diffLineSelection.file = null;
+    diffLineSelection.text = '';
+  }
+  const pane = $('diff');
+  if (pane) {
+    pane.classList.toggle('line-select-enabled', diffLineSelection.enabled);
+    for (const line of pane.querySelectorAll('.line-picked')) line.classList.remove('line-picked');
+  }
+  updateDiffLineActionBar();
+}
+
+function configureDiffLineSelection(info) {
+  clearDiffLineSelection(true);
+  if (!info) return;
+  diffLineSelection.enabled = true;
+  diffLineSelection.repo = info.repo;
+  diffLineSelection.file = info.file;
+  diffLineSelection.staged = !!info.staged;
+  diffLineSelection.text = info.text || '';
+  const pane = $('diff');
+  if (pane) pane.classList.add('line-select-enabled');
+}
+
+function updateDiffLineActionBar() {
+  const bar = $('diff-line-actions');
+  const count = diffLineSelection.selected.size;
+  if (!bar) return;
+  bar.classList.toggle('hidden', !diffLineSelection.enabled || count === 0);
+  if (!count) return;
+  $('diff-line-count').textContent = t('diff.selectedLines', { n: count });
+  $('diff-lines-apply').textContent = t(diffLineSelection.staged ? 'diff.unstageLines' : 'diff.stageLines', { n: count });
+}
+
+function setDiffLinePicked(line, picked) {
+  if (!line) return;
+  const key = line.dataset.selectionKey;
+  if (!key) return;
+  if (picked) diffLineSelection.selected.add(key);
+  else diffLineSelection.selected.delete(key);
+  line.classList.toggle('line-picked', picked);
+}
+
+function selectDiffLineRange(fromKey, toKey, additive) {
+  const lines = [...$('diff').querySelectorAll('.diff-selectable')];
+  const a = lines.findIndex((line) => line.dataset.selectionKey === fromKey);
+  const b = lines.findIndex((line) => line.dataset.selectionKey === toKey);
+  if (a < 0 || b < 0) return;
+  if (!additive) {
+    diffLineSelection.selected.clear();
+    for (const line of lines) line.classList.remove('line-picked');
+  }
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  for (let i = lo; i <= hi; i++) setDiffLinePicked(lines[i], true);
+}
+
+async function applySelectedDiffLines() {
+  if (!diffLineSelection.enabled || !diffLineSelection.selected.size) return;
+  const repo = diffLineSelection.repo;
+  const file = diffLineSelection.file;
+  const staged = diffLineSelection.staged;
+  const count = diffLineSelection.selected.size;
+  const selections = [...diffLineSelection.selected];
+  const diff = diffLineSelection.text;
+  await withBusy(async () => {
+    // Main owns patch construction and git apply. Besides keeping filesystem mutation out
+    // of the renderer, this makes a stale on-screen diff fail atomically instead of ever
+    // applying a best-effort client patch to a file that changed underneath it.
+    const res = await invoke('git:applyLines', {
+      repo,
+      file,
+      diff,
+      selections,
+      reverse: staged,
+    });
+    if (reportStageBlocked(res)) return;
+    if (res && res.ok === false) {
+      toast(res.stderr || res.error || 'apply failed', 'err');
+      return;
+    }
+    const appliedCount = Number(res && res.selectedCount) || count;
+    toast(t(staged ? 'diff.unstagedLines' : 'diff.stagedLines', { n: appliedCount }), 'ok');
+    queueStageMoveHighlight(!staged, [file]);
+    clearDiffLineSelection();
+    await refreshActive({ claim: false, statusOnly: true });
+    if (repo === state.repo && state.selected && state.selected.file === file && state.selected.staged === staged) {
+      await selectFile(file, staged, true);
+    }
+  });
+}
+
+/** One delegated pointer stream for every line, including lines added by later renders. */
+function wireDiffLineSelection() {
+  const pane = $('diff');
+  pane.addEventListener('pointerdown', (e) => {
+    if (!diffLineSelection.enabled || e.button !== 0) return;
+    const line = e.target.closest('.diff-selectable');
+    if (!line || !pane.contains(line)) return;
+    e.preventDefault();
+    const key = line.dataset.selectionKey;
+    const additive = e.ctrlKey || e.metaKey;
+    if (e.shiftKey && diffLineSelection.anchor) {
+      selectDiffLineRange(diffLineSelection.anchor, key, additive);
+      diffLineSelection.dragging = false;
+    } else if (additive) {
+      const next = !diffLineSelection.selected.has(key);
+      setDiffLinePicked(line, next);
+      diffLineSelection.dragValue = next;
+      diffLineSelection.dragging = true;
+      diffLineSelection.anchor = key;
+    } else {
+      diffLineSelection.selected.clear();
+      for (const old of pane.querySelectorAll('.line-picked')) old.classList.remove('line-picked');
+      setDiffLinePicked(line, true);
+      diffLineSelection.dragValue = true;
+      diffLineSelection.dragging = true;
+      diffLineSelection.anchor = key;
+    }
+    updateDiffLineActionBar();
+  });
+  pane.addEventListener('pointerover', (e) => {
+    if (!diffLineSelection.dragging || !(e.buttons & 1)) return;
+    const line = e.target.closest('.diff-selectable');
+    if (!line || !pane.contains(line)) return;
+    setDiffLinePicked(line, diffLineSelection.dragValue);
+    updateDiffLineActionBar();
+  });
+  window.addEventListener('pointerup', () => { diffLineSelection.dragging = false; });
+  $('diff-lines-clear').onclick = () => clearDiffLineSelection();
+  $('diff-lines-apply').onclick = () => { applySelectedDiffLines().catch(() => {}); };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && diffLineSelection.selected.size) clearDiffLineSelection();
+  });
 }
 
 async function applyHunk(file, staged, idx) {
@@ -3780,12 +4161,14 @@ function paintCode(el, line, lang) {
 }
 
 function renderDiff(container, text, hunkAction, claim) {
+  if (container === $('diff')) configureDiffLineSelection(hunkAction && hunkAction.lineSelection);
   container.innerHTML = '';
   if (!text) { container.innerHTML = '<span class="ln meta">(no changes)</span>'; return; }
   const held = claimMatcher(claim);
   let clashes = 0;
   const frag = document.createDocumentFragment();
   let hunkIdx = -1;
+  let hunkBodyIdx = -1;
   // One <span> per line with no ceiling: a regenerated Unity scene or a vendored bundle
   // is tens of thousands of lines, and building that synchronously locks the window.
   const all = text.split('\n');
@@ -3828,6 +4211,7 @@ function renderDiff(container, text, hunkAction, claim) {
     if (hunk) {
       cls += ' hunk';
       hunkIdx++;
+      hunkBodyIdx = -1;
       oldNo = Number(hunk[1]);
       newNo = Number(hunk[2]);
       span.className = cls;
@@ -3841,6 +4225,7 @@ function renderDiff(container, text, hunkAction, claim) {
         const btn = document.createElement('button');
         btn.className = 'hunk-btn';
         btn.textContent = hunkAction.label;
+        if (hunkAction.i18nKey) btn.dataset.i18n = hunkAction.i18nKey;
         const idx = hunkIdx;
         btn.onclick = (e) => { e.stopPropagation(); hunkAction.fn(idx); };
         body.appendChild(btn);
@@ -3848,6 +4233,7 @@ function renderDiff(container, text, hunkAction, claim) {
       frag.appendChild(span);
       continue;
     }
+    if (hunkIdx >= 0) hunkBodyIdx++;
     const meta = /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(line);
     if (!meta && line.startsWith('+')) { cls += ' add'; n = newNo++; }
     else if (!meta && line.startsWith('-')) { cls += ' del'; o = oldNo++; }
@@ -3859,7 +4245,10 @@ function renderDiff(container, text, hunkAction, claim) {
       cls += changed ? ' clash' : ' claimed';
       if (changed) clashes++;
     }
+    const selectable = !!(hunkAction && hunkAction.lineSelection && !meta && /^[+-]/.test(line));
+    if (selectable) cls += ' diff-selectable';
     span.className = cls;
+    if (selectable) span.dataset.selectionKey = `${hunkIdx}:${hunkBodyIdx}`;
     span.appendChild(num('lno', o));
     span.appendChild(num('lnn', n));
     const body = document.createElement('span');
@@ -5739,6 +6128,122 @@ function renderStaleSection() {
   }
 }
 
+// ---- Conflict Forecast ---------------------------------------------------
+// The analysis is intentionally not part of renderCoord(): that function is reached by the
+// normal poll. Each repository is analyzed once when Coordination is explicitly opened and
+// then only when the person presses Analyze again.
+const forecastCache = new Map();
+const forecastJobs = new Map();
+const FORECAST_KIND = {
+  'git-conflict': 'gitConflict',
+  'incoming-local': 'incomingLocal',
+  'incoming-branch': 'incomingBranch',
+  'incoming-handoff-overwrite': 'incomingHandoffOverwrite',
+  'unity-pair-claim': 'unityPairClaim',
+  'whole-claim-local': 'wholeClaimLocal',
+  'whole-claim-branch': 'wholeClaimBranch',
+  'line-overlap': 'lineOverlap',
+  'same-file-lines': 'sameFileLines',
+  'branch-lines': 'branchLines',
+};
+
+function forecastKindKey(kind, part) {
+  const suffix = FORECAST_KIND[kind] || 'unknown';
+  return `forecast.${part}.${suffix}`;
+}
+
+function renderConflictForecast(repo = state.repo) {
+  if (!repo || repo !== state.repo) return;
+  const entry = forecastCache.get(repo);
+  const stateEl = $('forecast-state');
+  const list = $('forecast-list');
+  const count = $('forecast-count');
+  const button = $('forecast-refresh');
+  list.innerHTML = '';
+  count.textContent = '';
+  button.disabled = !!(entry && entry.status === 'loading');
+  if (!entry) {
+    stateEl.className = 'forecast-state';
+    stateEl.textContent = t('forecast.notRun');
+    return;
+  }
+  if (entry.status === 'loading') {
+    stateEl.className = 'forecast-state loading';
+    stateEl.textContent = t('forecast.loading');
+    return;
+  }
+  if (entry.status === 'error') {
+    stateEl.className = 'forecast-state error';
+    stateEl.textContent = t('forecast.failed');
+    return;
+  }
+  const result = entry.data || {};
+  const risks = Array.isArray(result.risks) ? result.risks : [];
+  count.textContent = risks.length ? String(risks.length) : '';
+  stateEl.className = 'forecast-state ' + (risks.length ? 'has-risks' : 'clear');
+  stateEl.textContent = risks.length
+    ? t('forecast.summary', { n: risks.length, time: new Date(result.analyzedAt || Date.now()).toLocaleTimeString() })
+    : t('forecast.clear', { time: new Date(result.analyzedAt || Date.now()).toLocaleTimeString() });
+
+  const frag = document.createDocumentFragment();
+  for (const risk of risks) {
+    const li = document.createElement('li');
+    const level = ['critical', 'high', 'medium', 'low'].includes(risk.level) ? risk.level : 'medium';
+    li.className = `forecast-risk ${level}`;
+    const owner = risk.owner ? shortOwner(risk.owner) : '';
+    const related = risk.relatedPath
+      ? `<span title="${esc(risk.relatedPath)}">${esc(t('forecast.related', { path: risk.relatedPath }))}</span>` : '';
+    const overlap = risk.overlap && risk.overlap.length
+      ? `<span>${esc(t('forecast.lines', { lines: fmtRegionsShort(risk.overlap) }))}</span>` : '';
+    li.innerHTML =
+      `<span class="forecast-edge"></span><span class="forecast-risk-body">` +
+      `<span class="forecast-risk-top"><strong title="${esc(risk.path || '')}">${esc(risk.path || '')}</strong>` +
+      `<span class="forecast-level">${esc(t(`forecast.level.${level}`))}</span></span>` +
+      `<span class="forecast-kind">${esc(t(forecastKindKey(risk.kind, 'kind')))}</span>` +
+      `<span class="forecast-detail">${esc(t(forecastKindKey(risk.kind, 'detail')))}</span>` +
+      ((owner || related || overlap)
+        ? `<span class="forecast-risk-meta">${owner ? `<span title="${esc(risk.owner)}">${esc(t('forecast.owner', { owner }))}</span>` : ''}${related}${overlap}</span>`
+        : '') + `</span>`;
+    li.ondblclick = () => invoke('app:reveal', { path: absPath(risk.path) }).catch(() => {});
+    frag.appendChild(li);
+  }
+  if (result.lineAnalysisLimited) {
+    const li = document.createElement('li');
+    li.className = 'forecast-limit';
+    li.textContent = t('forecast.limited');
+    frag.appendChild(li);
+  }
+  list.appendChild(frag);
+}
+
+function ensureConflictForecast(force = false) {
+  const repo = state.repo;
+  if (!repo || repositoryAccessDenied()) return Promise.resolve(null);
+  if (!force && forecastCache.has(repo)) {
+    renderConflictForecast(repo);
+    return forecastJobs.get(repo) || Promise.resolve(forecastCache.get(repo).data || null);
+  }
+  if (forecastJobs.has(repo)) return forecastJobs.get(repo);
+  forecastCache.set(repo, { status: 'loading', data: null });
+  renderConflictForecast(repo);
+  const job = invoke('repo:forecast', { repo })
+    .then((data) => {
+      forecastCache.delete(repo);
+      forecastCache.set(repo, { status: 'ready', data: data || { risks: [], analyzedAt: Date.now() } });
+      while (forecastCache.size > MAX_REPO_MODELS) forecastCache.delete(forecastCache.keys().next().value);
+      if (repo === state.repo && state.view === 'coord') renderConflictForecast(repo);
+      return data;
+    })
+    .catch((err) => {
+      forecastCache.set(repo, { status: 'error', error: String(err && err.message || err) });
+      if (repo === state.repo && state.view === 'coord') renderConflictForecast(repo);
+      return null;
+    })
+    .finally(() => forecastJobs.delete(repo));
+  forecastJobs.set(repo, job);
+  return job;
+}
+
 /** Whether git merges this path line by line - the same list the engine uses. */
 function isMergeablePath(p) {
   const dot = p.lastIndexOf('.');
@@ -5755,7 +6260,7 @@ async function renderCoord() {
   $('policy-select').disabled = denied;
   $('rules-text').disabled = denied;
   $('btn-rules-save').disabled = denied;
-  for (const sel of ['.coord-intro', '.policy-row', '.lock-sections', '.roster-block', '.rules-block']) {
+  for (const sel of ['.coord-intro', '.policy-row', '.forecast-card', '.lock-sections', '.roster-block', '.rules-block']) {
     const el = document.querySelector('#view-coord ' + sel);
     if (el) el.classList.toggle('hidden', denied);
   }
@@ -6228,53 +6733,161 @@ function fmtSize(n) {
   return `${(b / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/**
- * Files a teammate handed to us, with what taking one would cost.
- *
- * Both sides can see a hand-off in flight: the sender's file left their Local Changes when
- * they sent it, and it shows up here until it is taken. A row that would overwrite local
- * edits says so and makes the person choose, rather than picking for them.
- */
+let transferRenderSeq = 0;
+let incomingPreviewState = null;
+
+function closeIncomingPreview() {
+  incomingPreviewState = null;
+  $('handoff-receive-modal').classList.add('hidden');
+}
+
+function localStateLabel(value) {
+  const allowed = ['modified', 'untracked', 'deleted', 'clean', 'missing', 'identical'];
+  return t(`handoff.localState.${allowed.includes(value) ? value : 'unknown'}`);
+}
+
+function paintIncomingPreview(repo, item, preview) {
+  incomingPreviewState = { repo, item, preview };
+  $('receive-file').textContent = item.path;
+  const from = shortOwner(preview.from || item.from || '');
+  const stats = [];
+  if (Number.isFinite(preview.additions)) stats.push(t('handoff.additions', { n: preview.additions }));
+  if (Number.isFinite(preview.deletions)) stats.push(t('handoff.deletions', { n: preview.deletions }));
+  $('receive-meta').textContent = t('handoff.previewMeta', {
+    who: from || '—', size: fmtSize(preview.size || item.size), stats: stats.join(' · ') || '—',
+  });
+  const warning = $('receive-warning');
+  warning.classList.toggle('hidden', !preview.needsConfirmation);
+  warning.textContent = preview.needsConfirmation
+    ? t('handoff.overwriteWarning', { state: localStateLabel(preview.localState) }) : '';
+  $('receive-note').textContent = item.note ? t('handoff.note', { note: item.note }) : '';
+  const pane = $('receive-preview');
+  if (preview.binary) {
+    pane.className = 'diff receive-preview receive-placeholder';
+    pane.textContent = t('handoff.binaryPreview');
+  } else if (preview.diff) {
+    pane.className = 'diff receive-preview';
+    renderDiff(pane, preview.diff, null);
+    if (preview.truncated) {
+      const more = document.createElement('span');
+      more.className = 'ln meta';
+      more.textContent = t('handoff.previewTruncated');
+      pane.appendChild(more);
+    }
+  } else {
+    pane.className = 'diff receive-preview receive-placeholder';
+    pane.textContent = preview.identical ? t('handoff.identical') : t('handoff.noTextDiff');
+  }
+  const go = $('receive-go');
+  go.disabled = false;
+  go.className = preview.needsConfirmation ? 'danger' : 'accent';
+  go.textContent = t(preview.needsConfirmation ? 'handoff.replaceMine' : 'handoff.take');
+  $('handoff-receive-modal').classList.remove('hidden');
+}
+
+async function openIncomingPreview(item, button) {
+  const repo = state.repo;
+  if (!repo) return;
+  if (button) button.disabled = true;
+  try {
+    const preview = await invoke('lock:handoffPreview', { repo, path: item.path, blob: item.blob });
+    if (repo !== state.repo) return;
+    if (!preview || preview.ok === false) {
+      toast((preview && preview.error) || t('handoff.previewFailed'), 'err');
+      return;
+    }
+    paintIncomingPreview(repo, item, preview);
+  } catch {
+    // invoke() has already surfaced the concrete main-process error.
+  } finally {
+    if (button && button.isConnected) button.disabled = false;
+  }
+}
+
+async function undoReceivedHandoff(repo, undoToken) {
+  try {
+    const result = await invoke('lock:undoReceive', { repo, undoToken });
+    if (!result || result.ok === false) {
+      toast(t(result && result.conflict ? 'handoff.undoChanged' : 'handoff.undoFailed'), 'err');
+      return;
+    }
+    toast(t('handoff.undoDone'), 'ok');
+    if (repo === state.repo) await refreshActive();
+  } catch {
+    // invoke() already showed the failure and the spent action is removed by toast().
+  }
+}
+
+async function receiveIncomingPreview() {
+  const context = incomingPreviewState;
+  if (!context) return;
+  const { repo, item, preview } = context;
+  if (preview.needsConfirmation) {
+    const ok = await confirmDialog(t('handoff.overwriteConfirm', {
+      file: item.path,
+      state: localStateLabel(preview.localState),
+    }), { danger: true, ok: t('handoff.replaceMine') });
+    if (!ok) return;
+  }
+  const button = $('receive-go');
+  button.disabled = true;
+  try {
+    const result = await invoke('lock:receive', {
+      repo,
+      path: item.path,
+      blob: item.blob,
+      force: preview.needsConfirmation === true,
+      // This closes the preview/apply race. Even a safe preview becomes a refusal if the
+      // editor saves different bytes before Take is pressed.
+      expectedLocalBlob: preview.localBlob,
+    });
+    if (!result || result.ok === false) {
+      toast(t(result && result.conflict ? 'handoff.changedAfterPreview' : 'handoff.receiveFailed'), 'err');
+      return;
+    }
+    closeIncomingPreview();
+    const action = result.undoToken ? {
+      label: t('handoff.undo'),
+      expiresAt: result.undoExpiresAt,
+      run: () => undoReceivedHandoff(repo, result.undoToken),
+    } : null;
+    toast(t('handoff.received', { file: item.path.split('/').pop() }), 'ok', action);
+    if (repo === state.repo) await refreshActive();
+  } catch {
+    // invoke() already surfaced the error.
+  } finally {
+    if (incomingPreviewState === context) button.disabled = false;
+  }
+}
+
+/** Files handed to us. Preview fetches/verifies the dedicated ref before receive is enabled. */
 async function renderTransfers() {
   const sec = $('transfers-section');
   const ul = $('transfers-list');
-  if (!sec || !state.repo) return;
-  const list = (await invoke('lock:incoming', { repo: state.repo }).catch(() => [])) || [];
+  const repo = state.repo;
+  if (!sec || !repo) return;
+  const seq = ++transferRenderSeq;
+  const list = (await invoke('lock:incoming', { repo }).catch(() => [])) || [];
+  if (seq !== transferRenderSeq || repo !== state.repo) return;
   sec.classList.toggle('hidden', !list.length);
   $('cnt-transfers').textContent = list.length || '';
   ul.innerHTML = '';
-  for (const t of list) {
+  for (const item of list) {
     const li = document.createElement('li');
-    const from = shortOwner(t.from || '');
-    const bits = [t.path.split('/').slice(0, -1).join('/'), fmtSize(t.size), `from ${from}`];
-    if (t.note) bits.push(`"${t.note}"`);
+    if (item.wouldOverwrite) li.classList.add('incoming-overwrite');
+    const from = shortOwner(item.from || '');
+    const bits = [item.path.split('/').slice(0, -1).join('/'), fmtSize(item.size), t('handoff.from', { who: from })];
+    if (item.note) bits.push(`“${item.note}”`);
     li.innerHTML =
-      `<span class="lp"><span class="lock-name">${esc(t.path.split('/').pop())}</span>` +
-      `<span class="lock-dir">${esc(bits.join(' · '))}</span></span>`;
-    const take = document.createElement('button');
-    take.className = t.conflict ? '' : 'accent';
-    take.textContent = t.conflict ? 'Take theirs' : 'Take it';
-    take.title = t.conflict
-      ? 'You have your own uncommitted changes to this file. Taking theirs replaces yours, and yours are not recoverable.'
-      : 'Write it into your working tree - it appears in Local Changes.';
-    take.onclick = async () => {
-      if (t.conflict && !(await confirmDialog(
-        `${t.path}\n\nYou have your own uncommitted changes to this file. Taking ${from}'s version ` +
-        'replaces them, and there is no copy of yours to go back to.\n\nTake theirs?', { danger: true }))) return;
-      take.disabled = true;
-      const r = await invoke('lock:receive', { repo: state.repo, path: t.path, blob: t.blob, force: !!t.conflict });
-      if (r && r.ok) toast(`${t.path.split('/').pop()} is in Local Changes now`, 'ok');
-      else toast((r && r.error) || 'Could not take the file', 'err');
-      await refreshActive();
-    };
-    li.appendChild(take);
-    if (t.conflict) {
-      const keep = document.createElement('button');
-      keep.textContent = 'Keep mine';
-      keep.title = t('tip.keepMine');
-      keep.onclick = () => toast('Kept your version - theirs is still listed here', 'ok');
-      li.appendChild(keep);
-    }
+      `<span class="lp"><span class="lock-name">${esc(item.path.split('/').pop())}</span>` +
+      `<span class="lock-dir">${esc(bits.filter(Boolean).join(' · '))}</span></span>` +
+      (item.wouldOverwrite ? `<span class="who incoming-warning">${esc(t('handoff.localChanges'))}</span>` : '');
+    const preview = document.createElement('button');
+    preview.className = 'accent';
+    preview.textContent = t('handoff.preview');
+    preview.title = t('handoff.previewTip');
+    preview.onclick = () => { openIncomingPreview(item, preview); };
+    li.appendChild(preview);
     ul.appendChild(li);
   }
 }
@@ -6351,20 +6964,11 @@ function openHandoff(file, waiters) {
   const c = (state.overview && state.overview.coordination) || {};
   $('ho-file').value = file;
   $('ho-note').value = '';
-  // Only offer to send the work when there is work to send: the file has to be showing as
-  // changed here. Otherwise the claim IS the whole hand-off.
-  const st = (state.overview && state.overview.status) || {};
-  const changedHere = [...(st.unstaged || []), ...(st.staged || [])]
-    .some((f) => (typeof f === 'string' ? f : f.path) === file);
-  // Withdrawn: delivering by committing to the CURRENT branch put "wip: handing over ..."
-  // straight onto dev and made the recipient pull a branch to receive one file. Both are
-  // wrong, and history is the expensive one to undo. Hand-off transfers the claim only
-  // until the file itself can be sent out of band - see the note this shows instead.
-  $('ho-deliver-row').classList.add('hidden');
-  $('ho-hint').textContent = changedHere
-    ? 'This hands over the claim. Your uncommitted changes to this file are NOT sent yet - push them, or tell them what to expect.'
-    : '';
-  $('ho-deliver').checked = true;
+  // handoffSend always packages the exact working-copy bytes into a dedicated transfer
+  // ref. It never makes a branch commit and it never defers a dirty file, so the dialog
+  // says that one contract plainly instead of presenting obsolete alternatives.
+  $('ho-hint').textContent = t('handoff.senderHint');
+  $('ho-go').textContent = t('ui.handOff');
   // A native <select> truncates long owner ids and can't do two lines, so this is a
   // list: full name on top, presence underneath.
   const sel = $('ho-owner');
@@ -6389,17 +6993,10 @@ function openHandoff(file, waiters) {
     sel.appendChild(li);
   }
   if (!ordered.length) {
-    sel.innerHTML = '<li class="picker-row empty">No teammates known yet - Sync locks first.</li>';
+    sel.innerHTML = '<li class="picker-row empty">' + esc(t('handoff.noTeammates')) + '</li>';
   } else {
     sel.firstChild.click(); // preselect the most likely recipient
   }
-  // Handing over a file you are still editing would hand over a merge conflict, so
-  // that case is deferred instead of released. Say so plainly.
-  const dirty = !!(state.overview && state.overview.status && changedPaths(state.overview.status).includes(file));
-  $('ho-hint').textContent = dirty
-    ? 'You still have uncommitted changes here, so the lock stays yours for now - it transfers automatically as soon as your change is merged or reverted.'
-    : 'They pick this up automatically within a few seconds. This releases your lock, so re-lock the file if you keep working on it.';
-  $('ho-go').textContent = dirty ? t('ui.handOffWhenDone') : t('ui.handOff');
   $('handoff-modal').classList.remove('hidden');
 }
 function closeHandoff() { $('handoff-modal').classList.add('hidden'); }
@@ -6408,19 +7005,20 @@ async function doHandoff() {
   const toOwner = state.handoffTo;
   if (!toOwner) return toast('Pick who gets the file', 'err');
   const note = $('ho-note').value.trim();
-  const deliver = !$('ho-deliver-row').classList.contains('hidden') && $('ho-deliver').checked;
   closeHandoff();
   setBusy(true);
   try {
     const r = await invoke('lock:handoffSend', { repo: state.repo, files: [file], toOwner, note });
     const one = r && r.sent && r.sent[0];
-    // The file went with the claim. Saying it left here is the part that matters: the
-    // sender should not go looking for it in Local Changes afterwards.
-    if (one && one.ok) {
-      toast(one.cleared
-        ? `Sent ${file.split('/').pop()} to ${toOwner} - it has left your Local Changes`
-        : `Sent ${file.split('/').pop()} to ${toOwner}`, 'ok');
-    } else toast((one && one.error) || 'Could not send it - nothing was handed over', 'err');
+    const name = file.split('/').pop();
+    if (one && one.ok && one.delivered) {
+      const key = one.changedAfterSend
+        ? 'handoff.sentNewerKept'
+        : one.kept === 'untracked' ? 'handoff.sentSafetyCopy' : 'handoff.sent';
+      toast(t(key, { file: name, who: shortOwner(toOwner) }), 'ok');
+    } else {
+      toast((one && one.error) || t('handoff.sendFailed'), 'err');
+    }
   } catch {
     toast('Hand-off failed - will retry on next sync', 'err');
   } finally {
@@ -6428,14 +7026,6 @@ async function doHandoff() {
     await refreshActive();
     if (state.view === 'coord') renderCoord();
   }
-}
-/** All paths with local changes (staged, unstaged or untracked). */
-function changedPaths(status) {
-  return [
-    ...status.staged.map((f) => f.path),
-    ...status.unstaged.map((f) => f.path),
-    ...status.untracked,
-  ];
 }
 function relTime(ts) {
   const min = Math.round((Date.now() - ts) / 60000);
@@ -7048,6 +7638,10 @@ async function toolbar(act) {
 
 // ---- Wiring --------------------------------------------------------------
 function wire() {
+  wireDiffLineSelection();
+  $('btn-radar').onclick = () => setView('radar');
+  $('radar-refresh').onclick = () => { loadTeamRadar(true); };
+  $('forecast-refresh').onclick = () => { ensureConflictForecast(true); };
   $('btn-add').onclick = async () => {
     const res = await window.api.pickFolder();
     if (res && res.ok && res.data) {
@@ -7316,6 +7910,12 @@ function wire() {
   $('ho-cancel').onclick = closeHandoff;
   $('ho-go').onclick = doHandoff;
   $('handoff-modal').onclick = (e) => { if (e.target === $('handoff-modal')) closeHandoff(); };
+  $('receive-close').onclick = closeIncomingPreview;
+  $('receive-cancel').onclick = closeIncomingPreview;
+  $('receive-go').onclick = () => { receiveIncomingPreview(); };
+  $('handoff-receive-modal').onclick = (e) => {
+    if (e.target === $('handoff-receive-modal')) closeIncomingPreview();
+  };
   $('push-branch').onchange = fillPushTargets;
   $('push-to').onchange = onPushTargetChange;
   $('push-remote').onchange = onPushTargetChange;

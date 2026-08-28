@@ -122,6 +122,7 @@ const LockService = {
   isInitialized: (repo) => read('isInitialized', repo),
   lockMap: (repo) => read('lockMap', repo),
   summary: (repo) => read('summary', repo),
+  conflictForecast: (repo, options) => read('conflictForecast', repo, options),
   rulesGet: (repo) => read('rulesGet', repo),
   getConfig: (repo) => read('getConfig', repo),
 
@@ -132,7 +133,13 @@ const LockService = {
   dequeue: (repo, files) => localThenPush('dequeue', repo, files),
   handoff: (repo, files, toOwner, note) => localThenPush('handoff', repo, files, toOwner, note),
   incoming: (repo) => read('incoming', repo),
-  receive: (repo, path, blob, opts) => read('receive', repo, path, blob, opts),
+  // Undo is a machine-local restore plus a local claim tombstone; publish the latter in
+  // the background, like Unlock, so the button never waits on the remote.
+  undoReceive: (repo, token, opts = {}) => {
+    const p = read('undoReceive', repo, token, { ...opts, push: false });
+    p.then(() => net('pushNow', repo).catch(() => {})).catch(() => {});
+    return p;
+  },
 
   // --- may fetch/push ---
   init: (repo, opts) => net('init', repo, opts),
@@ -158,17 +165,20 @@ const LockService = {
   announceRemoteMove: (repo, url) => net('announceRemoteMove', repo, url),
   clearRemoteMove: (repo) => net('clearRemoteMove', repo),
   handoffSend: (repo, files, toOwner, note) => net('handoffSend', repo, files, toOwner, note),
+  // Both fetch the dedicated transfer ref, so neither belongs on the local read lane.
+  handoffPreview: (repo, path, blob) => net('handoffPreview', repo, path, blob),
+  receive: (repo, path, blob, opts) => net('receive', repo, path, blob, opts),
 };
 
 // Which lane each op uses, exported so a test can assert the table stays in sync with
 // the engine (a typo here would silently route a read onto the network worker).
 const LANE_OF = {
-  isInitialized: 'read', lockMap: 'read', summary: 'read', rulesGet: 'read', getConfig: 'read',
+  isInitialized: 'read', lockMap: 'read', summary: 'read', conflictForecast: 'read', rulesGet: 'read', getConfig: 'read',
   // Local write now, push after - so these never wait on the network.
   claim: 'read', release: 'read', enqueue: 'read', dequeue: 'read', handoff: 'read',
-  incoming: 'read', receive: 'read',
+  incoming: 'read', undoReceive: 'read',
   // handoffSend pushes a ref, so it belongs on the network lane.
-  handoffSend: 'net',
+  handoffSend: 'net', handoffPreview: 'net', receive: 'net',
   init: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
   forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
   // Shared with the team: it publishes and pushes.

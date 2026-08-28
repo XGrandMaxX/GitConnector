@@ -15,18 +15,162 @@ const SEP = String.fromCharCode(31); // unit separator between log fields (US)
 const REC = String.fromCharCode(30); // record separator between commits (RS)
 // NUL must never be passed as an ARG (Node rejects null bytes), so `log` uses REC.
 
-/** Kill a process and everything it spawned. execFile's timeout only reaches the parent. */
-function killTree(pid) {
-  try {
-    if (process.platform === 'win32') {
-      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-    } else {
-      try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
-    }
-  } catch { /* best effort - never let cleanup throw into the caller */ }
+/**
+ * Every git process gets a deadline.  The classes are deliberately generous: a status
+ * in a huge Unity checkout may legitimately take a minute, and an interactive push may
+ * spend several minutes in a credential-manager/browser flow.  A background probe, on
+ * the other hand, must get out of the way quickly when the network is gone.
+ */
+const GIT_TIMEOUTS = Object.freeze({
+  localRead: 2 * 60 * 1000,
+  localWrite: 3 * 60 * 1000,
+  network: 2 * 60 * 1000,
+  interactiveNetwork: 15 * 60 * 1000,
+  userCommand: 5 * 60 * 1000,
+  rawRead: 2 * 60 * 1000,
+  patch: 60 * 1000,
+});
+
+const NETWORK_GIT_COMMANDS = new Set([
+  'archive', 'clone', 'fetch', 'ls-remote', 'pull', 'push', 'send-pack', 'submodule',
+]);
+
+function isNetworkGit(args) {
+  return Array.isArray(args) && NETWORK_GIT_COMMANDS.has(String(args[0] || '').toLowerCase());
 }
 
-function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = false, env: envOverride = null, input = null } = {}) {
+function commandTimeout(args, { timeoutMs, readOnly = false, interactive = false } = {}) {
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) return Math.max(1, Math.floor(timeoutMs));
+  if (isNetworkGit(args)) return interactive ? GIT_TIMEOUTS.interactiveNetwork : GIT_TIMEOUTS.network;
+  return readOnly ? GIT_TIMEOUTS.localRead : GIT_TIMEOUTS.localWrite;
+}
+
+function cancelledResult(reason, timeoutMs, raw = false) {
+  const timedOut = reason === 'timeout';
+  const stderr = timedOut
+    ? `git command timed out after ${timeoutMs} ms`
+    : 'git command cancelled';
+  return raw
+    ? { ok: false, tooLarge: false, buf: Buffer.alloc(0), stderr, timedOut, aborted: !timedOut }
+    : { ok: false, code: 1, stdout: '', stderr, timedOut, aborted: !timedOut };
+}
+
+/**
+ * Kill a process and everything it spawned, and do not report completion until the OS
+ * has acknowledged the tree kill.  `ChildProcess.kill()` and execFile's timeout only
+ * reach git.exe on Windows; git-remote-https and credential helpers otherwise survive.
+ */
+function killTree(pid) {
+  if (!pid) return Promise.resolve();
+  if (process.platform !== 'win32') {
+    try { process.kill(-pid, 'SIGKILL'); }
+    catch {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    let killer = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(guard);
+      // Fallback for the very small race where taskkill could not inspect the tree.
+      try { process.kill(pid, 'SIGKILL'); } catch { /* taskkill already did it */ }
+      resolve();
+    };
+    const guard = setTimeout(() => {
+      try { if (killer) killer.kill('SIGKILL'); } catch { /* best effort */ }
+      finish();
+    }, 10000);
+    if (guard.unref) guard.unref();
+    try {
+      killer = execFile(
+        'taskkill', ['/PID', String(pid), '/T', '/F'],
+        { windowsHide: true, timeout: 9000 },
+        finish
+      );
+      killer.once('error', finish);
+    } catch {
+      finish();
+    }
+  });
+}
+
+/** Attach an AbortSignal and a real tree-killing deadline to a child process. */
+function controlProcess(child, { timeoutMs, signal } = {}) {
+  let reason = null;
+  let killing = null;
+  let timer = null;
+  const stop = (why) => {
+    if (reason) return killing || Promise.resolve();
+    reason = why;
+    killing = killTree(child && child.pid);
+    return killing;
+  };
+  const onAbort = () => { stop('abort'); };
+  if (signal && typeof signal.addEventListener === 'function') {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  timer = setTimeout(() => { stop('timeout'); }, timeoutMs);
+  if (timer.unref) timer.unref();
+  // Abort may have happened in the narrow gap between the caller's pre-check and the
+  // listener above. AbortSignal does not replay an event to a late listener.
+  if (signal && signal.aborted) stop('abort');
+  return {
+    stop,
+    reason: () => reason,
+    waitForKill: () => killing || Promise.resolve(),
+    cleanup() {
+      clearTimeout(timer);
+      if (signal && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort);
+      }
+    },
+  };
+}
+
+// Read jobs belong to the repository pane that requested them. When that pane is left,
+// keeping an expensive diff/blob/status alive only delays the next repository and wastes
+// memory. Mutations and interactive network commands are deliberately never registered.
+const activeRepoReads = new Map();
+function repoReadKey(repo) {
+  let key;
+  try { key = path.resolve(String(repo || '')); }
+  catch { key = String(repo || ''); }
+  return process.platform === 'win32' ? key.toLowerCase() : key;
+}
+function trackRepoRead(repo, control) {
+  const key = repoReadKey(repo);
+  let set = activeRepoReads.get(key);
+  if (!set) {
+    set = new Set();
+    activeRepoReads.set(key, set);
+  }
+  set.add(control);
+  return () => {
+    const current = activeRepoReads.get(key);
+    if (!current) return;
+    current.delete(control);
+    if (!current.size) activeRepoReads.delete(key);
+  };
+}
+
+/** Cancel stale read-only git work when the active repository changes. */
+function cancelRepoReads(repo) {
+  const key = repoReadKey(repo);
+  const set = activeRepoReads.get(key);
+  if (!set || !set.size) return 0;
+  activeRepoReads.delete(key);
+  for (const control of set) control.stop('abort');
+  return set.size;
+}
+
+function runGit(repo, args, {
+  timeoutMs, readOnly = false, interactive = false, env: envOverride = null,
+  input = null, signal = null, maxBuffer = 128 * 1024 * 1024,
+} = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
   // any other process - our own worker, a Claude Code hook, or Fork - fails hard with
@@ -50,23 +194,50 @@ function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = fal
   // Callers may need their own variables - probing an unknown URL must set
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
   const env = envOverride ? { ...base, ...envOverride } : base;
+  const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive });
+  if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline));
   return new Promise((resolve) => {
+    let control;
+    let untrack = null;
     const child = execFile(
       'git',
       args,
-      { cwd: repo, env, maxBuffer: 128 * 1024 * 1024, windowsHide: true, timeout: timeoutMs || undefined },
-      (err, stdout, stderr) => {
-        // A timeout kills git.exe only. Its children - git-remote-https and the credential
-        // helper - survive detached, which is how a machine ends up with hundreds of them.
-        if (err && err.killed && child && child.pid) killTree(child.pid);
+      {
+        cwd: repo, env,
+        // Large previews opt into a much smaller cap. Applying the cap in execFile means
+        // Chromium never receives (and Node never retains) a 100 MB Unity text diff merely
+        // to throw it away after measuring it.
+        maxBuffer: Number.isFinite(maxBuffer) && maxBuffer > 0
+          ? Math.floor(maxBuffer) : 128 * 1024 * 1024,
+        windowsHide: true,
+        // A process group lets POSIX kill the descendants too. Windows uses taskkill /T.
+        detached: process.platform !== 'win32',
+      },
+      async (err, stdout, stderr) => {
+        if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          await control.stop('maxBuffer');
+        }
+        control.cleanup();
+        if (untrack) untrack();
+        await control.waitForKill();
+        const reason = control.reason();
+        const timeoutText = reason === 'timeout' && !(stderr || '').trim()
+          ? `git command timed out after ${deadline} ms`
+          : (stderr || '').trim();
+        const tooLarge = !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
         resolve({
-          ok: !err,
-          code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
+          ok: !err && !reason,
+          code: reason ? 1 : err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
           stdout: (stdout || '').replace(/\s+$/, ''),
-          stderr: (stderr || '').trim(),
+          stderr: timeoutText,
+          tooLarge,
+          timedOut: reason === 'timeout',
+          aborted: reason === 'abort',
         });
       }
     );
+    control = controlProcess(child, { timeoutMs: deadline, signal });
+    if (readOnly && !interactive) untrack = trackRepoRead(repo, control);
     // Commands that read their work from stdin - cat-file --batch-check, update-index
     // --index-info - sit there forever if nobody closes it. execFile leaves the pipe open,
     // so the caller's input is written here and the stream ended.
@@ -82,6 +253,24 @@ function runGit(repo, args, { timeoutMs = 0, readOnly = false, interactive = fal
 const INDEX_LOCK_RE =/index\.lock.*File exists|Unable to create.*index\.lock/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** A retry backoff should be cancellable too, not just the git process after it. */
+function cancellableSleep(ms, signal) {
+  if (!signal) return sleep(ms).then(() => true);
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      resolve(false);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * Run an index-MUTATING git command, retrying briefly if someone else holds
  * .git/index.lock.
@@ -96,7 +285,9 @@ async function runGitMut(repo, args, opts = {}) {
   const delays = [40, 90, 180, 350, 700];
   let r = await runGit(repo, args, opts);
   for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr); i++) {
-    await sleep(delays[i]);
+    if (!(await cancellableSleep(delays[i], opts.signal))) {
+      return cancelledResult('abort', commandTimeout(args, opts));
+    }
     r = await runGit(repo, args, opts);
   }
   return r;
@@ -108,17 +299,42 @@ async function runGitMut(repo, args, opts = {}) {
  * runGit stringifies and out() strips trailing whitespace - both of which quietly
  * corrupt file content, so reading a blob needs its own runner.
  */
-function runGitRaw(repo, args, { maxBuffer = 8 * 1024 * 1024 } = {}) {
+function runGitRaw(repo, args, {
+  maxBuffer = 8 * 1024 * 1024, timeoutMs = GIT_TIMEOUTS.rawRead,
+  signal = null, env: envOverride = null,
+} = {}) {
+  const deadline = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.floor(timeoutMs) : GIT_TIMEOUTS.rawRead;
+  if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline, true));
   return new Promise((resolve) => {
-    execFile('git', args, {
-      cwd: repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    let control;
+    let untrack = null;
+    const child = execFile('git', args, {
+      cwd: repo,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...(envOverride || {}) },
       encoding: 'buffer', maxBuffer, windowsHide: true,
-    }, (err, stdout, stderr) => resolve({
-      ok: !err,
-      tooLarge: !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'),
-      buf: stdout || Buffer.alloc(0),
-      stderr: (stderr || Buffer.alloc(0)).toString('utf8').trim(),
-    }));
+      detached: process.platform !== 'win32',
+    }, async (err, stdout, stderr) => {
+      if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+        await control.stop('maxBuffer');
+      }
+      control.cleanup();
+      if (untrack) untrack();
+      await control.waitForKill();
+      const reason = control.reason();
+      let errorText = (stderr || Buffer.alloc(0)).toString('utf8').trim();
+      if (reason === 'timeout' && !errorText) errorText = `git command timed out after ${deadline} ms`;
+      resolve({
+        ok: !err && !reason,
+        tooLarge: !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'),
+        buf: stdout || Buffer.alloc(0),
+        stderr: errorText,
+        timedOut: reason === 'timeout',
+        aborted: reason === 'abort',
+      });
+    });
+    control = controlProcess(child, { timeoutMs: deadline, signal });
+    untrack = trackRepoRead(repo, control);
   });
 }
 
@@ -478,7 +694,11 @@ async function diff(repo, file, { staged = false, full = false } = {}) {
   const args = ["diff"];
   if (staged) args.push("--cached");
   args.push("--", file);
-  const r = await runGit(repo, args);
+  const LIMIT = 400 * 1024;
+  const r = await runGit(repo, args, {
+    readOnly: true,
+    maxBuffer: full ? 128 * 1024 * 1024 : LIMIT,
+  });
   const text = r.ok ? r.stdout : "";
   // Cut it here, not in the renderer.
   //
@@ -488,12 +708,17 @@ async function diff(repo, file, { staged = false, full = false } = {}) {
   // split into an array. That is where the freeze was: the work happened in full and then
   // most of it was thrown away.
   // "full" is the person saying they want it anyway, having been told how big it is.
-  const LIMIT = full ? Infinity : 400 * 1024;
-  if (text.length <= LIMIT) return { text, staged };
+  if (!r.tooLarge && (full || Buffer.byteLength(text, 'utf8') <= LIMIT)) return { text, staged };
   // Nothing of the text is sent when it is over the limit. Half a megabyte of "0000000..."
   // is not a partial answer to "what changed here" - it is the same non-answer, only
   // slower. The size goes instead, so the pane can offer to fetch it on request.
-  return { text: '', truncated: true, bytes: text.length, staged };
+  return {
+    text: '', truncated: true,
+    // execFile intentionally stops at the cap; this is a lower bound, which is all the
+    // renderer needs to explain why it did not allocate/render the complete output.
+    bytes: Math.max(LIMIT + 1, Buffer.byteLength(r.stdout || '', 'utf8')),
+    staged,
+  };
 }
 
 /**
@@ -855,12 +1080,18 @@ async function lockedFileDiff(repo, { file, blob, ref } = {}) {
   const base = (await out(repo, ['rev-parse', '--verify', '--quiet', 'HEAD:' + file])) || '';
   if (!base) {
     // New file on their side: show it whole rather than nothing.
-    const text = (await out(repo, ['cat-file', 'blob', id])) || '';
-    if (text.length > LOCKED_DIFF_LIMIT) return { ok: true, tooBig: true, bytes: text.length };
+    const raw = await runGitRaw(repo, ['cat-file', 'blob', id], { maxBuffer: LOCKED_DIFF_LIMIT });
+    if (raw.tooLarge) return { ok: true, tooBig: true, bytes: LOCKED_DIFF_LIMIT + 1 };
+    if (!raw.ok) return { ok: false, reason: 'not-fetched', ref: ref || '' };
+    const text = raw.buf.toString('utf8');
     return { ok: true, added: true, text };
   }
   if (base === id) return { ok: true, same: true, text: '' };
-  const d = await runGit(repo, ['diff', '--no-color', base, id]);
+  const d = await runGit(repo, ['diff', '--no-color', base, id], {
+    readOnly: true,
+    maxBuffer: LOCKED_DIFF_LIMIT,
+  });
+  if (d.tooLarge) return { ok: true, tooBig: true, bytes: LOCKED_DIFF_LIMIT + 1 };
   const text = (d && d.stdout) || '';
   // The same rule the ordinary diff pane uses, for the same reason: past this size the
   // content is embedded data, and half a megabyte of it answers "what changed here" no
@@ -910,7 +1141,11 @@ async function conflictInfo(repo, file) {
     mineDeleted: !mineSha, serverDeleted: !serverSha,
   };
   if (!mineSha || !serverSha) return info;
-  const d = await runGit(repo, ['diff', '--no-color', mineSha, serverSha]);
+  const d = await runGit(repo, ['diff', '--no-color', mineSha, serverSha], {
+    readOnly: true,
+    maxBuffer: LOCKED_DIFF_LIMIT,
+  });
+  if (d.tooLarge) return { ...info, tooBig: true, bytes: LOCKED_DIFF_LIMIT + 1 };
   const text = (d && d.stdout) || '';
   if (text.length > LOCKED_DIFF_LIMIT) return { ...info, tooBig: true, bytes: text.length };
   return { ...info, text };
@@ -1221,9 +1456,20 @@ function createBranch(repo, name, { checkout: co = true, from = '' } = {}) {
  * GIT_TERMINAL_PROMPT=0 matters - without it a command that wants credentials would
  * block forever on a prompt nobody can see or answer.
  */
-function runUserGit(repo, argv, timeoutMs = 120000) {
+function runUserGit(repo, argv, timeoutOrOptions) {
+  // The third parameter used to be a number. Keep that form, while also accepting the
+  // normal { timeoutMs, signal } shape used by every other runner.
+  const opts = timeoutOrOptions && typeof timeoutOrOptions === 'object'
+    ? timeoutOrOptions
+    : { timeoutMs: timeoutOrOptions };
+  const defaultMs = isNetworkGit(argv) ? GIT_TIMEOUTS.interactiveNetwork : GIT_TIMEOUTS.userCommand;
+  const timeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+    ? Math.floor(opts.timeoutMs) : defaultMs;
+  const signal = opts.signal || null;
+  if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', timeoutMs));
   return new Promise((resolve) => {
-    execFile(
+    let control;
+    const child = execFile(
       'git',
       argv,
       {
@@ -1234,18 +1480,30 @@ function runUserGit(repo, argv, timeoutMs = 120000) {
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' },
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,
-        timeout: timeoutMs,
+        detached: process.platform !== 'win32',
       },
-      (err, stdout, stderr) => {
+      async (err, stdout, stderr) => {
+        if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          await control.stop('maxBuffer');
+        }
+        control.cleanup();
+        await control.waitForKill();
+        const reason = control.reason();
+        let errorText = stderr || '';
+        if (reason === 'timeout' && !String(errorText).trim()) {
+          errorText = `git command timed out after ${timeoutMs} ms`;
+        }
         resolve({
-          ok: !err,
-          code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
+          ok: !err && !reason,
+          code: reason ? 1 : err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
           stdout: stdout || '',
-          stderr: stderr || '',
-          timedOut: !!(err && err.killed),
+          stderr: errorText,
+          timedOut: reason === 'timeout',
+          aborted: reason === 'abort',
         });
       }
     );
+    control = controlProcess(child, { timeoutMs, signal });
   });
 }
 
@@ -1550,30 +1808,353 @@ async function stashDrop(repo, sha) {
   return { ok: false, stderr: 'the stash kept changing while this was running - nothing was deleted; try again' };
 }
 
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+/** Parse enough of a git unified diff to give every +/- row a stable UI identifier. */
+function parseUnifiedDiff(diffText) {
+  const source = String(diffText == null ? '' : diffText);
+  if (source.includes(NUL)) return { files: [], lines: [], error: 'a unified diff cannot contain NUL bytes' };
+  const lines = source.split('\n');
+  // A final newline is a delimiter, not an extra hunk row. Real blank content lines carry
+  // a diff prefix (` `, `+` or `-`) and are therefore not lost here.
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const files = [];
+  let file = null;
+  let hunk = null;
+  let nextHunkIndex = 0;
+  const ensureFile = () => {
+    if (!file) {
+      file = { index: files.length, header: [], hunks: [] };
+      files.push(file);
+    }
+    return file;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const meta = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (meta.startsWith('diff --git ')) {
+      file = { index: files.length, header: [raw], hunks: [] };
+      files.push(file);
+      hunk = null;
+      continue;
+    }
+    const hm = HUNK_HEADER_RE.exec(meta);
+    if (hm) {
+      const f = ensureFile();
+      hunk = {
+        index: nextHunkIndex++,
+        fileIndex: f.index,
+        lineIndex: i,
+        oldStart: Number(hm[1]),
+        oldCount: hm[2] == null ? 1 : Number(hm[2]),
+        newStart: Number(hm[3]),
+        newCount: hm[4] == null ? 1 : Number(hm[4]),
+        suffix: hm[5] || '',
+        rows: [],
+      };
+      f.hunks.push(hunk);
+      continue;
+    }
+    if (hunk) {
+      hunk.rows.push({ raw, lineIndex: i, hunkLineIndex: hunk.rows.length });
+    } else {
+      ensureFile().header.push(raw);
+    }
+  }
+  return { files, lines, error: null };
+}
+
 /**
- * Apply a patch to the index (used for hunk-level staging). `reverse` unstages.
- * The patch is fed on stdin; a single reconstructed hunk (with its file header).
+ * Rows the renderer may select. IDs are just positions in this exact diff (`L42`), so
+ * duplicate text and duplicate line numbers remain unambiguous. If the diff changes
+ * before the click arrives, git apply rejects the stale patch without touching the index.
+ */
+function selectableLinesFromParsed(parsed) {
+  if (!parsed || parsed.error) return [];
+  const result = [];
+  for (const file of parsed.files) {
+    for (const hunk of file.hunks) {
+      let oldLine = hunk.oldStart;
+      let newLine = hunk.newStart;
+      for (const row of hunk.rows) {
+        const kind = row.raw[0];
+        if (kind === '-') {
+          result.push({
+            id: `L${row.lineIndex}`, lineIndex: row.lineIndex,
+            fileIndex: file.index, hunkIndex: hunk.index, hunkLineIndex: row.hunkLineIndex,
+            kind: 'delete', oldLine, newLine: null,
+            text: row.raw.slice(1).replace(/\r$/, ''),
+          });
+          oldLine++;
+        } else if (kind === '+') {
+          result.push({
+            id: `L${row.lineIndex}`, lineIndex: row.lineIndex,
+            fileIndex: file.index, hunkIndex: hunk.index, hunkLineIndex: row.hunkLineIndex,
+            kind: 'add', oldLine: null, newLine,
+            text: row.raw.slice(1).replace(/\r$/, ''),
+          });
+          newLine++;
+        } else if (kind === ' ') {
+          oldLine++;
+          newLine++;
+        }
+      }
+    }
+  }
+  return result;
+}
+
+function selectableDiffLines(diffText) {
+  return selectableLinesFromParsed(parseUnifiedDiff(diffText));
+}
+
+function selectedDiffIndexes(parsed, selections) {
+  // Reuse the parse already paid for by the builder. A normal pane is capped at 400 KB,
+  // but avoiding a second parse still matters when selections update on every click.
+  const changes = selectableLinesFromParsed(parsed);
+  const valid = new Set(changes.map((x) => x.lineIndex));
+  const byHunkRow = new Map(changes.map((x) => [`${x.hunkIndex}:${x.hunkLineIndex}`, x.lineIndex]));
+  const selected = new Set();
+  const addGlobal = (n) => {
+    const at = Number(n);
+    if (Number.isInteger(at) && valid.has(at)) selected.add(at);
+  };
+  const addHunk = (h, row) => {
+    const at = byHunkRow.get(`${Number(h)}:${Number(row)}`);
+    if (at != null) selected.add(at);
+  };
+  const add = (item) => {
+    if (Number.isInteger(item)) { addGlobal(item); return; }
+    if (typeof item === 'string') {
+      let m = /^L(\d+)$/.exec(item);
+      if (m) { addGlobal(m[1]); return; }
+      m = /^H?(\d+):(\d+)$/.exec(item);
+      if (m) addHunk(m[1], m[2]);
+      return;
+    }
+    if (!item || typeof item !== 'object') return;
+    if (typeof item.id === 'string') {
+      const m = /^L(\d+)$/.exec(item.id);
+      if (m) { addGlobal(m[1]); return; }
+    }
+    if (item.hunkIndex != null) {
+      if (item.start != null && item.end != null) {
+        const from = Math.min(Number(item.start), Number(item.end));
+        const to = Math.max(Number(item.start), Number(item.end));
+        for (let n = from; n <= to; n++) addHunk(item.hunkIndex, n);
+        return;
+      }
+      const row = item.hunkLineIndex != null ? item.hunkLineIndex : item.lineIndex;
+      if (row != null) { addHunk(item.hunkIndex, row); return; }
+    }
+    if (item.start != null && item.end != null) {
+      const from = Math.min(Number(item.start), Number(item.end));
+      const to = Math.max(Number(item.start), Number(item.end));
+      for (let n = from; n <= to; n++) addGlobal(n);
+      return;
+    }
+    if (item.lineIndex != null) addGlobal(item.lineIndex);
+  };
+  for (const item of Array.isArray(selections) ? selections : [selections]) add(item);
+  return selected;
+}
+
+function formatHunkRange(start, count) {
+  return count === 1 ? String(start) : `${start},${count}`;
+}
+
+function generatedFileHeader(file, selected, { reverse }) {
+  let header = file.header.slice();
+  // A working-tree file that was deleted has /dev/null as its target. Staging only SOME
+  // deleted rows means the target is a smaller ordinary file, not /dev/null. Remove the
+  // deletion metadata and restore a b/... target. (For reverse/unstage, /dev/null is the
+  // actual current index side and must stay.)
+  const deletion = header.some((l) => /^deleted file mode /.test(l));
+  if (!deletion || reverse) return header;
+  const deletions = [];
+  for (const h of file.hunks) {
+    for (const row of h.rows) if (row.raw[0] === '-') deletions.push(row.lineIndex);
+  }
+  if (deletions.length && deletions.every((i) => selected.has(i))) return header;
+  header = header.filter((l) => !/^deleted file mode /.test(l) && !/^index /.test(l));
+  const oldHeader = header.find((l) => /^--- /.test(l)) || '';
+  const sourcePath = oldHeader.slice(4);
+  let targetPath = sourcePath;
+  if (targetPath.startsWith('a/')) targetPath = 'b/' + targetPath.slice(2);
+  else if (targetPath.startsWith('"a/')) targetPath = '"b/' + targetPath.slice(3);
+  const plus = header.findIndex((l) => /^\+\+\+ /.test(l));
+  if (plus >= 0 && /^\+\+\+ \/dev\/null\r?$/.test(header[plus])) {
+    const cr = header[plus].endsWith('\r') ? '\r' : '';
+    header[plus] = `+++ ${targetPath.replace(/\r$/, '')}${cr}`;
+  }
+  return header;
+}
+
+/**
+ * Build a valid patch containing only the selected +/- rows.
+ *
+ * Forward (Stage): an unselected addition is omitted; an unselected deletion becomes
+ * context so the old line stays in the index. Reverse (Unstage) is the mirror image: an
+ * unselected addition becomes context and an unselected deletion is omitted. Treating
+ * both directions alike is the common bug that makes partial unstage fail on replacements.
+ *
+ * `selections` accepts IDs returned by selectableDiffLines, global line indexes, those
+ * descriptor objects, `{start,end}` global ranges, or `{hunkIndex,start,end}` ranges.
+ */
+function buildSelectedLinesPatch(diffText, selections, { reverse = false } = {}) {
+  const parsed = parseUnifiedDiff(diffText);
+  if (parsed.error) return { ok: false, patch: '', error: parsed.error, selectedCount: 0 };
+  const selected = selectedDiffIndexes(parsed, selections);
+  if (!selected.size) {
+    return { ok: false, patch: '', error: 'no changed lines were selected', selectedCount: 0 };
+  }
+
+  const output = [];
+  let hunkCount = 0;
+  let selectedCount = 0;
+  for (const file of parsed.files) {
+    const wanted = file.hunks.filter((h) => h.rows.some((r) => selected.has(r.lineIndex)));
+    if (!wanted.length) continue;
+    output.push(...generatedFileHeader(file, selected, { reverse }));
+    let deltaBefore = 0;
+    for (const hunk of file.hunks) {
+      const chosen = hunk.rows.some((r) => selected.has(r.lineIndex));
+      if (!chosen) continue;
+      const rows = [];
+      let previousIncluded = false;
+      for (const row of hunk.rows) {
+        const kind = row.raw[0];
+        if (kind === '\\') {
+          if (previousIncluded) rows.push(row.raw);
+          continue;
+        }
+        let include = false;
+        let rendered = row.raw;
+        if (kind === ' ') {
+          include = true;
+        } else if (kind === '+') {
+          if (selected.has(row.lineIndex)) {
+            include = true;
+            selectedCount++;
+          } else if (reverse) {
+            include = true;
+            rendered = ' ' + row.raw.slice(1);
+          }
+        } else if (kind === '-') {
+          if (selected.has(row.lineIndex)) {
+            include = true;
+            selectedCount++;
+          } else if (!reverse) {
+            include = true;
+            rendered = ' ' + row.raw.slice(1);
+          }
+        }
+        if (include) rows.push(rendered);
+        previousIncluded = include;
+      }
+      const contentRows = rows.filter((l) => l[0] !== '\\');
+      const oldCount = contentRows.reduce((n, l) => n + (l[0] === '+' ? 0 : 1), 0);
+      const newCount = contentRows.reduce((n, l) => n + (l[0] === '-' ? 0 : 1), 0);
+      let oldStart;
+      let newStart;
+      if (!reverse) {
+        oldStart = hunk.oldStart;
+        newStart = oldStart + deltaBefore;
+        if (oldCount === 0 && newCount > 0) newStart++;
+        else if (newCount === 0 && oldCount > 0) newStart--;
+      } else {
+        newStart = hunk.newStart;
+        oldStart = newStart - deltaBefore;
+        if (newCount === 0 && oldCount > 0) oldStart++;
+        else if (oldCount === 0 && newCount > 0) oldStart--;
+      }
+      output.push(
+        `@@ -${formatHunkRange(oldStart, oldCount)} +${formatHunkRange(newStart, newCount)} @@${hunk.suffix}`,
+        ...rows
+      );
+      deltaBefore += newCount - oldCount;
+      hunkCount++;
+    }
+  }
+  if (!hunkCount || !selectedCount) {
+    return { ok: false, patch: '', error: 'the selected rows are not patch changes', selectedCount: 0 };
+  }
+  return { ok: true, patch: output.join('\n') + '\n', selectedCount, hunkCount };
+}
+
+async function stageSelectedLines(repo, diffText, selections, opts = {}) {
+  const built = buildSelectedLinesPatch(diffText, selections, { reverse: false });
+  if (!built.ok) return { ok: false, code: 1, stderr: built.error, selectedCount: 0 };
+  const result = await applyPatch(repo, built.patch, { ...opts, reverse: false });
+  return { ...result, selectedCount: result.ok ? built.selectedCount : 0 };
+}
+
+async function unstageSelectedLines(repo, diffText, selections, opts = {}) {
+  const built = buildSelectedLinesPatch(diffText, selections, { reverse: true });
+  if (!built.ok) return { ok: false, code: 1, stderr: built.error, selectedCount: 0 };
+  const result = await applyPatch(repo, built.patch, { ...opts, reverse: true });
+  return { ...result, selectedCount: result.ok ? built.selectedCount : 0 };
+}
+
+/**
+ * Apply a patch to the index (used for hunk/line staging). `reverse` unstages.
+ * The patch is fed on stdin and is always bounded/cancellable like every other git job.
  */
 async function applyPatch(repo, patch, opts = {}) {
   const delays = [40, 90, 180, 350, 700];
   let r = await applyPatchOnce(repo, patch, opts);
   for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr || ''); i++) {
-    await sleep(delays[i]);
+    if (!(await cancellableSleep(delays[i], opts.signal))) {
+      return cancelledResult('abort', opts.timeoutMs || GIT_TIMEOUTS.patch);
+    }
     r = await applyPatchOnce(repo, patch, opts);
   }
   return r;
 }
-function applyPatchOnce(repo, patch, { reverse = false } = {}) {
+function applyPatchOnce(repo, patch, {
+  reverse = false, timeoutMs = GIT_TIMEOUTS.patch, signal = null,
+} = {}) {
+  const deadline = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.floor(timeoutMs) : GIT_TIMEOUTS.patch;
+  if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline));
   return new Promise((resolve) => {
-    const args = ['apply', '--cached', '--whitespace=nowarn'];
+    const args = ['apply', '--cached', '--recount', '--whitespace=nowarn'];
     if (reverse) args.push('--reverse');
     args.push('-');
-    const ch = spawn('git', args, { cwd: repo, windowsHide: true });
+    const ch = spawn('git', args, {
+      cwd: repo,
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+    const control = controlProcess(ch, { timeoutMs: deadline, signal });
     let err = '';
+    let spawnError = null;
+    let finished = false;
+    const finish = async (code) => {
+      if (finished) return;
+      finished = true;
+      control.cleanup();
+      await control.waitForKill();
+      const reason = control.reason();
+      if (reason === 'timeout' && !err.trim()) err = `git command timed out after ${deadline} ms`;
+      if (reason === 'abort' && !err.trim()) err = 'git command cancelled';
+      if (spawnError && !err.trim()) err = String(spawnError.message || spawnError);
+      resolve({
+        ok: code === 0 && !reason && !spawnError,
+        code: typeof code === 'number' && !reason ? code : 1,
+        stderr: err.trim(),
+        timedOut: reason === 'timeout',
+        aborted: reason === 'abort',
+      });
+    };
     ch.stderr.on('data', (d) => (err += d));
-    ch.on('error', (e) => resolve({ ok: false, stderr: String(e) }));
-    ch.on('close', (code) => resolve({ ok: code === 0, code, stderr: err.trim() }));
-    ch.stdin.end(patch);
+    ch.on('error', (e) => { spawnError = e; finish(1); });
+    ch.on('close', finish);
+    ch.stdin.on('error', () => { /* EPIPE after timeout/cancel */ });
+    try { ch.stdin.end(patch); }
+    catch (e) { spawnError = e; control.stop('input'); finish(1); }
   });
 }
 
@@ -1584,6 +2165,7 @@ function isRepo(dir) {
     return require('child_process').spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
       cwd: dir,
       windowsHide: true,
+      timeout: GIT_TIMEOUTS.localRead,
     }).status === 0;
   } catch {
     return false;
@@ -1594,6 +2176,9 @@ module.exports = {
   // Exposed so the hidden-files store can ask git things without a second git layer.
   out,
   runGit,
+  runGitRaw,
+  cancelRepoReads,
+  GIT_TIMEOUTS,
   branchInfo,
   aheadBehind,
   upstreamStale,
@@ -1651,5 +2236,9 @@ module.exports = {
   stashConflicts,
   stashFilesFrom,
   applyPatch,
+  selectableDiffLines,
+  buildSelectedLinesPatch,
+  stageSelectedLines,
+  unstageSelectedLines,
   isRepo,
 };

@@ -166,6 +166,66 @@ check('a merge request link is only opened when one was requested',
 check('a merge request forces the push onto the branch\'s own name',
   /if \(mergeRequest && remoteBranch !== branch\)[\s\S]{0,400}?remoteBranch = branch;/.test(APP));
 
+// ---- selected diff lines and recoverable discard -------------------------
+console.log('\n[renderer: partial Stage / Unstage]');
+check('rendered changed lines carry stable hunk/row ids',
+  /span\.dataset\.selectionKey = `\$\{hunkIdx\}:\$\{hunkBodyIdx\}`/.test(APP) &&
+  /if \(hunkIdx >= 0\) hunkBodyIdx\+\+/.test(APP));
+check('changed-line input is delegated to the diff pane',
+  /pane\.addEventListener\('pointerdown'/.test(APP) && /pane\.addEventListener\('pointerover'/.test(APP) &&
+  !/diff-selectable[\s\S]{0,120}?\.onclick\s*=/.test(APP));
+check('selected lines are applied atomically by the main process',
+  /invoke\('git:applyLines',\s*\{[\s\S]{0,220}?repo,[\s\S]{0,220}?file,[\s\S]{0,220}?diff,[\s\S]{0,220}?selections,[\s\S]{0,220}?reverse:\s*staged/.test(APP));
+check('the selected-line action stays above the scrolling diff',
+  HTML.includes('id="diff-line-actions"') && /\.diff-line-actions\s*\{[^}]*position:\s*sticky/.test(CSS));
+check('line selection is disabled for non-unified full/new/deleted previews',
+  /clearDiffLineSelection\(true\)/.test(APP) &&
+  /if \(diffFullMode && !isUntrackedRow\) return renderFullFile/.test(APP) &&
+  /new file mode\|deleted file mode\|Binary files/.test(APP));
+
+console.log('\n[renderer: discard undo]');
+check('Discard offers the undo token through a toast action',
+  /undoToken[\s\S]{0,260}?run:\s*\(\)\s*=>\s*undoDiscard/.test(APP) &&
+  /git:undoDiscard/.test(APP) && HTML.includes('id="toast-action"'));
+check('Discard confirmation describes the recovery window',
+  /'discard\.confirm':\s*'[^']*[Uu]ndo[^']*'/.test(fs.readFileSync(path.join(R, 'i18n.js'), 'utf8')) &&
+  !/'discard\.confirm':\s*'[^']*(?:cannot be undone|необратим)[^']*'/i.test(fs.readFileSync(path.join(R, 'i18n.js'), 'utf8')));
+
+console.log('\n[renderer: Team Radar / Conflict Forecast]');
+check('Team Radar loads only on explicit open or Refresh',
+  (APP.match(/invoke\('repos:radar'/g) || []).length === 1 &&
+  /if \(isRadar\)[\s\S]{0,180}?loadTeamRadar\(false\)/.test(APP) &&
+  /radar-refresh'\)\.onclick\s*=\s*\(\)\s*=>\s*\{\s*loadTeamRadar\(true\)/.test(APP));
+check('Team Radar owns no polling interval',
+  !/function loadTeamRadar[\s\S]*?setInterval/.test(APP.slice(APP.indexOf('function loadTeamRadar'), APP.indexOf('/**\n * The repository to re-open', APP.indexOf('function loadTeamRadar')))));
+check('Team Radar cards navigate through the normal repository switch',
+  /state\.repos[\s\S]{0,180}?item\.path === repo\.path[\s\S]{0,180}?selectRepo\(target\)/.test(APP));
+check('Conflict Forecast is cached per repository and invoked outside renderCoord',
+  /const forecastCache = new Map\(\)/.test(APP) &&
+  (APP.match(/invoke\('repo:forecast'/g) || []).length === 1 &&
+  /function ensureConflictForecast[\s\S]{0,700}?forecastCache\.has\(repo\)/.test(APP) &&
+  !/async function renderCoord[\s\S]{0,700}?repo:forecast/.test(APP));
+check('Forecast runs on Coordination entry and explicit Analyze only',
+  /if \(view === 'coord'\)[\s\S]{0,260}?ensureConflictForecast\(\)/.test(APP) &&
+  /forecast-refresh'\)\.onclick[\s\S]{0,100}?ensureConflictForecast\(true\)/.test(APP));
+
+console.log('\n[renderer: safe hand-off receive]');
+check('an incoming hand-off is previewed before it can be received',
+  /invoke\('lock:handoffPreview',\s*\{\s*repo,\s*path:\s*item\.path,\s*blob:\s*item\.blob\s*\}\)/.test(APP) &&
+  HTML.includes('id="handoff-receive-modal"'));
+check('receive is guarded by the exact blob seen in preview',
+  /invoke\('lock:receive',[\s\S]{0,320}?expectedLocalBlob:\s*preview\.localBlob/.test(APP));
+check('overwrite confirmation is conditional, not shown for a safe receive',
+  /if \(preview\.needsConfirmation\)\s*\{[\s\S]{0,260}?confirmDialog/.test(APP) &&
+  /force:\s*preview\.needsConfirmation === true/.test(APP));
+check('received bytes offer a tokenized Undo action',
+  /undoToken[\s\S]{0,220}?run:\s*\(\)\s*=>\s*undoReceivedHandoff/.test(APP) &&
+  /invoke\('lock:undoReceive',\s*\{\s*repo,\s*undoToken\s*\}\)/.test(APP));
+check('sender copy explains the transfer ref and never promises a branch commit',
+  HTML.includes('data-i18n-html="handoff.senderInfo"') &&
+  /lock:handoffSend/.test(APP) &&
+  !/ho-deliver|ui\.handOffWhenDone|tip\.handoffSend/.test(APP + HTML));
+
 // ---- one handler per element property ----
 // oninput/onclick are PROPERTIES, not listener lists: assigning twice keeps only the last,
 // and the first silently never runs. That is how the branch-name space rule was written,
@@ -400,6 +460,19 @@ console.log('\n[renderer: translations]');
     missEn.length === 0, missEn.slice(0, 8).join(', '));
   check('every key the code asks for exists in Russian',
     missRu.length === 0, missRu.slice(0, 8).join(', '));
+  // These keys are assembled from backend enum values at runtime, so the static t('key')
+  // scan above cannot see them. Keep the contract explicit here.
+  const forecastKinds = ['gitConflict', 'incomingLocal', 'incomingBranch', 'unityPairClaim',
+    'incomingHandoffOverwrite', 'wholeClaimLocal', 'wholeClaimBranch', 'lineOverlap',
+    'sameFileLines', 'branchLines', 'unknown'];
+  const dynamic = [
+    ...['critical', 'high', 'medium', 'low'].map((x) => `forecast.level.${x}`),
+    ...forecastKinds.flatMap((x) => [`forecast.kind.${x}`, `forecast.detail.${x}`]),
+    ...['modified', 'untracked', 'deleted', 'clean', 'missing', 'identical', 'unknown']
+      .map((x) => `handoff.localState.${x}`),
+  ];
+  check('dynamic Forecast and hand-off enums are translated in both languages',
+    dynamic.every((key) => B.en[key] && B.ru[key]), dynamic.filter((key) => !B.en[key] || !B.ru[key]).join(', '));
   // A key written twice in one bundle is not an error in JavaScript - the later wins, in
   // silence. Found exactly that way: a Russian string had been pasted into the English block
   // directly under its English twin, so the English window showed Russian and the Russian

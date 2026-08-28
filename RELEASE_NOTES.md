@@ -24,6 +24,52 @@ each line self-contained), then the full entries as `- **Lead.** Explanation.` b
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.35.0
+
+<!-- short
+- **Git operations no longer hang indefinitely, with cancellable deadlines.**
+- **Conflict Forecast and Team Radar expose risks before work collides.**
+- **Selected-line Stage, undoable Discard and verified Hand off make edits safer and faster.**
+-->
+
+- ⚡ **Git operations now have bounded, cancellable lifetimes.** Local, network and
+  interactive commands use appropriate deadlines; switching repositories cancels obsolete
+  reads, and a stalled Git process is terminated together with its helper-process tree on
+  Windows. Repository mutations are serialised only within the same repository, so unrelated
+  projects can keep responding independently.
+
+- **Conflict Forecast identifies likely collisions before a merge.** Current conflicts,
+  incoming shared changes, team claims and overlapping edited lines are combined into one
+  risk view. Unity assets and their `.meta` files are treated as one logical change, while
+  analysis is deliberately bounded and runs only when Coordination is opened or refreshed.
+
+- **Selected lines can be staged or unstaged directly from the diff.** Clicking, dragging,
+  Shift-selection and Ctrl-selection work across changed rows, with one sticky action bar and
+  a single delegated input stream. The generated patch is applied atomically and supports
+  multiple hunks, CRLF files, spaces in paths and partial deletions without rebuilding the
+  entire repository view.
+
+- **Discard is recoverable.** Before the selected paths are discarded, their exact tracked,
+  untracked, deleted and binary state is saved in a bounded local snapshot. Undo refuses to
+  overwrite edits made after the discard unless that overwrite is explicitly forced, and old
+  snapshots expire automatically.
+
+- **Team Radar provides an app-wide view of active work across repositories.** It reports
+  repository access, teammates, claims, queue pressure and incoming hand-offs using local
+  project data with limited concurrency and a short cache. It performs no permanent polling
+  and opens any repository through the normal guarded switch path.
+
+- **Hand off now transfers the actual work, not merely the lock.** Uncommitted bytes travel
+  through a dedicated verified transfer ref without changing a branch, commit history or
+  index. The recipient previews the diff, confirms genuine overwrites, receives a guarded Undo
+  token and immediately owns the preserved Full or Lite claim. Concurrent edits on either
+  machine are detected instead of being silently lost.
+
+- ⚡ **Large working sets retain less data and avoid UI-wide refreshes.** Ordinary and
+  coordination diffs are capped before crossing into the renderer, undo histories and transfer
+  backups are bounded, team scans use limited parallelism, and Stage or Unstage refreshes only
+  the status data needed to display their result.
+
 ## 0.34.1
 
 <!-- short
