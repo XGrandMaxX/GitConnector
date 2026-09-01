@@ -222,9 +222,15 @@
                       <button id="file-editor-save" class="accent" data-i18n="editor.save">Save</button>
                     </div>
                   </div>
-                  <textarea id="file-editor-text" class="file-editor-text" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" data-i18n-aria-label="editor.textLabel" aria-label="File contents"></textarea>
+                  <!-- The textarea remains the only editable value. The aria-hidden mirror paints
+                       just the visible lines underneath it, so syntax colours do not compromise
+                       native selection, IME input, undo or the exact bytes sent to Save. -->
+                  <div id="file-editor-code" class="file-editor-code">
+                    <pre id="file-editor-highlight" class="file-editor-highlight" aria-hidden="true"></pre>
+                    <textarea id="file-editor-text" class="file-editor-text" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" data-i18n-aria-label="editor.textLabel" data-i18n-title="editor.navHint" aria-label="File contents" title="Ctrl+click a method to open its declaration"></textarea>
+                  </div>
                   <div class="file-editor-status">
-                    <span id="file-editor-position"></span>
+                    <span><span id="file-editor-position"></span><span id="file-editor-nav-hint" class="editor-nav-hint" data-i18n="editor.navHint">Ctrl+click a method to open its declaration</span></span>
                     <span id="file-editor-format"></span>
                   </div>
                 </section>

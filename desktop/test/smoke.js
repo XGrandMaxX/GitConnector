@@ -93,8 +93,9 @@ const CANNED = {
     { version: '0.17.0', channel: 'stable', file: 'GitConnector-Setup-0.17.0.exe', size: 9 },
   ] },
   'git:diff': { text: '', staged: false },
-  'git:readWorkingFile': { editable: true, text: 'public class Arena {\\n  int speed = 10;\\n}\\n', snapshot: 'sha256:before', size: 42, encoding: 'utf8', eol: '\\n', finalNewline: true, lines: 3 },
+  'git:readWorkingFile': { editable: true, text: 'public class Arena\\n{\\n  int speed = 10;\\n  void Tick()\\n  {\\n    DeathRoutine();\\n  }\\n  private void DeathRoutine()\\n  {\\n    int value = 42;\\n  }\\n}\\n', snapshot: 'sha256:before', size: 156, encoding: 'utf8', eol: '\\n', finalNewline: true, lines: 12 },
   'git:writeWorkingFile': { ok: true, written: true, snapshot: 'sha256:after', size: 43, encoding: 'utf8', eol: '\\n' },
+  'git:findWorkingSymbol': { ok: true, matches: [{ file: 'Assets/_Project/Develop/Scripts/Core/Game/SanctumScene/ArenaChoiceCardView.cs', line: 8, column: 16, preview: 'private void DeathRoutine()' }], scanned: 1, limited: false },
   'git:stage': { ok: true, staged: 1, blocked: [] },
   'git:unstage': { ok: true },
   'git:push': { ok: true, mrUrl: '' },
@@ -171,6 +172,7 @@ let openExternalCalls = [];
 let openExternalFailure = false;
 let workingFileReads = [];
 let workingFileWrites = [];
+let workingSymbolCalls = [];
 const eventListeners = new Map();
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -202,7 +204,9 @@ contextBridge.exposeInMainWorld('probe', {
   setOpenExternalFailure: (failed) => { openExternalFailure = !!failed; },
   workingFileReads: () => workingFileReads.slice(),
   workingFileWrites: () => workingFileWrites.slice(),
-  resetWorkingFileCalls: () => { workingFileReads = []; workingFileWrites = []; },
+  workingSymbolCalls: () => workingSymbolCalls.slice(),
+  setWorkingSymbolResult: (result) => { CANNED['git:findWorkingSymbol'] = result; },
+  resetWorkingFileCalls: () => { workingFileReads = []; workingFileWrites = []; workingSymbolCalls = []; },
   // The real preload forwards updater events from ipcRenderer. Keep the same subscription
   // shape here, but let the smoke driver emit a payload deterministically.
   emit: (channel, payload) => Promise.all(
@@ -226,6 +230,7 @@ contextBridge.exposeInMainWorld('api', {
     if (ch === 'git:push') { pushCalls.push(payload); }
     if (ch === 'git:readWorkingFile') { workingFileReads.push(payload); }
     if (ch === 'git:writeWorkingFile') { workingFileWrites.push(payload); }
+    if (ch === 'git:findWorkingSymbol') { workingSymbolCalls.push(payload); }
     if (ch === 'app:openExternal') {
       openExternalCalls.push(payload && payload.url);
       return Promise.resolve(openExternalFailure
@@ -419,28 +424,98 @@ const DRIVE_FOCUS = `(async () => {
   rightPane.setAttribute('style', oldPaneStyle);
   await frames(3);
 
-  // Real edit/save path: open the working copy, type without rebuilding a highlighted DOM,
-  // and make Ctrl+S carry the exact stale-write token back to the main process.
-  await selectFile('Assets/Scenes/UI/MainMenu.unity', false, true);
+  // Real edit/save path: the textarea remains the Save source while a bounded mirror paints
+  // the visible C# lines using the selected IDE theme.
+  state.overview.status = {
+    staged: [], conflicted: [], untracked: [],
+    unstaged: [
+      { path: longEditorPath, code: 'M' },
+      { path: 'Assets/Scripts/OtherChanged.cs', code: 'M' },
+    ],
+  };
+  renderChanges();
+  await selectFile(longEditorPath, false, true);
   window.probe.resetWorkingFileCalls();
   document.getElementById('diff-edit').click();
   await frames(6);
   const editorText = document.getElementById('file-editor-text');
+  const editorMirror = document.getElementById('file-editor-highlight');
   seen.editorOpened = !document.getElementById('file-editor').classList.contains('hidden') &&
     document.getElementById('diff').classList.contains('hidden');
-  editorText.value = editorText.value.replace('speed = 10', 'speed = 25');
+  seen.editorSyntaxOn = document.getElementById('file-editor-code').classList.contains('syntax-on');
+  seen.editorSyntaxTokens = {
+    keywords: editorMirror.querySelectorAll('.tk-kw').length,
+    methods: editorMirror.querySelectorAll('.tk-fn').length,
+    numbers: editorMirror.querySelectorAll('.tk-nu').length,
+    rendered: Number(editorMirror.dataset.renderedLines || 0),
+  };
+  const editorOriginal = editorText.value;
+  editorText.value = (('Call() + '.repeat(1500)) + '\\n').repeat(8);
   editorText.dispatchEvent(new Event('input', { bubbles: true }));
+  await frames(5);
+  seen.editorDenseHighlightBounded = document.getElementById('file-editor-code').classList.contains('syntax-on') &&
+    editorMirror.querySelectorAll('[class^="tk-"]').length <= 2500;
+  editorText.value = editorOriginal;
+  editorText.dispatchEvent(new Event('input', { bubbles: true }));
+  await frames(4);
+  const readsBeforeTheme = window.probe.workingFileReads().length;
+  const methodBeforeTheme = editorMirror.querySelector('.tk-fn');
+  const methodColourBefore = methodBeforeTheme ? getComputedStyle(methodBeforeTheme).color : '';
+  editorText.value = editorText.value.replace('speed = 10', 'speed = 25') + '// <img data-editor-injection="1">\\n';
+  editorText.dispatchEvent(new Event('input', { bubbles: true }));
+  await frames(4);
   seen.editorDirtyShown = !document.getElementById('file-editor-dirty').classList.contains('hidden') &&
     !document.getElementById('file-editor-save').disabled;
+  document.getElementById('ct-vs').click();
+  await frames(4);
+  const methodAfterTheme = editorMirror.querySelector('.tk-fn');
+  seen.editorThemeLive = !!methodAfterTheme && methodColourBefore !== getComputedStyle(methodAfterTheme).color &&
+    window.probe.workingFileReads().length === readsBeforeTheme && editorText.value.includes('speed = 25') &&
+    fileEditorState.dirty === true;
+  seen.editorMirrorEscapesHtml = !editorMirror.querySelector('img') &&
+    editorMirror.textContent.includes('<img data-editor-injection="1">');
+  document.getElementById('ct-jb').click();
+  await frames(3);
+
+  const callAt = editorText.value.indexOf('DeathRoutine();');
+  editorText.setSelectionRange(callAt + 2, callAt + 2);
+  const symbolCallsBeforePlain = window.probe.workingSymbolCalls().length;
+  editorText.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 24, clientY: 80 }));
+  await frames(2);
+  seen.editorPlainClickDoesNotNavigate = window.probe.workingSymbolCalls().length === symbolCallsBeforePlain;
+  editorText.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true, clientX: 24, clientY: 80 }));
+  await frames(8);
+  seen.editorCtrlClickNavigates = editorText.value.slice(editorText.selectionStart, editorText.selectionEnd) === 'DeathRoutine' &&
+    editorText.value.slice(0, editorText.selectionStart).split('\\n').length === 8 &&
+    window.probe.workingSymbolCalls().length === symbolCallsBeforePlain + 1;
+  seen.editorSymbolScope = (window.probe.workingSymbolCalls()[0] || {}).files || [];
+
   editorText.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
   await frames(12);
   seen.editorReadCalls = window.probe.workingFileReads();
   seen.editorWriteCalls = window.probe.workingFileWrites();
   seen.editorSavedClean = !fileEditorState.open || fileEditorState.dirty === false;
 
+  // Exercise the real cross-file path as well: selectFile resolves with undefined on success,
+  // which used to be mistaken for a failure before the target editor could open.
+  const otherEditorPath = 'Assets/Scripts/OtherChanged.cs';
+  window.probe.setWorkingSymbolResult({
+    ok: true,
+    matches: [{ file: otherEditorPath, line: 4, column: 8, preview: 'void Tick()' }],
+    scanned: 2,
+    limited: false,
+  });
+  const tickAt = editorText.value.indexOf('Tick()');
+  editorText.setSelectionRange(tickAt + 1, tickAt + 1);
+  editorText.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true, clientX: 24, clientY: 80 }));
+  await frames(12);
+  seen.editorCrossFileNavigation = fileEditorState.open && fileEditorState.file === otherEditorPath &&
+    editorText.value.slice(editorText.selectionStart, editorText.selectionEnd) === 'Tick' &&
+    editorText.value.slice(0, editorText.selectionStart).split('\\n').length === 4;
+
   // Moving the open file between Unstage and Stage updates its header/warning in place;
   // the working-copy textarea stays mounted and is never re-read.
-  const openEditorPath = 'Assets/Scenes/UI/MainMenu.unity';
+  const openEditorPath = otherEditorPath;
   state.overview.status = {
     staged: [{ path: openEditorPath, code: 'M' }], unstaged: [], untracked: [], conflicted: [],
   };
@@ -2276,6 +2351,30 @@ app.whenReady().then(async () => {
     focusSeen && focusSeen.diffToolbarUsesShortThemeLabels === true);
   check('the working file opens in the built-in editor without the diff underneath',
     focusSeen && focusSeen.editorOpened === true);
+  check('the editor keeps IDE syntax colours while the textarea remains editable',
+    focusSeen && focusSeen.editorSyntaxOn === true &&
+    focusSeen.editorSyntaxTokens && focusSeen.editorSyntaxTokens.keywords > 0 &&
+    focusSeen.editorSyntaxTokens.methods > 0 && focusSeen.editorSyntaxTokens.numbers > 0 &&
+    focusSeen.editorSyntaxTokens.rendered > 0 && focusSeen.editorSyntaxTokens.rendered < 100,
+    JSON.stringify(focusSeen && focusSeen.editorSyntaxTokens));
+  check('dense generated code cannot create an unbounded syntax-token DOM',
+    focusSeen && focusSeen.editorDenseHighlightBounded === true);
+  check('switching JetBrains / Visual Studio recolours the live dirty buffer without rereading it',
+    focusSeen && focusSeen.editorThemeLive === true);
+  check('editor highlighting escapes source text instead of creating HTML elements',
+    focusSeen && focusSeen.editorMirrorEscapesHtml === true);
+  check('plain click does not navigate, while Ctrl+click selects the declaration',
+    focusSeen && focusSeen.editorPlainClickDoesNotNavigate === true &&
+    focusSeen.editorCtrlClickNavigates === true,
+    JSON.stringify({ plain: focusSeen && focusSeen.editorPlainClickDoesNotNavigate,
+      ctrl: focusSeen && focusSeen.editorCtrlClickNavigates }));
+  check('method search is scoped to changed C# files and carries the live editor buffer',
+    focusSeen && Array.isArray(focusSeen.editorSymbolScope) &&
+    focusSeen.editorSymbolScope.length === 2 &&
+    focusSeen.editorSymbolScope.every((file) => /\.cs$/i.test(file)),
+    JSON.stringify(focusSeen && focusSeen.editorSymbolScope));
+  check('Ctrl+click can open a declaration in another changed script',
+    focusSeen && focusSeen.editorCrossFileNavigation === true);
   check('typing marks the editor dirty and enables Save',
     focusSeen && focusSeen.editorDirtyShown === true);
   {

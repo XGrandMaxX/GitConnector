@@ -1188,6 +1188,313 @@ async function readWorkingFile(repo, file) {
   };
 }
 
+// Ctrl+click is deliberately scoped to changed C# files supplied by the renderer. This is a
+// bounded declaration index, not a background project indexer: no Library/Packages walk, no
+// Roslyn process, and no retained source text after the answer has been built.
+const WORKING_SYMBOL_FILE_LIMIT = 200;
+const WORKING_SYMBOL_FILE_BYTES = 768 * 1024;
+const WORKING_SYMBOL_TOTAL_BYTES = 16 * 1024 * 1024;
+const WORKING_SYMBOL_MATCH_LIMIT = 12;
+const WORKING_SYMBOL_DEFINITIONS_PER_FILE = 512;
+const WORKING_SYMBOL_CACHE_LIMIT = 96;
+const WORKING_SYMBOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const workingSymbolCache = new Map();
+const workingSymbolSearchEpochs = new Map();
+let workingSymbolSearchEpoch = 0;
+
+function workingDefinitionPrefix(prefix, symbol, file, knownTypes) {
+  let value = String(prefix || '').trim();
+  const boundary = Math.max(value.lastIndexOf('{'), value.lastIndexOf('}'), value.lastIndexOf(';'));
+  if (boundary >= 0) value = value.slice(boundary + 1).trim();
+  while (/^\[[^\]\r\n]*\]\s*/.test(value)) value = value.replace(/^\[[^\]\r\n]*\]\s*/, '');
+  // A constructor can legally omit access modifiers. A method cannot otherwise share its
+  // enclosing file/class name, so this does not turn ordinary invocations into declarations.
+  const isKnownType = () => path.basename(file, path.extname(file)) === symbol ||
+    (knownTypes && knownTypes.has(symbol));
+  if (!value) return isKnownType();
+  if (/[=;{}"']/.test(value)) return false;
+  if (/^(?:return|await|throw|yield|if|for|foreach|while|switch|catch|using|lock|nameof|typeof)\b/.test(value)) {
+    return false;
+  }
+  const modifier = /^(?:public|private|protected|internal|static|virtual|override|abstract|sealed|async|extern|new|partial|unsafe|readonly|ref)\b\s*/;
+  let sawNew = false;
+  while (modifier.test(value)) value = value.replace(modifier, '');
+  sawNew = /(?:^|\s)new(?:\s|$)/.test(String(prefix || ''));
+  if (!value) return !sawNew && isKnownType();
+  // Explicit interface implementations put the interface qualifier immediately before the
+  // method name: `void IFoo.Run()`. Strip that qualifier and validate the return type.
+  const explicitInterface = /^(.+?)\s+[A-Za-z_][A-Za-z0-9_.:<>,?]*\.$/.exec(value);
+  if (explicitInterface) value = explicitInterface[1].trim();
+  if (/^\([^()]+\)$/.test(value)) return true; // tuple return type
+  if (/[.?!)]\s*$/.test(value)) return false;
+  if (value === 'function') return true;
+  if (value.includes('(')) return false;
+  return /^[A-Za-z_][A-Za-z0-9_:<>\[\],?.]*(?:\s*[<>\[\],?.]\s*[A-Za-z0-9_:<>\[\],?.]*)*$/.test(value);
+}
+
+/** Mask strings/comments with spaces so match columns stay exact and examples in comments do
+ * not become navigation targets. Verbatim/raw strings and block comments carry across lines. */
+function maskCsharpDefinitionLine(line, state) {
+  const chars = line.split(''); // preserve UTF-16 offsets used by textarea.selectionStart
+  const blank = (at, count = 1) => {
+    for (let i = at; i < Math.min(chars.length, at + count); i++) chars[i] = ' ';
+  };
+  let i = 0;
+  while (i < chars.length) {
+    if (state.mode === 'block') {
+      if (line.startsWith('*/', i)) { blank(i, 2); state.mode = ''; i += 2; }
+      else { blank(i); i++; }
+      continue;
+    }
+    if (state.mode === 'raw') {
+      const close = '"'.repeat(state.rawQuotes || 3);
+      if (line.startsWith(close, i)) { blank(i, close.length); state.mode = ''; i += close.length; }
+      else { blank(i); i++; }
+      continue;
+    }
+    if (state.mode === 'verbatim') {
+      if (line[i] === '"' && line[i + 1] === '"') { blank(i, 2); i += 2; continue; }
+      if (line[i] === '"') { blank(i); state.mode = ''; i++; continue; }
+      blank(i); i++;
+      continue;
+    }
+    if (state.mode === 'string') {
+      const c = line[i];
+      blank(i);
+      if (c === '\\' && i + 1 < chars.length) { blank(i + 1); i += 2; continue; }
+      if (c === state.quote) state.mode = '';
+      i++;
+      continue;
+    }
+
+    if (line.startsWith('//', i)) {
+      blank(i, chars.length - i);
+      break;
+    }
+    if (line.startsWith('/*', i)) {
+      blank(i, 2); state.mode = 'block'; i += 2; continue;
+    }
+    const verbatimPrefix = line.startsWith('$@"', i) || line.startsWith('@$"', i) ? 3
+      : line.startsWith('@"', i) ? 2 : 0;
+    if (verbatimPrefix) {
+      blank(i, verbatimPrefix); state.mode = 'verbatim'; i += verbatimPrefix; continue;
+    }
+    let rawStart = i;
+    if (line[i] === '$') rawStart++;
+    let rawQuotes = 0;
+    while (line[rawStart + rawQuotes] === '"') rawQuotes++;
+    if (rawQuotes >= 3) {
+      blank(i, rawStart - i + rawQuotes);
+      state.mode = 'raw';
+      state.rawQuotes = rawQuotes;
+      i = rawStart + rawQuotes;
+      continue;
+    }
+    if (line[i] === '"' || line[i] === "'") {
+      state.mode = 'string';
+      state.quote = line[i];
+      blank(i);
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return chars.join('');
+}
+
+function collectCsharpDefinitions(text, file) {
+  const definitions = [];
+  const state = { mode: '', quote: '', rawQuotes: 0 };
+  const candidate = /\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\r\n]+>\s*)?\(/g;
+  let previous = '';
+  const knownTypes = new Set([path.basename(file, path.extname(file))]);
+  const typeDeclaration = /\b(?:class|struct|record(?:\s+(?:class|struct))?)\s+([A-Za-z_][A-Za-z0-9_]*)/g;
+  const lines = normalizeNewlines(String(text || '')).split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const code = maskCsharpDefinitionLine(lines[index], state);
+    typeDeclaration.lastIndex = 0;
+    let declaredType;
+    while ((declaredType = typeDeclaration.exec(code))) knownTypes.add(declaredType[1]);
+    candidate.lastIndex = 0;
+    let match;
+    while ((match = candidate.exec(code))) {
+      const prefix = code.slice(0, match.index).trim() || previous;
+      if (!workingDefinitionPrefix(prefix, match[1], file, knownTypes)) continue;
+      definitions.push({
+        symbol: match[1],
+        file,
+        line: index + 1,
+        column: match.index + 1,
+        preview: lines[index].trim().slice(0, 120),
+      });
+      if (definitions.length >= WORKING_SYMBOL_DEFINITIONS_PER_FILE) {
+        definitions.truncated = true;
+        return definitions;
+      }
+    }
+    const trimmed = code.trim();
+    if (trimmed) previous = trimmed;
+  }
+  return definitions;
+}
+
+function workingSymbolCacheKey(realPath) {
+  const resolved = path.resolve(realPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function cachedWorkingDefinitions(resolved) {
+  const key = workingSymbolCacheKey(resolved.realTarget);
+  const entry = workingSymbolCache.get(key);
+  if (!entry || entry.size !== resolved.stat.size || entry.mtimeMs !== resolved.stat.mtimeMs ||
+      entry.ctimeMs !== resolved.stat.ctimeMs) return null;
+  workingSymbolCache.delete(key);
+  workingSymbolCache.set(key, entry);
+  return entry.definitions;
+}
+
+function rememberWorkingDefinitions(resolved, stat, definitions) {
+  const key = workingSymbolCacheKey(resolved.realTarget);
+  workingSymbolCache.delete(key);
+  workingSymbolCache.set(key, {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    definitions,
+  });
+  while (workingSymbolCache.size > WORKING_SYMBOL_CACHE_LIMIT) {
+    workingSymbolCache.delete(workingSymbolCache.keys().next().value);
+  }
+}
+
+async function definitionsForWorkingFile(repo, file, budget) {
+  const resolved = await resolveWorkingFile(repo, file);
+  if (!resolved.ok) return [];
+  if (resolved.stat.size > WORKING_SYMBOL_FILE_BYTES) {
+    budget.limited = true;
+    return [];
+  }
+  const cached = cachedWorkingDefinitions(resolved);
+  if (cached) {
+    if (cached.truncated) budget.limited = true;
+    return cached;
+  }
+  if (budget.bytes + resolved.stat.size > WORKING_SYMBOL_TOTAL_BYTES) {
+    budget.limited = true;
+    return [];
+  }
+  budget.bytes += resolved.stat.size;
+  let buf;
+  let stat;
+  try {
+    buf = await fsp.readFile(resolved.realTarget);
+    stat = await fsp.stat(resolved.realTarget);
+  } catch {
+    return [];
+  }
+  if (buf.length > WORKING_SYMBOL_FILE_BYTES || buf.includes(0)) return [];
+  const body = buf.length >= UTF8_BOM.length && buf.subarray(0, UTF8_BOM.length).equals(UTF8_BOM)
+    ? buf.subarray(UTF8_BOM.length)
+    : buf;
+  let text;
+  try {
+    text = STRICT_UTF8.decode(body);
+  } catch {
+    return [];
+  }
+  const definitions = collectCsharpDefinitions(text, resolved.path);
+  if (definitions.truncated) budget.limited = true;
+  // Cache only an index and only when the bytes still match the metadata we just observed.
+  // A write racing this read still produces a usable one-shot answer but never a stale cache.
+  if (stat.size === buf.length &&
+      stat.size === resolved.stat.size &&
+      stat.mtimeMs === resolved.stat.mtimeMs &&
+      stat.ctimeMs === resolved.stat.ctimeMs) {
+    rememberWorkingDefinitions(resolved, stat, definitions);
+  }
+  return definitions;
+}
+
+async function findWorkingSymbol(repo, symbol, files, {
+  currentFile = '', currentText, scopeLimited = false,
+} = {}) {
+  if (!WORKING_SYMBOL_NAME_RE.test(String(symbol || ''))) {
+    return { ok: false, code: 'INVALID_SYMBOL', matches: [], scanned: 0 };
+  }
+  const input = Array.isArray(files) ? files : [];
+  const unique = [];
+  const seen = new Set();
+  for (const candidate of input) {
+    if (typeof candidate !== 'string' || !/\.cs$/i.test(candidate)) continue;
+    const key = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(candidate);
+    if (unique.length >= WORKING_SYMBOL_FILE_LIMIT) break;
+  }
+  const searchKey = workingSymbolCacheKey(repo);
+  const searchEpoch = ++workingSymbolSearchEpoch;
+  workingSymbolSearchEpochs.delete(searchKey);
+  workingSymbolSearchEpochs.set(searchKey, searchEpoch);
+  while (workingSymbolSearchEpochs.size > 64) {
+    workingSymbolSearchEpochs.delete(workingSymbolSearchEpochs.keys().next().value);
+  }
+  const cancelled = () => workingSymbolSearchEpochs.get(searchKey) !== searchEpoch;
+  const matches = [];
+  const budget = { bytes: 0, limited: !!scopeLimited || input.length > unique.length };
+  let scanned = 0;
+  const currentKey = process.platform === 'win32'
+    ? String(currentFile || '').toLowerCase()
+    : String(currentFile || '');
+  const currentIndex = unique.findIndex((file) =>
+    (process.platform === 'win32' ? file.toLowerCase() : file) === currentKey);
+  if (currentIndex >= 0) {
+    const [safeCurrent] = unique.splice(currentIndex, 1);
+    const bytes = typeof currentText === 'string' ? Buffer.byteLength(currentText, 'utf8') : Infinity;
+    if (typeof currentText === 'string' && bytes <= WORKING_SYMBOL_FILE_BYTES && !currentText.includes('\0')) {
+      const resolved = await resolveWorkingFile(repo, safeCurrent);
+      if (resolved.ok) {
+        scanned++;
+        budget.bytes += bytes;
+        const currentDefinitions = collectCsharpDefinitions(currentText, resolved.path);
+        if (currentDefinitions.truncated) budget.limited = true;
+        for (const definition of currentDefinitions) {
+          if (definition.symbol === symbol) matches.push(definition);
+          if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+        }
+      }
+    } else {
+      budget.limited = true;
+    }
+  }
+  if (cancelled()) return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
+  const concurrency = 6;
+  for (let offset = 0; offset < unique.length && matches.length < WORKING_SYMBOL_MATCH_LIMIT; offset += concurrency) {
+    if (cancelled()) return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
+    const batch = unique.slice(offset, offset + concurrency);
+    const definitions = await Promise.all(batch.map((file) =>
+      definitionsForWorkingFile(repo, file, budget).catch(() => [])));
+    if (cancelled()) return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
+    scanned += batch.length;
+    for (const list of definitions) {
+      for (const definition of list) {
+        if (definition.symbol === symbol) matches.push(definition);
+        if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+      }
+      if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+    }
+    // Give Electron's main loop a turn between disk batches so window events stay prompt.
+    if (offset + concurrency < unique.length) await new Promise((resolve) => setImmediate(resolve));
+  }
+  return {
+    ok: true,
+    symbol,
+    matches,
+    scanned,
+    limited: budget.limited || matches.length >= WORKING_SYMBOL_MATCH_LIMIT,
+  };
+}
+
 function encodeWorkingFile(text, eol, bom) {
   const lf = normalizeNewlines(text);
   const withEol = eol === '\n' ? lf : lf.replace(/\n/g, eol);
@@ -2857,6 +3164,7 @@ module.exports = {
   diff,
   fullFile,
   readWorkingFile,
+  findWorkingSymbol,
   writeWorkingFile,
   WORKING_FILE_MAX_BYTES,
   WORKING_FILE_MAX_LINES,

@@ -73,6 +73,137 @@ function check(name, condition, detail = '') {
       unchanged.snapshot === saved.snapshot && unchanged.text === saved.text,
       JSON.stringify(unchanged));
 
+    const caller = path.join(assets, 'Caller.cs');
+    const player = path.join(assets, 'Player.cs');
+    const hiddenDefinition = path.join(assets, 'Hidden.cs');
+    fs.writeFileSync(caller, [
+      'public sealed class Caller',
+      '{',
+      '    void Tick()',
+      '    {',
+      '        DeathRoutine();',
+      '        var example = "private void DeathRoutine()";',
+      '        // private void DeathRoutine()',
+      '    }',
+      '}',
+      '',
+    ].join('\n'));
+    fs.writeFileSync(player, [
+      'public sealed class Player',
+      '{',
+      '    public Player() {}',
+      '    private async UniTaskVoid DeathRoutine()',
+      '    {',
+      '    }',
+      '    protected override void DeathRoutine(int reason) {}',
+      '    private T Resolve<T>() => default;',
+      '    [ContextMenu("Run now")] private void ContextRun() {}',
+      '}',
+      '',
+    ].join('\n'));
+    fs.writeFileSync(hiddenDefinition, 'public class Hidden { private void HiddenOnly() {} }\n');
+
+    const definitions = await svc.findWorkingSymbol(tmp, 'DeathRoutine', [
+      'Assets/Caller.cs', 'Assets/Player.cs', 'Assets/Player.cs', '../Outside.cs',
+    ]);
+    check('changed-script navigation ignores calls, comments and strings',
+      definitions.ok === true && definitions.matches.length === 2 &&
+      definitions.matches.every((match) => match.file === 'Assets/Player.cs'),
+      JSON.stringify(definitions));
+    check('method overloads keep exact one-based lines and columns for a chooser',
+      definitions.matches[0].line === 4 && definitions.matches[0].column === 31 &&
+      definitions.matches[1].line === 7,
+      JSON.stringify(definitions.matches));
+    const constructor = await svc.findWorkingSymbol(tmp, 'Player', ['Assets/Player.cs']);
+    check('constructors and generic methods are indexed',
+      constructor.matches.length === 1 && constructor.matches[0].line === 3 &&
+      (await svc.findWorkingSymbol(tmp, 'Resolve', ['Assets/Player.cs'])).matches.length === 1,
+      JSON.stringify(constructor));
+    check('string-valued C# attributes do not hide the declaration after them',
+      (await svc.findWorkingSymbol(tmp, 'ContextRun', ['Assets/Player.cs'])).matches.length === 1);
+
+    const multiline = path.join(assets, 'Multiline.cs');
+    fs.writeFileSync(multiline, [
+      'class Multiline',
+      '{',
+      '    string sample = @"first',
+      '    private void GhostMethod() {}',
+      '    last";',
+      '    private UniTaskVoid',
+      '    RealMethod()',
+      '    {',
+      '    }',
+      '}',
+      '',
+    ].join('\n'));
+    const ghost = await svc.findWorkingSymbol(tmp, 'GhostMethod', ['Assets/Multiline.cs']);
+    const realMultiline = await svc.findWorkingSymbol(tmp, 'RealMethod', ['Assets/Multiline.cs']);
+    check('multiline strings never create ghost method declarations',
+      ghost.matches.length === 0, JSON.stringify(ghost));
+    check('a method whose return type is on the previous line remains navigable',
+      realMultiline.matches.length === 1 && realMultiline.matches[0].line === 7,
+      JSON.stringify(realMultiline));
+    const hiddenOnly = await svc.findWorkingSymbol(tmp, 'HiddenOnly', ['Assets/Caller.cs', 'Assets/Player.cs']);
+    check('navigation never searches scripts outside the supplied changed-file list',
+      hiddenOnly.ok === true && hiddenOnly.matches.length === 0, JSON.stringify(hiddenOnly));
+    const invalidSymbol = await svc.findWorkingSymbol(tmp, 'DeathRoutine();', ['Assets/Player.cs']);
+    check('invalid symbol input is rejected without reading arbitrary paths',
+      invalidSymbol.ok === false && invalidSymbol.code === 'INVALID_SYMBOL', JSON.stringify(invalidSymbol));
+
+    const cachedScript = path.join(assets, 'Cached.cs');
+    fs.writeFileSync(cachedScript, 'class Cached { void AlphaMethod() {} }\n');
+    const beforeRename = await svc.findWorkingSymbol(tmp, 'AlphaMethod', ['Assets/Cached.cs']);
+    fs.writeFileSync(cachedScript, 'class Cached { void BravoMethod() {} }\n');
+    const future = new Date(Date.now() + 2000);
+    fs.utimesSync(cachedScript, future, future);
+    const afterRename = await svc.findWorkingSymbol(tmp, 'BravoMethod', ['Assets/Cached.cs']);
+    check('the bounded definition cache invalidates when a script changes',
+      beforeRename.matches.length === 1 && afterRename.matches.length === 1,
+      JSON.stringify({ beforeRename, afterRename }));
+
+    const dirtyScript = path.join(assets, 'Dirty.cs');
+    fs.writeFileSync(dirtyScript, 'class Dirty { void DiskMethod() {} }\n');
+    const dirtyOverride = await svc.findWorkingSymbol(tmp, 'BufferMethod', ['Assets/Dirty.cs'], {
+      currentFile: 'Assets/Dirty.cs',
+      currentText: 'class Dirty { void BufferMethod() {} }\n',
+    });
+    const staleDisk = await svc.findWorkingSymbol(tmp, 'DiskMethod', ['Assets/Dirty.cs'], {
+      currentFile: 'Assets/Dirty.cs',
+      currentText: 'class Dirty { void BufferMethod() {} }\n',
+    });
+    check('Ctrl-click resolves the unsaved editor buffer instead of stale disk bytes',
+      dirtyOverride.matches.length === 1 && staleDisk.matches.length === 0,
+      JSON.stringify({ dirtyOverride, staleDisk }));
+    const oversizedDirty = await svc.findWorkingSymbol(tmp, 'DiskMethod', ['Assets/Dirty.cs'], {
+      currentFile: 'Assets/Dirty.cs',
+      currentText: 'x'.repeat(800000),
+    });
+    check('an oversized live buffer never falls back to stale disk coordinates',
+      oversizedDirty.matches.length === 0 && oversizedDirty.limited === true,
+      JSON.stringify(oversizedDirty));
+
+    const edgeCases = path.join(assets, 'EdgeCases.cs');
+    fs.writeFileSync(edgeCases, [
+      'class EdgeCases : IFoo',
+      '{',
+      '    void IFoo.Run() {}',
+      '    (bool ok, int count) Pair() => (true, 1);',
+      '    void Build() { new EdgeCases(); }',
+      '    class Nested { Nested() {} }',
+      '}',
+      '',
+    ].join('\n'));
+    const explicitMethod = await svc.findWorkingSymbol(tmp, 'Run', ['Assets/EdgeCases.cs']);
+    const tupleMethod = await svc.findWorkingSymbol(tmp, 'Pair', ['Assets/EdgeCases.cs']);
+    const falseConstructor = await svc.findWorkingSymbol(tmp, 'EdgeCases', ['Assets/EdgeCases.cs']);
+    const nestedConstructor = await svc.findWorkingSymbol(tmp, 'Nested', ['Assets/EdgeCases.cs']);
+    check('explicit-interface and tuple-return methods stay navigable',
+      explicitMethod.matches.length === 1 && tupleMethod.matches.length === 1,
+      JSON.stringify({ explicitMethod, tupleMethod }));
+    check('constructor indexing supports nested types without mistaking new expressions for declarations',
+      falseConstructor.matches.length === 0 && nestedConstructor.matches.length === 1,
+      JSON.stringify({ falseConstructor, nestedConstructor }));
+
     // Deterministically place an external save immediately after our atomic rename. The
     // service must never adopt that foreign hash while the renderer still contains ours.
     const raceFile = path.join(assets, 'Race.cs');
@@ -207,6 +338,11 @@ function check(name, condition, detail = '') {
     });
     check('editor IPC refuses repositories not saved in the app',
       unknownRead.ok === true && unknownRead.data.code === 'UNKNOWN_REPOSITORY', JSON.stringify(unknownRead));
+    const unknownFind = await handlers.get('git:findWorkingSymbol')({}, {
+      repo: path.dirname(tmp), symbol: 'DeathRoutine', files: ['Assets/Player.cs'],
+    });
+    check('symbol navigation IPC refuses repositories not saved in the app',
+      unknownFind.ok === true && unknownFind.data.code === 'UNKNOWN_REPOSITORY', JSON.stringify(unknownFind));
 
     // Creating symlinks needs Developer Mode/admin rights on some Windows machines. Test the
     // safety rule wherever the OS permits creating one, without making that privilege a CI

@@ -149,6 +149,32 @@ check('compact code-theme buttons keep localized accessible names',
 check('editor status chips use theme-specific contrast colours and Cancel restores focus',
   /--editor-stage-fg:/.test(CSS) && /--editor-dirty-fg:/.test(CSS) &&
   /closeFileEditorSurface\(\);[\s\S]{0,220}?diff-edit[\s\S]{0,120}?\.focus\(\)/.test(APP));
+check('the working editor keeps IDE syntax colours through a bounded virtual mirror',
+  /id="file-editor-highlight"[^>]*aria-hidden="true"/.test(HTML) &&
+  /const FILE_EDITOR_HIGHLIGHT_OVERSCAN = 4/.test(APP) &&
+  /const FILE_EDITOR_HIGHLIGHT_MAX_STYLED_TOKENS = 2500/.test(APP) &&
+  /budget\.exhausted = true/.test(APP) &&
+  /Math\.ceil\(input\.clientHeight \/ lineHeight\)/.test(APP) &&
+  /layer\.dataset\.renderedLines/.test(APP) &&
+  /resetFileEditorHighlight\(\)/.test(APP) &&
+  /pointer-events:\s*none/.test(CSS) &&
+  /\.file-editor-code\.syntax-on \.file-editor-text/.test(CSS));
+check('editor highlighting follows input, scroll, resize and IME without replacing the textarea',
+  /scheduleFileEditorHighlight\(true\)/.test(APP) &&
+  /addEventListener\('scroll',[\s\S]{0,120}?scheduleFileEditorHighlight/.test(APP) &&
+  /compositionstart[\s\S]{0,520}?compositionend/.test(APP) &&
+  /new ResizeObserver/.test(APP) &&
+  /<textarea id="file-editor-text"/.test(HTML));
+check('Ctrl-click method navigation is scoped to changed C# files and keeps duplicate choices',
+  /function changedCsharpFiles\(/.test(APP) && /const SYMBOL_FILE_LIMIT = 200/.test(APP) &&
+  /limited:\s*files\.length > SYMBOL_FILE_LIMIT/.test(APP) && /scopeLimited/.test(APP) &&
+  /git:findWorkingSymbol/.test(APP) && /git:findWorkingSymbol/.test(IPC) &&
+  /findWorkingSymbol/.test(GIT_SERVICE) && /WORKING_SYMBOL_MATCH_LIMIT = 12/.test(GIT_SERVICE) &&
+  /chooseSymbolMatch\(matches/.test(APP) && /openContextMenu\(x, y, matches\.map/.test(APP));
+check('method navigation and its IDE method colours are localized in English and Russian',
+  /--tk-fn:/.test(CSS) && /\.tk-fn/.test(CSS) &&
+  /editor\.navHint/.test(I18N) && /editor\.symbolNotFound/.test(I18N) &&
+  /Ctrl\+click a method/.test(I18N) && /Ctrl\+клик по методу/.test(I18N));
 
 console.log('\n[renderer: notifications]');
 check('errors stay five minutes and ordinary problems stay at least ten seconds',

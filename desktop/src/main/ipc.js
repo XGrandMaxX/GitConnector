@@ -393,6 +393,10 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:fullFile', ({ repo, file, staged }) => gitSvc.fullFile(repo, file, { staged }));
   handle('git:readWorkingFile', ({ repo, file }) =>
     editorRepoKnown(repo) ? gitSvc.readWorkingFile(repo, file) : unknownEditorRepo());
+  handle('git:findWorkingSymbol', ({ repo, symbol, files, currentFile, currentText, scopeLimited }) =>
+    editorRepoKnown(repo)
+      ? gitSvc.findWorkingSymbol(repo, symbol, files, { currentFile, currentText, scopeLimited })
+      : unknownEditorRepo());
   handle('git:commitFiles', ({ repo, sha, parents }) => gitSvc.commitFiles(repo, sha, parents));
   handle('git:commitDetail', ({ repo, sha }) => gitSvc.commitDetail(repo, sha));
   handle('git:treeFiles', ({ repo, sha }) => gitSvc.treeFiles(repo, sha));

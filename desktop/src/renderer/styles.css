@@ -1339,8 +1339,8 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   .diff-tools .hbtn { padding-inline: 9px; }
 }
 
-/* Fast, deliberately plain editing surface. A textarea keeps large Unity YAML files to one
-   DOM node instead of thousands of highlighted spans, so typing and saving stay responsive. */
+/* The textarea stays the only editable surface. A virtual mirror below it paints only the
+   visible lines, so even a large Unity YAML file never becomes thousands of live DOM rows. */
 .file-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
 .file-editor-bar,
 .file-editor-status {
@@ -1368,24 +1368,61 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   color: var(--editor-dirty-fg);
   background: color-mix(in srgb, var(--gold) 12%, transparent);
 }
-.file-editor-text {
+.file-editor-code {
   flex: 1;
   min-height: 0;
+  position: relative;
   width: 100%;
-  resize: none;
+  overflow: hidden;
+  background: var(--panel);
+}
+.file-editor-text,
+.file-editor-highlight {
+  box-sizing: border-box;
   margin: 0;
   padding: 12px 14px 28px;
-  border: 0;
-  border-radius: 0;
-  outline: none;
   tab-size: 4;
   white-space: pre;
-  overflow: auto;
-  color: var(--text);
-  background: var(--panel);
   font-family: var(--mono);
   font-size: calc(12px * var(--fs));
   line-height: 1.55;
+}
+.file-editor-highlight {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+  min-height: 100%;
+  border: 0;
+  pointer-events: none;
+  color: var(--text);
+  background: transparent;
+  transform-origin: top left;
+}
+.file-editor-text {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  overflow: auto;
+  color: var(--text);
+  background: var(--panel);
+}
+.file-editor-code.syntax-on .file-editor-text {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--text);
+  background: transparent;
+}
+.file-editor-code.syntax-on .file-editor-text::selection {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  -webkit-text-fill-color: transparent;
 }
 .file-editor-text:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .file-editor-text:disabled { opacity: 0.7; }
@@ -1394,6 +1431,14 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   border-bottom: 0;
   color: var(--text-faint);
 }
+.file-editor-status > span:first-child { display: flex; align-items: center; min-width: 0; gap: 12px; }
+.editor-nav-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+.editor-nav-hint.searching { color: var(--accent); }
 
 @container diff-pane (max-width: 500px) {
   .file-editor-bar {
@@ -1831,22 +1876,22 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
    JetBrains paints keywords orange and strings green, Visual Studio blue and brick. */
 :root {
   --tk-kw: #cc7832; --tk-st: #6a8759; --tk-nu: #6897bb;
-  --tk-cm: #808080; --tk-ty: #a9b7c6; --tk-pn: #a9b7c6;
+  --tk-cm: #808080; --tk-ty: #a9b7c6; --tk-pn: #a9b7c6; --tk-fn: #ffc66d;
 }
 body[data-code-theme="vs"] {
   --tk-kw: #569cd6; --tk-st: #d69d85; --tk-nu: #b5cea8;
-  --tk-cm: #57a64a; --tk-ty: #4ec9b0; --tk-pn: #d4d4d4;
+  --tk-cm: #57a64a; --tk-ty: #4ec9b0; --tk-pn: #d4d4d4; --tk-fn: #dcdcaa;
 }
 /* The light theme needs its own pair: these colours were chosen against a dark editor and
    several of them vanish on white. */
 :root[data-theme="light"] {
   --tk-kw: #0033b3; --tk-st: #067d17; --tk-nu: #1750eb;
-  --tk-cm: #8c8c8c; --tk-ty: #000000; --tk-pn: #333333;
+  --tk-cm: #8c8c8c; --tk-ty: #000000; --tk-pn: #333333; --tk-fn: #7a3e00;
 }
 :root[data-theme="light"] body[data-code-theme="vs"],
 body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
   --tk-kw: #0000ff; --tk-st: #a31515; --tk-nu: #098658;
-  --tk-cm: #008000; --tk-ty: #267f99; --tk-pn: #333333;
+  --tk-cm: #008000; --tk-ty: #267f99; --tk-pn: #333333; --tk-fn: #795e26;
 }
 .tk-kw { color: var(--tk-kw); }
 .tk-st { color: var(--tk-st); }
@@ -1854,6 +1899,7 @@ body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
 .tk-cm { color: var(--tk-cm); font-style: italic; }
 .tk-ty { color: var(--tk-ty); }
 .tk-pn { color: var(--tk-pn); }
+.tk-fn { color: var(--tk-fn); }
 /* An added or removed line already carries its own colour, and the syntax colours have to sit
    ON it rather than fight it - so the background stays the diff's and only the ink changes. */
 .diff .add .lc, .diff .del .lc { color: inherit; }

@@ -469,6 +469,7 @@ function applyTheme(theme) {
 function applyTextScale(pct) {
   const n = Math.min(130, Math.max(70, Number(pct) || 85));
   document.documentElement.style.setProperty('--fs', String(n / 100));
+  if (fileEditorState.open) scheduleFileEditorHighlight();
 }
 async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
@@ -3950,6 +3951,157 @@ const fileEditorState = {
 };
 let fileEditorSeq = 0;
 let fileEditorStatusTimer = 0;
+let fileEditorBufferRevision = 0;
+
+// The textarea owns editing, selection, undo and the exact Save payload. This small mirror
+// owns only paint. It keeps line offsets rather than one string/DOM node per line and draws
+// a viewport-sized slice, so the 2 MiB / 50,000-line editor limit stays responsive.
+const FILE_EDITOR_HIGHLIGHT_OVERSCAN = 4;
+const FILE_EDITOR_HIGHLIGHT_MAX_CHARS = 512 * 1024;
+const FILE_EDITOR_HIGHLIGHT_MAX_LINE_CHARS = 20000;
+const FILE_EDITOR_HIGHLIGHT_MAX_TOKENS = 20000;
+const FILE_EDITOR_HIGHLIGHT_MAX_STYLED_TOKENS = 2500;
+const fileEditorHighlightState = {
+  source: '',
+  starts: [0],
+  lang: '',
+  frame: 0,
+  rebuild: false,
+  composing: false,
+  maxLineChars: 0,
+  revision: 0,
+  paintedKey: '',
+};
+let fileEditorResizeObserver = null;
+
+function rebuildFileEditorLineStarts(source) {
+  const starts = [0];
+  let lineStart = 0;
+  let maxLineChars = 0;
+  for (let i = 0; i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) {
+      maxLineChars = Math.max(maxLineChars, i - lineStart);
+      starts.push(i + 1);
+      lineStart = i + 1;
+    }
+  }
+  maxLineChars = Math.max(maxLineChars, source.length - lineStart);
+  fileEditorHighlightState.source = source;
+  fileEditorHighlightState.starts = starts;
+  fileEditorHighlightState.maxLineChars = maxLineChars;
+  fileEditorHighlightState.revision++;
+  fileEditorHighlightState.paintedKey = '';
+  fileEditorHighlightState.rebuild = false;
+}
+
+function resetFileEditorHighlight() {
+  if (fileEditorHighlightState.frame) cancelAnimationFrame(fileEditorHighlightState.frame);
+  fileEditorHighlightState.source = '';
+  fileEditorHighlightState.starts = [0];
+  fileEditorHighlightState.lang = '';
+  fileEditorHighlightState.frame = 0;
+  fileEditorHighlightState.rebuild = false;
+  fileEditorHighlightState.composing = false;
+  fileEditorHighlightState.maxLineChars = 0;
+  fileEditorHighlightState.revision++;
+  fileEditorHighlightState.paintedKey = '';
+  const host = $('file-editor-code');
+  const layer = $('file-editor-highlight');
+  if (host) host.classList.remove('syntax-on');
+  if (layer) {
+    layer.replaceChildren();
+    layer.style.transform = '';
+    delete layer.dataset.firstLine;
+    delete layer.dataset.renderedLines;
+  }
+}
+
+function boundedFileEditorCodeHtml(line, lang, budget) {
+  const plain = () => esc(line == null ? '' : line);
+  if (budget.exhausted) return plain();
+  const tokens = tokenize(String(line == null ? '' : line), lang);
+  let styled = 0;
+  for (const token of tokens) if (token.t) styled++;
+  if (budget.tokens + tokens.length > FILE_EDITOR_HIGHLIGHT_MAX_TOKENS ||
+      budget.styled + styled > FILE_EDITOR_HIGHLIGHT_MAX_STYLED_TOKENS) {
+    // Keep the source visible, but stop producing token elements for the rest of this
+    // viewport. Dense generated expressions can otherwise create hundreds of thousands of
+    // spans even though their byte/line limits look harmless.
+    budget.exhausted = true;
+    return plain();
+  }
+  budget.tokens += tokens.length;
+  budget.styled += styled;
+  return tokens
+    .map((token) => (token.t
+      ? `<span class="tk-${token.t}">${esc(token.s)}</span>`
+      : esc(token.s)))
+    .join('');
+}
+
+function paintFileEditorHighlight() {
+  fileEditorHighlightState.frame = 0;
+  const host = $('file-editor-code');
+  const layer = $('file-editor-highlight');
+  const input = $('file-editor-text');
+  if (!host || !layer || !input || !fileEditorState.open) return;
+  const lang = langOf(fileEditorState.file);
+  fileEditorHighlightState.lang = lang;
+  if (input.value.length > FILE_EDITOR_HIGHLIGHT_MAX_CHARS) {
+    // A generated/minified file must stay editable even when colouring it would not be.
+    // Do not retain a second multi-megabyte string merely to decide that it is too large.
+    fileEditorHighlightState.source = '';
+    fileEditorHighlightState.starts = [0];
+    fileEditorHighlightState.maxLineChars = input.value.length;
+    fileEditorHighlightState.paintedKey = '';
+  } else if (fileEditorHighlightState.rebuild || fileEditorHighlightState.source !== input.value) {
+    rebuildFileEditorLineStarts(input.value);
+  }
+  const enabled = !!lang && !fileEditorHighlightState.composing &&
+    input.value.length <= FILE_EDITOR_HIGHLIGHT_MAX_CHARS &&
+    fileEditorHighlightState.maxLineChars <= FILE_EDITOR_HIGHLIGHT_MAX_LINE_CHARS;
+  host.classList.toggle('syntax-on', enabled);
+  if (!enabled) {
+    layer.replaceChildren();
+    layer.style.transform = '';
+    return;
+  }
+  const style = getComputedStyle(input);
+  const fontSize = parseFloat(style.fontSize) || 12;
+  const lineHeight = parseFloat(style.lineHeight) || fontSize * 1.55;
+  const first = Math.max(0,
+    Math.floor(input.scrollTop / lineHeight) - FILE_EDITOR_HIGHLIGHT_OVERSCAN);
+  const count = Math.max(1,
+    Math.ceil(input.clientHeight / lineHeight) + FILE_EDITOR_HIGHLIGHT_OVERSCAN * 2);
+  const last = Math.min(fileEditorHighlightState.starts.length, first + count);
+  const paintedKey = `${fileEditorHighlightState.revision}:${lang}:${first}:${last}`;
+  if (paintedKey !== fileEditorHighlightState.paintedKey) {
+    const html = [];
+    const budget = { tokens: 0, styled: 0, exhausted: false };
+    for (let line = first; line < last; line++) {
+      const start = fileEditorHighlightState.starts[line];
+      const next = line + 1 < fileEditorHighlightState.starts.length
+        ? fileEditorHighlightState.starts[line + 1] - 1
+        : fileEditorHighlightState.source.length;
+      const painted = boundedFileEditorCodeHtml(
+        fileEditorHighlightState.source.slice(start, next), lang, budget);
+      html.push(painted || '\u200b');
+    }
+    layer.innerHTML = html.join('\n');
+    fileEditorHighlightState.paintedKey = paintedKey;
+  }
+  // The layer already owns the same padding as the textarea. Translate only the scroll and
+  // the omitted leading lines; adding the padding again would make the two carets drift.
+  layer.style.transform = `translate(${-input.scrollLeft}px, ${first * lineHeight - input.scrollTop}px)`;
+  layer.dataset.firstLine = String(first + 1);
+  layer.dataset.renderedLines = String(Math.max(0, last - first));
+}
+
+function scheduleFileEditorHighlight(contentChanged = false) {
+  if (contentChanged) fileEditorHighlightState.rebuild = true;
+  if (!fileEditorState.open || fileEditorHighlightState.frame) return;
+  fileEditorHighlightState.frame = requestAnimationFrame(paintFileEditorHighlight);
+}
 
 function selectedChangeCode(file, staged) {
   const status = (state.overview && state.overview.status) || {};
@@ -4049,12 +4201,14 @@ function closeFileEditorSurface() {
   fileEditorState.open = false;
   fileEditorState.dirty = false;
   fileEditorState.saving = false;
+  fileEditorBufferRevision++;
   fileEditorState.repo = '';
   fileEditorState.file = '';
   fileEditorState.snapshot = '';
   // Drop large Unity YAML strings promptly rather than retaining them behind a hidden pane.
   const input = $('file-editor-text');
   if (input) { input.value = ''; input.disabled = false; }
+  resetFileEditorHighlight();
   const save = $('file-editor-save');
   if (save) { save.disabled = true; save.textContent = t('editor.save'); }
   const cancel = $('file-editor-cancel');
@@ -4113,6 +4267,7 @@ async function openFileEditor() {
     });
     const input = $('file-editor-text');
     input.value = result.text || '';
+    fileEditorBufferRevision++;
     input.disabled = false;
     $('file-editor-save').disabled = true;
     $('file-editor-save').textContent = t('editor.save');
@@ -4123,6 +4278,7 @@ async function openFileEditor() {
     paintFileEditorMeta();
     updateDiffModeBtn();
     scheduleFileEditorStatus();
+    scheduleFileEditorHighlight(true);
     input.focus();
   } catch {
     // invoke() already surfaced the main-process error.
@@ -4551,6 +4707,9 @@ function wireDiffLineSelection() {
   const pane = $('diff');
   pane.addEventListener('pointerdown', (e) => {
     if (!diffLineSelection.enabled || e.button !== 0) return;
+    // Ctrl/Cmd+click on a method is navigation, even when the token sits on a stageable
+    // +/- line. Do not consume its pointerdown as additive line selection.
+    if ((e.ctrlKey || e.metaKey) && e.target.closest('.tk-fn[data-symbol]')) return;
     const line = e.target.closest('.diff-selectable');
     if (!line || !pane.contains(line)) return;
     e.preventDefault();
@@ -4767,10 +4926,13 @@ function tokenize(line, lang) {
     if (/[A-Za-z_]/.test(c)) {
       const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
       const w = m[0];
+      const after = rest.slice(w.length);
+      const callable = /^\s*(?:<[^>\r\n]+>\s*)?\(/.test(after);
       // A capital first letter is the only clue to a type there is without a compiler. It is
       // right often enough to help and wrong quietly enough not to hurt: the worst case is an
       // ordinary name wearing the type colour.
       if (KEYWORDS.has(w)) push('kw', w);
+      else if (callable) push('fn', w);
       else if (/^[A-Z]/.test(w)) push('ty', w);
       else push('', w);
       i += w.length;
@@ -4804,8 +4966,204 @@ function paintCode(el, line, lang) {
     const s = document.createElement('span');
     s.className = 'tk-' + tk.t;
     s.textContent = tk.s;
+    if (tk.t === 'fn') s.dataset.symbol = tk.s;
     el.appendChild(s);
   }
+}
+
+// ---- Changed-script method navigation -----------------------------------
+// This is intentionally not a project-wide language server. Ctrl+click searches only the
+// changed C# files already visible in Stage / Unstage / Untracked, which keeps the answer
+// quick and prevents a Unity Library tree from being indexed behind the person's back.
+const SYMBOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const SYMBOL_FILE_LIMIT = 200;
+const SYMBOL_CURRENT_TEXT_LIMIT = 768 * 1024;
+let symbolNavigationSeq = 0;
+
+function identifierAtEditorCaret(input) {
+  const text = input.value;
+  let start = input.selectionStart || 0;
+  let end = input.selectionEnd || start;
+  if (end > start) {
+    const selected = text.slice(start, end);
+    const callable = /^\s*(?:<[^>\r\n]+>\s*)?\(/.test(text.slice(end, end + 256));
+    return SYMBOL_NAME_RE.test(selected) && callable ? selected : '';
+  }
+  if (start >= text.length || !/[A-Za-z0-9_]/.test(text[start] || '')) {
+    if (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) start--;
+    else return '';
+  }
+  end = start + 1;
+  while (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) start--;
+  while (end < text.length && /[A-Za-z0-9_]/.test(text[end])) end++;
+  const symbol = text.slice(start, end);
+  const callable = /^\s*(?:<[^>\r\n]+>\s*)?\(/.test(text.slice(end, end + 256));
+  return SYMBOL_NAME_RE.test(symbol) && !KEYWORDS.has(symbol) && callable ? symbol : '';
+}
+
+function changedCsharpFiles(sourceFile = '') {
+  const status = (state.overview && state.overview.status) || {};
+  const files = [];
+  const seen = new Set();
+  const add = (entry) => {
+    const file = typeof entry === 'string' ? entry : entry && entry.path;
+    if (!file || !/\.cs$/i.test(file)) return;
+    const key = file.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(file);
+  };
+  for (const entry of status.staged || []) add(entry);
+  for (const entry of status.unstaged || []) add(entry);
+  for (const entry of status.untracked || []) add(entry);
+  const dir = String(sourceFile || '').replace(/[^/]*$/, '');
+  files.sort((a, b) => {
+    if (a === sourceFile) return -1;
+    if (b === sourceFile) return 1;
+    const nearA = dir && a.startsWith(dir) ? 0 : 1;
+    const nearB = dir && b.startsWith(dir) ? 0 : 1;
+    return nearA - nearB || a.localeCompare(b);
+  });
+  return {
+    files: files.slice(0, SYMBOL_FILE_LIMIT),
+    limited: files.length > SYMBOL_FILE_LIMIT,
+  };
+}
+
+function editorOffsetAt(text, line, column) {
+  let at = 0;
+  for (let current = 1; current < line; current++) {
+    const next = text.indexOf('\n', at);
+    if (next < 0) return text.length;
+    at = next + 1;
+  }
+  return Math.min(text.length, at + Math.max(0, Number(column || 1) - 1));
+}
+
+function focusEditorMatch(match, symbol) {
+  const input = $('file-editor-text');
+  if (!input || !fileEditorState.open || fileEditorState.file !== match.file) return false;
+  const at = editorOffsetAt(input.value, Number(match.line) || 1, Number(match.column) || 1);
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(at, Math.min(input.value.length, at + symbol.length));
+  const style = getComputedStyle(input);
+  const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 12) * 1.55;
+  input.scrollTop = Math.max(0, (Math.max(1, Number(match.line) || 1) - 4) * lineHeight);
+  scheduleFileEditorStatus();
+  scheduleFileEditorHighlight();
+  return true;
+}
+
+async function openSymbolMatch(match, symbol, expectedRepo = state.repo, sourceContext = null) {
+  if (!match || !match.file || state.repo !== expectedRepo) return false;
+  if (sourceContext && match.file === sourceContext.file &&
+      (!fileEditorState.open || fileEditorState.repo !== expectedRepo ||
+       fileEditorState.file !== sourceContext.file ||
+       fileEditorBufferRevision !== sourceContext.revision)) {
+    toast(t('editor.sourceChanged'), 'warn');
+    return false;
+  }
+  if (fileEditorState.open && fileEditorState.repo === expectedRepo && fileEditorState.file === match.file) {
+    return focusEditorMatch(match, symbol);
+  }
+  // The search and an optional chooser are asynchronous. Never let a result produced for an
+  // old repository select a same-named file in the repository the user opened meanwhile.
+  if (state.repo !== expectedRepo) return false;
+  const staged = actualStageSide(match.file, false);
+  clearPicked();
+  bucket(staged).add(match.file);
+  picked.anchor = match.file;
+  picked.anchorStaged = staged;
+  if ((await selectFile(match.file, staged, false)) === false) return false;
+  if (state.repo !== expectedRepo) return false;
+  if (!state.selected || state.selected.file !== match.file) return false;
+  if (!fileEditorState.open) await openFileEditor();
+  if (state.repo !== expectedRepo || !fileEditorState.open || fileEditorState.repo !== expectedRepo) return false;
+  return focusEditorMatch(match, symbol);
+}
+
+function chooseSymbolMatch(matches, symbol, x, y, expectedRepo, sourceContext) {
+  if (!matches.length) return false;
+  if (matches.length === 1) {
+    openSymbolMatch(matches[0], symbol, expectedRepo, sourceContext).catch(() => {});
+    return true;
+  }
+  openContextMenu(x, y, matches.map((match) => ({
+    label: match.preview || `${symbol}()`,
+    hint: t('editor.definitionHint', { file: match.file, line: match.line }),
+    action: () => { openSymbolMatch(match, symbol, expectedRepo, sourceContext).catch(() => {}); },
+  })));
+  return true;
+}
+
+function paintSymbolNavigationHint(symbol = '') {
+  const hint = $('file-editor-nav-hint');
+  if (!hint) return;
+  hint.classList.toggle('searching', !!symbol);
+  hint.textContent = symbol ? t('editor.searchingSymbol', { symbol }) : t('editor.navHint');
+}
+
+async function navigateChangedSymbol(symbol, {
+  x = 12,
+  y = 12,
+  sourceFile = '',
+  currentText = null,
+} = {}) {
+  if (!SYMBOL_NAME_RE.test(symbol) || KEYWORDS.has(symbol)) return false;
+  const seq = ++symbolNavigationSeq;
+  const repo = state.repo;
+  const fromEditor = typeof currentText === 'string';
+  // Clear a previous in-flight label before any early return in this newer request.
+  paintSymbolNavigationHint();
+  const scope = changedCsharpFiles(sourceFile);
+  const files = scope.files;
+  if (!files.length) {
+    toast(t('editor.symbolNotFound', { symbol }), 'warn');
+    return false;
+  }
+  paintSymbolNavigationHint(symbol);
+  try {
+    const payload = { repo, symbol, files, scopeLimited: scope.limited };
+    if (typeof currentText === 'string' && sourceFile && files.includes(sourceFile)) {
+      payload.currentFile = sourceFile;
+      // Always identify the live buffer. If it is too large to send, main excludes the stale
+      // disk copy and still searches the other changed scripts with a limited-result warning.
+      if (currentText.length <= SYMBOL_CURRENT_TEXT_LIMIT) payload.currentText = currentText;
+    }
+    const result = await invoke('git:findWorkingSymbol', payload);
+    if (seq !== symbolNavigationSeq || repo !== state.repo) return false;
+    if (sourceFile) {
+      if (fromEditor) {
+        if (!fileEditorState.open || fileEditorState.repo !== repo || fileEditorState.file !== sourceFile ||
+            $('file-editor-text').value !== currentText) return false;
+      } else if (!state.selected || state.selected.file !== sourceFile) {
+        return false;
+      }
+    }
+    const matches = (result && result.matches) || [];
+    const sourceContext = fromEditor
+      ? { file: sourceFile, revision: fileEditorBufferRevision }
+      : null;
+    if (chooseSymbolMatch(matches, symbol, x, y, repo, sourceContext)) return true;
+    toast(t(result && result.limited ? 'editor.symbolSearchLimited' : 'editor.symbolNotFound', { symbol }), 'warn');
+    return false;
+  } finally {
+    if (seq === symbolNavigationSeq) paintSymbolNavigationHint();
+  }
+}
+
+async function navigateEditorSymbol(event) {
+  if (!fileEditorState.open || fileEditorState.saving) return false;
+  const input = $('file-editor-text');
+  const symbol = identifierAtEditorCaret(input);
+  if (!symbol) return false;
+  event.preventDefault();
+  return navigateChangedSymbol(symbol, {
+    x: event.clientX,
+    y: event.clientY,
+    sourceFile: fileEditorState.file,
+    currentText: input.value,
+  });
 }
 
 function renderDiff(container, text, hunkAction, claim) {
@@ -8488,10 +8846,12 @@ function wire() {
   const editorInput = $('file-editor-text');
   editorInput.oninput = () => {
     if (!fileEditorState.open || fileEditorState.saving) return;
+    fileEditorBufferRevision++;
     fileEditorState.dirty = true;
     $('file-editor-dirty').classList.remove('hidden');
     $('file-editor-save').disabled = false;
     scheduleFileEditorStatus();
+    scheduleFileEditorHighlight(true);
   };
   editorInput.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 's') {
@@ -8525,7 +8885,38 @@ function wire() {
     }
   });
   editorInput.addEventListener('keyup', scheduleFileEditorStatus);
-  editorInput.addEventListener('click', scheduleFileEditorStatus);
+  editorInput.addEventListener('click', (e) => {
+    scheduleFileEditorStatus();
+    if (e.ctrlKey || e.metaKey) navigateEditorSymbol(e).catch(() => {});
+  });
+  editorInput.addEventListener('scroll', () => scheduleFileEditorHighlight(), { passive: true });
+  editorInput.addEventListener('compositionstart', () => {
+    if (fileEditorHighlightState.frame) {
+      cancelAnimationFrame(fileEditorHighlightState.frame);
+      fileEditorHighlightState.frame = 0;
+    }
+    fileEditorHighlightState.composing = true;
+    paintFileEditorHighlight();
+  });
+  editorInput.addEventListener('compositionend', () => {
+    fileEditorHighlightState.composing = false;
+    scheduleFileEditorHighlight(true);
+  });
+  if (typeof ResizeObserver === 'function') {
+    fileEditorResizeObserver = new ResizeObserver(() => scheduleFileEditorHighlight());
+    fileEditorResizeObserver.observe($('file-editor-code'));
+  }
+  $('diff').addEventListener('click', (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    const target = e.target && e.target.closest ? e.target.closest('.tk-fn[data-symbol]') : null;
+    if (!target || !$('diff').contains(target)) return;
+    e.preventDefault();
+    navigateChangedSymbol(target.dataset.symbol, {
+      x: e.clientX,
+      y: e.clientY,
+      sourceFile: state.selected && state.selected.file,
+    }).catch(() => {});
+  });
   // Electron emits `will-prevent-unload` in main, where a native confirmation decides
   // whether closing/reloading may discard this buffer. Clean editors do not interfere.
   window.addEventListener('beforeunload', (e) => {

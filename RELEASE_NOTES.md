@@ -26,6 +26,57 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.1
+
+<!-- short
+- **IDE syntax colours now remain visible while editing working files.**
+- **Ctrl+click opens method declarations across changed C# scripts.**
+- **Dense generated code and repeated searches stay bounded and responsive.**
+-->
+
+<!-- short-ru
+- **Цвета синтаксиса IDE теперь сохраняются во время редактирования рабочих файлов.**
+- **Ctrl+клик открывает объявления методов в изменённых C#-скриптах.**
+- **Плотный сгенерированный код и повторный поиск остаются быстрыми и ограниченными.**
+-->
+
+<!-- ru
+- ⚡ **Встроенный редактор сохраняет подсветку JetBrains и Visual Studio во время ввода.**
+  Редактирование, выделение, undo, IME и сохранение по-прежнему выполняются обычным текстовым
+  полем, а отдельный виртуальный слой окрашивает только видимую часть. Переключение темы меняет
+  цвета сразу, не перечитывает файл и не теряет несохранённый текст. Очень большие или плотные
+  сгенерированные участки безопасно остаются обычным текстом вместо создания неограниченного
+  количества DOM-элементов.
+
+- **Ctrl+клик по вызову метода теперь открывает его объявление.** Поиск ограничен изменёнными
+  C#-файлами из Stage, Unstage и Untracked, учитывает текущий несохранённый буфер, предлагает
+  выбор для перегрузок и умеет переходить в другой скрипт. Поддерживаются многострочные методы,
+  generic, explicit-interface, tuple-return и конструкторы вложенных типов; комментарии и строки
+  не создают ложных результатов.
+
+- **Навигация остаётся безопасной и отзывчивой на больших наборах изменений.** Индекс, кэш,
+  размер файлов и число совпадений ограничены; новый поиск отменяет предыдущий после текущей
+  пачки. Результат не применяется после смены репозитория или правки буфера, а при более чем 200
+  скриптах интерфейс честно сообщает об ограниченной области поиска.
+-->
+
+- ⚡ **The built-in editor keeps JetBrains and Visual Studio syntax colours while typing.**
+  Editing, selection, undo, IME and Save still belong to the native textarea, while a separate
+  virtual layer colours only the visible slice. Switching themes recolours immediately without
+  rereading the file or losing unsaved text. Very large or token-dense generated regions fall
+  back to safe plain text instead of creating an unbounded number of DOM elements.
+
+- **Ctrl+click on a method call now opens its declaration.** Search is deliberately limited to
+  changed C# files in Stage, Unstage and Untracked, includes the live unsaved buffer, offers a
+  chooser for overloads and can move into another script. Multiline, generic, explicit-interface,
+  tuple-return and nested-type constructors are recognised; comments and strings do not produce
+  false results.
+
+- **Navigation stays safe and responsive across large change sets.** Index, cache, file-size and
+  match counts are bounded, and a newer search retires the previous one after its current batch.
+  Results cannot act after a repository switch or buffer edit, and a scope above 200 scripts is
+  reported honestly as limited rather than as a categorical not-found result.
+
 ## 0.36.0
 
 <!-- short
