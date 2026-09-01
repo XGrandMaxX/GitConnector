@@ -86,7 +86,11 @@ function toast(msg, type = '', action = null) {
     if (generation === toastGeneration) box.classList.add('hidden');
   }, visibleMs);
   // Anything shown in red or amber is worth keeping; a plain success toast is not.
-  if (type === 'err' || type === 'warn') logEvent(type, msg);
+  if (type === 'err' || type === 'warn') {
+    // A toast should stay short, while its durable event may need exact recovery data
+    // (for example the MR URL when Windows failed to open the browser).
+    logEvent(type, action && action.logMessage ? action.logMessage : msg);
+  }
 }
 
 /**
@@ -271,6 +275,7 @@ let autoClaiming = false;
 
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
 let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, installId: '', textScale: 90 };
+let appSettingsReady = Promise.resolve();
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
   // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
@@ -317,6 +322,7 @@ function applyLanguage(lang) {
   updateDiffLineActionBar();
   if (state.view === 'radar') renderTeamRadar();
   if (state.view === 'coord') renderConflictForecast();
+  if (!$('whatsnew-modal').classList.contains('hidden')) openWhatsNew();
 }
 
 const SETTINGS_PAGES = ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'];
@@ -1940,12 +1946,12 @@ async function openWhatsNew() {
   const body = $('whatsnew-body');
   const note = $('whatsnew-note');
   $('whatsnew-modal').classList.remove('hidden');
-  body.textContent = 'Loading…';
+  body.textContent = t('wn.loading');
   note.textContent = '';
   const res = await invoke('app:whatsNew').catch(() => null);
   const versions = (res && res.versions) || [];
   if (!versions.length) {
-    body.textContent = 'No release notes are available in this build.';
+    body.textContent = t('wn.none');
     return;
   }
   const current = (res && res.current) || '';
@@ -1987,7 +1993,7 @@ async function openWhatsNew() {
         (beta ? '<span class="wn-beta">beta</span>' : '') +
         (v.version === current ? '<span class="wn-now">' + esc(t('wn.installed')) + '</span>' : '') + '</div>' +
       (big.length
-        ? '<div class="wn-big-band"><div class="wn-band-title">Speed and optimisation</div>' +
+        ? '<div class="wn-big-band"><div class="wn-band-title">' + esc(t('wn.speedBand')) + '</div>' +
             big.map(item).join('') + '</div>'
         : '') +
       rest.map(item).join('') +
@@ -7101,37 +7107,51 @@ function wireUpdates() {
   // Clicking the backdrop closes it too - consistent with the other dialogs.
   modal.onclick = (e) => { if (e.target === modal) close(); };
 
-  window.api.on('update:available', (info) => {
+  window.api.on('update:available', async (info) => {
+    // Main can replay an update as soon as the window loads. Wait for the persisted
+    // language before choosing the note field, or a Russian window flashes English on
+    // every reopen merely because settings IPC lost a race with the updater event.
+    await appSettingsReady;
     showButtons();
     // Opened from Settings in the common case - get Settings out of the way rather
     // than stacking two dialogs.
     closeSettings();
     stage = 'available';
-    title.textContent = 'Update available';
-    ver.textContent = `Version ${info.version}`;
-    text.textContent = 'A newer version of GitConnector Desktop is available.';
+    title.textContent = t('upd.availableTitle');
+    ver.textContent = t('upd.version', { version: info.version });
+    text.textContent = t('upd.availableText');
     // Show only THIS version's section of the notes: the whole file would be a wall of
     // history, and what matters is what changed since the version you are running.
-    notesEl.innerHTML = formatNotes(info && info.releaseNotes, info && info.version);
+    const notes = window.i18n.getLanguage() === 'ru' && info && info.releaseNotesRu
+      ? info.releaseNotesRu
+      : info && info.releaseNotes;
+    notesEl.innerHTML = formatNotes(notes, info && info.version);
     notesEl.classList.toggle('hidden', !notesEl.textContent.trim());
     wrap.classList.add('hidden');
     fill.style.width = '0%';
-    go.textContent = 'Download and install';
+    go.textContent = t('ui.downloadInstall');
     go.disabled = false;
     open();
   });
 
-  window.api.on('update:progress', ({ percent }) => {
+  window.api.on('update:progress', async ({ percent }) => {
+    // Keep replayed updater events behind the same settings barrier as `available`.
+    // Otherwise a progress event can paint first, then the delayed available event can
+    // roll the dialog back to an enabled Download button.
+    await appSettingsReady;
     stage = 'downloading';
-    title.textContent = 'Downloading update';
-    text.textContent = 'You can keep working - this happens in the background.';
+    title.textContent = t('upd.downloadingTitle');
+    text.textContent = t('upd.downloadingText');
     wrap.classList.remove('hidden');
     fill.style.width = `${percent}%`;
     go.textContent = `${percent}%`;
     go.disabled = true;
   });
 
-  window.api.on('update:downloaded', ({ version }) => {
+  window.api.on('update:downloaded', async ({ version }) => {
+    // A download may finish while the window is closed. Its replay must use the saved
+    // language too, rather than briefly painting the default English strings on reopen.
+    await appSettingsReady;
     // No second question. Pressing "Download and install" already said install, and
     // asking again after the download is asking the same thing twice - the only new
     // information is that it is ready, which is not a decision.
@@ -7142,15 +7162,15 @@ function wireUpdates() {
     stage = 'installing';
     fill.style.width = '100%';
     wrap.classList.remove('hidden');
-    title.textContent = 'Update downloaded';
-    ver.textContent = `Version ${version}`;
-    text.textContent = 'Finishing up…';
+    title.textContent = t('upd.downloadedTitle');
+    ver.textContent = t('upd.version', { version });
+    text.textContent = t('upd.finishing');
     go.classList.add('hidden');
     $('update-later').classList.add('hidden');
     open();
     setTimeout(() => {
-      title.textContent = 'Installing update';
-      text.textContent = 'Restarting to finish the update.';
+      title.textContent = t('upd.installingTitle');
+      text.textContent = t('upd.restarting');
       wrap.classList.add('hidden');
     }, 1400);
     notesEl.classList.add('hidden');
@@ -7161,11 +7181,12 @@ function wireUpdates() {
 
   // While the updater waits for a git command to finish, say so on the button rather
   // than looking frozen.
-  window.api.on('update:waiting', () => {
+  window.api.on('update:waiting', async () => {
+    await appSettingsReady;
     if (stage === 'ready') {
       go.disabled = true;
-      go.textContent = 'Finishing…';
-      text.textContent = 'Waiting for a git operation to finish, then restarting.';
+      go.textContent = t('upd.finishingButton');
+      text.textContent = t('upd.waiting');
     }
   });
 
@@ -7176,7 +7197,7 @@ function wireUpdates() {
       // Only reached if it gave up waiting - it will install on quit instead.
       if (r && r.ok === false) {
         go.disabled = false;
-        go.textContent = 'Restart now';
+        go.textContent = t('upd.restartNow');
         close();
       }
       return;
@@ -7207,7 +7228,32 @@ function updateErrorText(st) {
   }
   if (st.lastErrorKind === 'proxy') return t('upd.proxy');
   if (st.lastErrorKind === 'network') return t('upd.network');
+  const known = {
+    'electron-updater is not available in this build': 'upd.errorComponentUnavailable',
+    'this build was made without an update token': 'upd.errorTokenMissing',
+    'the updater declined to run (is this a packaged build?)': 'upd.errorDeclined',
+  };
+  if (Object.prototype.hasOwnProperty.call(known, st.lastError)) return t(known[st.lastError]);
   return st.lastError;
+}
+
+/** Translate the human part of updater transfer diagnostics while preserving sizes. */
+function updateTransferText(value) {
+  const raw = String(value || '');
+  if (raw === 'full download (no usable diff)') return t('upd.transferFull');
+  const measured = /^(.+?) of (.+?) \((.+)\)$/.exec(raw);
+  return measured
+    ? t('upd.transferOf', { part: measured[1], total: measured[2], percent: measured[3] })
+    : raw;
+}
+
+function updateAgo(ts) {
+  const min = Math.max(0, Math.round((Date.now() - Number(ts || 0)) / 60000));
+  if (min < 1) return t('upd.justNow');
+  if (min < 60) return t('upd.minutesAgo', { n: min });
+  const hours = Math.round(min / 60);
+  if (hours < 48) return t('upd.hoursAgo', { n: hours });
+  return t('upd.daysAgo', { n: Math.round(hours / 24) });
 }
 
 /** Settings: show the running version and let the user check on demand. */
@@ -7225,17 +7271,18 @@ async function refreshVersionRow() {
   $('set-version').textContent = v || '';
   if (!st) return;
   if (!st.enabled) {
-    hint.textContent = 'Automatic updates are not available in this build.' + (st.lastError ? ` (${updateErrorText(st)})` : '');
+    hint.textContent = t('upd.autoUnavailable') + (st.lastError ? ` (${updateErrorText(st)})` : '');
     return;
   }
-  const last = st.lastSuccessfulCheckAt ? relTime(st.lastSuccessfulCheckAt).replace('active ', '') : 'never';
-  hint.textContent = `Checked automatically every few hours. Last successful check: ${last}.` +
-    (st.transfer ? ` Last download: ${st.transfer}.` : '');
+  const last = st.lastSuccessfulCheckAt ? updateAgo(st.lastSuccessfulCheckAt) : '—';
+  hint.textContent = t('upd.checked', { last }) +
+    (st.transfer ? ' ' + t('upd.lastDownload', { transfer: updateTransferText(st.transfer) }) : '');
   // When something is wrong, show what the updater actually did. Without this, "the
   // check does nothing" is unanswerable without shipping a debug build.
   if (st.lastError || !st.lastSuccessfulCheckAt) {
     const tail = (st.log || []).slice(-6).join('\n');
-    hint.textContent += (st.lastError ? `\nLast error: ${updateErrorText(st)}` : '') + (tail ? `\n${tail}` : '');
+    hint.textContent += (st.lastError ? '\n' + t('upd.lastError', { error: updateErrorText(st) }) : '') +
+      (tail ? `\n${tail}` : '');
     hint.style.whiteSpace = 'pre-wrap';
   } else {
     hint.style.whiteSpace = '';
@@ -7375,29 +7422,20 @@ async function openPushDialog() {
     rsel.appendChild(o);
   }
 
-  fillPushTargets();
   $('push-tags').checked = false;
   $('push-force').checked = false;
 
   // Merge-request options. GitLab creates the MR as part of the push, so this needs no
   // API token; on a non-GitLab host the options are simply ignored by the server.
   $('push-mr').checked = false;
+  $('push-mr-target').value = '';
   $('push-mr-title').value = '';
   $('push-mr-remove').checked = false;
   $('push-mr-opts').classList.add('hidden');
-  const mrSel = $('push-mr-target');
-  mrSel.innerHTML = '';
-  const integration =
-    (state.overview && state.overview.coordination && state.overview.coordination.integrationBranch) || 'main';
-  for (const full of state.pushRemoteBranches) {
-    const name = full.includes('/') ? full.slice(full.indexOf('/') + 1) : full;
-    if (name === bi.branch) continue; // a branch cannot be merged into itself
-    const o = document.createElement('option');
-    o.value = name;
-    o.textContent = name;
-    if (name === integration) o.selected = true;
-    mrSel.appendChild(o);
-  }
+  // This also builds the MR-target list for the selected remote and paints the actual
+  // two-step route. Do it after resetting the MR controls so a previous dialog opening
+  // cannot leak its checked state into this one.
+  fillPushTargets();
 
   $('push-modal').classList.remove('hidden');
 }
@@ -7407,6 +7445,58 @@ function pushUpstream() {
   const name = $('push-branch').value;
   const b = (state.pushLocal || []).find((x) => x.name === name);
   return b && b.upstream ? b.upstream : null;
+}
+
+/** The remote selected by the ordinary destination picker (MR reuses only its remote). */
+function selectedPushDestination() {
+  const value = $('push-to').value;
+  if (value === '__custom__') {
+    return {
+      remote: $('push-remote').value,
+      remoteBranch: $('push-remote-branch').value.trim() || $('push-branch').value,
+    };
+  }
+  return splitTarget(value);
+}
+
+/**
+ * MR targets belong to the selected remote, not to every remote in the application.
+ * Rebuild on source/remote changes, dedupe remote-tracking aliases and never suggest the
+ * source branch as its own target. The field remains editable: a narrow clone may know
+ * only origin/dev locally even though origin/main exists on the server, and opening this
+ * dialog must not add a network round-trip or mutate the user's fetch refspec.
+ */
+function fillPushMrTargets() {
+  const input = $('push-mr-target');
+  const list = $('push-mr-target-list');
+  if (!input || !list) return;
+  const previous = input.value.trim();
+  const source = $('push-branch').value;
+  const { remote } = selectedPushDestination();
+  const prefix = `${remote}/`;
+  const tracked = (state.pushRemoteBranches || [])
+    .filter((full) => full.startsWith(prefix))
+    .map((full) => full.slice(prefix.length))
+    .filter((name) => name && name !== source);
+  const integration =
+    (state.overview && state.overview.coordination && state.overview.coordination.integrationBranch) || 'main';
+  // Always lead with the configured integration branch, even when a single-branch
+  // refspec has not fetched it. The person can also type any other server branch.
+  const names = [...new Set([
+    ...(integration && integration !== source ? [integration] : []),
+    ...tracked,
+  ])];
+  list.innerHTML = '';
+  for (const name of names) {
+    const o = document.createElement('option');
+    o.value = name;
+    list.appendChild(o);
+  }
+  // `openPushDialog` clears the old value first, so reopening always defaults to the
+  // current integration branch. Rebuilds inside one open dialog preserve typed input.
+  input.value = previous && previous !== source ? previous : (names[0] || '');
+  const mrOn = $('push-mr').checked;
+  $('push-go').disabled = mrOn && (!input.value.trim() || input.value.trim() === source);
 }
 
 /** Rebuild the "To" list for the selected local branch. */
@@ -7431,6 +7521,7 @@ function fillPushTargets() {
   }
   add('__custom__', 'Custom…');
   if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  fillPushMrTargets();
   onPushTargetChange();
 }
 
@@ -7466,15 +7557,27 @@ function onPushTargetChange() {
   const branch = $('push-branch').value;
   const custom = v === '__custom__';
   $('push-custom-row').classList.toggle('hidden', !custom);
+  if (custom && !$('push-remote-branch').value.trim()) $('push-remote-branch').value = branch;
+  fillPushMrTargets();
+  const { remote, remoteBranch } = selectedPushDestination();
+
+  if ($('push-mr').checked) {
+    const target = $('push-mr-target').value;
+    $('push-hint').innerHTML = target
+      ? `<b>${esc(branch)}</b> → <b>${esc(remote)}/${esc(branch)}</b>` +
+        `<br><span class="muted">${esc(t('push.mrRoute', {
+          remote, source: branch, target,
+        }))}</span>`
+      : `<div class="push-warn">${esc(t('push.mrNoTarget', { remote }))}</div>`;
+    return;
+  }
+
   if (custom) {
-    if (!$('push-remote-branch').value.trim()) $('push-remote-branch').value = branch;
-    const target = $('push-remote-branch').value.trim() || branch;
     $('push-hint').innerHTML =
-      `<b>${esc(branch)}</b> → <b>${esc($('push-remote').value)}/${esc(target)}</b>` +
+      `<b>${esc(branch)}</b> → <b>${esc(remote)}/${esc(remoteBranch)}</b>` +
       `<br><span class="muted">created on the server if it does not exist yet</span>`;
     return;
   }
-  const { remote, remoteBranch } = splitTarget(v);
   const known = state.pushRemoteBranches.includes(v);
   const up = pushUpstream();
   // Two short lines beat one long sentence: what happens, then the caveats.
@@ -7528,6 +7631,11 @@ async function doPush() {
   const force = $('push-force').checked;
   const tags = $('push-tags').checked;
   const mergeRequest = $('push-mr').checked;
+  const mrTarget = mergeRequest ? $('push-mr-target').value.trim() : '';
+  if (mergeRequest && (!mrTarget || mrTarget === branch)) {
+    toast(t('push.mrInvalidTarget'), 'err');
+    return;
+  }
   // "Push onto dev" and "open a merge request into dev" are opposite instructions, and
   // both dropdowns list dev, so picking it in the wrong one asked for the first while
   // meaning the second. The first is also the destructive one - it puts your branch
@@ -7536,10 +7644,11 @@ async function doPush() {
   // A merge request always pushes the branch under its own name. There is nothing to
   // choose here, so nothing is asked.
   if (mergeRequest && remoteBranch !== branch) {
-    toast(`Pushing ${branch} under its own name - a merge request is how it reaches ${remoteBranch}`, 'ok');
+    toast(t('push.mrOwnBranch', {
+      branch, remote, target: mrTarget || remoteBranch,
+    }), 'ok');
     remoteBranch = branch;
   }
-  const mrTarget = mergeRequest ? $('push-mr-target').value : '';
   const mrTitle = mergeRequest ? $('push-mr-title').value.trim() : '';
   const mrRemoveSource = mergeRequest && $('push-mr-remove').checked;
   // Track the branch we just pushed to, unless it already has an upstream.
@@ -7567,12 +7676,25 @@ async function doPush() {
     // GitLab had prefilled from the branch's last commit, which is why the title and
     // description looked like somebody else's work.
     const url = (mergeRequest && r.mrUrl) || '';
+    if (mergeRequest && r.mrWarning) {
+      termWrite(t('push.mrServerWarning', { warning: r.mrWarning }), 'err');
+    }
     if (url) {
-      termWrite(`merge request: ${url}`, 'ok');
-      toast('Pushed - opening the merge request', 'ok');
-      await invoke('app:openExternal', { url }).catch(() => {
-        toast(`Pushed. Merge request: ${url}`, 'ok');
-      });
+      const opensForm = /\/merge_requests\/new(?:[/?]|$)/.test(url);
+      termWrite(`${opensForm ? 'merge request form' : 'merge request'}: ${url}`, 'ok');
+      toast(t(opensForm ? 'push.mrOpeningForm' : 'push.mrOpening'), 'ok');
+      try {
+        await invoke('app:openExternal', { url });
+      } catch {
+        // The push is already safely on the server. Keep the exact URL in the log and
+        // offer a one-click copy so a broken Windows browser association does not turn
+        // a successful MR flow into a dead end.
+        toast(t('push.mrBrowserFailed'), 'warn', {
+          label: t('push.copyMrLink'),
+          run: () => copyText(url, t('push.mrLinkCopied')),
+          logMessage: `${t('push.mrBrowserFailed')} ${url}`,
+        });
+      }
     } else {
       // The link is still worth keeping where it can be found, just not acted on.
       if (r.mrUrl) termWrite(`merge request (if you want one): ${r.mrUrl}`, '');
@@ -7770,7 +7892,13 @@ function wire() {
   $("commit-subject").onblur = () => setTimeout(closeSuggestions, 120);
   $("commit-msg").oninput = saveDraft;
   wireTerminal();
-  $('push-mr').onchange = (e) => $('push-mr-opts').classList.toggle('hidden', !e.target.checked);
+  $('push-mr').onchange = (e) => {
+    $('push-mr-opts').classList.toggle('hidden', !e.target.checked);
+    fillPushMrTargets();
+    onPushTargetChange();
+  };
+  $('push-mr-target').onchange = onPushTargetChange;
+  $('push-mr-target').oninput = onPushTargetChange;
   $('btn-rules-save').onclick = saveRules;
   // Settings modal
   $('btn-settings').onclick = openSettings;
@@ -7874,7 +8002,7 @@ function wire() {
   $('set-check-update').onclick = async (e) => {
     const btn = e.target;
     btn.disabled = true;
-    btn.textContent = 'Checking…';
+    btn.textContent = t('upd.checking');
     let st = null;
     try {
       st = await invoke('update:check');
@@ -7882,7 +8010,7 @@ function wire() {
       /* invoke already reported it */
     }
     btn.disabled = false;
-    btn.textContent = 'Check for updates';
+    btn.textContent = t('ui.checkUpdates');
     // If an update exists, the dialog opens on its own via the update:available event.
     // Everything else has to say SOMETHING - a button that silently does nothing is the
     // single most confusing outcome, and it was possible here whenever the updater was
@@ -7890,20 +8018,19 @@ function wire() {
     const hint = $('set-update-hint');
     hint.style.whiteSpace = 'pre-wrap';
     if (!st) {
-      hint.textContent = 'The update check could not be started. Reopen the app and try again.';
+      hint.textContent = t('upd.checkStartFailed');
     } else if (!st.enabled) {
-      hint.textContent =
-        'Automatic updates are turned off in this build' +
-        (st.lastError ? ` (${updateErrorText(st)})` : '') +
-        '.\nAsk for a fresh installer - the one you have cannot update itself.';
+      hint.textContent = t('upd.autoOff', {
+        error: st.lastError ? ` (${updateErrorText(st)})` : '',
+      });
     } else if (st.available) {
-      hint.textContent = `Version ${st.available.version} is available.`;
+      hint.textContent = t('upd.availableVersion', { version: st.available.version });
     } else if (st.lastError) {
-      hint.textContent = `Could not check: ${updateErrorText(st)}` + tailOf(st);
+      hint.textContent = t('upd.couldNotCheck', { error: updateErrorText(st) }) + tailOf(st);
     } else if (!st.lastSuccessfulCheckAt) {
-      hint.textContent = 'The check did not complete.' + tailOf(st);
+      hint.textContent = t('upd.checkIncomplete') + tailOf(st);
     } else {
-      hint.textContent = 'You are on the latest version.';
+      hint.textContent = t('upd.latest');
     }
   };
   $('ho-close').onclick = closeHandoff;
@@ -7991,7 +8118,8 @@ function wire() {
 
 // Splitters wait for the saved sizes to arrive, otherwise the first paint would use
 // defaults and then jump.
-loadAppSettings().then(() => {
+appSettingsReady = loadAppSettings();
+appSettingsReady.then(() => {
   wireSplitters();
   wireTooltips();
   wireStallWatch();

@@ -244,27 +244,45 @@ async function main() {
   console.log(`  ok: ${exeName}, sha512 verified`);
 
   {
-    // electron-updater surfaces latest.yml's releaseNotes as info.releaseNotes, which is
-    // the only channel the update dialog has. A block scalar keeps the line breaks.
+    // Keep releaseNotes in English for older installed clients. Current clients also read
+    // the additive releaseNotesRu field and select it when the interface is Russian.
+    // electron-updater preserves unknown manifest fields on updateInfo, so this does not
+    // need a second feed or break clients that predate localization.
     const { compactNotes } = require('./release-notes');
     const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
-    const shortNotes = compactNotes(md, version);
-    if (!shortNotes) die('RELEASE_NOTES.md has no usable "## ' + version + '" section.');
-    const indented = shortNotes.split('\n').map((l) => '  ' + l).join('\n');
-    fs.writeFileSync(ymlPath, yml.replace(/\s*$/, '') + '\nreleaseNotes: |\n' + indented + '\n');
+    const shortNotes = compactNotes(md, version, 'en');
+    const shortNotesRu = compactNotes(md, version, 'ru');
+    if (!shortNotes) die('RELEASE_NOTES.md has no usable English notes for "## ' + version + '".');
+    if (!shortNotesRu) die('RELEASE_NOTES.md has no usable Russian notes for "## ' + version + '".');
+    const yamlBlock = (key, value) =>
+      key + ': |\n' + value.split('\n').map((l) => '  ' + l).join('\n') + '\n';
+    fs.writeFileSync(ymlPath, yml.replace(/\s*$/, '') + '\n' +
+      yamlBlock('releaseNotes', shortNotes) + yamlBlock('releaseNotesRu', shortNotesRu));
 
     // Read back what was written. The first version of this shipped the WHOLE
     // RELEASE_NOTES.md, because two of the three references still named the outer
     // variable - and nothing checked, so it went out.
     const back = fs.readFileSync(ymlPath, 'utf8');
-    const at = back.indexOf('releaseNotes: |');
-    const written = back.slice(at + 'releaseNotes: |'.length).replace(/^\n/, '')
-      .split('\n').map((l) => l.replace(/^ {2}/, '')).join('\n').trim();
-    if (back.split('releaseNotes:').length - 1 !== 1) die('latest.yml ended up with more than one releaseNotes key.');
+    const readBlock = (key) => {
+      const lines = back.split(/\r?\n/);
+      const at = lines.indexOf(key + ': |');
+      if (at < 0) return '';
+      const value = [];
+      for (let i = at + 1; i < lines.length && /^ {2}/.test(lines[i]); i++) value.push(lines[i].slice(2));
+      return value.join('\n').trim();
+    };
+    const written = readBlock('releaseNotes');
+    const writtenRu = readBlock('releaseNotesRu');
+    if ((back.match(/^releaseNotes:/gm) || []).length !== 1) die('latest.yml ended up with more than one releaseNotes key.');
+    if ((back.match(/^releaseNotesRu:/gm) || []).length !== 1) die('latest.yml ended up with more than one releaseNotesRu key.');
     if (written !== shortNotes) die('the notes written into latest.yml are not the ones that were built.');
+    if (writtenRu !== shortNotesRu) die('the Russian notes written into latest.yml are not the ones that were built.');
     if (written.length > 300) die(`the notes in the feed are ${written.length} characters; the dialog shows 300.`);
-    console.log(`  notes in the feed (${written.length} chars):`);
+    if (writtenRu.length > 300) die(`the Russian notes in the feed are ${writtenRu.length} characters; the dialog shows 300.`);
+    console.log(`  English notes in the feed (${written.length} chars):`);
     for (const l of shortNotes.split('\n')) console.log('    ' + l);
+    console.log(`  Russian notes in the feed (${writtenRu.length} chars):`);
+    for (const l of shortNotesRu.split('\n')) console.log('    ' + l);
   }
 
   step(7, 'Smoke test the built app');

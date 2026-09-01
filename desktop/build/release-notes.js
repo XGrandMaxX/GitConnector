@@ -16,6 +16,21 @@
 const MAX_CHARS = 300;
 const MAX_ITEMS = 6;
 
+/** Does a compact authored lead contain enough Russian to be a real translation? */
+function readsRussianSummary(s) {
+  const cyr = (String(s).match(/[Ѐ-ӿ]/g) || []).length;
+  const lat = (String(s).match(/[A-Za-z]/g) || []).length;
+  // Technical product names may stay Latin, but a pure English copy must never pass.
+  return cyr >= 5 && cyr > (cyr + lat) * 0.25;
+}
+
+/** Stronger inverse check for EN leads, which may legitimately quote a Russian UI label. */
+function readsPredominantlyRussianSummary(s) {
+  const cyr = (String(s).match(/[Ѐ-ӿ]/g) || []).length;
+  const lat = (String(s).match(/[A-Za-z]/g) || []).length;
+  return cyr >= 5 && cyr > (cyr + lat) * 0.55;
+}
+
 /** Flatten anything that is not plain punctuation. */
 function plain(s) {
   return String(s)
@@ -56,27 +71,30 @@ function leadOf(bullet) {
 }
 
 /**
- * The English list for the dialog, taken from the "<!-- en ... -->" block that each
- * version's section carries.
- *
- * The app is in English; RELEASE_NOTES.md is in Russian because it is written for the
- * person running the release. Rather than translate prose at build time - which is how
- * you end up shipping a machine translation of your own changelog - each section states
- * its own short English list, right next to the long Russian one so the two cannot drift
- * apart unnoticed.
+ * The deliberately compact English list for the update dialog. Each language is authored
+ * beside the full notes rather than translated at build time, so the two UI locales remain
+ * predictable and reviewable.
  */
 function englishBlock(markdown, version) {
   const body = sectionFor(markdown, version);
   // `short` is the current name; `en` is what it was called while the long prose was
   // Russian and this block was the only English in the file. Both are read, because the
   // older sections are still in the file and still have to parse.
-  const m = /<!--\s*(?:short|en)\s*([\s\S]*?)-->/.exec(body);
+  const m = /<!--\s*(?:short|en)(?=\s)\s*([\s\S]*?)-->/.exec(body);
+  return m ? m[1] : '';
+}
+
+/** The deliberately compact Russian list for the update dialog. */
+function russianShortBlock(markdown, version) {
+  const body = sectionFor(markdown, version);
+  const m = /<!--\s*(?:short-ru|ru-short)(?=\s)\s*([\s\S]*?)-->/.exec(body);
   return m ? m[1] : '';
 }
 
 /**
  * @param {string} markdown  the whole RELEASE_NOTES.md
  * @param {string} version   e.g. "0.6.2"
+ * @param {'en'|'ru'} language
  * @returns {string} "Changes:\n-item\n-item", at most MAX_CHARS characters, or ''
  */
 /** Top-level bullets only: an indented line is a sub-point of the bullet above it. */
@@ -98,8 +116,9 @@ function topBullets(body) {
   return bullets;
 }
 
-function compactNotes(markdown, version) {
-  const body = englishBlock(markdown, version);
+function compactNotes(markdown, version, language = 'en') {
+  const lang = language === 'ru' ? 'ru' : 'en';
+  const body = lang === 'ru' ? russianShortBlock(markdown, version) : englishBlock(markdown, version);
   if (!body) return '';
 
   const bullets = topBullets(body);
@@ -107,7 +126,7 @@ function compactNotes(markdown, version) {
   const items = bullets.map(leadOf).filter(Boolean).slice(0, MAX_ITEMS);
   if (!items.length) return '';
 
-  const header = 'Changes:';
+  const header = lang === 'ru' ? 'Изменения:' : 'Changes:';
   const out = [];
   let used = header.length;
   for (const it of items) {
@@ -145,9 +164,8 @@ function versionsIn(markdown) {
 /**
  * The changelog as data, for the What's new panel.
  *
- * The long Russian prose is what ships here, not the `<!-- en -->` list: that one exists
- * to fit a 300-character update dialog, while this panel has room for the real thing -
- * and the real thing is what someone opens a changelog to read.
+ * The full English and Russian prose ships here, not either compact list: those exist to
+ * fit the 300-character update dialog, while this panel has room for the real changelog.
  *
  * A bullet starting with the highlight marker is called out separately. It is authored,
  * never guessed: "is this a big one" is a judgement about the change, and a keyword
@@ -175,7 +193,7 @@ function itemOf(raw) {
 /** The `<!-- ru ... -->` block of a section, if it has one. */
 function russianBlock(markdown, version) {
   const body = sectionFor(markdown, version);
-  const m = /<!--\s*ru\s*([\s\S]*?)-->/.exec(body);
+  const m = /<!--\s*ru(?=\s)\s*([\s\S]*?)-->/.exec(body);
   return m ? m[1] : '';
 }
 
@@ -202,5 +220,7 @@ function parseVersions(markdown, limit = 5) {
 
 module.exports = {
   compactNotes, sectionFor, englishBlock, leadOf, plain, topBullets,
-  versionsIn, parseVersions, russianBlock, HIGHLIGHT, MAX_CHARS,
+  versionsIn, parseVersions, russianBlock, russianShortBlock,
+  readsRussianSummary, readsPredominantlyRussianSummary,
+  HIGHLIGHT, MAX_CHARS,
 };

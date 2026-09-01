@@ -82,6 +82,11 @@ const CANNED = {
   ] },
   'git:diff': { text: '', staged: false },
   'git:push': { ok: true, mrUrl: '' },
+  'git:branches': {
+    local: [{ name: 'dev', current: true, upstream: 'origin/dev' }],
+    remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
+  },
+  'git:remoteInfo': [{ name: 'origin', url: 'https://gitlab.com/ashen-depths/ashen-swarm.git' }],
   'git:aheadBehind': { ref: 'origin/dev', behind: 3, ahead: 2 },
   'git:stashPush': { ok: true, sha: 'abc1234' },
   'git:stashConflicts': [],
@@ -121,10 +126,15 @@ CANNED['app:whatsNew'].versions = [{
     { title: 'Something got faster', body: 'measured', highlight: true },
     { title: 'Something got fixed', body: 'also measured', highlight: false },
   ],
+  itemsRu: [
+    { title: 'Что-то стало быстрее', body: 'это измерено', highlight: true },
+    { title: 'Что-то исправлено', body: 'это тоже проверено', highlight: false },
+  ],
 }, {
   // A prerelease alongside it: the panel has to mark this one and leave 9.9.9 alone.
   version: '9.9.0-beta.1',
   items: [{ title: 'Something untested', body: 'shipped as a beta', highlight: false }],
+  itemsRu: [{ title: 'Что-то ещё не обкатано', body: 'выпущено как beta', highlight: false }],
 }].concat(CANNED['app:whatsNew'].versions || []);
 // One transparent pixel: enough to prove a real picture replaces the initial.
 CANNED['app:avatars'] = {
@@ -139,6 +149,10 @@ let installBuildCalls = 0; let lastInstallFile = null;
 let lastStashFiles = null;
 let setRemoteUrlCalls = [];
 let readFileCalls = [];
+let pushCalls = [];
+let openExternalCalls = [];
+let openExternalFailure = false;
+const eventListeners = new Map();
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
@@ -158,6 +172,16 @@ contextBridge.exposeInMainWorld('probe', {
   readFileCalls: () => readFileCalls.slice(),
   resetReadFileCalls: () => { readFileCalls = []; },
   resetSetRemoteUrlCalls: () => { setRemoteUrlCalls = []; },
+  pushCalls: () => pushCalls.slice(),
+  openExternalCalls: () => openExternalCalls.slice(),
+  resetPushProbe: () => { pushCalls = []; openExternalCalls = []; openExternalFailure = false; },
+  setPushResult: (result) => { CANNED['git:push'] = result; },
+  setOpenExternalFailure: (failed) => { openExternalFailure = !!failed; },
+  // The real preload forwards updater events from ipcRenderer. Keep the same subscription
+  // shape here, but let the smoke driver emit a payload deterministically.
+  emit: (channel, payload) => Promise.all(
+    Array.from(eventListeners.get(channel) || []).map((cb) => Promise.resolve(cb(payload)))
+  ),
 });
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch, payload) => {
@@ -172,12 +196,23 @@ contextBridge.exposeInMainWorld('api', {
     if (ch === 'git:fullFile') fullFileCalls++;
     if (ch === 'git:unstage') unstageCalls++;
     if (ch === 'git:stashPush') { stashPushCalls++; }
+    if (ch === 'git:push') { pushCalls.push(payload); }
+    if (ch === 'app:openExternal') {
+      openExternalCalls.push(payload && payload.url);
+      return Promise.resolve(openExternalFailure
+        ? { ok: false, error: 'Windows refused the browser launch' }
+        : { ok: true, data: { ok: true } });
+    }
     if (ch === 'git:setRemoteUrl') { setRemoteUrlCalls.push(payload && payload.url); }
     if (ch === 'update:installBuild') { installBuildCalls++; lastInstallFile = payload && payload.file; }
     if (ch === 'update:installBuild') return Promise.resolve({ ok: true, data: { ok: true } });
     return Promise.resolve({ ok: true, data: ch in CANNED ? CANNED[ch] : null });
   },
-  on: () => () => {},
+  on: (channel, cb) => {
+    if (!eventListeners.has(channel)) eventListeners.set(channel, new Set());
+    eventListeners.get(channel).add(cb);
+    return () => eventListeners.get(channel).delete(cb);
+  },
   pollNow: () => { pollNowCalls++; },
   setActiveRepo: () => {},
   pickFolder: () => Promise.resolve({ ok: true, data: null }),
@@ -240,7 +275,67 @@ const DRIVE_FOCUS = `(async () => {
     betaHead.querySelector('.wn-num').classList.contains('beta'));
   seen.wnStableUnbadged = !!(stableHead && !stableHead.querySelector('.wn-beta') &&
     !stableHead.querySelector('.wn-num').classList.contains('beta'));
+  seen.wnEnSynthetic = stableHead ? stableHead.textContent : '';
+  seen.wnEnBand = stableHead && stableHead.querySelector('.wn-band-title')
+    ? stableHead.querySelector('.wn-band-title').textContent : '';
   closeWhatsNew();
+
+  // The same baked object carries both languages. Switching the interface must select
+  // itemsRu, including the deliberately highlighted item and the surrounding panel text.
+  const savedLanguage = appCfg.language || 'en';
+  appCfg.language = 'ru';
+  applyLanguage('ru');
+  await openWhatsNew();
+  await frames(2);
+  const ruStableHead = headOf('9.9.9');
+  seen.wnRuSynthetic = ruStableHead ? ruStableHead.textContent : '';
+  seen.wnRuBand = ruStableHead && ruStableHead.querySelector('.wn-band-title')
+    ? ruStableHead.querySelector('.wn-band-title').textContent : '';
+  seen.wnRuTitle = document.querySelector('#whatsnew-modal .modal-head span')
+    ? document.querySelector('#whatsnew-modal .modal-head span').textContent : '';
+  seen.wnRuClose = document.getElementById('whatsnew-ok').textContent;
+  closeWhatsNew();
+
+  // Drive the real update subscriptions. A localized feed gives a Russian client its
+  // additive releaseNotesRu field; English keeps using the standard field, and a feed
+  // predating releaseNotesRu falls back to English instead of showing an empty box.
+  const updateSnapshot = () => ({
+    title: document.getElementById('update-title').textContent,
+    version: document.getElementById('update-version').textContent,
+    text: document.getElementById('update-text').textContent,
+    notes: document.getElementById('update-notes').textContent,
+    go: document.getElementById('update-go').textContent,
+    later: document.getElementById('update-later').textContent,
+    visible: !document.getElementById('update-modal').classList.contains('hidden'),
+  });
+  const bilingualUpdate = {
+    version: '9.8.7',
+    releaseNotes: ['Changes:', '-English update marker'].join(String.fromCharCode(10)),
+    releaseNotesRu: ['Изменения:', '-Русский маркер обновления'].join(String.fromCharCode(10)),
+  };
+  await window.probe.emit('update:available', bilingualUpdate);
+  await frames(3);
+  seen.updateRu = updateSnapshot();
+  document.getElementById('update-later').click();
+
+  appCfg.language = 'en';
+  applyLanguage('en');
+  await window.probe.emit('update:available', bilingualUpdate);
+  await frames(3);
+  seen.updateEn = updateSnapshot();
+  document.getElementById('update-later').click();
+
+  appCfg.language = 'ru';
+  applyLanguage('ru');
+  await window.probe.emit('update:available', {
+    version: '9.8.6',
+    releaseNotes: ['Changes:', '-English fallback marker'].join(String.fromCharCode(10)),
+  });
+  await frames(3);
+  seen.updateRuFallback = updateSnapshot();
+  document.getElementById('update-later').click();
+  appCfg.language = savedLanguage;
+  applyLanguage(savedLanguage);
 
   // Coordination keeps itself current: opening the tab syncs at once rather than
   // waiting out an interval, and leaving it stops the timer - a window parked on
@@ -276,12 +371,88 @@ const DRIVE_FOCUS = `(async () => {
   document.getElementById('diff-mode').click(); // back to hunks for the rest of the run
   await frames(3);
 
-  // A successful push fires a lock sync behind it - pushed means shared, and the
-  // claims should let go without waiting for a poll.
+  // ---- executable merge-request flow ----
+  // Drive the real dialog and doPush(), not a source-code regexp. The ordinary Push
+  // destination deliberately says origin/main: once MR is enabled, main is the target
+  // while dev must still be pushed under its own remote name.
+  const mrUrl = 'https://gitlab.com/ashen-depths/ashen-swarm/-/merge_requests/new?' +
+    'merge_request%5Bsource_branch%5D=dev&merge_request%5Btarget_branch%5D=main';
+  const configurePush = async (mergeRequest) => {
+    state.overview.branch = { branch: 'dev', ahead: 2, behind: 0, upstream: 'origin/dev' };
+    state.overview.coordination = Object.assign({}, state.overview.coordination || {}, {
+      initialized: true, integrationBranch: 'main', mine: [], others: [], queue: [],
+    });
+    await openPushDialog();
+    document.getElementById('push-branch').value = 'dev';
+    fillPushTargets();
+    document.getElementById('push-to').value = 'origin/main';
+    document.getElementById('push-to').dispatchEvent(new Event('change', { bubbles: true }));
+    const mr = document.getElementById('push-mr');
+    mr.checked = !!mergeRequest;
+    mr.dispatchEvent(new Event('change', { bubbles: true }));
+    if (mergeRequest) {
+      document.getElementById('push-mr-target').value = 'main';
+      onPushTargetChange();
+    }
+  };
+
+  // A narrow clone may have fetched only origin/dev. The MR target is deliberately an
+  // editable combo: it should still default to the configured integration branch without
+  // waiting on the network or broadening the user's fetch refspec.
+  await openPushDialog();
+  state.pushRemoteBranches = ['origin/dev'];
+  document.getElementById('push-mr-target').value = '';
+  fillPushMrTargets();
+  seen.narrowMrTarget = {
+    tag: document.getElementById('push-mr-target').tagName,
+    value: document.getElementById('push-mr-target').value,
+  };
+  document.getElementById('push-mr-target').value = 'release/old';
+  closePush();
+  await openPushDialog();
+  seen.reopenedMrTarget = document.getElementById('push-mr-target').value;
+  closePush();
+
   window.probe.resetSyncCalls();
+  await configurePush(true);
+  window.probe.resetPushProbe();
+  window.probe.setPushResult({ ok: true, mrUrl: mrUrl });
   await doPush();
   await frames(6);
   seen.syncAfterPush = window.probe.syncCalls();
+  seen.mrPushCalls = window.probe.pushCalls();
+  seen.mrOpenCalls = window.probe.openExternalCalls();
+
+  // GitLab can print its standing new-MR hint on an ordinary push. It must remain
+  // inert unless the person explicitly checked Create merge request.
+  await configurePush(false);
+  window.probe.resetPushProbe();
+  window.probe.setPushResult({ ok: true, mrUrl: mrUrl });
+  await doPush();
+  await frames(3);
+  seen.plainPushCalls = window.probe.pushCalls();
+  seen.plainOpenCalls = window.probe.openExternalCalls();
+
+  // The main process reports shell.openExternal rejection through the normal IPC
+  // envelope. The pushed branch is already safe, so the renderer must stay alive and
+  // offer the exact URL as a one-click copy action.
+  await configurePush(true);
+  window.probe.resetPushProbe();
+  window.probe.setPushResult({ ok: true, mrUrl: mrUrl });
+  window.probe.setOpenExternalFailure(true);
+  const errorsBeforeMrBrowser = (window.__errors || []).length;
+  await doPush();
+  await frames(3);
+  const copyMr = document.getElementById('toast-action');
+  seen.mrBrowserFailure = {
+    opens: window.probe.openExternalCalls(),
+    actionVisible: !!copyMr && !copyMr.classList.contains('hidden'),
+    actionText: copyMr ? copyMr.textContent : '',
+    toastText: (document.getElementById('toast-message').textContent || ''),
+    eventLog: eventLog.map((item) => item.message),
+    errors: (window.__errors || []).slice(errorsBeforeMrBrowser),
+  };
+  window.probe.setOpenExternalFailure(false);
 
   document.getElementById('branch-modal').classList.add('hidden');
   openBranchDialog();
@@ -1563,6 +1734,43 @@ app.whenReady().then(async () => {
     check('switching back restores English',
       L.enLabel === 'Coordination' && L.enPlaceholder === 'Commit subject',
       JSON.stringify([L.enLabel, L.enPlaceholder]));
+
+    check('What\'s new uses English items in an English window',
+      /Something got faster/.test(focusSeen.wnEnSynthetic || '') &&
+      !/Что-то стало быстрее/.test(focusSeen.wnEnSynthetic || ''),
+      JSON.stringify(focusSeen.wnEnSynthetic));
+    check('What\'s new uses itemsRu in a Russian window',
+      /Что-то стало быстрее/.test(focusSeen.wnRuSynthetic || '') &&
+      !/Something got faster/.test(focusSeen.wnRuSynthetic || ''),
+      JSON.stringify(focusSeen.wnRuSynthetic));
+    check('the Russian What\'s new heading, button and speed band are localized',
+      focusSeen.wnRuTitle === 'Что нового' && focusSeen.wnRuClose === 'Закрыть' &&
+      focusSeen.wnRuBand === 'Скорость и оптимизация' &&
+      focusSeen.wnEnBand === 'Speed and optimisation',
+      JSON.stringify({ title: focusSeen.wnRuTitle, close: focusSeen.wnRuClose,
+        ruBand: focusSeen.wnRuBand, enBand: focusSeen.wnEnBand }));
+
+    const updateRu = focusSeen.updateRu || {};
+    check('a Russian update dialog selects releaseNotesRu',
+      updateRu.visible === true && /Русский маркер обновления/.test(updateRu.notes || '') &&
+      !/English update marker/.test(updateRu.notes || ''), JSON.stringify(updateRu));
+    check('the Russian update heading, copy and buttons are localized',
+      updateRu.title === 'Доступно обновление' && updateRu.version === 'Версия 9.8.7' &&
+      cyr(updateRu.text) && updateRu.go === 'Скачать и установить' && updateRu.later === 'Позже',
+      JSON.stringify(updateRu));
+
+    const updateEn = focusSeen.updateEn || {};
+    check('an English update dialog keeps using standard releaseNotes',
+      updateEn.visible === true && /English update marker/.test(updateEn.notes || '') &&
+      !/Русский маркер обновления/.test(updateEn.notes || '') &&
+      updateEn.title === 'Update available' && updateEn.version === 'Version 9.8.7' &&
+      updateEn.go === 'Download and install' && updateEn.later === 'Later',
+      JSON.stringify(updateEn));
+
+    const fallback = focusSeen.updateRuFallback || {};
+    check('a Russian client falls back to English notes from an older feed',
+      fallback.visible === true && fallback.title === 'Доступно обновление' &&
+      /English fallback marker/.test(fallback.notes || ''), JSON.stringify(fallback));
   }
   {
     const m = (out.branchMenu || []).map((i) => i.label);
@@ -1810,6 +2018,39 @@ app.whenReady().then(async () => {
     JSON.stringify({ shown: focusSeen && focusSeen.refusalShown, offer: focusSeen && focusSeen.refusalOffersExplorer }));
   check('a push is followed by a lock sync',
     focusSeen && focusSeen.syncAfterPush >= 1, JSON.stringify(focusSeen && focusSeen.syncAfterPush));
+  {
+    const mrCalls = (focusSeen && focusSeen.mrPushCalls) || [];
+    const payload = mrCalls[0] || {};
+    check('MR dev → origin/main pushes dev under its own remote branch and targets main',
+      mrCalls.length === 1 && payload.branch === 'dev' && payload.remote === 'origin' &&
+      payload.remoteBranch === 'dev' && payload.mergeRequest === true && payload.mrTarget === 'main',
+      JSON.stringify(mrCalls));
+    check('a GitLab new-MR URL is opened exactly once',
+      (focusSeen.mrOpenCalls || []).length === 1 &&
+      /\/-\/merge_requests\/new\?/.test(focusSeen.mrOpenCalls[0] || ''),
+      JSON.stringify(focusSeen.mrOpenCalls));
+
+    check('a narrow clone still offers its integration branch as an editable MR target',
+      focusSeen.narrowMrTarget && focusSeen.narrowMrTarget.tag === 'INPUT' &&
+      focusSeen.narrowMrTarget.value === 'main', JSON.stringify(focusSeen.narrowMrTarget));
+    check('reopening Push resets a stale MR target to the integration branch',
+      focusSeen.reopenedMrTarget === 'main', JSON.stringify(focusSeen.reopenedMrTarget));
+
+    const plainCalls = (focusSeen && focusSeen.plainPushCalls) || [];
+    check('an ordinary push never opens GitLab even when push output contains an MR hint',
+      plainCalls.length === 1 && plainCalls[0].mergeRequest === false &&
+      (focusSeen.plainOpenCalls || []).length === 0,
+      JSON.stringify({ push: plainCalls, opens: focusSeen.plainOpenCalls }));
+
+    const failedOpen = (focusSeen && focusSeen.mrBrowserFailure) || {};
+    const failedMrUrl = (failedOpen.opens || [])[0] || '';
+    check('a rejected browser launch offers Copy MR link without crashing',
+      (failedOpen.opens || []).length === 1 && failedOpen.actionVisible === true &&
+      /copy|копир/i.test(failedOpen.actionText || '') &&
+      !!failedMrUrl && (failedOpen.eventLog || []).some((message) => String(message).includes(failedMrUrl)) &&
+      Array.isArray(failedOpen.errors) && failedOpen.errors.length === 0,
+      JSON.stringify(failedOpen));
+  }
 
   check('opening Coordination syncs immediately',
     focusSeen && focusSeen.syncOnOpen >= 1, JSON.stringify(focusSeen && focusSeen.syncOnOpen));

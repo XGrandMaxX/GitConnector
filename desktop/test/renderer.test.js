@@ -31,6 +31,10 @@ const R = path.join(__dirname, '..', 'src', 'renderer');
 const APP = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
 const HTML = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
 const APP_SETTINGS = fs.readFileSync(path.join(R, '..', 'main', 'app-settings.js'), 'utf8');
+const UPDATER = fs.readFileSync(path.join(R, '..', 'main', 'updater.js'), 'utf8');
+const MAIN = fs.readFileSync(path.join(R, '..', 'main', 'main.js'), 'utf8');
+const GIT_SERVICE = fs.readFileSync(path.join(R, '..', 'main', 'git-service.js'), 'utf8');
+const SHIP = fs.readFileSync(path.join(R, '..', '..', 'build', 'ship.js'), 'utf8');
 // Comments are stripped first: a note like `/* darker than --red: 4.5:1 */` otherwise
 // parses as a declaration and swallows the real one that follows it.
 const CSS = fs.readFileSync(path.join(R, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -165,6 +169,73 @@ check('a merge request link is only opened when one was requested',
 // is the error that arrived.
 check('a merge request forces the push onto the branch\'s own name',
   /if \(mergeRequest && remoteBranch !== branch\)[\s\S]{0,400}?remoteBranch = branch;/.test(APP));
+
+// ---- merge-request route, fallback and browser hand-off -----------------
+const mrTargetCode = APP.slice(
+  APP.indexOf('function fillPushMrTargets()'),
+  APP.indexOf('/** Rebuild the "To" list', APP.indexOf('function fillPushMrTargets()')),
+);
+const mrHintCode = APP.slice(
+  APP.indexOf('function onPushTargetChange()'),
+  APP.indexOf('/**\n * Whether the chosen target', APP.indexOf('function onPushTargetChange()')),
+);
+const doPushCode = APP.slice(
+  APP.indexOf('async function doPush()'),
+  APP.indexOf('/**\n * Fetch.', APP.indexOf('async function doPush()')),
+);
+const gitPushCode = GIT_SERVICE.slice(
+  GIT_SERVICE.indexOf('async function push(repo,'),
+  GIT_SERVICE.indexOf('async function remotes(repo)', GIT_SERVICE.indexOf('async function push(repo,')),
+);
+const openExternalCode = MAIN.slice(
+  MAIN.indexOf("ipcMain.handle('app:openExternal'"),
+  MAIN.indexOf("ipcMain.handle('app:getSettings'", MAIN.indexOf("ipcMain.handle('app:openExternal'")),
+);
+
+check('the browser IPC waits for shell.openExternal and reports launch rejection',
+  /ipcMain\.handle\('app:openExternal',\s*async/.test(openExternalCode) &&
+    /await\s+shell\.openExternal\(u\.toString\(\)\)/.test(openExternalCode) &&
+    /catch\s*\(e\)[\s\S]{0,100}?ok:\s*false/.test(openExternalCode),
+  openExternalCode.slice(0, 220));
+check('the browser IPC accepts only HTTP(S) MR links',
+  /u\.protocol\s*!==\s*["']https:["'][\s\S]{0,100}?u\.protocol\s*!==\s*["']http:["']/.test(openExternalCode));
+
+check('a no-link MR push resolves the remote and builds a fallback from source, target and title',
+  /!mrUrl\s*&&\s*opts\.mergeRequest/.test(gitPushCode) &&
+    /\['remote',\s*'get-url',\s*remoteName\]/.test(gitPushCode) &&
+    /mergeRequestCreateUrl\(\s*remoteUrl,\s*opts\.branch,\s*opts\.mrTarget,\s*opts\.mrTitle,?\s*\)/.test(gitPushCode) &&
+    /mrUrlFallback\s*=\s*!!mrUrl/.test(gitPushCode),
+  gitPushCode.slice(0, 260));
+check('fallback and server-provided MR links use the same renderer-to-browser path',
+  /const url = \(mergeRequest && r\.mrUrl\) \|\| ''/.test(doPushCode) &&
+    /await invoke\('app:openExternal',\s*\{ url \}\)/.test(doPushCode));
+
+check('MR targets are scoped to the selected remote',
+  /const \{ remote \} = selectedPushDestination\(\)/.test(mrTargetCode) &&
+    /\.filter\(\(full\)\s*=>\s*full\.startsWith\(prefix\)\)/.test(mrTargetCode),
+  mrTargetCode.slice(0, 240));
+check('MR targets are deduplicated and exclude the source branch',
+  /new Set\(\[/.test(mrTargetCode) &&
+    /\.filter\(\(name\)\s*=>\s*name\s*&&\s*name\s*!==\s*source\)/.test(mrTargetCode),
+  mrTargetCode.slice(0, 240));
+check('a narrow clone can type an unfetched MR target and defaults to the integration branch',
+  /<input id="push-mr-target"[^>]*list="push-mr-target-list"/.test(HTML) &&
+    /\.\.\.\(integration && integration !== source \? \[integration\] : \[\]\)/.test(mrTargetCode) &&
+    /input\.value = previous && previous !== source \? previous : \(names\[0\] \|\| ''\)/.test(mrTargetCode),
+  mrTargetCode.slice(0, 420));
+check('reopening Push clears a stale merge-request target before rebuilding suggestions',
+  /\$\('push-mr-target'\)\.value\s*=\s*'';[\s\S]{0,700}?fillPushTargets\(\)/.test(APP));
+
+check('the MR hint shows the actual two-step source-to-target route',
+  /if \(\$\('push-mr'\)\.checked\)/.test(mrHintCode) &&
+    /esc\(remote\)\}\/\$\{esc\(branch\)\}/.test(mrHintCode) &&
+    /t\('push\.mrRoute',\s*\{\s*remote,\s*source:\s*branch,\s*target/.test(mrHintCode) &&
+    /remoteBranch\s*=\s*branch/.test(doPushCode) &&
+    /mergeRequest,\s*mrTarget,\s*mrTitle,\s*mrRemoveSource/.test(doPushCode));
+check('a browser launch failure preserves the MR URL with one-click copy fallback',
+  /try\s*\{\s*await invoke\('app:openExternal',\s*\{ url \}\);\s*\}\s*catch/.test(doPushCode) &&
+    /toast\(t\('push\.mrBrowserFailed'\),\s*'warn',\s*\{[\s\S]{0,180}?label:\s*t\('push\.copyMrLink'\)[\s\S]{0,180}?run:\s*\(\)\s*=>\s*copyText\(url,\s*t\('push\.mrLinkCopied'\)\)/.test(doPushCode) &&
+    /logMessage:\s*`\$\{t\('push\.mrBrowserFailed'\)\} \$\{url\}`/.test(doPushCode));
 
 // ---- selected diff lines and recoverable discard -------------------------
 console.log('\n[renderer: partial Stage / Unstage]');
@@ -473,6 +544,105 @@ console.log('\n[renderer: translations]');
   ];
   check('dynamic Forecast and hand-off enums are translated in both languages',
     dynamic.every((key) => B.en[key] && B.ru[key]), dynamic.filter((key) => !B.en[key] || !B.ru[key]).join(', '));
+
+  // Update events overwrite the static data-i18n labels after the window is open. Those
+  // strings therefore need an explicit contract: merely translating the HTML title does
+  // not stop update:available or update:progress from replacing it with English again.
+  const updateKeys = [
+    'wn.loading', 'wn.none', 'wn.speedBand',
+    'upd.availableTitle', 'upd.version', 'upd.availableText',
+    'upd.downloadingTitle', 'upd.downloadingText', 'upd.downloadedTitle',
+    'upd.finishing', 'upd.installingTitle', 'upd.restarting',
+    'upd.finishingButton', 'upd.waiting', 'upd.restartNow',
+    'upd.autoUnavailable', 'upd.checked', 'upd.lastDownload', 'upd.lastError',
+    'upd.justNow', 'upd.minutesAgo', 'upd.hoursAgo', 'upd.daysAgo',
+    'upd.checking', 'upd.checkStartFailed', 'upd.autoOff', 'upd.availableVersion',
+    'upd.couldNotCheck', 'upd.checkIncomplete', 'upd.latest',
+    'upd.errorComponentUnavailable', 'upd.errorTokenMissing', 'upd.errorDeclined',
+    'upd.transferOf', 'upd.transferFull',
+  ];
+  check('every dynamic update string exists in both languages',
+    updateKeys.every((key) => B.en[key] && B.ru[key]),
+    updateKeys.filter((key) => !B.en[key] || !B.ru[key]).join(', '));
+  check('the Russian update strings are authored in Russian rather than falling back',
+    updateKeys.every((key) => /[А-Яа-яЁё]/.test(B.ru[key])),
+    updateKeys.filter((key) => !/[А-Яа-яЁё]/.test(B.ru[key] || '')).join(', '));
+
+  const whatsNewCode = APP.slice(APP.indexOf('async function openWhatsNew'), APP.indexOf('function closeWhatsNew'));
+  const updateCode = APP.slice(APP.indexOf('function wireUpdates'), APP.indexOf('/** Last few updater log lines'));
+  const lifecycleKeys = [
+    'upd.availableTitle', 'upd.version', 'upd.availableText',
+    'upd.downloadingTitle', 'upd.downloadingText', 'upd.downloadedTitle',
+    'upd.finishing', 'upd.installingTitle', 'upd.restarting',
+    'upd.finishingButton', 'upd.waiting', 'upd.restartNow', 'ui.downloadInstall',
+  ];
+  check('What\'s new routes its loading, empty and optimisation labels through i18n',
+    ['wn.loading', 'wn.none', 'wn.speedBand'].every((key) => whatsNewCode.includes(`t('${key}')`)),
+    whatsNewCode.slice(0, 120));
+  check('every update-dialog lifecycle label is routed through i18n',
+    lifecycleKeys.every((key) => updateCode.includes(`t('${key}'`)),
+    lifecycleKeys.filter((key) => !updateCode.includes(`t('${key}'`)).join(', '));
+  check('the Russian update dialog selects releaseNotesRu and falls back to English',
+    /getLanguage\(\)\s*===\s*'ru'[\s\S]{0,180}?releaseNotesRu[\s\S]{0,180}?:[\s\S]{0,80}?releaseNotes/.test(updateCode));
+  check('the update-note formatter accepts both localized feed headers',
+    /Изменения:[^\n]*\|[^\n]*Changes:|Changes:[^\n]*\|[^\n]*Изменения:/.test(APP));
+
+  // Main replays updater state as soon as a reopened window finishes loading. Settings
+  // arrive over a separate async IPC call, so every replayable event must cross the same
+  // barrier before its first paint. Guarding only `available` still lets progress or a
+  // completed download flash the default English strings and can reorder dialog states.
+  const replayableUpdateEvents = ['update:available', 'update:progress', 'update:downloaded', 'update:waiting'];
+  const waitsForSettingsFirst = (event) => {
+    const quoted = event.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const trivia = '(?:\\s|\\/\\/[^\\n]*(?:\\n|$)|\\/\\*[\\s\\S]*?\\*\\/)*';
+    return new RegExp(
+      "window\\.api\\.on\\('" + quoted + "',\\s*async\\s*\\([^)]*\\)\\s*=>\\s*\\{" +
+      trivia + 'await\\s+appSettingsReady\\s*;'
+    ).test(updateCode);
+  };
+  const unguardedUpdateEvents = replayableUpdateEvents.filter((event) => !waitsForSettingsFirst(event));
+  check('every replayable updater event waits for persisted settings before painting',
+    /appSettingsReady\s*=\s*loadAppSettings\(\)/.test(APP) && unguardedUpdateEvents.length === 0,
+    unguardedUpdateEvents.join(', '));
+
+  // send() deliberately drops live updater events while the renderer is loading: its
+  // subscriptions do not exist yet, so delivery would be timing-dependent. That is safe
+  // only while createWindow() replays the latest monotonic state after did-finish-load.
+  const updaterSendCode = UPDATER.slice(UPDATER.indexOf('function send('), UPDATER.indexOf('/**', UPDATER.indexOf('function send(')));
+  const updaterReplayCode = UPDATER.slice(UPDATER.indexOf('function replay('), UPDATER.indexOf('function init(', UPDATER.indexOf('function replay(')));
+  check('updater suppresses live events during load and replays state after the renderer subscribes',
+    /webContents\.isLoading\(\)\)\s*return;[\s\S]*webContents\.send\(channel,\s*payload\)/.test(updaterSendCode) &&
+    /webContents\.once\('did-finish-load',[\s\S]{0,180}?updater\.replay\(\)/.test(MAIN) &&
+    /send\('update:downloaded',[\s\S]*send\('update:available'/.test(updaterReplayCode));
+
+  const updateErrorCode = APP.slice(APP.indexOf('function updateErrorText('), APP.indexOf('/** Translate the human part', APP.indexOf('function updateErrorText(')));
+  const internalUpdateErrors = [
+    ['electron-updater is not available in this build', 'upd.errorComponentUnavailable'],
+    ['this build was made without an update token', 'upd.errorTokenMissing'],
+    ['the updater declined to run (is this a packaged build?)', 'upd.errorDeclined'],
+  ];
+  const unmappedUpdateErrors = internalUpdateErrors.filter(([message, key]) =>
+    !updateErrorCode.includes(`'${message}': '${key}'`) || !B.en[key] || !B.ru[key]);
+  check('three internal English updater errors are translated before they reach the UI',
+    unmappedUpdateErrors.length === 0 && /return\s+t\(known\[st\.lastError\]\)/.test(updateErrorCode),
+    unmappedUpdateErrors.map(([message]) => message).join(', '));
+
+  const updateTransferCode = APP.slice(APP.indexOf('function updateTransferText('), APP.indexOf('function updateAgo(', APP.indexOf('function updateTransferText(')));
+  check('measured and full-download transfer diagnostics go through dedicated i18n keys',
+    /full download \(no usable diff\)'\)\s*return t\('upd\.transferFull'\)/.test(updateTransferCode) &&
+    /t\('upd\.transferOf',\s*\{\s*part:\s*measured\[1\],\s*total:\s*measured\[2\],\s*percent:\s*measured\[3\]\s*\}\)/.test(updateTransferCode) &&
+    /t\('upd\.lastDownload',\s*\{\s*transfer:\s*updateTransferText\(st\.transfer\)\s*\}\)/.test(APP));
+
+  // releaseNotesRu crosses three independent boundaries: YAML generation, the updater
+  // event payload and renderer locale selection. Static checks complement the parser
+  // fixture in services.test so a refactor cannot silently drop it at either hand-off.
+  check('the release pipeline writes and verifies a Russian notes field',
+    /compactNotes\(md,\s*version,\s*'ru'\)/.test(SHIP) &&
+    /yamlBlock\('releaseNotesRu',\s*shortNotesRu\)/.test(SHIP) &&
+    /readBlock\('releaseNotesRu'\)/.test(SHIP));
+  check('the updater forwards releaseNotesRu in update:available',
+    /releaseNotesRu:\s*info\.releaseNotesRu\s*\|\|\s*''/.test(UPDATER) &&
+    /send\('update:available',\s*state\.available\)/.test(UPDATER));
   // A key written twice in one bundle is not an error in JavaScript - the later wins, in
   // silence. Found exactly that way: a Russian string had been pasted into the English block
   // directly under its English twin, so the English window showed Russian and the Russian

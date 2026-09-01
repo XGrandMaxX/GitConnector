@@ -509,6 +509,27 @@ async function main() {
   check('push builds merge_request.target', mrArgs.includes('merge_request.target=main'));
   check('push builds a title with spaces as ONE argument', mrArgs.includes('merge_request.title=My MR title'));
   check('push builds remove_source_branch', mrArgs.includes('merge_request.remove_source_branch'));
+  // The target belongs only in GitLab's merge_request.target option. A refspec such as
+  // dev:main bypasses the review entirely (and also leaves a stray remote-tracking ref
+  // after the next fetch), which is the exact opposite of what the checkbox promises.
+  const exactMrArgs = gitSvc.buildPushArgs({
+    remote: 'origin', branch: 'dev', remoteBranch: 'main', mergeRequest: true,
+    mrTarget: 'main', mrTitle: 'Save working project', mrRemoveSource: true,
+  });
+  const expectedMrArgs = [
+    'push',
+    '-o', 'merge_request.create',
+    '-o', 'merge_request.target=main',
+    '-o', 'merge_request.title=Save working project',
+    '-o', 'merge_request.remove_source_branch',
+    'origin', 'dev',
+  ];
+  check('an MR push has one exact source refspec and keeps main only as its target option',
+    JSON.stringify(exactMrArgs) === JSON.stringify(expectedMrArgs), exactMrArgs.join(' '));
+  check('an MR push never turns into dev:main or an all-refs push',
+    !exactMrArgs.includes('dev:main') && !exactMrArgs.includes('--all') &&
+      exactMrArgs.filter((arg) => arg === 'dev').length === 1,
+    exactMrArgs.join(' '));
   const plain = gitSvc.buildPushArgs({ remote: 'origin', branch: 'feature-x' });
   check('a normal push carries no merge-request options', !plain.some((a) => a.startsWith('merge_request')), plain.join(' '));
   check('a normal push still targets the branch', plain[plain.length - 1] === 'feature-x', plain.join(' '));
@@ -897,30 +918,78 @@ async function main() {
   // needs the lead of each bullet and nothing else, in plain punctuation.
   console.log('\n[release notes for the update dialog]');
   const notesMod = require('../build/release-notes');
+  check('the compact-language classifier rejects plain English',
+    notesMod.readsRussianSummary('Git operations no longer hang and updates stay responsive') === false);
+  check('the compact-language classifier accepts normal Russian',
+    notesMod.readsRussianSummary('Обновление теперь загружается в фоне и не мешает работе') === true);
+  check('the compact-language classifier allows Russian with technical Latin names',
+    notesMod.readsRussianSummary(
+      'Stage и Unstage в GitConnector работают быстрее с Unity и Git-проектами') === true);
+  const englishWithQuotedRussianLabel = 'Fixed Координация label';
+  check('the RU-valid classifier still recognises a quoted Russian label',
+    notesMod.readsRussianSummary(englishWithQuotedRussianLabel) === true);
+  check('the English gate allows an English lead that quotes a Russian label',
+    notesMod.readsPredominantlyRussianSummary(englishWithQuotedRussianLabel) === false);
+  check('the English gate still detects predominantly Russian text',
+    notesMod.readsPredominantlyRussianSummary(
+      'Исправлена подпись Координация в английском интерфейсе') === true);
+
+  // A non-empty compact list proves only that a block exists. It says nothing about the
+  // language pasted into it. Keep the build gate attached to the raw authored bullets in
+  // both named blocks, so an English short-ru (or Russian short) cannot ship just because
+  // compactNotes successfully produced some text.
+  const stageSource = fs.readFileSync(path.join(__dirname, '..', 'build', 'stage.js'), 'utf8');
+  check('stage validates raw English summary bullets with the predominant-language guard',
+    /topBullets\(englishBlock\(md,\s*v\.version\)\)\.some\(readsPredominantlyRussianSummary\)/.test(stageSource));
+  check('stage validates raw Russian summary bullets with readsRussianSummary',
+    /topBullets\(russianShortBlock\(md,\s*v\.version\)\)[\s\S]{0,180}?some\(\(bullet\)\s*=>\s*!readsRussianSummary\(bullet\)\)/.test(stageSource));
+
   const sample = [
     '# Release notes', '', 'preamble that must never be shown', '',
     '## 1.2.3', '',
-    '<!-- en',
+    // Deliberately put short-ru first. The names share a prefix, so a loose `short`
+    // matcher would otherwise consume the Russian block as English and the bug would
+    // stay hidden merely because the real file normally puts English first.
+    '<!-- short-ru',
+    '- **Первое краткое изменение.** Длинное объяснение для русского диалога.',
+    '- **Второе краткое изменение.** Ещё одно объяснение.',
+    '-->', '',
+    '<!-- short',
     '- **First change.** The long explanation with a dash - and "quotes",',
     '  continued on a second line.',
     '- **Second change.** More explanation...',
     '- A bullet with no bold. A second sentence is not needed.',
     '-->', '',
-    '- **Русский текст.** Он в диалог попадать не должен.', '',
+    '<!-- ru',
+    '- **Полное русское описание.** Оно предназначено для панели, а не для диалога.',
+    '-->', '',
+    '- **Full English description.** It belongs to the panel, not the dialog.', '',
     '## 1.2.2', '', '<!-- en', '- Old change', '-->', '',
   ].join('\n');
-  const out = notesMod.compactNotes(sample, '1.2.3');
+  const out = notesMod.compactNotes(sample, '1.2.3', 'en');
+  const outRu = notesMod.compactNotes(sample, '1.2.3', 'ru');
+  check('short and short-ru blocks are isolated',
+    out.includes('-First change') && !/[А-Яа-яЁё]/.test(out) &&
+    outRu.includes('-Первое краткое изменение') && !/First change/.test(outRu),
+    JSON.stringify({ en: out, ru: outRu }));
   check('starts with the English header', out.startsWith('Changes:'), JSON.stringify(out));
-  check('one line per bullet', out.split('\n').length === 4, JSON.stringify(out));
+  check('Russian notes start with the Russian header', outRu.startsWith('Изменения:'), JSON.stringify(outRu));
+  check('one line per English bullet', out.split('\n').length === 4, JSON.stringify(out));
+  check('one line per Russian bullet', outRu.split('\n').length === 3, JSON.stringify(outRu));
   check('takes the bold lead, not the explanation',
     out.includes('-First change') && !out.includes('long explanation'), JSON.stringify(out));
+  check('Russian compact notes use short-ru, not the full ru prose',
+    !outRu.includes('Полное русское описание') && !outRu.includes('Длинное объяснение'), JSON.stringify(outRu));
   check('a bullet without bold falls back to its first sentence',
     out.includes('-A bullet with no bold') && !out.includes('second sentence'), JSON.stringify(out));
   check('never reaches into the next version', !out.includes('Old change'));
   check('never shows the file preamble', !out.includes('preamble'));
-  check('the Russian prose never reaches the dialog', !/[А-Яа-я]/.test(out), JSON.stringify(out));
   check('no em-dashes or curly quotes survive', !/[—–…«»“”]/.test(out), JSON.stringify(out));
-  check('stays within 300 characters', out.length <= notesMod.MAX_CHARS, out.length + ' chars');
+  check('both languages stay within 300 characters',
+    out.length <= notesMod.MAX_CHARS && outRu.length <= notesMod.MAX_CHARS,
+    JSON.stringify({ en: out.length, ru: outRu.length }));
+  check('an unknown locale falls back to English',
+    notesMod.compactNotes(sample, '1.2.3', 'uk') === out);
   check('an unknown version yields nothing', notesMod.compactNotes(sample, '9.9.9') === '');
   check('a version with no English block yields nothing',
     notesMod.compactNotes(['## 3.0.0', '', '- only russian', ''].join('\n'), '3.0.0') === '');
@@ -941,12 +1010,65 @@ async function main() {
   check('...and its short list still resolves',
     notesMod.compactNotes(withBeta, '0.18.0-beta.1').includes('-Beta thing'));
 
-  const longSection = ['## 2.0.0', '', '<!-- en'].concat(
+  const longSection = ['## 2.0.0', '', '<!-- short'].concat(
     Array.from({ length: 12 }, (_, i) => '- **' + ('Item number ' + i).repeat(4) + '.** x'))
+    .concat(['-->', '', '<!-- short-ru'])
+    .concat(Array.from({ length: 12 }, (_, i) => '- **' + ('Длинный пункт ' + i).repeat(4) + '.** х'))
     .concat(['-->']).join('\n');
   const capped = notesMod.compactNotes(longSection, '2.0.0');
-  check('a long list is cut at a line boundary, never mid-sentence',
-    capped.length <= notesMod.MAX_CHARS && !capped.endsWith('-'), capped.length + ' chars');
+  const cappedRu = notesMod.compactNotes(longSection, '2.0.0', 'ru');
+  check('long lists in both languages are cut at line boundaries',
+    capped.length <= notesMod.MAX_CHARS && cappedRu.length <= notesMod.MAX_CHARS &&
+    !capped.endsWith('-') && !cappedRu.endsWith('-'),
+    JSON.stringify({ en: capped.length, ru: cappedRu.length }));
+
+  // The shipped panel is sourced from the real file, not a fixture. Every one of its
+  // five visible versions must remain authored in both languages, in the same order,
+  // including the explicit speed/optimisation markers. This intentionally fails the
+  // next release if its translation is forgotten before it pushes an older translated
+  // version out of the five-version window.
+  const realNotes = fs.readFileSync(path.join(__dirname, '..', '..', 'RELEASE_NOTES.md'), 'utf8');
+  const latestFive = notesMod.parseVersions(realNotes, 5);
+  check('the real changelog supplies exactly the latest five versions',
+    latestFive.length === 5 &&
+    latestFive.map((v) => v.version).join(',') === notesMod.versionsIn(realNotes).slice(0, 5).join(','),
+    JSON.stringify(latestFive.map((v) => v.version)));
+  check('the latest five versions have matching non-empty English and Russian item counts',
+    latestFive.every((v) => v.items.length > 0 && v.itemsRu.length === v.items.length),
+    JSON.stringify(latestFive.map((v) => ({ v: v.version, en: v.items.length, ru: v.itemsRu.length }))));
+  check('the latest five preserve every highlight marker across languages',
+    latestFive.every((v) => v.items.every((item, i) =>
+      v.itemsRu[i] && item.highlight === v.itemsRu[i].highlight)),
+    JSON.stringify(latestFive.map((v) => ({
+      v: v.version,
+      en: v.items.map((i) => i.highlight),
+      ru: v.itemsRu.map((i) => i.highlight),
+    }))));
+  check('the latest five Russian entries really contain Cyrillic',
+    latestFive.every((v) => /[А-Яа-яЁё]/.test(v.itemsRu.map((i) => i.title + ' ' + i.body).join(' '))),
+    JSON.stringify(latestFive.map((v) => v.version)));
+  check('the latest five have compact summaries in both languages',
+    latestFive.every((v) => notesMod.compactNotes(realNotes, v.version, 'en') &&
+      notesMod.compactNotes(realNotes, v.version, 'ru')),
+    JSON.stringify(latestFive.map((v) => v.version)));
+
+  // electron-updater parses channel YAML with js-yaml and preserves additive fields.
+  // Lock that behaviour down: dropping this field would make the renderer's locale
+  // selection correct but permanently starve it of Russian text in production.
+  const { parseUpdateInfo } = require('electron-updater/out/providers/Provider');
+  const parsedUpdate = parseUpdateInfo([
+    'version: 9.8.7',
+    'files: []',
+    'releaseNotes: |',
+    '  Changes:',
+    '  -English transport',
+    'releaseNotesRu: |',
+    '  Изменения:',
+    '  -Русский транспорт',
+  ].join('\n'), 'latest.yml', 'test://latest.yml');
+  check('electron-updater preserves the additive releaseNotesRu field',
+    /English transport/.test(parsedUpdate.releaseNotes || '') &&
+    /Русский транспорт/.test(parsedUpdate.releaseNotesRu || ''), JSON.stringify(parsedUpdate));
 
   // ---- version numbers, prerelease included ------------------------------
   // A beta ships as MAJOR.MINOR.PATCH-prerelease; sync-version must PARSE and ORDER it, or
@@ -1658,6 +1780,64 @@ async function main() {
     /merge_requests\/new\?/.test(gitSvc.mergeRequestUrl(mrNew)), gitSvc.mergeRequestUrl(mrNew));
   check('an ordinary push offers no link',
     gitSvc.mergeRequestUrl('To https://gitlab.com/x/y.git\n   abc..def  dev -> dev') === '');
+
+  // A no-op push has no GitLab response link: build the review form from the configured
+  // remote instead. Cover every remote spelling the app accepts and the characters that
+  // must not leak raw into a query string.
+  const mrHttps = gitSvc.mergeRequestCreateUrl(
+    'https://gitlab.com/acme/widgets.git', 'dev', 'main', 'Save working project');
+  check('the fallback MR form is built from a GitLab HTTPS remote',
+    mrHttps.startsWith('https://gitlab.com/acme/widgets/-/merge_requests/new?'), mrHttps);
+
+  const mrScp = gitSvc.mergeRequestCreateUrl(
+    'git@gitlab.com:acme/tools/widgets.git', 'dev', 'main');
+  check('the fallback MR form accepts scp-style GitLab SSH remotes',
+    mrScp.startsWith('https://gitlab.com/acme/tools/widgets/-/merge_requests/new?'), mrScp);
+
+  const mrSsh = gitSvc.mergeRequestCreateUrl(
+    'ssh://git@gitlab.example.com/acme/widgets.git', 'dev', 'main');
+  check('the fallback MR form accepts ssh:// GitLab remotes and opens them over HTTPS',
+    mrSsh.startsWith('https://gitlab.example.com/acme/widgets/-/merge_requests/new?'), mrSsh);
+
+  const mrPort = gitSvc.mergeRequestCreateUrl(
+    'https://code.company.test:8443/acme/widgets.git', 'dev', 'main');
+  check('the fallback MR form preserves a self-hosted GitLab HTTPS port',
+    mrPort.startsWith('https://code.company.test:8443/acme/widgets/-/merge_requests/new?'), mrPort);
+
+  const mrBrandless = gitSvc.mergeRequestCreateUrl(
+    'git@code.company.test:acme/widgets.git', 'dev', 'main');
+  check('the fallback MR form supports a brandless self-hosted GitLab domain',
+    mrBrandless.startsWith('https://code.company.test/acme/widgets/-/merge_requests/new?'), mrBrandless);
+
+  const encodedSource = 'feature/fix browser & MR';
+  const encodedTarget = 'release/\u03b2 + qa';
+  const encodedTitle = 'Fix #42 / \u0442\u0435\u0441\u0442 & verify';
+  const encodedMr = gitSvc.mergeRequestCreateUrl(
+    'https://gitlab.com/acme/widgets.git', encodedSource, encodedTarget, encodedTitle);
+  const encodedQuery = encodedMr ? new URL(encodedMr).searchParams : null;
+  check('the fallback MR form round-trips encoded source, target and title',
+    encodedQuery &&
+      encodedQuery.get('merge_request[source_branch]') === encodedSource &&
+      encodedQuery.get('merge_request[target_branch]') === encodedTarget &&
+      encodedQuery.get('merge_request[title]') === encodedTitle &&
+      !encodedMr.includes('#42') && !encodedMr.includes(' ') && !encodedMr.includes('\u0442\u0435\u0441\u0442'),
+    encodedMr);
+  check('known non-GitLab SaaS remotes never receive a made-up GitLab MR URL',
+    gitSvc.mergeRequestCreateUrl('https://github.com/acme/widgets.git', 'dev', 'main') === '' &&
+      gitSvc.mergeRequestCreateUrl('git@github.com:acme/widgets.git', 'dev', 'main') === '' &&
+      gitSvc.mergeRequestCreateUrl('https://bitbucket.org/acme/widgets.git', 'dev', 'main') === '');
+
+  // The warning is parsed inside push(), which otherwise requires a real server. Lock
+  // the local parsing/return contract here without adding a network dependency.
+  const mrServiceSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
+  const mrPushBody = mrServiceSource.slice(
+    mrServiceSource.indexOf('async function push(repo,'),
+    mrServiceSource.indexOf('async function remotes(repo)', mrServiceSource.indexOf('async function push(repo,')),
+  );
+  check('MR push-option warnings are parsed from remote output and returned to the UI',
+    /opts\.mergeRequest[\s\S]{0,300}?split\(\/\\r\?\\n\/\)[\s\S]{0,300}?push options/.test(mrPushBody) &&
+      /mrWarningLine\s*\?\s*\{\s*mrWarning:\s*mrWarningLine\s*\}/.test(mrPushBody),
+    mrPushBody.slice(0, 180));
 
   // ---- a claim must let go after commit + push ----
   // The complaint: "I commit or push and YOUR CLAIMS is still full." Two causes, both here.

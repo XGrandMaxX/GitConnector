@@ -39,7 +39,7 @@ const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 const state = {
   enabled: false,
   checking: false,
-  available: null, // { version, releaseNotes }
+  available: null, // { version, releaseNotes, releaseNotesRu }
   downloaded: false,
   lastSuccessfulCheckAt: null,
   lastError: null,
@@ -64,7 +64,35 @@ function log(line) {
 let win = null;
 let downloadedPayload = null; // the last update:downloaded payload, for replay()
 let isBusy = () => false; // set by the host: "a git/lock operation is in flight"
+let getLanguage = () => 'en';
 let timer = null;
+
+function local(en, ru) {
+  return getLanguage() === 'ru' ? ru : en;
+}
+
+/** A user-facing updater error in the current interface language. Raw details stay logged. */
+function localizedError() {
+  const raw = state.lastError || '';
+  if (getLanguage() !== 'ru') return raw;
+  if (state.lastErrorKind === 'blocked') {
+    return 'Сервер обновлений отклонил запрос из вашего региона' +
+      (state.lastErrorWhere ? ' (' + state.lastErrorWhere + ')' : '');
+  }
+  if (state.lastErrorKind === 'proxy') return 'Не удалось подключиться к серверу обновлений через системный прокси.';
+  if (state.lastErrorKind === 'network') return 'Не удалось подключиться к серверу обновлений.';
+  const known = {
+    'electron-updater is not available in this build': 'Компонент автоматического обновления недоступен в этой сборке.',
+    'this build was made without an update token': 'Эта сборка создана без токена автоматического обновления.',
+    'the updater declined to run (is this a packaged build?)':
+      'Компонент обновления не запустил проверку — возможно, это непакетная сборка.',
+  };
+  // Unknown technical failures cannot be translated safely (signature failures and HTTP
+  // status codes must stay exact), but the primary sentence still follows the UI locale.
+  return Object.prototype.hasOwnProperty.call(known, raw)
+    ? known[raw]
+    : ('Служба обновлений вернула ошибку' + (raw ? ': ' + raw : '.'));
+}
 
 function readToken() {
   // Written into the packaged app by build/stage.js from the environment.
@@ -198,7 +226,14 @@ async function installBuild(file) {
 }
 
 function send(channel, payload) {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  if (!win || win.isDestroyed()) return;
+  // While a window is loading it has no reliable renderer subscription yet. Dropping a
+  // live event here is intentional: createWindow() calls replay() at did-finish-load,
+  // which sends the newest monotonic updater state once the listeners exist. Sending
+  // both creates a narrow race where late `available` can roll a progress dialog back,
+  // or `downloaded` can schedule installation twice.
+  if (typeof win.webContents.isLoading === 'function' && win.webContents.isLoading()) return;
+  win.webContents.send(channel, payload);
 }
 
 /**
@@ -239,6 +274,7 @@ function replay() {
 function init(opts = {}) {
   win = opts.window || null;
   if (typeof opts.isBusy === 'function') isBusy = opts.isBusy;
+  if (typeof opts.language === 'function') getLanguage = opts.language;
 
   if (!autoUpdater) {
     state.lastError = 'electron-updater is not available in this build';
@@ -316,7 +352,13 @@ function init(opts = {}) {
   autoUpdater.on('update-available', (info) => {
     state.checking = false;
     state.lastSuccessfulCheckAt = Date.now();
-    state.available = { version: info.version, releaseNotes: info.releaseNotes || '' };
+    state.available = {
+      version: info.version,
+      releaseNotes: info.releaseNotes || '',
+      // Additive custom field from latest.yml. Older feeds simply leave it empty and the
+      // renderer falls back to English; older clients ignore it and keep using releaseNotes.
+      releaseNotesRu: info.releaseNotesRu || '',
+    };
     send('update:available', state.available);
   });
   autoUpdater.on('update-not-available', () => {
@@ -430,13 +472,17 @@ async function check({ silent = true } = {}) {
     // e.g. an unpacked build. That looked identical to "nothing happened".
     if (r == null) {
       state.checking = false;
+      // Do not let a previous network/region classification relabel this new, distinct
+      // failure when the native dialog asks localizedError() for its message.
+      state.lastErrorKind = null;
+      state.lastErrorWhere = '';
       state.lastError = 'the updater declined to run (is this a packaged build?)';
       log('checkForUpdates() returned null');
       if (!silent) {
         dialog.showMessageBox(win, {
           type: 'warning',
-          title: 'Update check did not run',
-          message: state.lastError,
+          title: local('Update check did not run', 'Проверка обновлений не запустилась'),
+          message: localizedError(),
           buttons: ['OK'],
         });
       }
@@ -448,9 +494,11 @@ async function check({ silent = true } = {}) {
     if (!silent) {
       dialog.showMessageBox(win, {
         type: 'warning',
-        title: 'Could not check for updates',
-        message: state.lastError,
-        detail: 'Your work is unaffected. This is only the update check.',
+        title: local('Could not check for updates', 'Не удалось проверить обновления'),
+        message: localizedError(),
+        detail: local(
+          'Your work is unaffected. This is only the update check.',
+          'Ваши изменения не затронуты — не удалась только проверка обновлений.'),
         buttons: ['OK'],
       });
     }
@@ -489,9 +537,13 @@ async function install() {
     log('install deferred: a git operation was still running after 25s');
     await dialog.showMessageBox(win, {
       type: 'info',
-      title: 'Still finishing a git operation',
-      message: 'The update will be installed when you close the app.',
-      detail: 'Nothing is lost - it is already downloaded.',
+      title: local('Still finishing a git operation', 'Завершается операция Git'),
+      message: local(
+        'The update will be installed when you close the app.',
+        'Обновление установится после закрытия приложения.'),
+      detail: local(
+        'Nothing is lost - it is already downloaded.',
+        'Ничего не потеряно — обновление уже загружено.'),
       buttons: ['OK'],
     });
     return { ok: false, reason: 'busy' };

@@ -6,23 +6,64 @@ so write them for the person deciding whether to restart now.
 
 ## How to write an entry
 
-**English only.** The interface is English, and these notes are part of it. Russian will
-follow when the interface itself is translated, as a second bundle rather than as prose
-mixed into this file. Entries below 0.13.2 predate this rule and are left as they were
-written - they have already shipped, and only the newest five versions are ever displayed.
+**Both interface languages are required.** Each release carries an English `<!-- short -->`
+list for the update dialog, the matching Russian `<!-- short-ru -->` list, a full Russian
+`<!-- ru -->` block for the What's new panel, and the full English bullets outside comments.
+Keep the RU and EN full lists in the same order, with the same ⚡ markers. The build refuses
+to ship when any of the newest five visible versions is missing either language.
 
 **Impersonal voice.** Describe what changed and why it matters, not who or what changed
 it. "Two independent causes, both fixed" - not "both of them mine". No first person, no
 authorship, no mention of how the work was produced or reviewed. A changelog is about the
 software.
 
-**Structure.** Each version is `## <version>`, then a `<!-- short ... -->` block holding
-the one-line summaries for the update dialog (300 characters, so keep the bold lead of
-each line self-contained), then the full entries as `- **Lead.** Explanation.` bullets.
+**Structure.** Each version is `## <version>`, then `<!-- short ... -->` and
+`<!-- short-ru ... -->` blocks holding the one-line summaries for the update dialog
+(300 characters per language), then `<!-- ru ... -->` with the full Russian entries,
+then the full English entries as `- **Lead.** Explanation.` bullets.
 
 **Highlights.** Prefix a bullet with ⚡ to lift it into the "Speed and optimisation" band
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
+
+## 0.35.1
+
+<!-- short
+- **Merge requests now push the source safely and always open GitLab for review.**
+- **Update dialogs and release notes now stay in the selected Russian or English language.**
+-->
+
+<!-- short-ru
+- **Merge request безопасно отправляет исходную ветку и всегда открывает GitLab для проверки.**
+- **Окна обновления и заметки теперь остаются на выбранном русском или английском языке.**
+-->
+
+<!-- ru
+- **Создание merge request больше не превращается в прямой Push в целевую ветку и не заканчивается
+  молча.** Исходная ветка всегда отправляется на сервер под собственным именем, а выбранная ветка
+  используется только как цель merge request. Если GitLab отвечает `Everything up-to-date` без
+  ссылки, открывается предзаполненная страница проверки и создания. Цель можно ввести вручную для
+  single-branch clone; при отказе Windows открыть браузер точная ссылка остаётся в журнале событий
+  и доступна для копирования.
+
+- **Обновления полностью следуют выбранному языку интерфейса.** Диалог доступной версии, прогресс,
+  завершение установки, ошибки и раздел «Что нового» переведены на русский и английский. Feed
+  обновлений теперь содержит отдельные краткие заметки для обоих языков, прежние версии получили
+  русские описания, а события updater ждут загрузки сохранённых настроек, поэтому при запуске больше
+  не появляется английский текст перед русским.
+-->
+
+- **Creating a merge request no longer turns into a direct push to its target or ends silently.**
+  The source is always pushed under its own branch name, while the selected branch is used only as
+  the merge-request target. If GitLab answers `Everything up-to-date` without a link, the app opens
+  a pre-filled review and creation page. The target remains editable for single-branch clones; if
+  Windows cannot open the browser, the exact URL stays in the event log with a Copy action.
+
+- **Updates now follow the selected interface language throughout their lifecycle.** Available,
+  downloading, installation, error and What's New states are localized in Russian and English.
+  The update feed carries a separate compact notes field for each language, earlier visible
+  releases have Russian descriptions, and replayed updater events wait for persisted settings so
+  an English dialog no longer flashes before a Russian one.
 
 ## 0.35.0
 
@@ -30,6 +71,51 @@ why you would restart now", not "this mentions performance".
 - **Git operations no longer hang indefinitely, with cancellable deadlines.**
 - **Conflict Forecast and Team Radar expose risks before work collides.**
 - **Selected-line Stage, undoable Discard and verified Hand off make edits safer and faster.**
+-->
+
+<!-- short-ru
+- **Git-операции больше не зависают навсегда: добавлены таймауты и отмена.**
+- **Conflict Forecast и Радар команды показывают риски до столкновения правок.**
+- **Выборочный Stage, отменяемый Discard и проверяемый Hand off делают работу безопаснее.**
+-->
+
+<!-- ru
+- ⚡ **Время работы Git-операций теперь ограничено, а сами операции можно отменить.** Для
+  локальных, сетевых и интерактивных команд используются подходящие таймауты; при переключении
+  репозитория устаревшее чтение отменяется, а зависший процесс Git в Windows завершается вместе
+  со всем деревом вспомогательных процессов. Изменения последовательно выполняются только внутри
+  одного репозитория, поэтому другие проекты продолжают отвечать независимо.
+
+- **Conflict Forecast находит вероятные столкновения до слияния.** Текущие конфликты, входящие
+  общие изменения, заявки команды и пересечения изменённых строк объединяются в одну картину
+  рисков. Unity-ассеты и их `.meta` считаются одним логическим изменением, а ограниченный по
+  объёму анализ запускается только при открытии или обновлении «Координации».
+
+- **Отдельные строки можно добавлять в индекс и убирать из него прямо в diff.** Поддерживаются
+  клик, протягивание, выбор с Shift и Ctrl, единая закреплённая панель действий и один общий
+  обработчик ввода. Сформированный патч применяется атомарно и работает с несколькими блоками,
+  CRLF, пробелами в путях и частичным удалением без полной перезагрузки представления репозитория.
+
+- **Discard теперь можно отменить.** Перед удалением изменений точное состояние выбранных
+  отслеживаемых, неотслеживаемых, удалённых и бинарных файлов сохраняется в ограниченный локальный
+  снимок. Undo не перезапишет правки, сделанные после Discard, без явного подтверждения, а старые
+  снимки удаляются автоматически.
+
+- **Радар команды показывает активную работу сразу по всем репозиториям приложения.** Он выводит
+  доступ к репозиторию, участников, заявки, нагрузку очереди и входящие Hand off по локальным
+  данным проектов, с ограниченной параллельностью и коротким кэшем. Постоянного фонового опроса
+  нет, а любой проект открывается через обычный защищённый путь переключения.
+
+- **Hand off теперь передаёт саму работу, а не только замок.** Незакоммиченные байты проходят
+  через отдельный проверяемый transfer-ref, не меняя ветку, историю коммитов или индекс. Получатель
+  видит diff до применения, подтверждает только реальную перезапись, получает защищённый Undo и
+  сразу становится владельцем сохранённой Full- или Lite-заявки. Одновременные правки на любой
+  машине обнаруживаются и не теряются молча.
+
+- ⚡ **Большие рабочие наборы удерживают меньше данных и не вызывают полное обновление интерфейса.**
+  Обычные и координационные diff ограничиваются до передачи в renderer, истории Undo и резервные
+  копии Hand off имеют предел, проекты команды сканируются с ограниченной параллельностью, а после
+  Stage или Unstage перечитывается только статус, необходимый для показа результата.
 -->
 
 - ⚡ **Git operations now have bounded, cancellable lifetimes.** Local, network and
@@ -76,6 +162,25 @@ why you would restart now", not "this mentions performance".
 - **Stage and Unstage are responsive again, even in large repositories.**
 -->
 
+<!-- short-ru
+- **Stage и Unstage снова быстро работают даже в больших репозиториях.**
+-->
+
+<!-- ru
+- ⚡ **Stage и Unstage больше не зависают, пока обновляется большой список изменений.** После
+  операции теперь перечитывается только локальный статус Git, без повторной загрузки веток,
+  доступа к репозиторию, координации и замков. Независимые проверки заявок выполняются параллельно,
+  фильтр скрытых файлов повторно использует уже найденную директорию Git, а Unstage берёт исходный
+  путь переименования из готовой модели вместо второго сканирования рабочего дерева.
+
+- ⚡ **Подсветка перемещения остаётся заметной, не превращаясь в самую медленную часть операции.**
+  Деревья изменений собираются вне живого DOM и подключаются целиком, целевая строка находится
+  через прямой индекс вместо обхода всего списка, а принудительная перекомпоновка из-за
+  автоматической прокрутки удалена. Массовые операции ограничивают число одновременных анимаций,
+  сохраняя зелёное подтверждение Stage и янтарное подтверждение Unstage для Unity `.meta` и
+  переименований с двумя путями.
+-->
+
 - ⚡ **Stage and Unstage no longer stall while a large Changes list is being refreshed.**
   Their follow-up refresh now reads only local Git status instead of rebuilding branches,
   repository access, coordination and lock state. Independent staging guards run in parallel,
@@ -94,6 +199,26 @@ why you would restart now", not "this mentions performance".
 <!-- short
 - **Settings are now organised into clear, scalable sections.**
 - **Stage and Unstage now show exactly which files moved.**
+-->
+
+<!-- short-ru
+- **Настройки теперь разделены на понятные масштабируемые разделы.**
+- **Stage и Unstage теперь показывают, какие именно файлы переместились.**
+-->
+
+<!-- ru
+- **Настройки теперь сгруппированы по назначению, а не растут одной длинной формой.** Общие
+  параметры, внешний вид, локальный профиль команды, правила текущего проекта, интеграции ИИ и
+  обновления получили отдельные разделы. Логические параметры используют единообразные
+  переключатели, страница проекта называет репозиторий, правила которого будет менять, а на узком
+  окне компоновка перестраивается. Везде поддерживаются русский и английский, клавиатурная
+  навигация и режим уменьшенной анимации.
+
+- **Stage и Unstage теперь сразу показывают результат.** Файлы, перемещённые в Stage, ненадолго
+  получают зелёную рамку и фон; вернувшиеся в Unstage — янтарные, при необходимости с прокруткой
+  к целевой строке. Поддерживаются операции с несколькими файлами, папками, Unity `.meta` и
+  отдельными блоками diff, а отклонённые координацией файлы не помечаются как перемещённые.
+  Подсветка включена по умолчанию и отключается в общих настройках.
 -->
 
 - **Settings are now organised by purpose instead of growing as one long form.** General
@@ -116,6 +241,45 @@ why you would restart now", not "this mentions performance".
 - **Faster everyday UI: lightweight saves and reused history.**
 - **Much faster startup: no per-project Git process storm.**
 - **Lower Windows load: bounded caches and cleaned workers.**
+-->
+
+<!-- short-ru
+- **Быстрее повседневная работа: лёгкое обновление после сохранений и повторное использование истории.**
+- **Запуск заметно ускорен: больше нет шторма Git-процессов для каждого проекта.**
+- **Ниже нагрузка на Windows: кэши ограничены, зависшие workers очищаются.**
+-->
+
+<!-- ru
+- ⚡ **Повседневная навигация по репозиторию выполняет заметно меньше работы.** Состояние ветки и
+  локальные изменения теперь получаются одним проходом Git, счётчики коммитов и история повторно
+  используются, пока действительно не сдвинутся исходные refs, а heartbeat «Координации» больше
+  не сбрасывает представления на основе исходного кода. Сохранение файла обновляет только локальный
+  статус и замки вместо веток, истории, расхода ИИ и полной модели координации. Неизменившиеся
+  панели «Изменения» и «Координация» сохраняют существующий DOM, не пересоздавая строки и
+  обработчики на каждом опросе.
+
+- ⚡ **Открытие и переключение репозиториев в Windows стало намного быстрее.** Список вкладок
+  читает небольшие файлы метаданных Git напрямую вместо синхронного запуска двух `git.exe` на
+  проект в основном потоке Electron. На машине сборки перечисление десяти проектов ускорилось
+  примерно с 862 до 3 мс, а объединённый обзор ветки и статуса — приблизительно вдвое. Связанные
+  worktree и submodule по-прежнему поддерживаются.
+
+- ⚡ **Публикация WIP в простое теперь почти ничего не стоит.** Неизменившиеся занятые файлы
+  повторно используют проверенное состояние файла и blob вместо хеширования, создания коммитов и
+  ещё одной попытки push. Пересекающиеся фоновые публикации объединяются по репозиторию, неудачные
+  push остаются доступными для повтора, а владение удалённым WIP сохраняется, пока сервер не
+  подтвердит его удаление, поэтому ускорение не оставляет устаревшую копию у коллеги.
+
+- **Долгие сеансы Windows удерживают меньше памяти и корректно восстанавливаются после зависаний.**
+  Кэши репозиториев, истории, аватаров и журналов Claude/Codex ограничены, старые записи очищаются.
+  Запросы к workers теперь снимают таймеры и завершаются ошибкой при выходе, не отвечающие workers
+  заменяются, а Git-процесс зависшей публикации WIP завершается в Windows вместе со всем деревом,
+  чтобы вспомогательные процессы не накапливались в фоне.
+
+- **Временный индекс координации Git надёжнее работает на защищённых установках Windows.** Теперь
+  он находится в служебной директории репозитория, вне рабочего дерева, а не зависит от того,
+  разрешит ли `%TEMP%` создать соседний lock-файл Git. Остатки после сбоев также получают уникальные
+  имена, исключая ложные ошибки «unable to write new index file» после повторного использования PID.
 -->
 
 - ⚡ **Everyday repository navigation does substantially less work.** Branch state and local
@@ -154,6 +318,37 @@ why you would restart now", not "this mentions performance".
 - **Access loss is explicit:** stale branches/team are hidden; inactive members and tasks expire safely.
 - **Sync is faster:** idle work is skipped, failed fetches are not tripled, and claims are checked in batches.
 - **Smoother UI:** AI usage scans moved off the main thread and are cached.
+-->
+
+<!-- short-ru
+- **Потеря доступа видна сразу:** устаревшие ветки и команда скрываются, неактивные участники и задачи безопасно удаляются.
+- **Sync стал быстрее:** работа в простое пропускается, неудачные fetch не утраиваются, заявки проверяются пакетно.
+- **Интерфейс плавнее:** подсчёт расхода ИИ вынесен из основного потока и кэшируется.
+-->
+
+<!-- ru
+- **Потеря доступа к репозиторию больше не оставляет правдоподобное устаревшее рабочее пространство.**
+  Явный отказ авторизации или прав заменяет кэшированные списки веток и «Координацию» сообщением
+  **Нет доступа к этому репозиторию**. Таймауты, ошибки DNS и короткие периоды без сети остаются
+  обычными проблемами соединения и не выдаются за отозванный доступ. Успешный Fetch или Sync сразу
+  возвращает нормальный интерфейс.
+
+- **Команда теперь определяется подтверждённой активностью в репозитории, а не историей приложения.**
+  Успешный удалённый Sync продлевает отдельную аренду доступа. Старые tombstone больше не удерживают
+  людей в списке навсегда: после существующего защитного окна в 72 часа без подтверждённого доступа
+  неактивный участник удаляется, а его замки и задачи в очереди автоматически освобождаются. Длинное
+  окно выбрано намеренно: сон, обед или временный сбой VPN не должны отдавать живую работу другим.
+
+- ⚡ **Sync выполняет существенно меньше Git-операций.** Проход координации в простое не запускает
+  проверок репозитория. Опубликованные заявки коллег проверяются одним пакетным чтением дерева вместо
+  отдельного процесса на файл, ошибка авторизации или сети не повторяется как три последовательных
+  fetch, а актуальный push читает вершину каждого ref один раз. Проверки существования удалённых refs
+  также повторно используются в рамках одного прохода.
+
+- ⚡ **Подсчёт расхода больше не блокирует окно приложения.** Сканирование журналов Claude и Codex
+  выполняется в постоянном worker, одинаковые обновления используют один выполняющийся запрос, а
+  свежие результаты и неизменившиеся хвосты запросов кэшируются. Большая локальная история сессий
+  обновляется без задержек навигации по репозиторию и ввода текста.
 -->
 
 - **Losing repository access no longer leaves a convincing stale workspace.** An explicit

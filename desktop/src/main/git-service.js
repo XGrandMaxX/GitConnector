@@ -1273,8 +1273,14 @@ function buildPushArgs(opts = {}) {
   }
   if (remote) args.push(remote);
   // A refspec lets you push a local branch onto a differently-named branch on the
-  // server (same as Fork); a plain branch name when the two match.
-  if (branch) args.push(remoteBranch && remoteBranch !== branch ? `${branch}:${remoteBranch}` : branch);
+  // server (same as Fork); a plain branch name when the two match. An MR is different:
+  // the source must exist under its OWN name and the target travels only in the GitLab
+  // push option. Enforce that here as well as in the UI so no caller can accidentally
+  // turn "dev → main MR" into a direct `dev:main` overwrite.
+  if (branch) {
+    const destination = mergeRequest ? branch : remoteBranch;
+    args.push(destination && destination !== branch ? `${branch}:${destination}` : branch);
+  }
   return args;
 }
 /**
@@ -1291,11 +1297,86 @@ function mergeRequestUrl(out) {
   return m[0].replace(/[)\].,'"]+$/, '');
 }
 
+/**
+ * A GitLab new-MR page when a successful no-op push prints no link at all.
+ *
+ * Push options are handled by receive-pack only when a ref actually moves. If the source
+ * branch is already current, `git push -o merge_request.create` can answer merely
+ * "Everything up-to-date": no MR is created and there is no URL for the renderer to
+ * open. The web form is the only token-free continuation in that case. HTTPS and the two
+ * common SSH spellings are accepted. Brandless self-hosted GitLab domains are allowed;
+ * known non-GitLab SaaS hosts are rejected instead of receiving a GitLab-shaped URL.
+ */
+function mergeRequestCreateUrl(remoteUrl, sourceBranch, targetBranch, title = '') {
+  const raw = String(remoteUrl || '').trim();
+  const source = String(sourceBranch || '').trim();
+  const target = String(targetBranch || '').trim();
+  if (!raw || !source || !target) return '';
+
+  let host = '';
+  let repoPath = '';
+  let protocol = 'https:';
+  const scp = !raw.includes('://')
+    ? /^(?:[^@\s]+@)?([^:\s/]+):(.+)$/.exec(raw)
+    : null;
+  if (scp && !/^[A-Za-z]:[\\/]/.test(raw)) {
+    host = scp[1];
+    repoPath = scp[2];
+  } else {
+    try {
+      const u = new URL(raw);
+      // Preserve an HTTP(S) web port (GitLab is commonly hosted on :8443), but do not
+      // mistake an SSH transport port such as :2222 for the browser port.
+      host = (u.protocol === 'http:' || u.protocol === 'https:') ? u.host : u.hostname;
+      repoPath = u.pathname;
+      if (u.protocol === 'http:' || u.protocol === 'https:') protocol = u.protocol;
+    } catch {
+      return '';
+    }
+  }
+  const providerHost = host.replace(/:\d+$/, '').toLowerCase();
+  if (/(?:^|\.)github\.com$|(?:^|\.)bitbucket\.org$|^dev\.azure\.com$|^ssh\.dev\.azure\.com$/.test(providerHost)) {
+    return '';
+  }
+  repoPath = repoPath.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+  if (!repoPath) return '';
+
+  const q = new URLSearchParams();
+  q.set('merge_request[source_branch]', source);
+  q.set('merge_request[target_branch]', target);
+  if (title) q.set('merge_request[title]', String(title));
+  return `${protocol}//${host}/${repoPath}/-/merge_requests/new?${q.toString()}`;
+}
+
 async function push(repo, opts = {}) {
   // Started by a click, so a credential window is help rather than a hang.
   const r = await runGit(repo, buildPushArgs(opts), { interactive: true });
-  const mrUrl = mergeRequestUrl(`${r.stdout}\n${r.stderr}`);
-  return mrUrl ? { ...r, mrUrl } : r;
+  const pushOutput = `${r.stdout}\n${r.stderr}`;
+  let mrUrl = mergeRequestUrl(pushOutput);
+  let mrUrlFallback = false;
+  if (r.ok !== false && !mrUrl && opts.mergeRequest) {
+    // A remote name is what the UI sends. Resolve it after the successful push so a bad
+    // config cannot turn a successful push into a reported failure just because the
+    // optional browser fallback could not be built.
+    const remoteName = String(opts.remote || 'origin');
+    const remoteUrl = await out(repo, ['remote', 'get-url', remoteName]).catch(() => '');
+    mrUrl = mergeRequestCreateUrl(
+      remoteUrl,
+      opts.branch,
+      opts.mrTarget,
+      opts.mrTitle,
+    );
+    mrUrlFallback = !!mrUrl;
+  }
+  const mrWarningLine = opts.mergeRequest
+    ? pushOutput.split(/\r?\n/).map((line) => line.replace(/^remote:\s*/i, '').trim())
+      .find((line) => /(?:warning|error).*push options|push options.*(?:warning|error)/i.test(line))
+    : '';
+  const extra = {
+    ...(mrUrl ? { mrUrl, mrUrlFallback } : {}),
+    ...(mrWarningLine ? { mrWarning: mrWarningLine } : {}),
+  };
+  return Object.keys(extra).length ? { ...r, ...extra } : r;
 }
 async function remotes(repo) {
   const raw = await out(repo, ['remote']);
@@ -2205,6 +2286,7 @@ module.exports = {
   push,
   buildPushArgs,
   mergeRequestUrl,
+  mergeRequestCreateUrl,
   buildPullArgs,
   remotes,
   remoteInfo,

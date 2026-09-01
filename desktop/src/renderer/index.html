@@ -866,13 +866,20 @@
 
             <!-- Merge request: a panel of its own, full width, so nothing is squeezed. -->
             <div class="opt-card">
-              <label class="set-check opt-card-head" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab." data-i18n-title="tip.mergeRequest">
+              <label class="set-check opt-card-head" title="Asks GitLab to create a merge request for this branch as part of the push. If the branch is already up to date, a pre-filled GitLab page opens for review." data-i18n-title="tip.mergeRequest">
                 <input type="checkbox" id="push-mr" />
                 <span class="opt-title" data-i18n="ui.createMR">Create merge request</span>
-                <span class="info" tabindex="0" title="Asks GitLab to open a merge request for this branch as part of the push (git push -o merge_request.create). No API token needed. Ignored by hosts that are not GitLab." data-i18n-title="tip.mergeRequest">!</span>
+                <span class="info" tabindex="0" title="Asks GitLab to create a merge request for this branch as part of the push. If the branch is already up to date, a pre-filled GitLab page opens for review." data-i18n-title="tip.mergeRequest">!</span>
               </label>
               <div id="push-mr-opts" class="opt-card-body hidden">
-                <div class="set-row"><label data-i18n="ui.mergeInto">Merge into</label><select id="push-mr-target"></select></div>
+                <div class="set-row">
+                  <label data-i18n="ui.mergeInto">Merge into</label>
+                  <!-- Editable so a narrow/single-branch clone can still target a server
+                       branch that is not present in refs/remotes yet. Known branches stay
+                       available as native suggestions, without a network wait. -->
+                  <input id="push-mr-target" type="text" list="push-mr-target-list" autocomplete="off" spellcheck="false" placeholder="main" />
+                  <datalist id="push-mr-target-list"></datalist>
+                </div>
                 <div class="set-row">
                   <label data-i18n="ui.title">Title</label>
                   <input id="push-mr-title" data-i18n-placeholder="ui.phMrTitle" type="text" placeholder="Last commit subject" />

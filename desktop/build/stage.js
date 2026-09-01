@@ -107,7 +107,10 @@ function writeUpdateConfig() {
  * panel only ever needs the last few versions, already structured.
  */
 function writeWhatsNew() {
-  const { parseVersions } = require('./release-notes');
+  const {
+    parseVersions, compactNotes, englishBlock, russianShortBlock, topBullets,
+    readsRussianSummary, readsPredominantlyRussianSummary,
+  } = require('./release-notes');
   const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
   const versions = parseVersions(md, 5);
   const file = path.join(STAGE, 'src', 'main', 'whatsnew.json');
@@ -118,26 +121,53 @@ function writeWhatsNew() {
     console.error("stage: RELEASE_NOTES.md produced no versions - What's new would ship empty.");
     process.exit(1);
   }
-  // The interface is English; these notes are part of it. Enforced here rather than left
-  // to whoever writes the next entry, because the mistake is invisible until a build has
-  // already been published - the file is full of older Russian sections that still parse
-  // perfectly well, and only the newest five are ever shown.
-  // Judged by proportion, not by presence: an entry about the Russian interface has to be
-  // able to quote it. Prose written in Russian is overwhelmingly Cyrillic; an English
-  // sentence quoting a word or two is not.
-  const written = (s) => {
+  // Both interface languages must carry the same authored entries. A missing translation
+  // silently falls back to English in the renderer, which is useful for old history but is
+  // exactly the mistake this build gate must catch for a release that is about to ship.
+  // Judge prose by proportion: technical names may stay Latin in Russian, and an English
+  // sentence may legitimately quote a Russian label.
+  const readsRussian = (s) => {
     const cyr = (s.match(/[Ѐ-ӿ]/g) || []).length;
     const lat = (s.match(/[A-Za-z]/g) || []).length;
     return cyr + lat >= 40 && cyr > (cyr + lat) * 0.3;
   };
-  const cyrillic = versions.filter((v) => v.items.some((i) => written(i.title + ' ' + i.body)));
-  if (cyrillic.length) {
+  const englishInRussian = versions.filter((v) => v.items.some((i) => readsRussian(i.title + ' ' + i.body)));
+  if (englishInRussian.length) {
     console.error(
-      'stage: these versions read as written in Russian, and What\'s new would show them: ' +
-      cyrillic.map((v) => v.version).join(', ') +
-      '\n  Release notes are English-only until the interface itself is translated.' +
-      '\n  Quoting a Russian word or two inside an English sentence is fine.'
+      'stage: the English release notes read as Russian for: ' +
+      englishInRussian.map((v) => v.version).join(', ')
     );
+    process.exit(1);
+  }
+  const missingRussian = versions.filter((v) => !v.itemsRu || !v.itemsRu.length);
+  const mismatched = versions.filter((v) => v.itemsRu && v.itemsRu.length && v.itemsRu.length !== v.items.length);
+  const russianInEnglish = versions.filter((v) =>
+    v.itemsRu && v.itemsRu.length && v.itemsRu.some((i) => !readsRussian(i.title + ' ' + i.body)));
+  const mismatchedHighlights = versions.filter((v) =>
+    v.itemsRu && v.itemsRu.length === v.items.length &&
+    v.items.some((item, i) => item.highlight !== v.itemsRu[i].highlight));
+  const missingEnglishSummary = versions.filter((v) => !compactNotes(md, v.version, 'en'));
+  const missingRussianSummary = versions.filter((v) => !compactNotes(md, v.version, 'ru'));
+  const englishSummaryReadsRussian = versions.filter((v) =>
+    topBullets(englishBlock(md, v.version)).some(readsPredominantlyRussianSummary));
+  const russianSummaryReadsEnglish = versions.filter((v) => {
+    const bullets = topBullets(russianShortBlock(md, v.version));
+    return bullets.length && bullets.some((bullet) => !readsRussianSummary(bullet));
+  });
+  if (missingRussian.length || mismatched.length || russianInEnglish.length ||
+      mismatchedHighlights.length || missingEnglishSummary.length ||
+      missingRussianSummary.length || englishSummaryReadsRussian.length ||
+      russianSummaryReadsEnglish.length) {
+    const why = [];
+    if (missingRussian.length) why.push('missing Russian: ' + missingRussian.map((v) => v.version).join(', '));
+    if (mismatched.length) why.push('different EN/RU item count: ' + mismatched.map((v) => v.version).join(', '));
+    if (russianInEnglish.length) why.push('Russian block reads as English: ' + russianInEnglish.map((v) => v.version).join(', '));
+    if (mismatchedHighlights.length) why.push('different EN/RU highlights: ' + mismatchedHighlights.map((v) => v.version).join(', '));
+    if (missingEnglishSummary.length) why.push('missing short: ' + missingEnglishSummary.map((v) => v.version).join(', '));
+    if (missingRussianSummary.length) why.push('missing short-ru: ' + missingRussianSummary.map((v) => v.version).join(', '));
+    if (englishSummaryReadsRussian.length) why.push('short reads as Russian: ' + englishSummaryReadsRussian.map((v) => v.version).join(', '));
+    if (russianSummaryReadsEnglish.length) why.push('short-ru reads as English: ' + russianSummaryReadsEnglish.map((v) => v.version).join(', '));
+    console.error('stage: bilingual release notes are incomplete.\n  ' + why.join('\n  '));
     process.exit(1);
   }
 }
