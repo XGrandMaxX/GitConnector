@@ -34,6 +34,8 @@ const APP_SETTINGS = fs.readFileSync(path.join(R, '..', 'main', 'app-settings.js
 const UPDATER = fs.readFileSync(path.join(R, '..', 'main', 'updater.js'), 'utf8');
 const MAIN = fs.readFileSync(path.join(R, '..', 'main', 'main.js'), 'utf8');
 const GIT_SERVICE = fs.readFileSync(path.join(R, '..', 'main', 'git-service.js'), 'utf8');
+const IPC = fs.readFileSync(path.join(R, '..', 'main', 'ipc.js'), 'utf8');
+const I18N = fs.readFileSync(path.join(R, 'i18n.js'), 'utf8');
 const SHIP = fs.readFileSync(path.join(R, '..', '..', 'build', 'ship.js'), 'utf8');
 // Comments are stripped first: a note like `/* darker than --red: 4.5:1 */` otherwise
 // parses as a declaration and swallows the real one that follows it.
@@ -84,7 +86,8 @@ check('history loads are deduplicated by source refs',
   /historyLoadedSig\.has\(repo\)[\s\S]{0,180}?historyLoadedSig\.get\(repo\) === refsSig/.test(APP) &&
   /historyJobs\.get\(repo\)/.test(APP));
 check('Stage / Unstage move feedback survives the list refresh',
-  /queueStageMoveHighlight\(true,[\s\S]{0,240}?refreshActive/.test(APP) &&
+  /runStageFiles[\s\S]{0,1800}?refreshActive[\s\S]{0,1000}?queueStageMoveHighlight\(true,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
+  /runUnstageFiles[\s\S]{0,1500}?refreshActive[\s\S]{0,900}?queueStageMoveHighlight\(false,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
   /paintPendingStageMoveHighlights\(\);/.test(APP));
 check('Stage / Unstage uses the status-only refresh path',
   (APP.match(/statusOnly:\s*true/g) || []).length >= 4 &&
@@ -96,12 +99,87 @@ check('move feedback does not force layout or animate an unbounded bulk operatio
 check('large change trees are attached atomically',
   /createDocumentFragment\(\)/.test(APP) && /replaceChildren\(stagedTree\)/.test(APP));
 check('Unstage reuses known rename sources instead of pre-scanning status',
-  /stagedRenameSources\(files\)[\s\S]{0,180}?git:unstage[\s\S]{0,180}?renameSources/.test(APP));
+  /function runUnstageFiles[\s\S]{0,700}?stagedRenameSources\(requested, beforeStatus\)[\s\S]{0,300}?git:unstage[\s\S]{0,180}?renameSources/.test(APP));
+{
+  const stageFlow = APP.slice(APP.indexOf('async function runStageFiles'), APP.indexOf('/** Every Unstage entry point'));
+  check('a failed git add is handled before success or move feedback',
+    stageFlow.indexOf('res.ok === false') >= 0 &&
+    stageFlow.indexOf('res.ok === false') < stageFlow.indexOf('queueStageMoveHighlight') &&
+    /showGitFailure\(res/.test(stageFlow) && !/`Staged\$\{/.test(APP));
+  check('a repository switch cannot hide an in-flight Git failure',
+    stageFlow.indexOf('res.ok === false') < stageFlow.indexOf('state.repo !== repo') &&
+    /async function runUnstageFiles[\s\S]{0,900}?res\.ok === false[\s\S]{0,350}?state\.repo !== repo/.test(APP) &&
+    /git:applyLines[\s\S]{0,500}?res && res\.ok === false[\s\S]{0,350}?repo !== state\.repo/.test(APP));
+  check('the Stage IPC preserves git add failure instead of counting intended files',
+    /const result = allowed\.length \? await gitSvc\.stage/.test(IPC) &&
+    /result\.ok === false[\s\S]{0,260}?ok: false[\s\S]{0,160}?staged: 0/.test(IPC));
+  check('console writers share the repository gate while reads and network calls bypass it',
+    /userGitCanBypassMutationGate\(payload\.argv\)[\s\S]{0,180}?enqueueMutation\(payload, run\)/.test(IPC) &&
+    /'status'[\s\S]{0,100}?'fetch'[\s\S]{0,40}?'push'/.test(IPC) &&
+    /process\.platform === 'win32' \? resolved\.toLowerCase\(\)/.test(IPC));
+  check('index.lock failures carry structured retry and stale-lock data',
+    /errorCode: 'GIT_INDEX_LOCKED'/.test(GIT_SERVICE) &&
+    /retryable: true/.test(GIT_SERVICE) && /lockAgeMs/.test(GIT_SERVICE));
+}
 check('Stage / Unstage move feedback is optional and defaults on',
   /stageMoveHighlight:\s*true/.test(APP) &&
   /stageMoveHighlight:\s*true/.test(APP_SETTINGS) &&
   HTML.includes('id="set-stage-move-highlight"') &&
   /appCfg\.stageMoveHighlight\s*!==\s*false/.test(APP));
+check('the selected Stage side follows actual status membership after a move',
+  /function actualStageSide\(/.test(APP) &&
+  /actualStageSide\(state\.selected\.file, state\.selected\.staged\)/.test(APP) &&
+  /if \(!fileEditorState\.open\) state\.selected = null/.test(APP) &&
+  (APP.match(/selectFile\(file, actualStageSide\(file, staged\), true\)/g) || []).length >= 2);
+check('unsaved editor text guards tab removal and window shutdown',
+  /closeRepoTab[\s\S]{0,220}?mayLeaveFileEditor/.test(APP) &&
+  /beforeunload/.test(APP) && /will-prevent-unload/.test(MAIN) &&
+  !/app\.on\('before-quit',\s*shutdown\)/.test(MAIN));
+check('background refresh and Discard Undo cannot erase a dirty editor buffer',
+  /function clearFilePreview\(\)\s*\{[\s\S]{0,260}?fileEditorState\.dirty \|\| fileEditorState\.saving[\s\S]{0,120}?return false/.test(APP));
+check('editor saves fail closed when team locks cannot be checked',
+  /LOCK_CHECK_FAILED/.test(GIT_SERVICE) && /LOCK_CHECK_FAILED/.test(APP));
+check('the textarea has a keyboard escape and narrow editor controls wrap',
+  /e\.key === 'Escape'[\s\S]{0,420}?file-editor-cancel/.test(APP) &&
+  /e\.key === 'Tab' && !e\.shiftKey/.test(APP) &&
+  /@container diff-pane \(max-width: 500px\)/.test(CSS));
+check('compact code-theme buttons keep localized accessible names',
+  /id="ct-jb"[^>]*data-i18n-aria-label="code\.jb"/.test(HTML) &&
+  /id="ct-vs"[^>]*data-i18n-aria-label="code\.vs"/.test(HTML));
+check('editor status chips use theme-specific contrast colours and Cancel restores focus',
+  /--editor-stage-fg:/.test(CSS) && /--editor-dirty-fg:/.test(CSS) &&
+  /closeFileEditorSurface\(\);[\s\S]{0,220}?diff-edit[\s\S]{0,120}?\.focus\(\)/.test(APP));
+
+console.log('\n[renderer: notifications]');
+check('errors stay five minutes and ordinary problems stay at least ten seconds',
+  /const TOAST_ERROR_MS = 5 \* 60 \* 1000/.test(APP) &&
+  /const TOAST_PROBLEM_MS = 10 \* 1000/.test(APP));
+check('notifications stack independently and each gets a manual close button',
+  HTML.includes('id="toast-stack"') && !HTML.includes('id="toast-message"') &&
+  /document\.createElement\('div'\)[\s\S]{0,500}?className = 'toast '/.test(APP) &&
+  /className = 'toast-close'/.test(APP) && /close\.onclick = \(\) => dismissToast\(box\)/.test(APP));
+check('critical notifications are assertive, atomic and translated',
+  /type === 'err' \|\| options\.critical/.test(APP) && /critical \? 'alert' : 'status'/.test(APP) &&
+  /aria-atomic/.test(APP) && /toast\.close/.test(I18N) && /toast\.notifications/.test(I18N) &&
+  /role="region"[^>]*data-i18n-aria-label="toast\.notifications"/.test(HTML));
+check('notification stack is bounded and always reveals the newest card',
+  /const MAX_TOAST_CARDS = 12/.test(APP) &&
+  /const MAX_CRITICAL_TOASTS = 12/.test(APP) && /toast\.moreErrors/.test(APP) &&
+  /stack\.children\.length > MAX_TOAST_CARDS/.test(APP) &&
+  /stack\.scrollTop = stack\.scrollHeight/.test(APP));
+check('open recoverable Git errors repaint their text and action when language changes',
+  /function refreshToastLanguage/.test(APP) && /box\._messageKey/.test(APP) &&
+  /box\._actionLabelKey/.test(APP) && /dataset\.toastKey = JSON\.stringify/.test(APP) &&
+  /labelKey: 'discard\.undo'/.test(APP) && /labelKey: 'editor\.reload'/.test(APP) &&
+  /labelKey: 'handoff\.undo'/.test(APP) && /labelKey: 'push\.copyMrLink'/.test(APP) &&
+  /refreshToastLanguage\(\)/.test(APP));
+check('notification cards use theme text on a neutral surface with severity edges',
+  /\.toast\.err\s*\{\s*border-left-color:\s*var\(--red\)/.test(CSS) &&
+  /\.toast-message\s*\{[^}]*user-select:\s*text/.test(CSS) &&
+  /\.toast-stack\s*\{[^}]*z-index:\s*110/.test(CSS));
+check('index.lock errors have Russian and English recovery instructions',
+  (I18N.match(/'git\.indexLocked':/g) || []).length === 2 &&
+  /git\.indexLockStale/.test(I18N) && /git\.exe/.test(I18N) && /Повторить/.test(I18N));
 {
   const pages = ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'];
   check('Settings is split into scalable navigation sections',
@@ -257,7 +335,7 @@ check('line selection is disabled for non-unified full/new/deleted previews',
 console.log('\n[renderer: discard undo]');
 check('Discard offers the undo token through a toast action',
   /undoToken[\s\S]{0,260}?run:\s*\(\)\s*=>\s*undoDiscard/.test(APP) &&
-  /git:undoDiscard/.test(APP) && HTML.includes('id="toast-action"'));
+  /git:undoDiscard/.test(APP) && /className = 'toast-action hidden'/.test(APP));
 check('Discard confirmation describes the recovery window',
   /'discard\.confirm':\s*'[^']*[Uu]ndo[^']*'/.test(fs.readFileSync(path.join(R, 'i18n.js'), 'utf8')) &&
   !/'discard\.confirm':\s*'[^']*(?:cannot be undone|необратим)[^']*'/i.test(fs.readFileSync(path.join(R, 'i18n.js'), 'utf8')));

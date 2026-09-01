@@ -26,6 +26,75 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.0
+
+<!-- short
+- **Scripts, prefabs and meta files can now be edited safely inside the diff pane.**
+- **Stage and Unstage report only confirmed moves and recover clearly from a busy Git index.**
+- **Persistent, dismissible notifications keep actionable errors visible.**
+-->
+
+<!-- short-ru
+- **Скрипты, prefab и meta-файлы теперь можно безопасно править прямо в панели diff.**
+- **Stage и Unstage показывают только подтверждённый результат и корректно обрабатывают занятый индекс Git.**
+- **Важные ошибки остаются видимыми и закрываются вручную.**
+-->
+
+<!-- ru
+- **Рабочие текстовые файлы теперь можно редактировать прямо в панели diff.** Встроенный редактор
+  поддерживает скрипты, Unity prefab и `.meta`, сохраняет UTF-8 BOM и исходные переносы строк,
+  предупреждает о несохранённых правках и не добавляет файл в Stage автоматически. Атомарная запись
+  и снимок открытой версии не дают молча затереть изменения Unity, IDE или другого процесса;
+  небезопасные пути, ссылки, бинарные, слишком большие и неподдерживаемые файлы отклоняются без
+  изменения данных.
+
+- **Сохранение из встроенного редактора соблюдает координацию команды.** Проверяются именно
+  изменённые строки для Lite-заявок и весь файл для Full-заявок; активная чужая работа блокирует
+  запись, а текст остаётся в редакторе для повторной попытки. Участники, чей подтверждённый доступ
+  уже отозван, не удерживают файл ложной блокировкой.
+
+- **Заголовок diff стал компактнее и удобнее на узком окне.** Каталог и имя файла разделены,
+  длинный путь больше не выталкивает элементы за границы интерфейса, а темы кода, встроенное
+  редактирование и режим «Весь файл» собраны в адаптивную панель инструментов.
+
+- ⚡ **Stage и Unstage теперь показывают только подтверждённый Git результат.** Ошибка `index.lock`
+  больше не превращается в ложное сообщение об успешном перемещении: приложение кратко повторяет
+  операцию при временной блокировке, сохраняет выделение, объясняет безопасное восстановление и
+  предлагает повторить. Изменяющие индекс команды выполняются последовательно внутри одного
+  репозитория, включая команды из консоли, а чтение не задерживается без необходимости.
+
+- **Уведомления больше не перекрывают друг друга.** Ошибки остаются видимыми не менее пяти минут,
+  обычные проблемы — не менее десяти секунд, каждую карточку можно закрыть крестиком, а действие
+  «Повторить» относится к исходной операции и репозиторию. Точная диагностика сохраняется в
+  журнале; интерфейс и инструкции доступны на русском и английском.
+-->
+
+- **Working-tree text files can now be edited directly in the diff pane.** The built-in editor
+  supports scripts, Unity prefabs and `.meta` files, preserves a UTF-8 BOM and the original line
+  endings, warns about unsaved edits, and never stages a file implicitly. Atomic replacement and
+  an opening snapshot prevent Unity, an IDE or another process from being overwritten silently;
+  unsafe paths, links, binary, oversized and unsupported files are refused without changing data.
+
+- **Built-in saves honour team coordination.** Lite claims are checked against the exact edited
+  lines and Full claims against the whole file; active work owned by somebody else blocks the write
+  while keeping the text available for retry. Participants whose verified access has been retired
+  do not leave a false editor block behind.
+
+- **The diff header is cleaner and responsive in narrow windows.** Directory and filename are
+  separated, long paths no longer push controls outside the interface, and code themes, built-in
+  editing and Full file mode now share an adaptive toolbar.
+
+- ⚡ **Stage and Unstage now report only a confirmed Git result.** An `index.lock` failure can no
+  longer become a false moved-files message: the app briefly retries transient contention,
+  preserves the selection, explains safe recovery and offers Retry. Index-changing commands are
+  serialised within each repository, including console commands, while reads are not delayed
+  unnecessarily.
+
+- **Notifications no longer overwrite one another.** Errors remain visible for at least five
+  minutes, routine problems for at least ten seconds, every card has a manual close button, and
+  Retry remains tied to the original operation and repository. Exact diagnostics stay in the event
+  log, with both Russian and English interface text.
+
 ## 0.35.1
 
 <!-- short

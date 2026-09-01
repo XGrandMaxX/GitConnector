@@ -188,14 +188,17 @@
               <div class="splitter splitter-v" id="split-diff" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
               <div class="pane pane-right">
                 <div class="diff-headrow">
-                  <div id="diff-head" class="diff-head"></div>
-                  <!-- Which colours the code wears. Two buttons rather than a settings entry:
-                       it is a preference about reading, worth one click, and the pick is kept. -->
-                  <div class="seg" id="code-theme">
-                    <button class="seg-btn on" id="ct-jb" data-i18n="code.jb" data-i18n-title="code.jbTip" title="JetBrains colours">JetBrains</button>
-                    <button class="seg-btn" id="ct-vs" data-i18n="code.vs" data-i18n-title="code.vsTip" title="Visual Studio colours">Visual Studio</button>
+                  <div id="diff-head" class="diff-head" aria-live="polite"></div>
+                  <div class="diff-tools" role="toolbar" data-i18n-aria-label="diff.toolsLabel" aria-label="File tools">
+                    <!-- Which colours the code wears. Two buttons rather than a settings entry:
+                         it is a preference about reading, worth one click, and the pick is kept. -->
+                    <div class="seg" id="code-theme">
+                      <button class="seg-btn on" id="ct-jb" data-i18n-title="code.jbTip" data-i18n-aria-label="code.jb" aria-label="JetBrains" title="JetBrains colours"><span class="theme-long" data-i18n="code.jb">JetBrains</span><span class="theme-short" aria-hidden="true">JB</span></button>
+                      <button class="seg-btn" id="ct-vs" data-i18n-title="code.vsTip" data-i18n-aria-label="code.vs" aria-label="Visual Studio" title="Visual Studio colours"><span class="theme-long" data-i18n="code.vs">Visual Studio</span><span class="theme-short" aria-hidden="true">VS</span></button>
+                    </div>
+                    <button id="diff-edit" class="hbtn hidden" data-i18n="editor.edit" data-i18n-title="editor.editTip" title="Edit the working file">Edit</button>
+                    <button id="diff-mode" class="hbtn hidden" data-i18n="diff.fullBtn" data-i18n-title="diff.fullTip" title="Show the whole file with the changes highlighted, not just the changed parts">Full file</button>
                   </div>
-                  <button id="diff-mode" class="hbtn hidden" data-i18n="diff.fullBtn" data-i18n-title="diff.fullTip" title="Show the whole file with the changes highlighted, not just the changed parts">Full file</button>
                 </div>
                 <!-- Appears only while changed lines are selected in an ordinary unified
                      working-tree diff. It stays above the scrolling diff, close to the
@@ -207,6 +210,24 @@
                   <button id="diff-lines-apply" class="accent"></button>
                 </div>
                 <pre id="diff" class="diff"></pre>
+                <section id="file-editor" class="file-editor hidden" aria-label="Working file editor" data-i18n-aria-label="editor.regionLabel">
+                  <div class="file-editor-bar">
+                    <div class="file-editor-state">
+                      <strong data-i18n="editor.workingCopy">Working file</strong>
+                      <span id="file-editor-flags" class="muted"></span>
+                      <span id="file-editor-dirty" class="editor-dirty hidden" role="status" data-i18n="editor.unsaved">Unsaved changes</span>
+                    </div>
+                    <div class="file-editor-actions">
+                      <button id="file-editor-cancel" data-i18n="common.cancel">Cancel</button>
+                      <button id="file-editor-save" class="accent" data-i18n="editor.save">Save</button>
+                    </div>
+                  </div>
+                  <textarea id="file-editor-text" class="file-editor-text" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" data-i18n-aria-label="editor.textLabel" aria-label="File contents"></textarea>
+                  <div class="file-editor-status">
+                    <span id="file-editor-position"></span>
+                    <span id="file-editor-format"></span>
+                  </div>
+                </section>
               </div>
             </div>
           </section>
@@ -613,10 +634,8 @@
       <!-- Right-click menu for file rows -->
       <div id="ctx-menu" class="ctx-menu hidden"></div>
 
-      <div id="toast" class="toast hidden" role="status" aria-live="polite">
-        <span id="toast-message"></span>
-        <button id="toast-action" class="toast-action hidden"></button>
-      </div>
+      <!-- Independent cards: a later success must never erase a five-minute error. -->
+      <div id="toast-stack" class="toast-stack" role="region" aria-label="Notifications" data-i18n-aria-label="toast.notifications"></div>
 
       <!-- Settings (GitConnector-only; never touches git config or Fork) -->
       <!-- Reading a file somebody else is holding: their change, not yours. -->

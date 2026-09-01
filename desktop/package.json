@@ -1,6 +1,6 @@
 {
   "name": "gitconnector-desktop",
-  "version": "0.35.1",
+  "version": "0.36.0",
   "description": "GitConnector Desktop - a Fork-like git client with built-in cross-machine file coordination (soft locks).",
   "author": "GitConnector",
   "main": "src/main/main.js",
@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/usage-service.test.js && node test/services.test.js && node test/git-service-advanced.test.js && node test/discard-undo.test.js && node test/conflict-forecast.test.js && node test/handoff-safety.test.js && node test/renderer.test.js",
+    "test": "node test/usage-service.test.js && node test/services.test.js && node test/ipc-mutations.test.js && node test/git-service-advanced.test.js && node test/working-file-editor.test.js && node test/discard-undo.test.js && node test/conflict-forecast.test.js && node test/handoff-safety.test.js && node test/renderer.test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "icon": "node build/make-icon.js",

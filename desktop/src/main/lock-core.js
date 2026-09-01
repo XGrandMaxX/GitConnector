@@ -359,6 +359,41 @@ const core = {
     return map;
   },
 
+  /**
+   * Apply the same line-aware edit verdict as the Claude hook to the built-in editor.
+   * The input range is measured in the current working file; shared region records use
+   * integration-branch coordinates, so map it before checking overlap.
+   */
+  editGuard(repo, relPath, workingRange) {
+    if (!isInitialized(repo)) return { conflict: false };
+    const rel = String(relPath || '').replace(/\\/g, '/');
+    const { cfg, store } = ctx(repo, false);
+    const inactive = inactiveOwners(store);
+    if (locks.isSelfOwned(rel) || matchesIgnore(rel, cfg.lockIgnore || [])) {
+      return { conflict: false };
+    }
+    if (locks.lockModeFor(rel, cfg) === 'lite') {
+      // Mapping working lines onto the integration branch may invoke git. Most saves have
+      // no foreign record at all, so answer from the registry snapshot before paying for it.
+      const whole = locks.getLock(store, rel);
+      const possibleFull = whole && whole.status === 'active' && whole.owner !== cfg.owner &&
+        !inactive.has(whole.owner) && whole.escalated === true &&
+        !locks.isExpired(whole, cfg.ttlHours);
+      const possibleRegions = locks.otherRegionRecords(store, rel, cfg.owner, inactive)
+        .some((record) => !locks.isExpired(record, cfg.ttlHours));
+      if (!possibleFull && !possibleRegions) return { conflict: false };
+      const range = locks.workingRangeToBase(repo, cfg, rel, workingRange);
+      return { ...locks.classifyRegionEdit(store, cfg, rel, range, repo, inactive), range };
+    }
+    const verdict = locks.classify(store, cfg, rel, repo, inactive);
+    return {
+      conflict: verdict.state === 'busy',
+      owner: verdict.lock && verdict.lock.owner,
+      kind: 'file',
+      at: null,
+    };
+  },
+
   /** Full coordination summary (local read, no network). */
   summary(repo) {
     if (!isInitialized(repo)) return { initialized: false };

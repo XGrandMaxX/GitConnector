@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+'use strict';
+
+/** Regression coverage for the per-repository IPC mutation gate and truthful Stage result. */
+
+const gitSvc = require('../src/main/git-service');
+const hidden = require('../src/main/hidden');
+const lockModule = require('../src/main/lock-service');
+const { LockService } = lockModule;
+const { registerIpc, mutationsInFlight, userGitCanBypassMutationGate } = require('../src/main/ipc');
+
+let PASS = 0, FAIL = 0;
+const failures = [];
+function check(name, condition, detail = '') {
+  if (condition) { PASS++; console.log(`  ✓ ${name}`); }
+  else { FAIL++; failures.push(`${name}${detail ? ` — ${detail}` : ''}`); console.log(`  ✗ ${name}${detail ? ` (${detail})` : ''}`); }
+}
+
+const handlers = new Map();
+const ipcMain = { handle(channel, fn) { handlers.set(channel, fn); } };
+registerIpc(ipcMain, { repoManager: { repos: [] } });
+const invoke = (channel, payload) => handlers.get(channel)({}, payload);
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+const originals = {
+  stage: gitSvc.stage,
+  unstage: gitSvc.unstage,
+  runUserGit: gitSvc.runUserGit,
+  hiddenList: hidden.list,
+  lockMap: LockService.lockMap,
+};
+
+(async () => {
+  console.log('\n[ipc mutations]');
+  try {
+    hidden.list = async () => [];
+    LockService.lockMap = async () => ({});
+
+    const fatal = {
+      ok: false,
+      code: 128,
+      errorCode: 'GIT_INDEX_LOCKED',
+      retryable: true,
+      lockPath: 'D:/repo/.git/index.lock',
+      stderr: "fatal: Unable to create 'D:/repo/.git/index.lock': File exists.",
+    };
+    gitSvc.stage = async () => ({ ...fatal });
+    const failed = await invoke('git:stage', { repo: 'D:/repo', files: ['a.cs', 'b.cs'] });
+    check('Stage transports git add failure through the IPC envelope',
+      failed.ok === true && failed.data.ok === false && failed.data.errorCode === 'GIT_INDEX_LOCKED',
+      JSON.stringify(failed));
+    check('failed Stage reports zero successful files', failed.data.staged === 0, JSON.stringify(failed.data));
+
+    let stagedArgs = [];
+    LockService.lockMap = async () => ({ 'held.cs': { state: 'busy', owner: 'teammate' } });
+    gitSvc.stage = async (_repo, files) => { stagedArgs = files.slice(); return { ok: true, code: 0 }; };
+    const partial = await invoke('git:stage', { repo: 'D:/repo', files: ['free.cs', 'held.cs'] });
+    check('successful Stage counts only files actually passed to git add',
+      partial.data.ok === true && partial.data.staged === 1 && stagedArgs.join(',') === 'free.cs',
+      JSON.stringify({ data: partial.data, stagedArgs }));
+    check('lock-blocked files stay explicit in the same result',
+      partial.data.blocked.length === 1 && partial.data.blocked[0].path === 'held.cs');
+
+    LockService.lockMap = async () => ({});
+    gitSvc.unstage = async () => ({ ...fatal });
+    const failedUnstage = await invoke('git:unstage', { repo: 'D:/repo', files: ['a.cs'] });
+    check('Unstage transports the same structured lock failure',
+      failedUnstage.ok === true && failedUnstage.data.ok === false && failedUnstage.data.errorCode === 'GIT_INDEX_LOCKED',
+      JSON.stringify(failedUnstage));
+
+    // Two spellings of one Windows checkout must still be one queue. Hold the first real
+    // handler open and prove the second has not entered gitSvc.stage yet.
+    let releaseFirst;
+    let entered = 0;
+    let active = 0;
+    let maxActive = 0;
+    gitSvc.stage = async () => {
+      const call = ++entered;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      if (call === 1) await new Promise((resolve) => { releaseFirst = resolve; });
+      active--;
+      return { ok: true, code: 0 };
+    };
+    const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
+    const repoB = process.platform === 'win32' ? 'd:/team/repo' : '/tmp/team/repo';
+    const first = invoke('git:stage', { repo: repoA, files: ['one.cs'] });
+    await tick();
+    const second = invoke('git:stage', { repo: repoB, files: ['two.cs'] });
+    await tick();
+    check('same-repository Stage calls are serialized before entering git', entered === 1 && maxActive === 1,
+      JSON.stringify({ entered, maxActive }));
+    releaseFirst();
+    const serialResults = await Promise.all([first, second]);
+    check('the queued Stage runs after the first and both complete',
+      entered === 2 && serialResults.every((r) => r.ok && r.data.ok));
+
+    let releaseConsole;
+    let stageEnteredDuringConsole = false;
+    gitSvc.runUserGit = async () => {
+      await new Promise((resolve) => { releaseConsole = resolve; });
+      return { ok: true, code: 0 };
+    };
+    gitSvc.stage = async () => {
+      stageEnteredDuringConsole = true;
+      return { ok: true, code: 0 };
+    };
+    const consoleCommand = invoke('git:run', { repo: repoA, argv: ['add', 'from-console.cs'] });
+    await tick();
+    const stageBehindConsole = invoke('git:stage', { repo: repoA, files: ['button.cs'] });
+    await tick();
+    check('free-form console Git cannot race the Stage button for index.lock',
+      stageEnteredDuringConsole === false);
+    releaseConsole();
+    await Promise.all([consoleCommand, stageBehindConsole]);
+    check('Stage continues after the console command leaves the repository gate',
+      stageEnteredDuringConsole === true);
+
+    let releaseRead;
+    let stageEnteredDuringRead = false;
+    gitSvc.runUserGit = async () => {
+      await new Promise((resolve) => { releaseRead = resolve; });
+      return { ok: true, code: 0 };
+    };
+    gitSvc.stage = async () => {
+      stageEnteredDuringRead = true;
+      return { ok: true, code: 0 };
+    };
+    const consoleRead = invoke('git:run', { repo: repoA, argv: ['status', '--short'] });
+    await tick();
+    const stageBesideRead = invoke('git:stage', { repo: repoA, files: ['fast.cs'] });
+    await tick();
+    check('console status does not make Stage wait behind a read-only command', stageEnteredDuringRead === true);
+    releaseRead();
+    await Promise.all([consoleRead, stageBesideRead]);
+    check('network reads bypass the index gate even with Git global options',
+      userGitCanBypassMutationGate(['-c', 'http.version=HTTP/1.1', 'fetch', 'origin']) === true &&
+      userGitCanBypassMutationGate(['-C', 'D:/repo', 'push', 'origin']) === true &&
+      userGitCanBypassMutationGate(['-c', 'alias.ship=!git add .', 'ship']) === false);
+
+    // A rejected result is data, not a thrown gate failure, but either form must release
+    // inFlight and let the next mutation start.
+    let sequence = 0;
+    gitSvc.stage = async () => (++sequence === 1 ? { ...fatal } : { ok: true, code: 0 });
+    const afterErrorA = invoke('git:stage', { repo: repoA, files: ['bad.cs'] });
+    const afterErrorB = invoke('git:stage', { repo: repoA, files: ['good.cs'] });
+    const afterError = await Promise.all([afterErrorA, afterErrorB]);
+    check('a failed mutation does not wedge its repository queue',
+      afterError[0].data.ok === false && afterError[1].data.ok === true && sequence === 2,
+      JSON.stringify(afterError));
+    check('mutation activity returns to zero', mutationsInFlight() === 0, String(mutationsInFlight()));
+  } finally {
+    gitSvc.stage = originals.stage;
+    gitSvc.unstage = originals.unstage;
+    gitSvc.runUserGit = originals.runUserGit;
+    hidden.list = originals.hiddenList;
+    LockService.lockMap = originals.lockMap;
+    try { lockModule.dispose(); } catch { /* no worker may have been started */ }
+  }
+
+  console.log(`\n${FAIL ? 'FAIL' : 'ALL PASS'}: ${PASS} passed, ${FAIL} failed`);
+  if (FAIL) {
+    for (const failure of failures) console.error(' - ' + failure);
+    process.exitCode = 1;
+  }
+})().catch((err) => {
+  console.error(err && err.stack ? err.stack : err);
+  process.exitCode = 1;
+});

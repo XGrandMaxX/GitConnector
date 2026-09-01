@@ -24,72 +24,249 @@ const state = {
 async function invoke(channel, payload) {
   const r = await window.api.invoke(channel, payload);
   if (!r || !r.ok) {
-    toast((r && r.error) || 'Operation failed', 'err');
+    toast((r && r.error) || 'Operation failed', 'err', null, { critical: true });
     throw new Error((r && r.error) || 'error');
   }
   return r.data;
 }
-async function gitMut(channel, payload, okMsg) {
+const INDEX_LOCK_ERROR_RE = /index\.lock.*File exists|Unable to create.*index\.lock/i;
+
+function rawGitError(data) {
+  return String((data && (data.stderr || data.error)) || '').trim();
+}
+
+function isIndexLockError(data) {
+  return !!(data && data.errorCode === 'GIT_INDEX_LOCKED') || INDEX_LOCK_ERROR_RE.test(rawGitError(data));
+}
+
+/** A short, translated recovery path instead of Git's multi-line fatal paragraph. */
+function gitFailureNotice(data) {
+  if (isIndexLockError(data)) {
+    const key = Number(data && data.lockAgeMs) >= 5 * 60 * 1000
+      ? 'git.indexLockStale' : 'git.indexLocked';
+    const params = { path: (data && data.lockPath) || '.git/index.lock' };
+    return { key, params, text: t(key, params) };
+  }
+  const raw = rawGitError(data);
+  return raw
+    ? { key: '', params: null, text: raw }
+    : { key: 'git.operationFailed', params: null, text: t('git.operationFailed') };
+}
+
+function gitFailureText(data) {
+  return gitFailureNotice(data).text;
+}
+
+function showGitFailure(data, retry = null) {
+  const notice = gitFailureNotice(data);
+  const message = notice.text;
+  const raw = rawGitError(data);
+  const canRetry = typeof retry === 'function' && (isIndexLockError(data) || (data && data.retryable));
+  const action = {
+    // Keep the exact diagnostic in the durable log while the visible card stays readable.
+    logMessage: raw && raw !== message ? `${message}\n\n${raw}` : message,
+    critical: true,
+    messageKey: notice.key,
+    messageParams: notice.params,
+  };
+  if (canRetry) {
+    action.label = t('common.retry');
+    action.labelKey = 'common.retry';
+    action.run = retry;
+  }
+  toast(message, 'err', action, { critical: true });
+}
+
+async function gitMut(channel, payload, okMsg, { retry = null } = {}) {
   const data = await invoke(channel, payload);
   if (data && data.ok === false) {
-    toast(data.stderr || data.error || 'git failed', 'err');
+    showGitFailure(data, retry);
     return false;
   }
   if (okMsg) toast(okMsg, 'ok');
   return true;
 }
-let toastTimer = null;
-let toastGeneration = 0;
+
+const TOAST_ERROR_MS = 5 * 60 * 1000;
+const TOAST_PROBLEM_MS = 10 * 1000;
+const TOAST_SUCCESS_MS = 5 * 1000;
+const MAX_TOAST_CARDS = 12;
+const MAX_CRITICAL_TOASTS = 12;
+
+function dismissToast(box) {
+  if (!box) return;
+  clearTimeout(box._dismissTimer);
+  clearTimeout(box._actionTimer);
+  box.remove();
+}
+
 /**
- * Show a toast, optionally with one short-lived action.
+ * Show one independent notification card, optionally with a short-lived action.
  *
- * The action is part of the same status surface rather than a second modal: Discard has
- * already completed, so Undo should be one click without interrupting the next thing the
- * person is doing. A generation guard stops an old async action hiding a newer toast.
+ * Critical Git/process errors remain visible for five minutes even if a success arrives
+ * one second later. Routine validation problems remain for ten seconds, so they do not
+ * become permanent screen-reader alerts. Identical repeats are folded into a fresh card.
  */
-function toast(msg, type = '', action = null) {
-  const box = $('toast');
-  const message = $('toast-message');
-  const button = $('toast-action');
-  const generation = ++toastGeneration;
-  message.textContent = msg;
+function toast(msg, type = '', action = null, options = {}) {
+  const stack = $('toast-stack');
+  // `err` means an operation/process failed and is critical by default. Simple input
+  // problems use warn (or options.problem) and stay for ten seconds instead.
+  const critical = options.problem === true
+    ? false
+    : (type === 'err' || options.critical === true || !!(action && action.critical));
+  const key = JSON.stringify([type, String(msg || '')]);
+  for (const old of [...stack.children]) {
+    if (old.dataset.toastKey === key) dismissToast(old);
+  }
+
+  // Never evict a still-live critical card before its five minutes are up. If a broken
+  // external tool floods more unique errors than can be read, keep the first set and fold
+  // the rest into one translated five-minute summary; exact diagnostics still enter Log.
+  if (critical && !options.overflow) {
+    const liveCritical = stack.querySelectorAll('.toast[data-toast-critical="1"]:not([data-toast-overflow="1"])');
+    if (liveCritical.length >= MAX_CRITICAL_TOASTS) {
+      let summary = stack.querySelector('.toast[data-toast-overflow="1"]');
+      if (!summary) {
+        const params = { n: 1 };
+        return toast(t('toast.moreErrors', params), 'err', {
+          critical: true,
+          messageKey: 'toast.moreErrors',
+          messageParams: params,
+          logMessage: action && action.logMessage ? action.logMessage : msg,
+        }, { critical: true, overflow: true });
+      }
+      const n = Math.max(1, Number(summary.dataset.toastOverflowCount) || 1) + 1;
+      summary.dataset.toastOverflowCount = String(n);
+      summary._messageParams = { n };
+      const message = summary.querySelector('.toast-message');
+      if (message) message.textContent = t('toast.moreErrors', { n });
+      summary.dataset.toastKey = JSON.stringify(['err', message ? message.textContent : '']);
+      clearTimeout(summary._dismissTimer);
+      summary._dismissTimer = setTimeout(() => dismissToast(summary), TOAST_ERROR_MS);
+      logEvent(type, action && action.logMessage ? action.logMessage : msg);
+      stack.scrollTop = stack.scrollHeight;
+      return summary;
+    }
+  }
+
+  const box = document.createElement('div');
   box.className = 'toast ' + type;
-  clearTimeout(toastTimer);
-  button.onclick = null;
-  button.disabled = false;
-  button.classList.add('hidden');
-  let visibleMs = 3200;
+  box.dataset.toastKey = key;
+  box.dataset.toastType = type;
+  box.dataset.toastCritical = critical ? '1' : '';
+  if (options.overflow) {
+    box.dataset.toastOverflow = '1';
+    box.dataset.toastOverflowCount = '1';
+  }
+  box.setAttribute('role', critical ? 'alert' : 'status');
+  box.setAttribute('aria-live', critical ? 'assertive' : 'polite');
+  box.setAttribute('aria-atomic', 'true');
+  box._messageKey = (options && options.messageKey) || (action && action.messageKey) || '';
+  box._messageParams = (options && options.messageParams) || (action && action.messageParams) || null;
+
+  const message = document.createElement('span');
+  message.className = 'toast-message';
+  message.textContent = msg;
+  box.appendChild(message);
+
+  const controls = document.createElement('span');
+  controls.className = 'toast-controls';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'toast-action hidden';
+  controls.appendChild(button);
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'toast-close';
+  close.textContent = '×';
+  close.title = t('toast.close');
+  close.setAttribute('aria-label', t('toast.close'));
+  close.onclick = () => dismissToast(box);
+  controls.appendChild(close);
+  box.appendChild(controls);
+
+  let visibleMs = critical
+    ? TOAST_ERROR_MS
+    : (type === 'ok' ? TOAST_SUCCESS_MS : TOAST_PROBLEM_MS);
   if (action && action.label && typeof action.run === 'function') {
     button.textContent = action.label;
+    box._actionLabelKey = action.labelKey || '';
     button.classList.remove('hidden');
     const parsedExpiry = typeof action.expiresAt === 'number'
       ? action.expiresAt : Date.parse(action.expiresAt || '');
     if (Number.isFinite(parsedExpiry)) {
-      visibleMs = Math.max(1200, Math.min(60000, parsedExpiry - Date.now()));
+      const actionMs = Math.max(0, parsedExpiry - Date.now());
+      // Undo/Reload may be useful longer than a routine success card. Its own expiry does
+      // not shorten a five-minute error, and its button expires independently of the card.
+      visibleMs = Math.max(visibleMs, Math.min(TOAST_ERROR_MS, actionMs));
+      box._actionTimer = setTimeout(() => {
+        button.disabled = true;
+        button.classList.add('hidden');
+      }, actionMs);
     } else {
-      visibleMs = 10000;
+      visibleMs = Math.max(visibleMs, TOAST_PROBLEM_MS);
     }
     button.onclick = async () => {
       if (button.disabled) return;
       button.disabled = true;
-      clearTimeout(toastTimer);
+      clearTimeout(box._actionTimer);
       try {
         await action.run();
       } finally {
-        // action.run normally replaces this with a success/error toast. If it did not,
-        // dismiss the spent action so it cannot be used twice.
-        if (generation === toastGeneration) box.classList.add('hidden');
+        // action.run normally adds a success/error card. Remove only this spent card;
+        // independent notifications in the stack are never touched.
+        dismissToast(box);
       }
     };
   }
-  toastTimer = setTimeout(() => {
-    if (generation === toastGeneration) box.classList.add('hidden');
-  }, visibleMs);
+  stack.appendChild(box);
+  // Keep a bounded amount of DOM/timers. A routine success may evict an older routine
+  // card, but it must never push a critical Git failure out of memory or out of sight.
+  while (stack.children.length > MAX_TOAST_CARDS) {
+    const cards = [...stack.children];
+    const oldestRoutine = cards.find((card) => card !== box && card.dataset.toastCritical !== '1');
+    // All visible cards are still-live critical failures. Keep them; overflow is folded
+    // above, and a routine card is simply not important enough to displace one.
+    if (!oldestRoutine) {
+      if (critical) break;
+      dismissToast(box);
+      break;
+    }
+    const victim = oldestRoutine;
+    dismissToast(victim);
+  }
+  // The stack grows upward until it reaches the viewport, then scrolls. Always reveal the
+  // newest card: otherwise the exact error that matters can be appended below the fold.
+  stack.scrollTop = stack.scrollHeight;
+  if (box.isConnected) box._dismissTimer = setTimeout(() => dismissToast(box), visibleMs);
   // Anything shown in red or amber is worth keeping; a plain success toast is not.
   if (type === 'err' || type === 'warn') {
     // A toast should stay short, while its durable event may need exact recovery data
     // (for example the MR URL when Windows failed to open the browser).
     logEvent(type, action && action.logMessage ? action.logMessage : msg);
+  }
+  return box;
+}
+
+function refreshToastLanguage() {
+  for (const box of document.querySelectorAll('#toast-stack .toast')) {
+    const close = box.querySelector('.toast-close');
+    if (close) {
+      close.title = t('toast.close');
+      close.setAttribute('aria-label', t('toast.close'));
+    }
+    if (box._messageKey) {
+      const message = box.querySelector('.toast-message');
+      if (message) {
+        message.textContent = t(box._messageKey, box._messageParams || {});
+        box.dataset.toastKey = JSON.stringify([box.dataset.toastType || '', message.textContent]);
+      }
+    }
+    if (box._actionLabelKey) {
+      const button = box.querySelector('.toast-action');
+      if (button) button.textContent = t(box._actionLabelKey);
+    }
   }
 }
 
@@ -320,6 +497,11 @@ function applyLanguage(lang) {
   }
   renderSidebarBranchesFrom(state.branches);
   updateDiffLineActionBar();
+  updateDiffModeBtn();
+  refreshToastLanguage();
+  if (state.selected) paintDiffHead(state.selected.file, state.selected.staged);
+  paintFileEditorMeta();
+  if (fileEditorState.open) scheduleFileEditorStatus();
   if (state.view === 'radar') renderTeamRadar();
   if (state.view === 'coord') renderConflictForecast();
   if (!$('whatsnew-modal').classList.contains('hidden')) openWhatsNew();
@@ -693,10 +875,7 @@ function renderTabs() {
     li.querySelector('.rn').onclick = () => selectRepo(r);
     li.querySelector('.x').onclick = (e) => {
       e.stopPropagation();
-      invoke('repos:remove', { path: r.path }).then(() => {
-        if (state.repo === r.path) resetToEmpty();
-        loadRepos();
-      });
+      closeRepoTab(r).catch(() => {});
     };
     // Everything you might want to do to a project, where the project is.
     li.oncontextmenu = (e) => {
@@ -727,6 +906,7 @@ function renderTabs() {
  * folder path reads like it might.
  */
 async function closeRepoTab(r) {
+  if (state.repo === r.path && !(await mayLeaveFileEditor('', null))) return;
   dropRepoCaches(r.path);
   await invoke('repos:remove', { path: r.path });
   if (state.repo === r.path) resetToEmpty();
@@ -735,6 +915,7 @@ async function closeRepoTab(r) {
 
 async function closeRepoTabs(list) {
   if (list.length > 1 && !(await confirmDialog(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`))) return;
+  if (list.some((r) => r.path === state.repo) && !(await mayLeaveFileEditor('', null))) return;
   for (const r of list) dropRepoCaches(r.path);
   for (const r of list) await invoke('repos:remove', { path: r.path });
   if (list.some((r) => r.path === state.repo)) resetToEmpty();
@@ -809,6 +990,7 @@ function repositoryAccessDenied(overview = state.overview) {
 }
 
 async function selectRepo(r) {
+  if (!(await mayLeaveFileEditor('', r.path))) return;
   // Last click wins. Clicking a second tab while the first is still loading used to
   // interleave two loads, and the slower one would overwrite the newer one's data -
   // which looked like "the tab did not respond".
@@ -890,6 +1072,7 @@ async function selectRepo(r) {
  */
 let refreshBusy = false;
 let refreshQueued = null;
+let refreshQueuedWaiters = [];
 let refreshPaintRepo = null;
 let lastChangesPaint = '';
 let lastCoordPaint = '';
@@ -960,7 +1143,11 @@ async function refreshActive(opts = {}) {
   // the screen always converges on the latest state without the work piling up.
   if (refreshBusy) {
     refreshQueued = mergeRefreshRequests(refreshQueued, request);
-    return undefined;
+    if (!opts.waitForResult) return undefined;
+    // Stage/Unstage needs the status produced by the follow-up refresh before it can say
+    // how many paths really moved. Join that one coalesced pass instead of starting a
+    // competing `git status` or trusting stale rows.
+    return new Promise((resolve, reject) => refreshQueuedWaiters.push({ resolve, reject }));
   }
   refreshBusy = true;
   try {
@@ -970,8 +1157,14 @@ async function refreshActive(opts = {}) {
     if (refreshQueued) {
       const queued = refreshQueued;
       refreshQueued = null;
-      // Not awaited: the caller asked for one refresh, and this is the app catching up.
-      refreshActive(queued);
+      const waiters = refreshQueuedWaiters;
+      refreshQueuedWaiters = [];
+      // Ordinary poll/watch callers remain fire-and-forget. Truth-sensitive mutations may
+      // attach waiters, all of which observe this same newest snapshot.
+      refreshActive(queued).then(
+        (value) => { for (const waiter of waiters) waiter.resolve(value); },
+        (err) => { for (const waiter of waiters) waiter.reject(err); },
+      );
     }
   }
 }
@@ -994,7 +1187,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
   // A switch may have landed while this was in flight: keep the fresh data in that repo's
   // cache, but do not paint it over the repo now on screen.
   cacheModel(forRepo, { overview });
-  if (forRepo !== state.repo) return;
+  if (forRepo !== state.repo) return overview;
   const accessBefore = state.overview && state.overview.repositoryAccess
     ? state.overview.repositoryAccess.state : 'unknown';
   state.overview = overview;
@@ -1009,7 +1202,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
     renderStatus(overview);
     if (state.view === 'changes') paintChangesOnRefresh();
     if (claim) maybeAutoClaim();
-    return;
+    return overview;
   }
   const accessNow = overview && overview.repositoryAccess
     ? overview.repositoryAccess.state : 'unknown';
@@ -1044,6 +1237,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
   // the answer from before it until the view happened to be re-entered.
   if (state.view === 'history') loadHistory(false);
   if (claim) maybeAutoClaim();
+  return overview;
 }
 
 /** Auto-claim every changed file that isn't ignored or already locked, in one batch. */
@@ -1641,7 +1835,7 @@ async function stashFiles(files) {
  */
 async function stashRestore(e, drop) {
   const files = e.files || [];
-  if (!files.length) return toast(t('stash.emptyEntry'), 'err');
+  if (!files.length) return toast(t('stash.emptyEntry'), 'warn');
   const clash = await invoke('git:stashConflicts', { repo: state.repo, sha: e.sha, files }).catch(() => []);
   if (clash && clash.length) {
     const names = clash.map((f) => f.split('/').pop()).join(', ');
@@ -1882,7 +2076,7 @@ function confirmDialog(message, opts = {}) {
 function copyText(text, okMsg) {
   navigator.clipboard.writeText(text)
     .then(() => toast(okMsg || t('common.copied'), 'ok'))
-    .catch(() => toast(t('common.copyFailed'), 'err'));
+    .catch(() => toast(t('common.copyFailed'), 'warn'));
 }
 
 function openRenameBranch(name) {
@@ -3208,13 +3402,113 @@ function stageMovedFiles(requested, res) {
   return requested.filter((path) => !blocked.has(path));
 }
 
+function statusPathSet(list) {
+  return new Set((list || []).map((item) => typeof item === 'string' ? item : item && item.path).filter(Boolean));
+}
+
+function stageSourcePathSet(status) {
+  return new Set([
+    ...statusPathSet((status || {}).unstaged),
+    ...statusPathSet((status || {}).untracked),
+  ]);
+}
+
+function retryInRepository(repo, run) {
+  if (state.repo !== repo) {
+    toast(t('git.retryRepositoryChanged'), 'warn');
+    return false;
+  }
+  return run();
+}
+
 /** Old halves of staged renames are already in the model; pass them to Unstage so main does
  *  not scan the complete working tree once before reset and once again after it. */
-function stagedRenameSources(files) {
+function stagedRenameSources(files, status = (state.overview || {}).status) {
   const wanted = new Set(files || []);
-  return (((state.overview || {}).status || {}).staged || [])
+  return (((status || {}).staged) || [])
     .filter((f) => f && f.from && wanted.has(f.path))
     .map((f) => f.from);
+}
+
+/** Every Stage entry point shares one truthful result/error/retry path. */
+async function runStageFiles(files, targetRepo = state.repo) {
+  const repo = targetRepo;
+  if (!repo || repo !== state.repo) return false;
+  const requested = withMetaSiblings(files || []);
+  if (!requested.length) return false;
+  const beforeStatus = ((state.overview || {}).status) || {};
+  const beforeSource = stageSourcePathSet(beforeStatus);
+  let res;
+  try {
+    res = await invoke('git:stage', { repo, files: requested });
+  } catch {
+    // invoke() already showed a transport/main-process error. Keep the selection intact.
+    return false;
+  }
+  if (!res || res.ok === false) {
+    showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runStageFiles(files, repo))));
+    return false;
+  }
+  if (state.repo !== repo) return Number(res.staged) > 0;
+  const blocked = reportStageBlocked(res);
+  const refreshed = await refreshActive({ claim: false, statusOnly: true, waitForResult: true });
+  // The command was already sent to the captured repository. If the user changed tabs
+  // while Git was waiting for index.lock, never clear or repaint the new repository.
+  if (state.repo !== repo) return Number(res.staged) > 0;
+  const afterStatus = (refreshed && refreshed.status) || ((state.overview || {}).status) || {};
+  const afterSource = stageSourcePathSet(afterStatus);
+  const afterStaged = statusPathSet(afterStatus.staged);
+  const blockedPaths = new Set(((res && res.blocked) || []).map((item) => item.path));
+  const moved = requested.filter((path) => beforeSource.has(path) && !blockedPaths.has(path) &&
+    afterStaged.has(path) && !afterSource.has(path));
+  if (moved.length) {
+    queueStageMoveHighlight(true, moved);
+    paintPendingStageMoveHighlights();
+    clearPicked();
+    // Keep the file identity while its working-copy editor is open. The status refresh
+    // moves its chip to the real side without replacing a dirty editor buffer.
+    if (!fileEditorState.open) state.selected = null;
+    toast(t('stage.done', { n: moved.length }), 'ok');
+  }
+  else if (!blocked) toast(t('stage.noChanges'), 'warn');
+  return moved.length > 0;
+}
+
+/** Every Unstage entry point gets the same structured index-lock recovery. */
+async function runUnstageFiles(files, targetRepo = state.repo) {
+  const repo = targetRepo;
+  if (!repo || repo !== state.repo) return false;
+  const requested = Array.isArray(files) ? files.filter(Boolean) : [];
+  if (!requested.length) return false;
+  const beforeStatus = ((state.overview || {}).status) || {};
+  const beforeStaged = statusPathSet(beforeStatus.staged);
+  const renameSources = stagedRenameSources(requested, beforeStatus);
+  let res;
+  try {
+    res = await invoke('git:unstage', { repo, files: requested, renameSources });
+  } catch {
+    return false;
+  }
+  if (!res || res.ok === false) {
+    showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runUnstageFiles(requested, repo))));
+    return false;
+  }
+  if (state.repo !== repo) return true;
+  const refreshed = await refreshActive({ claim: false, statusOnly: true, waitForResult: true });
+  if (state.repo !== repo) return true;
+  const afterStatus = (refreshed && refreshed.status) || ((state.overview || {}).status) || {};
+  const afterStaged = statusPathSet(afterStatus.staged);
+  const moved = requested.filter((path) => beforeStaged.has(path) && !afterStaged.has(path));
+  if (!moved.length) {
+    toast(t('unstage.noChanges'), 'warn');
+    return false;
+  }
+  queueStageMoveHighlight(false, moved);
+  paintPendingStageMoveHighlights();
+  clearPicked();
+  if (!fileEditorState.open) state.selected = null;
+  toast(t('unstage.done', { n: moved.length }), 'ok');
+  return true;
 }
 
 function paintPendingStageMoveHighlights() {
@@ -3311,12 +3605,19 @@ function renderChanges() {
   // how an audio player stayed on screen with "No local changes" beside it: the file was
   // committed, the preview never heard. Clear the selection and the pane instead.
   if (state.selected && !fileStillListed(state.selected.file)) {
-    clearFilePreview();
-  } else if (state.selected && diffSigFor(state.selected.file, state.selected.staged) !== shownDiffSig) {
+    // A background status event must not erase text being typed. The stale-token guard will
+    // decide whether it can still be saved; until then the buffer remains visible and owned
+    // by the person, not by the poller.
+    if (!(fileEditorState.open && (fileEditorState.dirty || fileEditorState.saving))) clearFilePreview();
+  } else if (state.selected && diffSigFor(state.selected.file) !== shownDiffSig) {
     // Re-open the selected file's diff only when something about IT changed. This runs on
     // every poll and after every stage; re-fetching the open diff unconditionally meant
     // staging file A re-diffed whatever was open - megabytes of git output for a .asset.
-    selectFile(state.selected.file, state.selected.staged, true);
+    selectFile(
+      state.selected.file,
+      actualStageSide(state.selected.file, state.selected.staged),
+      true
+    );
   }
 }
 
@@ -3329,16 +3630,21 @@ function fileStillListed(file) {
 
 /** Forget the selected file and empty the pane it was drawn in. */
 function clearFilePreview() {
+  // This helper is called by status refreshes, Discard Undo and conflict actions. None of
+  // those owns a typed editor buffer, so they may never erase it as a side effect.
+  if (fileEditorState.open && (fileEditorState.dirty || fileEditorState.saving)) return false;
   state.selected = null;
   shownDiffSig = null;
+  if (fileEditorState.open) closeFileEditorSurface();
   clearDiffLineSelection(true);
   previewSeq++;   // cancel any preview still reading from disk
   painted = null; // and drop the "this file is already shown" memo
   const pane = $('diff');
   if (pane) pane.innerHTML = '';
   const head = $('diff-head');
-  if (head) head.textContent = '';
+  if (head) { head.textContent = ''; head.title = ''; }
   updateDiffModeBtn();
+  return true;
 }
 // The signature of the diff currently on screen, so an unchanged one is not re-fetched.
 let shownDiffSig = null;
@@ -3390,10 +3696,13 @@ function showDiscardUndo(repo, result, count) {
   const token = result && result.undoToken;
   const action = token ? {
     label: t('discard.undo'),
+    labelKey: 'discard.undo',
     expiresAt: result.undoExpiresAt,
     run: () => undoDiscard(repo, token),
   } : null;
-  toast(t('discard.done', { n: count }), 'ok', action);
+  toast(t('discard.done', { n: count }), 'ok', action, {
+    messageKey: 'discard.done', messageParams: { n: count },
+  });
 }
 
 /** `file` may be one path or several - every action here works on a set. */
@@ -3453,10 +3762,8 @@ async function rowAction(action, file, opts = {}) {
   }
   await withBusy(async () => {
     if (action === 'stage') {
-      const requested = withMetaSiblings(files);
-      const res = await invoke('git:stage', { repo: state.repo, files: requested }).catch(() => null);
-      queueStageMoveHighlight(true, stageMovedFiles(requested, res));
-      if (!reportStageBlocked(res) && res) toast(`Staged${many}`, 'ok');
+      await runStageFiles(files);
+      return;
     }
     else if (action === 'discard') {
       const repo = state.repo;
@@ -3468,17 +3775,11 @@ async function rowAction(action, file, opts = {}) {
       showDiscardUndo(repo, res, files.length);
     }
     else if (action === 'unstage') {
-      const renameSources = stagedRenameSources(files);
-      const moved = await gitMut('git:unstage', { repo: state.repo, files, renameSources }, `Unstaged${many}`);
-      if (moved) queueStageMoveHighlight(false, files);
+      await runUnstageFiles(files);
+      return;
     }
     clearPicked();
-    // Stage / Unstage changes only the index. Refresh just status: branch graph, remote
-    // access, coordination and lock ownership are already current and can be preserved.
-    const indexOnly = action === 'stage' || action === 'unstage';
-    await refreshActive(indexOnly
-      ? { claim: false, statusOnly: true }
-      : { claim: true });
+    await refreshActive({ claim: true });
   });
 }
 /** Types worth looking at rather than reading. */
@@ -3601,15 +3902,29 @@ async function previewBinary(file) {
   return true;
 }
 
-/** The (staged, status-letter) signature of a file, so renderChanges can tell when its
- *  diff actually needs re-fetching rather than re-fetching on every poll. */
-function diffSigFor(file, staged) {
+/** The actual list membership and status letters of a file. The selected row's old
+ * `staged` flag cannot be the source of truth: Stage/Unstage moves the row before this
+ * refresh runs, and keeping that old flag left the header chip and editor warning stale. */
+function diffSigFor(file) {
   const st = (state.overview && state.overview.status) || {};
-  const cur = [...(st.staged || []), ...(st.unstaged || []),
-    ...(st.conflicted || []).map((p) => ({ path: p, code: 'U' })),
-    ...(st.untracked || []).map((p) => ({ path: p, code: '?' }))]
-    .find((f) => (typeof f === 'string' ? f : f.path) === file);
-  return cur ? `${staged}|${(typeof cur === 'string' ? '?' : cur.code) || '?'}` : `${staged}|`;
+  const code = (list) => {
+    const row = (list || []).find((f) => (typeof f === 'string' ? f : f.path) === file);
+    return row ? ((typeof row === 'string' ? '?' : row.code) || '?') : '';
+  };
+  return `S:${code(st.staged)}|U:${code(st.unstaged)}|N:${(st.untracked || []).includes(file) ? '?' : ''}` +
+    `|C:${(st.conflicted || []).includes(file) ? 'U' : ''}`;
+}
+
+/** Which side currently owns the only visible row. An MM file intentionally keeps the
+ * side the person selected; a file that moved completely adopts its destination. */
+function actualStageSide(file, fallback) {
+  const st = (state.overview && state.overview.status) || {};
+  const has = (list) => (list || []).some((f) => (typeof f === 'string' ? f : f.path) === file);
+  const inStaged = has(st.staged);
+  const inUnstaged = has(st.unstaged) || (st.untracked || []).includes(file);
+  if (inStaged && !inUnstaged) return true;
+  if (!inStaged && inUnstaged) return false;
+  return !!fallback;
 }
 
 // Whether the right pane shows only the changed hunks or the whole file with the
@@ -3617,11 +3932,308 @@ function diffSigFor(file, staged) {
 // working, not a property of one path.
 let diffFullMode = false;
 
+// The editor always writes the working copy, even when the row being inspected is staged.
+// Keeping this state outside `state.selected` matters: a status refresh may move the row
+// between lists, but it must never make an unsaved buffer disappear.
+const fileEditorState = {
+  open: false,
+  dirty: false,
+  saving: false,
+  repo: '',
+  file: '',
+  staged: false,
+  snapshot: '',
+  encoding: 'utf8',
+  bom: false,
+  eol: '\n',
+  size: 0,
+};
+let fileEditorSeq = 0;
+let fileEditorStatusTimer = 0;
+
+function selectedChangeCode(file, staged) {
+  const status = (state.overview && state.overview.status) || {};
+  const list = staged ? (status.staged || []) : (status.unstaged || []);
+  const row = list.find((f) => (typeof f === 'string' ? f : f.path) === file);
+  return row && typeof row !== 'string' ? row.code : '';
+}
+
+function selectedCanEdit() {
+  if (!state.selected || state.view !== 'changes') return false;
+  const file = state.selected.file;
+  const conflicted = (state.overview && state.overview.status.conflicted) || [];
+  if (conflicted.includes(file)) return false;
+  // A deleted row has no working file. Added/untracked files and staged files do.
+  return selectedChangeCode(file, state.selected.staged) !== 'D';
+}
+
+function paintDiffHead(file, staged) {
+  const head = $('diff-head');
+  if (!head) return;
+  head.textContent = '';
+  head.title = file || '';
+  if (!file) return;
+  const pathBox = document.createElement('span');
+  pathBox.className = 'diff-path';
+  if (staged) {
+    const chip = document.createElement('span');
+    chip.className = 'diff-stage-chip';
+    chip.textContent = t('diff.stagedChip');
+    pathBox.appendChild(chip);
+  }
+  const slash = file.lastIndexOf('/');
+  if (slash >= 0) {
+    const dir = document.createElement('span');
+    dir.className = 'diff-file-dir';
+    dir.textContent = file.slice(0, slash + 1);
+    pathBox.appendChild(dir);
+  }
+  const name = document.createElement('strong');
+  name.className = 'diff-file-name';
+  name.textContent = file.slice(slash + 1);
+  pathBox.appendChild(name);
+  head.appendChild(pathBox);
+}
+
+function editorReasonText(reason) {
+  const key = {
+    binary: 'editor.binary',
+    'too-large': 'editor.tooLarge',
+    too_large: 'editor.tooLarge',
+    'too-many-lines': 'editor.tooLarge',
+    'unsupported-encoding': 'editor.encodingUnsupported',
+    encoding: 'editor.encodingUnsupported',
+    invalid_utf8: 'editor.encodingUnsupported',
+    'mixed-newlines': 'editor.mixedNewlines',
+    missing: 'editor.missing',
+    not_file: 'editor.missing',
+    symlink: 'editor.symlink',
+  }[String(reason || '').toLowerCase()] || 'editor.unavailable';
+  return t(key);
+}
+
+function paintFileEditorMeta() {
+  if (!fileEditorState.open) return;
+  const staged = fileEditorState.staged ? t('editor.stagedWarning') : '';
+  $('file-editor-flags').textContent = staged;
+  const encoding = fileEditorState.encoding === 'utf8-bom' || fileEditorState.bom ? 'UTF-8 BOM' :
+    String(fileEditorState.encoding || 'utf8').toUpperCase();
+  const eol = fileEditorState.eol === '\r\n' ? 'CRLF' : fileEditorState.eol === '\r' ? 'CR' : 'LF';
+  $('file-editor-format').textContent = `${encoding} · ${eol} · ${fmtBytes(fileEditorState.size)}`;
+}
+
+function scheduleFileEditorStatus() {
+  clearTimeout(fileEditorStatusTimer);
+  // Cursor accounting is linear in the caret position. Debounce it until typing pauses and
+  // scan the textarea in place, without allocating a multi-megabyte prefix on every key.
+  fileEditorStatusTimer = setTimeout(() => {
+    fileEditorStatusTimer = 0;
+    if (!fileEditorState.open) return;
+    const input = $('file-editor-text');
+    const value = input.value;
+    const at = input.selectionStart || 0;
+    let line = 1;
+    let lastBreak = -1;
+    for (let i = 0; i < at; i++) {
+      if (value.charCodeAt(i) === 10) { line++; lastBreak = i; }
+    }
+    const col = at - lastBreak;
+    $('file-editor-position').textContent = t('editor.position', { line, col });
+  }, 80);
+}
+
+function closeFileEditorSurface() {
+  fileEditorSeq++;
+  clearTimeout(fileEditorStatusTimer);
+  fileEditorStatusTimer = 0;
+  fileEditorState.open = false;
+  fileEditorState.dirty = false;
+  fileEditorState.saving = false;
+  fileEditorState.repo = '';
+  fileEditorState.file = '';
+  fileEditorState.snapshot = '';
+  // Drop large Unity YAML strings promptly rather than retaining them behind a hidden pane.
+  const input = $('file-editor-text');
+  if (input) { input.value = ''; input.disabled = false; }
+  const save = $('file-editor-save');
+  if (save) { save.disabled = true; save.textContent = t('editor.save'); }
+  const cancel = $('file-editor-cancel');
+  if (cancel) cancel.disabled = false;
+  const edit = $('diff-edit');
+  if (edit) edit.disabled = false;
+  $('file-editor').classList.add('hidden');
+  $('diff').classList.remove('hidden');
+  $('file-editor-dirty').classList.add('hidden');
+  updateDiffModeBtn();
+}
+
+async function mayLeaveFileEditor(nextFile, nextRepo = state.repo) {
+  if (!fileEditorState.open) return true;
+  if (fileEditorState.file === nextFile && fileEditorState.repo === nextRepo) return true;
+  if (fileEditorState.saving) {
+    toast(t('editor.waitForSave'), 'warn');
+    return false;
+  }
+  if (fileEditorState.dirty && !(await confirmDialog(t('editor.discardPrompt', { file: fileEditorState.file }), {
+    danger: true,
+    ok: t('editor.discardEdits'),
+  }))) return false;
+  closeFileEditorSurface();
+  return true;
+}
+
+async function openFileEditor() {
+  if (fileEditorState.open) return;
+  const selected = state.selected && { ...state.selected };
+  const repo = state.repo;
+  if (!selected || !selectedCanEdit()) return;
+  const seq = ++fileEditorSeq;
+  const editButton = $('diff-edit');
+  editButton.disabled = true;
+  editButton.textContent = t('editor.loading');
+  try {
+    const result = await invoke('git:readWorkingFile', { repo, file: selected.file });
+    if (seq !== fileEditorSeq || repo !== state.repo || !state.selected || state.selected.file !== selected.file) return;
+    if (!result || result.editable === false) {
+      toast(editorReasonText(result && (result.reason || result.code)), 'warn');
+      return;
+    }
+    Object.assign(fileEditorState, {
+      open: true,
+      dirty: false,
+      saving: false,
+      repo,
+      file: selected.file,
+      staged: !!selected.staged,
+      snapshot: result.snapshot || result.token || '',
+      encoding: result.encoding || 'utf8',
+      bom: result.bom === true,
+      eol: result.eol || '\n',
+      size: Number(result.size) || 0,
+    });
+    const input = $('file-editor-text');
+    input.value = result.text || '';
+    input.disabled = false;
+    $('file-editor-save').disabled = true;
+    $('file-editor-save').textContent = t('editor.save');
+    $('diff').classList.add('hidden');
+    $('diff-line-actions').classList.add('hidden');
+    $('file-editor').classList.remove('hidden');
+    $('file-editor-dirty').classList.add('hidden');
+    paintFileEditorMeta();
+    updateDiffModeBtn();
+    scheduleFileEditorStatus();
+    input.focus();
+  } catch {
+    // invoke() already surfaced the main-process error.
+  } finally {
+    if (seq === fileEditorSeq) {
+      editButton.disabled = false;
+      updateDiffModeBtn();
+    }
+  }
+}
+
+async function reloadFileEditor() {
+  if (!fileEditorState.open) return;
+  if (fileEditorState.dirty && !(await confirmDialog(t('editor.reloadPrompt'), {
+    danger: true,
+    ok: t('editor.reload'),
+  }))) return;
+  closeFileEditorSurface();
+  await openFileEditor();
+}
+
+async function saveFileEditor() {
+  if (!fileEditorState.open || fileEditorState.saving || !fileEditorState.dirty) return;
+  const seq = fileEditorSeq;
+  const repo = fileEditorState.repo;
+  const file = fileEditorState.file;
+  const input = $('file-editor-text');
+  fileEditorState.saving = true;
+  input.disabled = true;
+  $('file-editor-save').disabled = true;
+  $('file-editor-cancel').disabled = true;
+  $('diff-edit').disabled = true;
+  $('file-editor-save').textContent = t('editor.saving');
+  try {
+    const result = await invoke('git:writeWorkingFile', {
+      repo,
+      file,
+      text: input.value,
+      expectedSnapshot: fileEditorState.snapshot,
+    });
+    if (seq !== fileEditorSeq || !fileEditorState.open) return;
+    if (!result || result.ok === false) {
+      if (result && (result.conflict || result.stale || result.code === 'STALE_FILE')) {
+        toast(t('editor.stale'), 'warn', {
+          label: t('editor.reload'),
+          labelKey: 'editor.reload',
+          run: () => reloadFileEditor(),
+        }, { messageKey: 'editor.stale' });
+      } else if (result && result.blocked && result.blocked.length) {
+        const owner = result.blocked[0].owner || t('editor.someone');
+        toast(t('editor.locked', { owner }), 'warn');
+      } else if (result && result.code === 'LOCK_CHECK_FAILED') {
+        toast(t('editor.lockCheckFailed'), 'err');
+      } else {
+        // Main returns stable reasons in English for API callers; the person sees the same
+        // localized explanations on Save that they see when opening an unsupported file.
+        toast(result && result.reason ? editorReasonText(result.reason) : t('editor.saveFailed'), 'err');
+      }
+      return;
+    }
+    fileEditorState.snapshot = result.snapshot || fileEditorState.snapshot;
+    fileEditorState.size = Number(result.size) || new Blob([input.value]).size;
+    fileEditorState.dirty = false;
+    $('file-editor-dirty').classList.add('hidden');
+    paintFileEditorMeta();
+    // M -> M has the same status signature, so force the next diff to be read from the
+    // new bytes instead of trusting the status-letter cache.
+    shownDiffSig = null;
+    toast(result.written === false ? t('editor.noChanges') : t('editor.saved'), 'ok');
+    await refreshActive({ claim: true, statusOnly: true });
+  } catch {
+    // invoke() already reported transport / filesystem failures.
+  } finally {
+    if (seq === fileEditorSeq && fileEditorState.open) {
+      fileEditorState.saving = false;
+      input.disabled = false;
+      $('file-editor-cancel').disabled = false;
+      $('diff-edit').disabled = false;
+      $('file-editor-save').disabled = !fileEditorState.dirty;
+      $('file-editor-save').textContent = t('editor.save');
+      input.focus();
+    }
+  }
+}
+
+async function cancelFileEditor() {
+  if (!fileEditorState.open) return;
+  const file = fileEditorState.file;
+  const staged = state.selected ? state.selected.staged : fileEditorState.staged;
+  if (fileEditorState.dirty && !(await confirmDialog(t('editor.discardPrompt', { file }), {
+    danger: true,
+    ok: t('editor.discardEdits'),
+  }))) return;
+  closeFileEditorSurface();
+  if (state.selected && state.selected.file === file) await selectFile(file, staged, true);
+  const edit = $('diff-edit');
+  if (edit && !edit.classList.contains('hidden')) edit.focus();
+}
+
 function updateDiffModeBtn() {
   const b = $('diff-mode');
-  if (!b) return;
-  b.classList.toggle('hidden', !state.selected);
+  const edit = $('diff-edit');
+  if (!b || !edit) return;
+  b.classList.toggle('hidden', !state.selected || fileEditorState.open);
   b.classList.toggle('active', diffFullMode);
+  b.setAttribute('aria-pressed', diffFullMode ? 'true' : 'false');
+  const canEdit = selectedCanEdit();
+  edit.classList.toggle('hidden', !canEdit);
+  edit.classList.toggle('active', fileEditorState.open);
+  edit.setAttribute('aria-pressed', fileEditorState.open ? 'true' : 'false');
+  edit.textContent = t(fileEditorState.open ? 'editor.editing' : 'editor.edit');
 }
 
 /**
@@ -3721,14 +4333,29 @@ async function renderConflictPane(file) {
 
 async function selectFile(file, staged, keep) {
   const repo = state.repo;
+  if (!(await mayLeaveFileEditor(file, repo))) {
+    // pickFile() updates the multi-selection before the async leave check. Put the visible
+    // selection back on the buffer that stayed open when the user chose Cancel.
+    clearPicked();
+    bucket(fileEditorState.staged).add(fileEditorState.file);
+    renderChanges();
+    return false;
+  }
   state.selected = { file, staged };
   // Record what is now on screen, so the poll's renderChanges leaves it alone until this
   // file's own status changes. Set here rather than only in renderChanges so a click and a
   // background refresh cannot both draw the same diff.
-  shownDiffSig = diffSigFor(file, staged);
+  shownDiffSig = diffSigFor(file);
   if (!keep) renderChanges();
-  $('diff-head').textContent = (staged ? '● staged · ' : '') + file;
+  paintDiffHead(file, staged);
   updateDiffModeBtn();
+  // Both Stage and Unstage rows refer to the same working file. Keep an open editor alive
+  // if the row moves, and only update the explanatory staged warning.
+  if (fileEditorState.open && fileEditorState.repo === repo && fileEditorState.file === file) {
+    fileEditorState.staged = !!staged;
+    paintFileEditorMeta();
+    return true;
+  }
   // Every preview mode reuses the same pane. Drop a selection before an await so a click
   // cannot apply lines from the previous file while the next preview is loading.
   clearDiffLineSelection(true);
@@ -3879,14 +4506,18 @@ function selectDiffLineRange(fromKey, toKey, additive) {
   for (let i = lo; i <= hi; i++) setDiffLinePicked(lines[i], true);
 }
 
-async function applySelectedDiffLines() {
-  if (!diffLineSelection.enabled || !diffLineSelection.selected.size) return;
-  const repo = diffLineSelection.repo;
-  const file = diffLineSelection.file;
-  const staged = diffLineSelection.staged;
-  const count = diffLineSelection.selected.size;
-  const selections = [...diffLineSelection.selected];
-  const diff = diffLineSelection.text;
+async function applySelectedDiffLines(saved = null) {
+  if (!saved && (!diffLineSelection.enabled || !diffLineSelection.selected.size)) return;
+  const operation = saved || {
+    repo: diffLineSelection.repo,
+    file: diffLineSelection.file,
+    staged: diffLineSelection.staged,
+    selections: [...diffLineSelection.selected],
+    diff: diffLineSelection.text,
+  };
+  const { repo, file, staged, selections, diff } = operation;
+  if (!repo || repo !== state.repo) return false;
+  const count = selections.length;
   await withBusy(async () => {
     // Main owns patch construction and git apply. Besides keeping filesystem mutation out
     // of the renderer, this makes a stale on-screen diff fail atomically instead of ever
@@ -3898,18 +4529,19 @@ async function applySelectedDiffLines() {
       selections,
       reverse: staged,
     });
-    if (reportStageBlocked(res)) return;
     if (res && res.ok === false) {
-      toast(res.stderr || res.error || 'apply failed', 'err');
+      showGitFailure(res, () => retryInRepository(repo, () => applySelectedDiffLines(operation)));
       return;
     }
+    if (repo !== state.repo) return;
+    if (reportStageBlocked(res)) return;
     const appliedCount = Number(res && res.selectedCount) || count;
     toast(t(staged ? 'diff.unstagedLines' : 'diff.stagedLines', { n: appliedCount }), 'ok');
     queueStageMoveHighlight(!staged, [file]);
     clearDiffLineSelection();
     await refreshActive({ claim: false, statusOnly: true });
-    if (repo === state.repo && state.selected && state.selected.file === file && state.selected.staged === staged) {
-      await selectFile(file, staged, true);
+    if (repo === state.repo && state.selected && state.selected.file === file) {
+      await selectFile(file, actualStageSide(file, staged), true);
     }
   });
 }
@@ -3958,20 +4590,28 @@ function wireDiffLineSelection() {
   });
 }
 
-async function applyHunk(file, staged, idx) {
-  const d = await invoke('git:diff', { repo: state.repo, file, staged });
+async function applyHunk(file, staged, idx, targetRepo = state.repo) {
+  const repo = targetRepo;
+  if (!repo || repo !== state.repo) return false;
+  const d = await invoke('git:diff', { repo, file, staged });
   const { header, hunks } = splitDiff(d.text);
   if (!hunks[idx]) return;
   const patch = header + '\n' + hunks[idx] + '\n';
   await withBusy(async () => {
-    const res = await invoke('git:apply', { repo: state.repo, patch, reverse: staged });
+    const res = await invoke('git:apply', { repo, patch, reverse: staged });
     // Staging one hunk of a file somebody else holds is still staging it.
+    if (res && res.ok === false) {
+      showGitFailure(res, () => retryInRepository(repo, () => applyHunk(file, staged, idx, repo)));
+      return;
+    }
+    if (repo !== state.repo) return;
     if (reportStageBlocked(res)) return;
-    if (res && res.ok === false) { toast(res.stderr || 'apply failed', 'err'); return; }
-    toast(staged ? 'Unstaged hunk' : 'Staged hunk', 'ok');
+    toast(t(staged ? 'unstage.hunkDone' : 'stage.hunkDone'), 'ok');
     queueStageMoveHighlight(!staged, [file]);
     await refreshActive({ claim: false, statusOnly: true });
-    selectFile(file, staged, true);
+    if (repo === state.repo && state.selected && state.selected.file === file) {
+      await selectFile(file, actualStageSide(file, staged), true);
+    }
   });
 }
 
@@ -4049,6 +4689,8 @@ function paintCodeThemeButtons() {
   if (!a || !b) return;
   a.classList.toggle('on', v === 'jb');
   b.classList.toggle('on', v === 'vs');
+  a.setAttribute('aria-pressed', v === 'jb' ? 'true' : 'false');
+  b.setAttribute('aria-pressed', v === 'vs' ? 'true' : 'false');
   document.body.dataset.codeTheme = v;
 }
 
@@ -4290,7 +4932,7 @@ async function doCommit() {
   // Git convention: short subject, blank line, then the free-form description.
   const subject = $('commit-subject').value.trim();
   const body = $('commit-msg').value.trim();
-  if (!subject) return toast('Enter a commit subject', 'err');
+  if (!subject) return toast('Enter a commit subject', 'warn');
   const msg = body ? `${subject}\n\n${body}` : subject;
   const amend = $('amend').checked;
   await withBusy(async () => {
@@ -6854,10 +7496,14 @@ async function receiveIncomingPreview() {
     closeIncomingPreview();
     const action = result.undoToken ? {
       label: t('handoff.undo'),
+      labelKey: 'handoff.undo',
       expiresAt: result.undoExpiresAt,
       run: () => undoReceivedHandoff(repo, result.undoToken),
     } : null;
-    toast(t('handoff.received', { file: item.path.split('/').pop() }), 'ok', action);
+    const receivedParams = { file: item.path.split('/').pop() };
+    toast(t('handoff.received', receivedParams), 'ok', action, {
+      messageKey: 'handoff.received', messageParams: receivedParams,
+    });
     if (repo === state.repo) await refreshActive();
   } catch {
     // invoke() already surfaced the error.
@@ -7009,7 +7655,7 @@ function closeHandoff() { $('handoff-modal').classList.add('hidden'); }
 async function doHandoff() {
   const file = $('ho-file').value;
   const toOwner = state.handoffTo;
-  if (!toOwner) return toast('Pick who gets the file', 'err');
+  if (!toOwner) return toast('Pick who gets the file', 'warn');
   const note = $('ho-note').value.trim();
   closeHandoff();
   setBusy(true);
@@ -7633,7 +8279,7 @@ async function doPush() {
   const mergeRequest = $('push-mr').checked;
   const mrTarget = mergeRequest ? $('push-mr-target').value.trim() : '';
   if (mergeRequest && (!mrTarget || mrTarget === branch)) {
-    toast(t('push.mrInvalidTarget'), 'err');
+    toast(t('push.mrInvalidTarget'), 'warn');
     return;
   }
   // "Push onto dev" and "open a merge request into dev" are opposite instructions, and
@@ -7691,6 +8337,8 @@ async function doPush() {
         // a successful MR flow into a dead end.
         toast(t('push.mrBrowserFailed'), 'warn', {
           label: t('push.copyMrLink'),
+          labelKey: 'push.copyMrLink',
+          messageKey: 'push.mrBrowserFailed',
           run: () => copyText(url, t('push.mrLinkCopied')),
           logMessage: `${t('push.mrBrowserFailed')} ${url}`,
         });
@@ -7830,6 +8478,61 @@ function wire() {
     updateDiffModeBtn();
     if (state.selected) selectFile(state.selected.file, state.selected.staged, true);
   };
+  $('diff-edit').onclick = () => {
+    if (fileEditorState.open) cancelFileEditor().catch(() => {});
+    else openFileEditor().catch(() => {});
+  };
+  $('file-editor-cancel').onclick = () => cancelFileEditor().catch(() => {});
+  $('file-editor-save').onclick = () => saveFileEditor().catch(() => {});
+  $('file-editor-save').disabled = true;
+  const editorInput = $('file-editor-text');
+  editorInput.oninput = () => {
+    if (!fileEditorState.open || fileEditorState.saving) return;
+    fileEditorState.dirty = true;
+    $('file-editor-dirty').classList.remove('hidden');
+    $('file-editor-save').disabled = false;
+    scheduleFileEditorStatus();
+  };
+  editorInput.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 's') {
+      e.preventDefault();
+      saveFileEditor().catch(() => {});
+      return;
+    }
+    if (e.key === 'Escape') {
+      // Tab deliberately indents in a code editor. Escape gives keyboard users an explicit
+      // way out, and Shift+Tab below follows the browser's normal focus order.
+      e.preventDefault();
+      $('file-editor-cancel').focus();
+      return;
+    }
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const start = editorInput.selectionStart;
+      const end = editorInput.selectionEnd;
+      if (start === end && !e.shiftKey) {
+        editorInput.setRangeText('    ', start, end, 'end');
+      } else {
+        const value = editorInput.value;
+        const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+        const nextBreak = value.indexOf('\n', end);
+        const lineEnd = nextBreak < 0 ? value.length : nextBreak;
+        const block = value.slice(lineStart, lineEnd);
+        const replacement = block.replace(/^/gm, '    ');
+        editorInput.setRangeText(replacement, lineStart, lineEnd, 'select');
+      }
+      editorInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  editorInput.addEventListener('keyup', scheduleFileEditorStatus);
+  editorInput.addEventListener('click', scheduleFileEditorStatus);
+  // Electron emits `will-prevent-unload` in main, where a native confirmation decides
+  // whether closing/reloading may discard this buffer. Clean editors do not interfere.
+  window.addEventListener('beforeunload', (e) => {
+    if (!fileEditorState.open || (!fileEditorState.dirty && !fileEditorState.saving)) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
   $('brand').onclick = () => { openWhatsNew().catch(() => {}); };
   // The brand is a div, so the keyboard needs telling it is a button.
   $('brand').onkeydown = (e) => {
@@ -8084,24 +8787,13 @@ function wire() {
       ? [...picked.unstaged]
       : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
     if (files.length) {
-      const requested = withMetaSiblings(files);
-      const res = await invoke('git:stage', { repo: state.repo, files: requested }).catch(() => null);
-      queueStageMoveHighlight(true, stageMovedFiles(requested, res));
-      reportStageBlocked(res);
-      clearPicked();
-      state.selected = null;
-      await refreshActive({ claim: false, statusOnly: true });
+      await withBusy(() => runStageFiles(files));
     }
   };
   $('btn-unstage').onclick = async () => {
     const files = picked.staged.size ? [...picked.staged] : state.overview.status.staged.map((f) => f.path);
     if (files.length) {
-      const renameSources = stagedRenameSources(files);
-      const moved = await gitMut('git:unstage', { repo: state.repo, files, renameSources });
-      if (moved) queueStageMoveHighlight(false, files);
-      clearPicked();
-      state.selected = null;
-      await refreshActive({ claim: false, statusOnly: true });
+      await withBusy(() => runUnstageFiles(files));
     }
   };
   // The server refused to take our claims. Loud, because the failure mode is silence: locks

@@ -73,6 +73,32 @@ function filterStatus(st, gone) {
   };
 }
 
+// These commands do not write the current working tree/index, so a slow console Fetch,
+// Push or history read must not sit in front of the Stage button. Unknown commands remain
+// conservative: aliases and newer Git subcommands may run arbitrary mutations.
+const USER_GIT_READ_OR_NETWORK = new Set([
+  'status', 'log', 'diff', 'show', 'fetch', 'push', 'ls-files', 'ls-tree',
+  'rev-parse', 'rev-list', 'for-each-ref', 'cat-file', 'grep', 'blame',
+  'describe', 'name-rev', 'shortlog',
+]);
+
+function userGitSubcommand(argv) {
+  const args = Array.isArray(argv) ? argv.map(String) : [];
+  const takesValue = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--config-env']);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (takesValue.has(arg)) { i++; continue; }
+    if (arg === '--') return String(args[i + 1] || '').toLowerCase();
+    if (arg.startsWith('-')) continue;
+    return arg.toLowerCase();
+  }
+  return '';
+}
+
+function userGitCanBypassMutationGate(argv) {
+  return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
+}
+
 function registerIpc(ipcMain, { repoManager }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (_evt, payload = {}) => {
@@ -89,10 +115,10 @@ function registerIpc(ipcMain, { repoManager }) {
    * double-click on Stage, or Commit landing while a hunk is being applied) means two
    * git processes racing for .git/index.lock, and the loser dies with a fatal.
    *
-   * Deliberately NOT applied to fetch/pull/push: those have no timeout here, and a
-   * hung network call must never be able to block staging. Cross-process contention
-   * (the lock worker, Claude Code hooks) is handled by the retry in git-service, since
-   * no in-process mutex can reach another process.
+   * Fetch and Push stay outside this gate because they do not change the working-tree
+   * index, and a hung network call must never block staging. Pull is gated because it can
+   * merge/rebase and write both. Cross-process contention (IDEs, hooks, another Git client)
+   * is handled by the retry in git-service, since no in-process mutex can reach it.
    */
   // One writer per repository, rather than one writer for the whole application.
   //
@@ -102,9 +128,17 @@ function registerIpc(ipcMain, { repoManager }) {
   // repository keeps index/ref mutations ordered where they can collide and lets unrelated
   // repositories make progress independently.
   const repoGates = new Map();
-  const handleMut = (channel, fn) => {
-    handle(channel, (payload) => {
-      const repo = payload && payload.repo ? path.resolve(payload.repo) : '__app__';
+  const repoGateKey = (value) => {
+    let resolved;
+    try { resolved = value ? path.resolve(value) : '__app__'; }
+    catch { resolved = String(value || '__app__'); }
+    // The same Windows checkout can arrive with a different drive-letter/path case from
+    // the updater, a restored tab, or a manually re-added repository. It is still one
+    // index and therefore must still be one mutation queue.
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const enqueueMutation = (payload, fn) => {
+      const repo = repoGateKey(payload && payload.repo);
       const run = () => {
         inFlight++;
         return Promise.resolve()
@@ -119,8 +153,35 @@ function registerIpc(ipcMain, { repoManager }) {
         if (repoGates.get(repo) === current) repoGates.delete(repo);
       }).catch(() => {}); // cleanup's derived Promise must not become unhandled
       return current;
-    });
   };
+  const handleMut = (channel, fn) => {
+    handle(channel, (payload) => enqueueMutation(payload, fn));
+  };
+
+  // The preload deliberately exposes one generic invoke bridge, so a renderer channel must
+  // not be able to name an arbitrary directory as `repo` and turn the scoped editor into a
+  // general filesystem writer. Only repositories already saved in the app are eligible.
+  const editorRepoKey = (value) => {
+    try {
+      const resolved = path.resolve(String(value || ''));
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    } catch { return ''; }
+  };
+  const editorRepoKnown = (repo) => {
+    const wanted = editorRepoKey(repo);
+    if (!wanted) return false;
+    const entries = Array.isArray(repoManager && repoManager.repos)
+      ? repoManager.repos
+      : (repoManager && typeof repoManager.list === 'function' ? repoManager.list() : []);
+    return entries.some((entry) => editorRepoKey(entry && entry.path) === wanted);
+  };
+  const unknownEditorRepo = () => ({
+    ok: false,
+    editable: false,
+    reason: 'invalid-repository',
+    code: 'UNKNOWN_REPOSITORY',
+    error: 'Open this repository in GitConnector before editing its files.',
+  });
 
   // ---- repositories ------------------------------------------------------
   handle('repos:list', () => repoManager.list());
@@ -330,6 +391,8 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:stashes', ({ repo }) => gitSvc.stashes(repo));
   handle('git:diff', ({ repo, file, staged, full }) => gitSvc.diff(repo, file, { staged, full }));
   handle('git:fullFile', ({ repo, file, staged }) => gitSvc.fullFile(repo, file, { staged }));
+  handle('git:readWorkingFile', ({ repo, file }) =>
+    editorRepoKnown(repo) ? gitSvc.readWorkingFile(repo, file) : unknownEditorRepo());
   handle('git:commitFiles', ({ repo, sha, parents }) => gitSvc.commitFiles(repo, sha, parents));
   handle('git:commitDetail', ({ repo, sha }) => gitSvc.commitDetail(repo, sha));
   handle('git:treeFiles', ({ repo, sha }) => gitSvc.treeFiles(repo, sha));
@@ -338,6 +401,23 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:commitFileDiff', ({ repo, sha, file, from }) => gitSvc.commitFileDiff(repo, sha, file, from));
 
   // ---- git mutations -----------------------------------------------------
+  /**
+   * Save from the built-in editor only when a teammate does not hold a whole-file lock or
+   * overlapping Lite-Lock lines. Keeping both checks in main means keyboard Save and any
+   * future editor UI cannot bypass coordination.
+  */
+  handleMut('git:writeWorkingFile', async ({ repo, file, text, expectedSnapshot }) => {
+    if (!editorRepoKnown(repo)) return unknownEditorRepo();
+    return gitSvc.writeWorkingFile(repo, file, {
+      text,
+      expectedSnapshot,
+      // One late verdict covers both Full Lock and overlapping Lite-Lock lines. It runs
+      // after the stale hash check, so a lock published while the editor was open cannot
+      // slip through a map captured earlier.
+      editGuard: (safePath, range) => LockService.editGuard(repo, safePath, range),
+    });
+  });
+
   /**
    * Staging is refused for files somebody else is holding.
    *
@@ -367,10 +447,24 @@ function registerIpc(ipcMain, { repoManager }) {
     const held = (f) => (map[f] && map[f].state === 'busy') || hide.has(f);
     const blocked = list.filter(held);
     const allowed = list.filter((f) => !held(f));
-    if (allowed.length) await gitSvc.stage(repo, allowed);
+    const blockedDetails = blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' }));
+    const result = allowed.length ? await gitSvc.stage(repo, allowed) : { ok: true };
+    // Never turn "Git refused every file" into "Staged (14 files)". The previous code
+    // discarded result completely and counted the files we intended to stage, which is
+    // exactly how a persistent index.lock produced a green success over an unchanged list.
+    if (!result || result.ok === false) {
+      return {
+        ...(result || { ok: false, error: 'git add returned no result' }),
+        ok: false,
+        staged: 0,
+        blocked: blockedDetails,
+      };
+    }
     return {
+      ...result,
+      ok: true,
       staged: allowed.length,
-      blocked: blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' })),
+      blocked: blockedDetails,
     };
   });
   handleMut('git:unstage', ({ repo, files, renameSources }) =>
@@ -425,8 +519,14 @@ function registerIpc(ipcMain, { repoManager }) {
     if (r && r.ok) repoAccess.grant(repo);
     return r;
   });
-  // Free-form git, typed by the user in the console view.
-  handle('git:run', ({ repo, argv }) => gitSvc.runUserGit(repo, argv));
+  // Free-form Git typed in the console. Known reads and network-only commands stay outside
+  // the index queue; unknown commands and known writers remain serialized with Stage.
+  handle('git:run', (payload) => {
+    const run = ({ repo, argv }) => gitSvc.runUserGit(repo, argv);
+    return userGitCanBypassMutationGate(payload.argv)
+      ? run(payload)
+      : enqueueMutation(payload, run);
+  });
   // The git hook that protects people who never open this app.
   handle('hooks:status', ({ repo }) => gitHooks.status(repo));
   handle('hooks:install', ({ repo }) => gitHooks.install(repo));
@@ -578,4 +678,4 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('agents:uninstall', ({ id }) => require('./agent-setup').uninstallFor(id));
 }
 
-module.exports = { registerIpc, mutationsInFlight };
+module.exports = { registerIpc, mutationsInFlight, userGitCanBypassMutationGate };

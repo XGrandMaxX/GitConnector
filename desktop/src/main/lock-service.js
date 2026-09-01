@@ -121,6 +121,7 @@ const LockService = {
   // --- local reads: must never wait on the network ---
   isInitialized: (repo) => read('isInitialized', repo),
   lockMap: (repo) => read('lockMap', repo),
+  editGuard: (repo, file, range) => read('editGuard', repo, file, range),
   summary: (repo) => read('summary', repo),
   conflictForecast: (repo, options) => read('conflictForecast', repo, options),
   rulesGet: (repo) => read('rulesGet', repo),
@@ -173,7 +174,7 @@ const LockService = {
 // Which lane each op uses, exported so a test can assert the table stays in sync with
 // the engine (a typo here would silently route a read onto the network worker).
 const LANE_OF = {
-  isInitialized: 'read', lockMap: 'read', summary: 'read', conflictForecast: 'read', rulesGet: 'read', getConfig: 'read',
+  isInitialized: 'read', lockMap: 'read', editGuard: 'read', summary: 'read', conflictForecast: 'read', rulesGet: 'read', getConfig: 'read',
   // Local write now, push after - so these never wait on the network.
   claim: 'read', release: 'read', enqueue: 'read', dequeue: 'read', handoff: 'read',
   incoming: 'read', undoReceive: 'read',

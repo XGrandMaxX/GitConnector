@@ -175,6 +175,27 @@ function createWindow() {
   });
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.webContents.on('will-prevent-unload', (event) => {
+    const ru = (() => {
+      try { return appSettings.get().language === 'ru'; } catch { return false; }
+    })();
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      title: ru ? 'Несохранённые правки' : 'Unsaved edits',
+      message: ru
+        ? 'Во встроенном редакторе остались несохранённые правки.'
+        : 'The built-in editor still has unsaved changes.',
+      detail: ru
+        ? 'Закрыть окно и потерять их?'
+        : 'Close the window and discard them?',
+      buttons: ru ? ['Остаться', 'Закрыть без сохранения'] : ['Stay', 'Close without saving'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    // For this Electron event preventDefault means “ignore beforeunload and continue”.
+    if (choice === 1) event.preventDefault();
+  });
   win.on('closed', () => {
     win = null;
   });
@@ -734,5 +755,7 @@ function shutdown() {
     try { app.exit(0); } catch { process.exit(0); }
   }, EXIT_GRACE_MS);
 }
-app.on('before-quit', shutdown);
+// `before-quit` is cancellable: an unsaved editor may keep the window open. Starting the
+// force-exit timer there would kill the app 1.5s after the person chose “Stay”. `will-quit`
+// only runs after every beforeunload guard has allowed the windows to close.
 app.on('will-quit', shutdown);

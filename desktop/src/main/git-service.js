@@ -8,7 +8,11 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const { TextDecoder } = require('util');
 const { execFile, spawn } = require('child_process');
+
+const fsp = fs.promises;
 
 const NUL = String.fromCharCode(0); // separator in git -z OUTPUT
 const SEP = String.fromCharCode(31); // unit separator between log fields (US)
@@ -250,8 +254,35 @@ function runGit(repo, args, {
   });
 }
 
-const INDEX_LOCK_RE =/index\.lock.*File exists|Unable to create.*index\.lock/i;
+const INDEX_LOCK_RE = /index\.lock.*File exists|Unable to create.*index\.lock/i;
+const INDEX_LOCK_RETRY_DELAYS = [50, 100, 200, 400, 800, 1200, 1800];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Turn Git's wall of text into structured recovery data without throwing the original
+ * stderr away. The renderer can translate the explanation and still keep the exact Git
+ * response in the durable event log.
+ *
+ * We never remove index.lock here. It may belong to a live Git process in Unity, an IDE,
+ * another client, or a hook; deleting a live lock can corrupt the operation that owns it.
+ */
+function annotateIndexLockFailure(repo, result, attempts, waitedMs) {
+  const stderr = String((result && result.stderr) || '');
+  if (!result || result.ok || !INDEX_LOCK_RE.test(stderr)) return result;
+  const match = /['"]([^'"\r\n]*[\\/]index\.lock)['"]/i.exec(stderr);
+  const lockPath = match && match[1] ? match[1] : path.join(repo, '.git', 'index.lock');
+  let lockAgeMs = null;
+  try { lockAgeMs = Math.max(0, Date.now() - fs.statSync(lockPath).mtimeMs); } catch { /* gone already */ }
+  return {
+    ...result,
+    errorCode: 'GIT_INDEX_LOCKED',
+    retryable: true,
+    lockPath,
+    lockAgeMs,
+    attempts,
+    waitedMs,
+  };
+}
 
 /** A retry backoff should be cancellable too, not just the git process after it. */
 function cancellableSleep(ms, signal) {
@@ -282,15 +313,22 @@ function cancellableSleep(ms, signal) {
  * other git error is returned untouched.
  */
 async function runGitMut(repo, args, opts = {}) {
-  const delays = [40, 90, 180, 350, 700];
+  // Tests may shorten only the backoff, never bypass the same real Git execution.
+  const delays = Array.isArray(opts.indexLockRetryDelays)
+    ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
+    : INDEX_LOCK_RETRY_DELAYS;
+  let attempts = 1;
+  let waitedMs = 0;
   let r = await runGit(repo, args, opts);
   for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr); i++) {
     if (!(await cancellableSleep(delays[i], opts.signal))) {
       return cancelledResult('abort', commandTimeout(args, opts));
     }
+    waitedMs += delays[i];
+    attempts++;
     r = await runGit(repo, args, opts);
   }
-  return r;
+  return annotateIndexLockFailure(repo, r, attempts, waitedMs);
 }
 
 /**
@@ -873,7 +911,547 @@ async function fullFile(repo, file, { staged = false } = {}) {
   return { text, lines, staged };
 }
 
-const stage = (repo, files) => runGitMut(repo, ['add', '--', ...files]);
+// A textarea is intentionally used for the built-in editor: unlike a DOM row per line it
+// stays responsive for ordinary Unity YAML files. These caps cover scripts, .meta files,
+// prefabs and most scenes, while keeping generated assets from being copied several times
+// across Electron IPC and freezing the window.
+const WORKING_FILE_MAX_BYTES = 2 * 1024 * 1024;
+const WORKING_FILE_MAX_LINES = 50000;
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+function workingFileFailure(reason, code, error, extra = {}) {
+  return { ok: false, editable: false, reason, code, error, ...extra };
+}
+
+function isInside(root, candidate) {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+/**
+ * Resolve one existing working-tree path without ever following it outside the repository.
+ *
+ * A lexical `path.join(repo, file)` check is not sufficient: a directory inside the repo can
+ * be a junction/symlink to somewhere else. We check both the lexical path (to reject `..`)
+ * and the real path (to reject such an escape), and reject a symlink as the selected file.
+ */
+async function resolveWorkingFile(repo, file) {
+  const repoInput = typeof repo === 'string' ? repo : '';
+  const fileInput = typeof file === 'string' ? file : '';
+  if (!repoInput || !fileInput || fileInput.includes('\0')) {
+    return workingFileFailure('invalid-path', 'INVALID_PATH', 'A repository-relative file path is required.');
+  }
+  // `C:foo` is drive-relative rather than absolute on Windows, but must not be interpreted
+  // relative to the repository. Leading slash/backslash also catches UNC/rooted paths on
+  // every platform, including when tests run on POSIX.
+  if (path.isAbsolute(fileInput) || /^[a-zA-Z]:/.test(fileInput) || /^[\\/]/.test(fileInput)) {
+    return workingFileFailure(
+      'invalid-path', 'INVALID_PATH', 'Only repository-relative file paths can be edited.'
+    );
+  }
+  if (fileInput.replace(/\\/g, '/').split('/').some((part) => part === '.' || part === '..')) {
+    return workingFileFailure(
+      'invalid-path', 'INVALID_PATH', 'Relative path traversal is not allowed in the built-in editor.'
+    );
+  }
+  if (process.platform === 'win32' && fileInput.includes(':')) {
+    return workingFileFailure(
+      'invalid-path', 'INVALID_PATH', 'Windows alternate data streams cannot be edited here.'
+    );
+  }
+
+  const root = path.resolve(repoInput);
+  const target = path.resolve(root, fileInput);
+  if (!isInside(root, target) || target === root) {
+    return workingFileFailure(
+      'outside-repository', 'OUTSIDE_REPOSITORY', 'The selected file is outside the repository.'
+    );
+  }
+  const lexicalPath = path.relative(root, target).split(path.sep).join('/');
+  const firstPart = lexicalPath.split('/')[0].toLowerCase();
+  if (firstPart === '.git' || firstPart === '.claude-connector') {
+    return workingFileFailure(
+      'repository-internal', 'REPOSITORY_INTERNAL', 'Git administrative files cannot be edited here.'
+    );
+  }
+
+  let realRoot;
+  try {
+    realRoot = await fsp.realpath(root);
+    const rootStat = await fsp.stat(realRoot);
+    if (!rootStat.isDirectory()) {
+      return workingFileFailure(
+        'invalid-repository', 'INVALID_REPOSITORY', 'The repository path is not a directory.'
+      );
+    }
+  } catch (err) {
+    return workingFileFailure(
+      'invalid-repository',
+      'INVALID_REPOSITORY',
+      err && err.code === 'ENOENT' ? 'The repository no longer exists.' : `Cannot open the repository: ${err.message}`
+    );
+  }
+
+  let realTarget;
+  let stat;
+  try {
+    // A parent junction can redirect an innocent-looking child path. Even when it points
+    // back inside this repository, editing through an alias makes status/coordination refer
+    // to a different path than the bytes changed, so reject every reparse/symlink component.
+    let cursor = root;
+    for (const part of path.relative(root, target).split(path.sep).filter(Boolean)) {
+      cursor = path.join(cursor, part);
+      const component = await fsp.lstat(cursor);
+      if (component.isSymbolicLink()) {
+        return workingFileFailure(
+          'symlink', 'SYMLINK', 'Symbolic links and junctions cannot be edited in the built-in editor.'
+        );
+      }
+    }
+    const lst = await fsp.lstat(target);
+    if (lst.isSymbolicLink()) {
+      return workingFileFailure(
+        'symlink', 'SYMLINK', 'Symbolic links cannot be edited in the built-in editor.'
+      );
+    }
+    realTarget = await fsp.realpath(target);
+    if (!isInside(realRoot, realTarget)) {
+      return workingFileFailure(
+        'outside-repository', 'OUTSIDE_REPOSITORY', 'The selected file resolves outside the repository.'
+      );
+    }
+    stat = await fsp.stat(realTarget);
+    if (!stat.isFile()) {
+      return workingFileFailure('not-file', 'NOT_FILE', 'Only regular files can be edited.');
+    }
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return workingFileFailure('missing', 'FILE_MISSING', 'The file no longer exists in the working tree.');
+    }
+    return workingFileFailure('read-failed', 'READ_FAILED', `Cannot open the file: ${err.message}`);
+  }
+
+  return {
+    ok: true,
+    root,
+    realRoot,
+    target,
+    realTarget,
+    stat,
+    // Coordination and git status use forward-slash repository paths even on Windows.
+    path: lexicalPath,
+  };
+}
+
+function workingFileSnapshot(buf) {
+  return `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`;
+}
+
+function lineEndingStyle(text) {
+  let crlf = 0;
+  let lf = 0;
+  let cr = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 13) {
+      if (text.charCodeAt(i + 1) === 10) { crlf++; i++; }
+      else cr++;
+    } else if (text.charCodeAt(i) === 10) {
+      lf++;
+    }
+  }
+  const kinds = Number(crlf > 0) + Number(lf > 0) + Number(cr > 0);
+  if (kinds > 1) return { mixed: true, eol: '\n' };
+  if (crlf > 0) return { mixed: false, eol: '\r\n' };
+  if (cr > 0) return { mixed: false, eol: '\r' };
+  return { mixed: false, eol: '\n' };
+}
+
+function normalizeNewlines(text) {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function editorLineCount(text) {
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) lines++;
+  return lines;
+}
+
+/** Smallest current-file line range changed by replacing `before` with `after`. */
+function workingFileEditRange(before, after) {
+  const a = normalizeNewlines(before).split('\n');
+  const b = normalizeNewlines(after).split('\n');
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+  if (prefix >= a.length && prefix >= b.length) return null;
+  let oldEnd = a.length - 1;
+  let newEnd = b.length - 1;
+  while (oldEnd >= prefix && newEnd >= prefix && a[oldEnd] === b[newEnd]) {
+    oldEnd--;
+    newEnd--;
+  }
+  // An insertion owns the line immediately before/at its landing point, matching the
+  // Claude edit hook's coordinate rule so both editor routes reach the same verdict.
+  return { s: prefix + 1, e: Math.max(prefix + 1, oldEnd + 1) };
+}
+
+function decodeWorkingFile(buf) {
+  if (buf.includes(0)) {
+    return workingFileFailure('binary', 'BINARY_FILE', 'Binary files cannot be edited as text.', {
+      size: buf.length,
+    });
+  }
+  const bom = buf.length >= UTF8_BOM.length && buf.subarray(0, UTF8_BOM.length).equals(UTF8_BOM);
+  const body = bom ? buf.subarray(UTF8_BOM.length) : buf;
+  let decoded;
+  try {
+    decoded = STRICT_UTF8.decode(body);
+  } catch {
+    return workingFileFailure(
+      'encoding',
+      'UNSUPPORTED_ENCODING',
+      'The file is not valid UTF-8 and cannot be saved safely by the built-in editor.',
+      { size: buf.length }
+    );
+  }
+  const endings = lineEndingStyle(decoded);
+  if (endings.mixed) {
+    return workingFileFailure(
+      'mixed-newlines',
+      'MIXED_NEWLINES',
+      'The file mixes line-ending formats and cannot be normalized silently.',
+      { size: buf.length }
+    );
+  }
+  const eol = endings.eol;
+  const text = normalizeNewlines(decoded);
+  const lines = editorLineCount(text);
+  if (lines > WORKING_FILE_MAX_LINES) {
+    return workingFileFailure(
+      'too-many-lines',
+      'TOO_MANY_LINES',
+      `The file has ${lines} lines; the built-in editor limit is ${WORKING_FILE_MAX_LINES}.`,
+      { size: buf.length, lines, maxLines: WORKING_FILE_MAX_LINES }
+    );
+  }
+  return { ok: true, text, bom, eol, finalNewline: text.endsWith('\n'), lines };
+}
+
+async function readWorkingFile(repo, file) {
+  const resolved = await resolveWorkingFile(repo, file);
+  if (!resolved.ok) return resolved;
+  if (resolved.stat.size > WORKING_FILE_MAX_BYTES) {
+    return workingFileFailure(
+      'too-large',
+      'FILE_TOO_LARGE',
+      `The file is ${resolved.stat.size} bytes; the built-in editor limit is ${WORKING_FILE_MAX_BYTES}.`,
+      { path: resolved.path, size: resolved.stat.size, maxBytes: WORKING_FILE_MAX_BYTES }
+    );
+  }
+
+  let buf;
+  let latestStat = resolved.stat;
+  try {
+    buf = await fsp.readFile(resolved.realTarget);
+    latestStat = await fsp.stat(resolved.realTarget);
+  } catch (err) {
+    return workingFileFailure('read-failed', 'READ_FAILED', `Cannot read the file: ${err.message}`, {
+      path: resolved.path,
+    });
+  }
+  // Size can change between stat and read. Apply the cap to the bytes actually retained.
+  if (buf.length > WORKING_FILE_MAX_BYTES) {
+    return workingFileFailure(
+      'too-large',
+      'FILE_TOO_LARGE',
+      `The file is ${buf.length} bytes; the built-in editor limit is ${WORKING_FILE_MAX_BYTES}.`,
+      { path: resolved.path, size: buf.length, maxBytes: WORKING_FILE_MAX_BYTES }
+    );
+  }
+  const decoded = decodeWorkingFile(buf);
+  if (!decoded.ok) return { ...decoded, path: resolved.path };
+  return {
+    ok: true,
+    editable: true,
+    path: resolved.path,
+    text: decoded.text,
+    snapshot: workingFileSnapshot(buf),
+    encoding: 'utf8',
+    bom: decoded.bom,
+    eol: decoded.eol,
+    finalNewline: decoded.finalNewline,
+    size: buf.length,
+    lines: decoded.lines,
+    mtimeMs: latestStat.mtimeMs,
+    maxBytes: WORKING_FILE_MAX_BYTES,
+    maxLines: WORKING_FILE_MAX_LINES,
+  };
+}
+
+function encodeWorkingFile(text, eol, bom) {
+  const lf = normalizeNewlines(text);
+  const withEol = eol === '\n' ? lf : lf.replace(/\n/g, eol);
+  const body = Buffer.from(withEol, 'utf8');
+  return bom ? Buffer.concat([UTF8_BOM, body]) : body;
+}
+
+/** Build an editor response from bytes we actually compared or wrote, never from a later
+ * re-read whose contents may belong to Unity/Rider while the promise is resolving. */
+function workingFileSuccess(resolved, decoded, text, snapshot, size, mtimeMs, written) {
+  return {
+    ok: true,
+    editable: true,
+    path: resolved.path,
+    text,
+    snapshot,
+    encoding: 'utf8',
+    bom: decoded.bom,
+    eol: decoded.eol,
+    finalNewline: text.endsWith('\n'),
+    size,
+    lines: editorLineCount(text),
+    mtimeMs,
+    maxBytes: WORKING_FILE_MAX_BYTES,
+    maxLines: WORKING_FILE_MAX_LINES,
+    written,
+  };
+}
+
+/**
+ * Save one working-tree text file with optimistic concurrency and an atomic replacement.
+ *
+ * `expectedSnapshot` is the SHA-256 of the bytes that were opened. The file is checked once
+ * before preparing the temp file and again immediately before rename, so an IDE/Unity save
+ * cannot silently be overwritten by a stale editor tab. EOL and BOM come from the current
+ * bytes rather than renderer input.
+ */
+async function writeWorkingFile(repo, file, {
+  text, expectedSnapshot, snapshot, token, editGuard = null,
+} = {}) {
+  if (typeof text !== 'string') {
+    return workingFileFailure('invalid-text', 'INVALID_TEXT', 'Text content is required.');
+  }
+  // Refuse before newline normalization creates another large string. The final encoded
+  // size is checked again after restoring CRLF, which can add one byte per line.
+  const submittedBytes = Buffer.byteLength(text, 'utf8');
+  if (text.length > WORKING_FILE_MAX_BYTES || submittedBytes > WORKING_FILE_MAX_BYTES) {
+    return workingFileFailure(
+      'too-large', 'FILE_TOO_LARGE', 'The edited file is too large for the built-in editor.', {
+        size: submittedBytes, maxBytes: WORKING_FILE_MAX_BYTES,
+      }
+    );
+  }
+  if (text.includes('\0')) {
+    return workingFileFailure('invalid-text', 'BINARY_TEXT', 'Text saved by the built-in editor cannot contain NUL bytes.');
+  }
+  // The aliases make the service safe for an older renderer during a staged update; new
+  // callers use expectedSnapshot exclusively.
+  const wantedSnapshot = [expectedSnapshot, snapshot, token].find((v) => typeof v === 'string' && v);
+  if (!wantedSnapshot) {
+    return workingFileFailure('missing-snapshot', 'MISSING_SNAPSHOT', 'Reload the file before saving it.');
+  }
+  const normalizedText = normalizeNewlines(text);
+  const lines = editorLineCount(normalizedText);
+  if (lines > WORKING_FILE_MAX_LINES) {
+    return workingFileFailure(
+      'too-many-lines',
+      'TOO_MANY_LINES',
+      `The edited file has ${lines} lines; the built-in editor limit is ${WORKING_FILE_MAX_LINES}.`,
+      { lines, maxLines: WORKING_FILE_MAX_LINES }
+    );
+  }
+
+  const resolved = await resolveWorkingFile(repo, file);
+  if (!resolved.ok) return resolved;
+  if (resolved.stat.size > WORKING_FILE_MAX_BYTES) {
+    return workingFileFailure('too-large', 'FILE_TOO_LARGE', 'The file became too large to save safely.', {
+      path: resolved.path, size: resolved.stat.size, maxBytes: WORKING_FILE_MAX_BYTES,
+    });
+  }
+
+  let current;
+  try {
+    current = await fsp.readFile(resolved.realTarget);
+  } catch (err) {
+    return workingFileFailure(
+      'read-failed', 'READ_FAILED', `Cannot re-read the file before saving: ${err.message}`, {
+        path: resolved.path,
+      }
+    );
+  }
+  const currentSnapshot = workingFileSnapshot(current);
+  if (currentSnapshot !== wantedSnapshot) {
+    return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
+      conflict: true,
+      stale: true,
+      path: resolved.path,
+      currentSnapshot,
+    });
+  }
+  const decoded = decodeWorkingFile(current);
+  if (!decoded.ok) return { ...decoded, path: resolved.path };
+  const editRange = workingFileEditRange(decoded.text, normalizedText);
+  const output = encodeWorkingFile(normalizedText, decoded.eol, decoded.bom);
+  if (output.length > WORKING_FILE_MAX_BYTES) {
+    return workingFileFailure(
+      'too-large',
+      'FILE_TOO_LARGE',
+      `The edited file is ${output.length} bytes; the built-in editor limit is ${WORKING_FILE_MAX_BYTES}.`,
+      { path: resolved.path, size: output.length, maxBytes: WORKING_FILE_MAX_BYTES }
+    );
+  }
+  if (output.equals(current)) {
+    // Keep the token tied to the textarea bytes. A second read here used to let an external
+    // save race in and bind its hash to our older buffer, making the following Save unsafe.
+    return workingFileSuccess(
+      resolved, decoded, normalizedText, currentSnapshot, current.length,
+      resolved.stat.mtimeMs, false
+    );
+  }
+
+  const verifyEditGuard = async () => {
+    if (!editRange || typeof editGuard !== 'function') return null;
+    let guard;
+    try {
+      guard = await editGuard(resolved.path, editRange);
+    } catch (err) {
+      // Coordination being disabled is a normal { conflict:false } verdict. A crashed
+      // worker or corrupt registry is not: fail closed instead of bypassing a lock merely
+      // because its check could not complete.
+      return workingFileFailure(
+        'lock-check-failed', 'LOCK_CHECK_FAILED',
+        `Cannot verify coordination locks before saving: ${err && err.message ? err.message : err}`,
+        { path: resolved.path }
+      );
+    }
+    if (!guard || !guard.conflict) return null;
+    return workingFileFailure('locked', 'LOCKED', 'These lines are being edited by another participant.', {
+      path: resolved.path,
+      blocked: [{
+        path: resolved.path,
+        owner: guard.owner || '',
+        regions: guard.at || guard.regions || null,
+      }],
+    });
+  };
+
+  const dir = path.dirname(resolved.target);
+  const base = path.basename(resolved.target).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const temp = path.join(
+    dir,
+    `.${base}.gitconnector-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`
+  );
+  let fh = null;
+  try {
+    fh = await fsp.open(temp, 'wx', resolved.stat.mode & 0o777);
+    await fh.writeFile(output);
+    await fh.sync();
+    await fh.close();
+    fh = null;
+
+    // Close the largest race window: if Unity/Rider wrote after the first hash check but
+    // while the temp file was being flushed, refuse and leave its newer bytes untouched.
+    const latestResolved = await resolveWorkingFile(repo, resolved.path);
+    if (!latestResolved.ok) {
+      return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
+        conflict: true, stale: true, path: resolved.path,
+      });
+    }
+    const latest = await fsp.readFile(latestResolved.realTarget);
+    const latestSnapshot = workingFileSnapshot(latest);
+    if (latestSnapshot !== wantedSnapshot) {
+      return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
+        conflict: true,
+        stale: true,
+        path: resolved.path,
+        currentSnapshot: latestSnapshot,
+      });
+    }
+    // Check coordination as late as possible, after flushing the temp file and the second
+    // content CAS. This narrows the window in which a newly published claim could appear.
+    const guardFailure = await verifyEditGuard();
+    if (guardFailure) return guardFailure;
+    // A chmod between Open and Save is not text staleness; carry the newest mode forward.
+    await fsp.chmod(temp, latestResolved.stat.mode & 0o777).catch(() => {});
+    const retryDelays = [0, 25, 50, 100, 200];
+    for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+      if (retryDelays[attempt]) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        // Virus scanners and Unity can briefly hold the destination on Windows. Waiting is
+        // safe only while the original snapshot is still there; otherwise the retry would
+        // widen the race window into an overwrite of somebody else's newer save.
+        const afterWait = await fsp.readFile(latestResolved.target);
+        const afterWaitSnapshot = workingFileSnapshot(afterWait);
+        if (afterWaitSnapshot !== wantedSnapshot) {
+          return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
+            conflict: true,
+            stale: true,
+            path: resolved.path,
+            currentSnapshot: afterWaitSnapshot,
+          });
+        }
+        // A retry is rare, but it creates enough time for the coordination worker to pull
+        // a newly published claim. Re-check it just as we re-check the content CAS.
+        const retryGuardFailure = await verifyEditGuard();
+        if (retryGuardFailure) return retryGuardFailure;
+      }
+      try {
+        await fsp.rename(temp, latestResolved.target);
+        break;
+      } catch (err) {
+        const transient = err && ['EPERM', 'EACCES', 'EBUSY'].includes(err.code);
+        if (!transient || attempt === retryDelays.length - 1) throw err;
+      }
+    }
+  } catch (err) {
+    return workingFileFailure('write-failed', 'WRITE_FAILED', `Cannot save the file: ${err.message}`, {
+      path: resolved.path,
+    });
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+    await fsp.unlink(temp).catch(() => {});
+  }
+
+  const savedSnapshot = workingFileSnapshot(output);
+  // Verify the replacement once, but return the hash of OUR output rather than adopting
+  // whatever a later read happens to find. If Unity/Rider writes immediately after rename,
+  // the textarea remains dirty and its next Save cannot overwrite those external bytes.
+  const post = await resolveWorkingFile(repo, resolved.path);
+  if (!post.ok || post.stat.size > WORKING_FILE_MAX_BYTES) {
+    return workingFileFailure(
+      'stale', 'STALE_FILE', 'The file changed again immediately after saving. Reload it before saving again.',
+      { conflict: true, stale: true, postSaveConflict: true, written: true, path: resolved.path }
+    );
+  }
+  let persisted;
+  try {
+    persisted = await fsp.readFile(post.realTarget);
+  } catch (err) {
+    return workingFileFailure(
+      'stale', 'STALE_FILE', 'The file changed again immediately after saving. Reload it before saving again.',
+      {
+        conflict: true, stale: true, postSaveConflict: true, written: true,
+        path: resolved.path, error: err.message,
+      }
+    );
+  }
+  const persistedSnapshot = workingFileSnapshot(persisted);
+  if (persistedSnapshot !== savedSnapshot) {
+    return workingFileFailure(
+      'stale', 'STALE_FILE', 'The file changed again immediately after saving. Reload it before saving again.',
+      {
+        conflict: true, stale: true, postSaveConflict: true, written: true,
+        path: resolved.path, currentSnapshot: persistedSnapshot,
+      }
+    );
+  }
+  return workingFileSuccess(
+    resolved, decoded, normalizedText, savedSnapshot, output.length,
+    post.stat.mtimeMs, true
+  );
+}
+
+const stage = (repo, files, opts = {}) => runGitMut(repo, ['add', '--', ...files], opts);
 
 /**
  * Take paths out of the index - including the half of a rename that has no row of its own.
@@ -884,7 +1462,8 @@ const stage = (repo, files) => runGitMut(repo, ['add', '--', ...files]);
  * those files and nothing in the UI could reach them. A Unity rename moves the .meta file
  * too, so they always turned up in pairs.
  */
-async function unstage(repo, files, { renameSources = null } = {}) {
+async function unstage(repo, files, opts = {}) {
+  const { renameSources = null } = opts;
   const wanted = new Set(files);
   const extra = [];
   if (Array.isArray(renameSources)) {
@@ -903,7 +1482,7 @@ async function unstage(repo, files, { renameSources = null } = {}) {
       }
     }
   }
-  return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra]);
+  return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra], opts);
 }
 /**
  * Throw local changes away.
@@ -2183,15 +2762,21 @@ async function unstageSelectedLines(repo, diffText, selections, opts = {}) {
  * The patch is fed on stdin and is always bounded/cancellable like every other git job.
  */
 async function applyPatch(repo, patch, opts = {}) {
-  const delays = [40, 90, 180, 350, 700];
+  const delays = Array.isArray(opts.indexLockRetryDelays)
+    ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
+    : INDEX_LOCK_RETRY_DELAYS;
+  let attempts = 1;
+  let waitedMs = 0;
   let r = await applyPatchOnce(repo, patch, opts);
   for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr || ''); i++) {
     if (!(await cancellableSleep(delays[i], opts.signal))) {
       return cancelledResult('abort', opts.timeoutMs || GIT_TIMEOUTS.patch);
     }
+    waitedMs += delays[i];
+    attempts++;
     r = await applyPatchOnce(repo, patch, opts);
   }
-  return r;
+  return annotateIndexLockFailure(repo, r, attempts, waitedMs);
 }
 function applyPatchOnce(repo, patch, {
   reverse = false, timeoutMs = GIT_TIMEOUTS.patch, signal = null,
@@ -2271,6 +2856,11 @@ module.exports = {
   refsSignature,
   diff,
   fullFile,
+  readWorkingFile,
+  writeWorkingFile,
+  WORKING_FILE_MAX_BYTES,
+  WORKING_FILE_MAX_LINES,
+  workingFileEditRange,
   commitFileDiff,
   commitFiles,
   commitCount,

@@ -41,7 +41,9 @@ if (!process.versions.electron) {
     if (!sourceOnly) console.log('    (run `node build/stage.js` first to test what actually ships)');
   }
   const electron = require('electron'); // resolves to the executable path
-  const r = spawnSync(electron, [__filename, useStage ? STAGE : SRC], {
+  // Software rendering keeps this UI test deterministic on headless/restricted Windows
+  // hosts where Chromium cannot start its GPU cache or D3D helper process.
+  const r = spawnSync(electron, ['--disable-gpu', __filename, useStage ? STAGE : SRC], {
     stdio: 'inherit',
     env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
   });
@@ -53,6 +55,16 @@ if (!process.versions.electron) {
 // ---------------------------------------------------------------------------
 const { app, BrowserWindow } = require('electron');
 const RENDERER = process.argv[process.argv.length - 1];
+// Chromium's default cache lives under AppData and its GPU helper needs D3D. Neither is
+// guaranteed in a restricted Windows CI session, and neither is relevant to DOM behaviour.
+const SMOKE_USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-smoke-electron-'));
+app.setPath('userData', SMOKE_USER_DATA);
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-gpu');
+app.commandLine.appendSwitch('disable-gpu-compositing');
+app.on('will-quit', () => {
+  try { fs.rmSync(SMOKE_USER_DATA, { recursive: true, force: true }); } catch { /* best effort */ }
+});
 
 let PASS = 0;
 let FAIL = 0;
@@ -81,6 +93,10 @@ const CANNED = {
     { version: '0.17.0', channel: 'stable', file: 'GitConnector-Setup-0.17.0.exe', size: 9 },
   ] },
   'git:diff': { text: '', staged: false },
+  'git:readWorkingFile': { editable: true, text: 'public class Arena {\\n  int speed = 10;\\n}\\n', snapshot: 'sha256:before', size: 42, encoding: 'utf8', eol: '\\n', finalNewline: true, lines: 3 },
+  'git:writeWorkingFile': { ok: true, written: true, snapshot: 'sha256:after', size: 43, encoding: 'utf8', eol: '\\n' },
+  'git:stage': { ok: true, staged: 1, blocked: [] },
+  'git:unstage': { ok: true },
   'git:push': { ok: true, mrUrl: '' },
   'git:branches': {
     local: [{ name: 'dev', current: true, upstream: 'origin/dev' }],
@@ -142,6 +158,7 @@ CANNED['app:avatars'] = {
 };
 let syncCalls = 0;
 let fullFileCalls = 0;
+let stageCalls = 0;
 let unstageCalls = 0;
 let stashPushCalls = 0;
 let pollNowCalls = 0;
@@ -152,6 +169,8 @@ let readFileCalls = [];
 let pushCalls = [];
 let openExternalCalls = [];
 let openExternalFailure = false;
+let workingFileReads = [];
+let workingFileWrites = [];
 const eventListeners = new Map();
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -159,12 +178,16 @@ contextBridge.exposeInMainWorld('probe', {
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
   fullFileCalls: () => fullFileCalls,
+  stageCalls: () => stageCalls,
   unstageCalls: () => unstageCalls,
   stashPushCalls: () => stashPushCalls,
   pollNowCalls: () => pollNowCalls,
   installBuildCalls: () => installBuildCalls,
   resetInstallBuild: () => { installBuildCalls = 0; },
   resetUnstageCalls: () => { unstageCalls = 0; },
+  setStageResult: (result) => { CANNED['git:stage'] = result; },
+  setUnstageResult: (result) => { CANNED['git:unstage'] = result; },
+  setLocalOverview: (result) => { CANNED['repo:localOverview'] = result; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
   // window.api is an immutable contextBridge proxy, so a test cannot spy on it - the stub
   // records what it needs and hands it back through here.
@@ -177,6 +200,9 @@ contextBridge.exposeInMainWorld('probe', {
   resetPushProbe: () => { pushCalls = []; openExternalCalls = []; openExternalFailure = false; },
   setPushResult: (result) => { CANNED['git:push'] = result; },
   setOpenExternalFailure: (failed) => { openExternalFailure = !!failed; },
+  workingFileReads: () => workingFileReads.slice(),
+  workingFileWrites: () => workingFileWrites.slice(),
+  resetWorkingFileCalls: () => { workingFileReads = []; workingFileWrites = []; },
   // The real preload forwards updater events from ipcRenderer. Keep the same subscription
   // shape here, but let the smoke driver emit a payload deterministically.
   emit: (channel, payload) => Promise.all(
@@ -194,9 +220,12 @@ contextBridge.exposeInMainWorld('api', {
     }
     if (ch === 'lock:sync') syncCalls++;
     if (ch === 'git:fullFile') fullFileCalls++;
+    if (ch === 'git:stage') stageCalls++;
     if (ch === 'git:unstage') unstageCalls++;
     if (ch === 'git:stashPush') { stashPushCalls++; }
     if (ch === 'git:push') { pushCalls.push(payload); }
+    if (ch === 'git:readWorkingFile') { workingFileReads.push(payload); }
+    if (ch === 'git:writeWorkingFile') { workingFileWrites.push(payload); }
     if (ch === 'app:openExternal') {
       openExternalCalls.push(payload && payload.url);
       return Promise.resolve(openExternalFailure
@@ -371,6 +400,66 @@ const DRIVE_FOCUS = `(async () => {
   document.getElementById('diff-mode').click(); // back to hunks for the rest of the run
   await frames(3);
 
+  // The file toolbar is sized by the resizable right pane, not by the window. A long Unity
+  // path must shorten inside it while every action remains clickable and padded from the edge.
+  const longEditorPath = 'Assets/_Project/Develop/Scripts/Core/Game/SanctumScene/ArenaChoiceCardView.cs';
+  await selectFile(longEditorPath, false, true);
+  const rightPane = document.querySelector('.pane-right');
+  const oldPaneStyle = rightPane.getAttribute('style') || '';
+  rightPane.style.flex = '0 0 360px';
+  rightPane.style.width = '360px';
+  await frames(4);
+  const paneRect = rightPane.getBoundingClientRect();
+  const toolsRect = document.querySelector('.diff-tools').getBoundingClientRect();
+  const head = document.getElementById('diff-head');
+  seen.diffToolbarFits = toolsRect.right <= paneRect.right + 1 && toolsRect.left >= paneRect.left - 1;
+  seen.diffPathHasTooltip = head.title === longEditorPath;
+  seen.diffPathContained = head.getBoundingClientRect().right <= paneRect.right + 1;
+  seen.diffToolbarUsesShortThemeLabels = getComputedStyle(document.querySelector('#ct-jb .theme-short')).display !== 'none';
+  rightPane.setAttribute('style', oldPaneStyle);
+  await frames(3);
+
+  // Real edit/save path: open the working copy, type without rebuilding a highlighted DOM,
+  // and make Ctrl+S carry the exact stale-write token back to the main process.
+  await selectFile('Assets/Scenes/UI/MainMenu.unity', false, true);
+  window.probe.resetWorkingFileCalls();
+  document.getElementById('diff-edit').click();
+  await frames(6);
+  const editorText = document.getElementById('file-editor-text');
+  seen.editorOpened = !document.getElementById('file-editor').classList.contains('hidden') &&
+    document.getElementById('diff').classList.contains('hidden');
+  editorText.value = editorText.value.replace('speed = 10', 'speed = 25');
+  editorText.dispatchEvent(new Event('input', { bubbles: true }));
+  seen.editorDirtyShown = !document.getElementById('file-editor-dirty').classList.contains('hidden') &&
+    !document.getElementById('file-editor-save').disabled;
+  editorText.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+  await frames(12);
+  seen.editorReadCalls = window.probe.workingFileReads();
+  seen.editorWriteCalls = window.probe.workingFileWrites();
+  seen.editorSavedClean = !fileEditorState.open || fileEditorState.dirty === false;
+
+  // Moving the open file between Unstage and Stage updates its header/warning in place;
+  // the working-copy textarea stays mounted and is never re-read.
+  const openEditorPath = 'Assets/Scenes/UI/MainMenu.unity';
+  state.overview.status = {
+    staged: [{ path: openEditorPath, code: 'M' }], unstaged: [], untracked: [], conflicted: [],
+  };
+  renderChanges();
+  await frames(6);
+  seen.editorFollowedStage = fileEditorState.open && fileEditorState.staged === true &&
+    state.selected && state.selected.staged === true &&
+    !!document.querySelector('#diff-head .diff-stage-chip') &&
+    document.getElementById('file-editor-flags').textContent.length > 0;
+  state.overview.status = {
+    staged: [], unstaged: [{ path: openEditorPath, code: 'M' }], untracked: [], conflicted: [],
+  };
+  renderChanges();
+  await frames(6);
+  seen.editorFollowedUnstage = fileEditorState.open && fileEditorState.staged === false &&
+    state.selected && state.selected.staged === false &&
+    !document.querySelector('#diff-head .diff-stage-chip') &&
+    document.getElementById('file-editor-flags').textContent === '';
+
   // ---- executable merge-request flow ----
   // Drive the real dialog and doPush(), not a source-code regexp. The ordinary Push
   // destination deliberately says origin/main: once MR is enabled, main is the target
@@ -443,12 +532,13 @@ const DRIVE_FOCUS = `(async () => {
   const errorsBeforeMrBrowser = (window.__errors || []).length;
   await doPush();
   await frames(3);
-  const copyMr = document.getElementById('toast-action');
+  const mrToast = document.querySelector('#toast-stack .toast:last-child');
+  const copyMr = mrToast && mrToast.querySelector('.toast-action');
   seen.mrBrowserFailure = {
     opens: window.probe.openExternalCalls(),
     actionVisible: !!copyMr && !copyMr.classList.contains('hidden'),
     actionText: copyMr ? copyMr.textContent : '',
-    toastText: (document.getElementById('toast-message').textContent || ''),
+    toastText: mrToast ? (mrToast.querySelector('.toast-message').textContent || '') : '',
     eventLog: eventLog.map((item) => item.message),
     errors: (window.__errors || []).slice(errorsBeforeMrBrowser),
   };
@@ -691,6 +781,95 @@ const DRIVE_FOCUS = `(async () => {
   };
   renderChanges();
 
+  // A persistent index.lock is a recoverable Git problem, never a green Stage result.
+  // Exercise the real renderer helper in Russian so both the decision and the translation
+  // are visible at runtime. A failed operation must preserve the selection for Retry.
+  var savedFailureLanguage = appCfg.language;
+  appCfg.language = 'ru';
+  applyLanguage('ru');
+  var lockFailure = {
+    ok: false, errorCode: 'GIT_INDEX_LOCKED', retryable: true,
+    lockPath: 'D:/Projects/DemoGame/.git/index.lock', lockAgeMs: 10 * 60 * 1000,
+    stderr: "fatal: Unable to create 'D:/Projects/DemoGame/.git/index.lock': File exists.",
+  };
+  window.probe.setStageResult(lockFailure);
+  clearPicked();
+  picked.unstaged.add('Assets/Scripts/Boot.cs');
+  var moveCountBeforeFailure = pendingStageMoveHighlights.length;
+  var failedStageResult = await runStageFiles(['Assets/Scripts/Boot.cs']);
+  var stageErrorCard = document.querySelector('#toast-stack .toast:last-child');
+  seen.failedStageTruthful = failedStageResult === false &&
+    pendingStageMoveHighlights.length === moveCountBeforeFailure &&
+    picked.unstaged.has('Assets/Scripts/Boot.cs');
+  seen.indexLockHumanizedRu = !!stageErrorCard &&
+    /блокиров|индекс/i.test(stageErrorCard.textContent) &&
+    /git\.exe/i.test(stageErrorCard.textContent) &&
+    !/fatal:/i.test(stageErrorCard.textContent);
+  seen.indexLockHasRetry = !!(stageErrorCard && stageErrorCard.querySelector('.toast-action') &&
+    !stageErrorCard.querySelector('.toast-action').classList.contains('hidden'));
+  // A five-minute card must follow a live language change, including its Retry action.
+  applyLanguage('en');
+  seen.indexLockRepaintsLanguage = !!stageErrorCard && /index/i.test(stageErrorCard.textContent) &&
+    stageErrorCard.querySelector('.toast-action').textContent === 'Retry';
+  applyLanguage('ru');
+  // Retry remains bound to the repository that failed. Switching tabs must never stage
+  // the old path list in whichever repository happens to be open five minutes later.
+  var repoBeforeRetryProbe = state.repo;
+  var stageCallsBeforeWrongRepoRetry = window.probe.stageCalls();
+  state.repo = 'C:/another/repository';
+  if (stageErrorCard && stageErrorCard.querySelector('.toast-action')) {
+    stageErrorCard.querySelector('.toast-action').click();
+    await Promise.resolve();
+  }
+  seen.indexLockRetryBoundToRepo = window.probe.stageCalls() === stageCallsBeforeWrongRepoRetry;
+  state.repo = repoBeforeRetryProbe;
+  if (stageErrorCard && stageErrorCard.isConnected) dismissToast(stageErrorCard);
+
+  window.probe.setUnstageResult(lockFailure);
+  clearPicked();
+  picked.staged.add('Assets/Scripts/Boot.cs');
+  var failedUnstageResult = await runUnstageFiles(['Assets/Scripts/Boot.cs']);
+  seen.failedUnstageTruthful = failedUnstageResult === false && picked.staged.has('Assets/Scripts/Boot.cs');
+  var unstageErrorCard = document.querySelector('#toast-stack .toast:last-child');
+  if (unstageErrorCard) dismissToast(unstageErrorCard);
+  window.probe.setStageResult({ ok: true, staged: 1, blocked: [] });
+  window.probe.setUnstageResult({ ok: true });
+  clearPicked();
+
+  // A zero-exit Git command is not enough for a green card: the freshly read status has
+  // to show the row really moved. Then exercise a real confirmed move in both directions.
+  state.overview.status = {
+    staged: [], unstaged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], untracked: [], conflicted: [],
+  };
+  window.probe.setLocalOverview(null);
+  picked.unstaged.add('Assets/Scripts/Boot.cs');
+  var stageNoMove = await runStageFiles(['Assets/Scripts/Boot.cs']);
+  seen.stageSuccessNeedsFreshStatus = stageNoMove === false && picked.unstaged.has('Assets/Scripts/Boot.cs');
+  var noMoveCard = document.querySelector('#toast-stack .toast:last-child');
+  if (noMoveCard) dismissToast(noMoveCard);
+
+  window.probe.setLocalOverview({ status: {
+    staged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], unstaged: [], untracked: [], conflicted: [],
+  } });
+  var stageConfirmed = await runStageFiles(['Assets/Scripts/Boot.cs']);
+  window.probe.setLocalOverview({ status: {
+    staged: [], unstaged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], untracked: [], conflicted: [],
+  } });
+  var unstageConfirmed = await runUnstageFiles(['Assets/Scripts/Boot.cs']);
+  seen.stageMovesConfirmedByStatus = stageConfirmed === true && unstageConfirmed === true;
+  window.probe.setLocalOverview(null);
+  clearPicked();
+  state.overview.status = {
+    staged: [], conflicted: [], untracked: [],
+    unstaged: [
+      { path: 'Assets/Scenes/UI/MainMenu.unity', code: 'M' },
+      { path: 'Assets/Art/Sprites/HUD-32x32.png', code: 'M' },
+      { path: 'Assets/Scripts/Boot.cs', code: 'M' },
+    ],
+  };
+  appCfg.language = savedFailureLanguage;
+  applyLanguage(savedFailureLanguage);
+
   // ---- behind, and the stash ----
   // A file the shared branch moved on without us is not a lock question - nobody is
   // holding it - so it gets its own mark, and it has to survive alongside a lock badge.
@@ -738,15 +917,59 @@ const DRIVE_FOCUS = `(async () => {
       .forEach(function (k) { window.localStorage.removeItem(k); });
     window.localStorage.removeItem('gc-event-log');
     eventLog.length = 0;
-    toast('a merge failed badly', 'err');
-    toast('Pulled', 'ok');
-    toast('Fetched', 'ok');
-    toast('a stash could not reapply', 'warn');
+    var realToastSetTimeout = window.setTimeout;
+    var toastDelays = [];
+    var durableErrorCard, simpleProblemCard;
+    try {
+      // Record the scheduled durations without making this smoke test wait five minutes.
+      window.setTimeout = function (_fn, ms) { toastDelays.push(ms); return 0; };
+      durableErrorCard = toast('a merge failed badly', 'err', null, { critical: true });
+      toast('Pulled', 'ok');
+      toast('Fetched', 'ok');
+      simpleProblemCard = toast('a stash could not reapply', 'warn');
+    } finally {
+      window.setTimeout = realToastSetTimeout;
+    }
+    seen.toastErrorDuration = toastDelays[0];
+    seen.toastProblemDuration = toastDelays[toastDelays.length - 1];
+    seen.toastErrorSurvivesSuccess = durableErrorCard.isConnected;
+    seen.toastCardsStack = document.querySelectorAll('#toast-stack .toast').length >= 4;
+    seen.toastErrorIsAssertive = durableErrorCard.getAttribute('role') === 'alert' &&
+      durableErrorCard.getAttribute('aria-live') === 'assertive';
+    seen.toastProblemIsPolite = simpleProblemCard.getAttribute('role') === 'status' &&
+      simpleProblemCard.getAttribute('aria-live') === 'polite';
+    var toastClose = durableErrorCard.querySelector('.toast-close');
+    seen.toastCloseAccessible = !!toastClose && !!toastClose.getAttribute('aria-label');
+    if (toastClose) toastClose.click();
+    seen.toastCloseRemovesOne = !durableErrorCard.isConnected && simpleProblemCard.isConnected;
     seen.logKeepsErrors = eventLog.some(function (e) { return /merge failed/.test(e.message); });
     seen.logKeepsWarns = eventLog.some(function (e) { return /stash could not/.test(e.message); });
     seen.logDropsRoutine = !eventLog.some(function (e) { return /Pulled|Fetched/.test(e.message); });
+    for (var ti = 0; ti < MAX_TOAST_CARDS + 8; ti++) toast('routine ' + ti, 'ok');
+    seen.toastStackBounded = document.querySelectorAll('#toast-stack .toast').length <= MAX_TOAST_CARDS;
     showLogTab(true);
     seen.logRendered = document.querySelectorAll('#log-out .log-row').length;
+
+    // More simultaneous Git failures than fit must not evict the oldest before five
+    // minutes. Fold overflow into one critical summary and keep exact entries in Log.
+    Array.from(document.querySelectorAll('#toast-stack .toast')).forEach(dismissToast);
+    var criticalBurst = [];
+    var burstRealSetTimeout = window.setTimeout;
+    try {
+      window.setTimeout = function (_fn, _ms) { return 0; };
+      for (var ci = 0; ci < MAX_CRITICAL_TOASTS + 3; ci++) {
+        criticalBurst.push(toast('critical burst ' + ci, 'err'));
+      }
+    } finally {
+      window.setTimeout = burstRealSetTimeout;
+    }
+    var criticalSummary = document.querySelector('#toast-stack [data-toast-overflow="1"]');
+    seen.toastCriticalOverflow = criticalBurst[0].isConnected && !!criticalSummary &&
+      document.querySelectorAll('#toast-stack .toast[data-toast-critical="1"]').length === MAX_CRITICAL_TOASTS + 1 &&
+      /3/.test(criticalSummary.textContent || '');
+    seen.toastDefaultErrorCritical = criticalBurst[0].getAttribute('role') === 'alert' &&
+      criticalBurst[0].getAttribute('aria-live') === 'assertive';
+    Array.from(document.querySelectorAll('#toast-stack .toast')).forEach(dismissToast);
 
     // Rows must not paint on top of one another. An info row once carried a bare "info"
     // class, which matched the global round (!) badge rule - inline-flex, 15px square,
@@ -1902,6 +2125,21 @@ app.whenReady().then(async () => {
   check('the migration/log block ran without error', !focusSeen.migrationError, focusSeen.migrationError || '');
   check('the log keeps errors and warnings', focusSeen.logKeepsErrors === true && focusSeen.logKeepsWarns === true,
     JSON.stringify({ err: focusSeen.logKeepsErrors, warn: focusSeen.logKeepsWarns }));
+  check('error cards survive later successes and ordinary problems stack beside them',
+    focusSeen.toastErrorSurvivesSuccess === true && focusSeen.toastCardsStack === true,
+    JSON.stringify({ survives: focusSeen.toastErrorSurvivesSuccess, stack: focusSeen.toastCardsStack }));
+  check('errors schedule five minutes and simple problems at least ten seconds',
+    focusSeen.toastErrorDuration >= 300000 && focusSeen.toastProblemDuration >= 10000,
+    JSON.stringify({ error: focusSeen.toastErrorDuration, problem: focusSeen.toastProblemDuration }));
+  check('notification close is accessible and removes only its own card',
+    focusSeen.toastErrorIsAssertive === true && focusSeen.toastProblemIsPolite === true &&
+      focusSeen.toastCloseAccessible === true && focusSeen.toastCloseRemovesOne === true,
+    JSON.stringify({ assertive: focusSeen.toastErrorIsAssertive, polite: focusSeen.toastProblemIsPolite,
+      close: focusSeen.toastCloseAccessible, one: focusSeen.toastCloseRemovesOne }));
+  check('notification stack stays bounded during a burst', focusSeen.toastStackBounded === true);
+  check('a burst folds overflow without evicting a live critical error',
+    focusSeen.toastCriticalOverflow === true && focusSeen.toastDefaultErrorCritical === true,
+    JSON.stringify({ overflow: focusSeen.toastCriticalOverflow, critical: focusSeen.toastDefaultErrorCritical }));
   check('...and drops routine successes like Pulled/Fetched', focusSeen.logDropsRoutine === true);
   check('...and renders them in the log tab', focusSeen.logRendered >= 2, String(focusSeen.logRendered));
   check('...a log row spans the panel instead of collapsing to a badge',
@@ -1991,6 +2229,19 @@ app.whenReady().then(async () => {
     JSON.stringify(out.stageMoveDisabled));
   check('blocked files are not included in staging feedback',
     out.stageMoveBlockedFilter === 'Assets/Moved.cs', JSON.stringify(out.stageMoveBlockedFilter));
+  check('failed Stage and Unstage keep their selections and paint no success move',
+    focusSeen.failedStageTruthful === true && focusSeen.failedUnstageTruthful === true,
+    JSON.stringify({ stage: focusSeen.failedStageTruthful, unstage: focusSeen.failedUnstageTruthful }));
+  check('index.lock is explained in Russian with a one-click retry',
+    focusSeen.indexLockHumanizedRu === true && focusSeen.indexLockHasRetry === true,
+    JSON.stringify({ text: focusSeen.indexLockHumanizedRu, retry: focusSeen.indexLockHasRetry }));
+  check('an open index.lock card and its Retry action follow the selected language',
+    focusSeen.indexLockRepaintsLanguage === true, JSON.stringify(focusSeen.indexLockRepaintsLanguage));
+  check('a five-minute Retry can never act on a newly opened repository',
+    focusSeen.indexLockRetryBoundToRepo === true, JSON.stringify(focusSeen.indexLockRetryBoundToRepo));
+  check('green Stage/Unstage feedback requires the fresh status to confirm the move',
+    focusSeen.stageSuccessNeedsFreshStatus === true && focusSeen.stageMovesConfirmedByStatus === true,
+    JSON.stringify({ rejectsStale: focusSeen.stageSuccessNeedsFreshStatus, confirmsMove: focusSeen.stageMovesConfirmedByStatus }));
   check('a beta build is drawn in red', /rgb\(229/.test(focusSeen.betaIsRed || ''), focusSeen.betaIsRed);
   check('installing a beta warns first, and cancelling it installs nothing',
     /beta/i.test(focusSeen.betaWarnShown || '') && focusSeen.betaCancelledInstalls === 0,
@@ -2016,6 +2267,32 @@ app.whenReady().then(async () => {
   check('a file past the limit is refused with its length and a way to open it',
     focusSeen && focusSeen.refusalShown === true && focusSeen.refusalOffersExplorer === true,
     JSON.stringify({ shown: focusSeen && focusSeen.refusalShown, offer: focusSeen && focusSeen.refusalOffersExplorer }));
+  check('the diff toolbar stays inside a splitter-narrow pane',
+    focusSeen && focusSeen.diffToolbarFits === true && focusSeen.diffPathContained === true,
+    JSON.stringify({ toolbar: focusSeen && focusSeen.diffToolbarFits, path: focusSeen && focusSeen.diffPathContained }));
+  check('a shortened file path keeps its full value in a tooltip',
+    focusSeen && focusSeen.diffPathHasTooltip === true);
+  check('the narrow toolbar uses compact theme labels',
+    focusSeen && focusSeen.diffToolbarUsesShortThemeLabels === true);
+  check('the working file opens in the built-in editor without the diff underneath',
+    focusSeen && focusSeen.editorOpened === true);
+  check('typing marks the editor dirty and enables Save',
+    focusSeen && focusSeen.editorDirtyShown === true);
+  {
+    const reads = (focusSeen && focusSeen.editorReadCalls) || [];
+    const writes = (focusSeen && focusSeen.editorWriteCalls) || [];
+    check('Ctrl+S saves the exact repository path and stale-write snapshot',
+      reads.length === 1 && writes.length === 1 &&
+      writes[0].repo === reads[0].repo && writes[0].file === reads[0].file &&
+      writes[0].expectedSnapshot === 'sha256:before' && /speed = 25/.test(writes[0].text || ''),
+      JSON.stringify({ reads, writes }));
+    check('a successful editor save clears the dirty buffer',
+      focusSeen && focusSeen.editorSavedClean === true);
+    check('an open editor follows Stage and Unstage without losing its textarea',
+      focusSeen && focusSeen.editorFollowedStage === true && focusSeen.editorFollowedUnstage === true,
+      JSON.stringify({ staged: focusSeen && focusSeen.editorFollowedStage,
+        unstaged: focusSeen && focusSeen.editorFollowedUnstage }));
+  }
   check('a push is followed by a lock sync',
     focusSeen && focusSeen.syncAfterPush >= 1, JSON.stringify(focusSeen && focusSeen.syncAfterPush));
   {

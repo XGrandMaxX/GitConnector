@@ -1158,7 +1158,7 @@ async function main() {
   // stalls the whole UI. This asserts the routing table matches the engine.
   console.log('\n[worker lanes]');
   const { LANE_OF } = require('../src/main/lock-service');
-  const READ_ONLY_OPS = ['isInitialized', 'lockMap', 'summary', 'rulesGet', 'getConfig'];
+  const READ_ONLY_OPS = ['isInitialized', 'lockMap', 'editGuard', 'summary', 'rulesGet', 'getConfig'];
   check('every read op is on the read lane',
     READ_ONLY_OPS.every((op) => LANE_OF[op] === 'read'),
     JSON.stringify(READ_ONLY_OPS.map((op) => `${op}:${LANE_OF[op]}`)));
@@ -1206,6 +1206,32 @@ async function main() {
   check('stage retries through a held index.lock', staged.ok === true, staged.stderr);
   check('stage actually waited for the lock', Date.now() >= releaseAt);
   check('retried stage really staged the file', (await gitSvc.status(repo)).staged.some((f) => f.path === 'retry.asset'));
+
+  // A lock that never clears must be a structured, retryable refusal - never a positive
+  // file count. Short test-only delays exercise the same real Git failure without adding
+  // the production backoff to every test run.
+  write(path.join(repo, 'persistent-lock.asset'), 'blocked\n');
+  fs.writeFileSync(lockFile, '');
+  const blockedStage = await gitSvc.stage(repo, ['persistent-lock.asset'], { indexLockRetryDelays: [1, 2] });
+  check('persistent index.lock returns a structured Stage failure',
+    blockedStage.ok === false && blockedStage.errorCode === 'GIT_INDEX_LOCKED' && blockedStage.retryable === true,
+    JSON.stringify(blockedStage));
+  check('a refused Stage does not change the index',
+    !(await gitSvc.status(repo)).staged.some((f) => f.path === 'persistent-lock.asset'));
+  try { fs.rmSync(lockFile, { force: true }); } catch {}
+  const recoveredStage = await gitSvc.stage(repo, ['persistent-lock.asset']);
+  check('Stage succeeds after the stale lock is removed', recoveredStage.ok === true, recoveredStage.stderr);
+
+  fs.writeFileSync(lockFile, '');
+  const blockedUnstage = await gitSvc.unstage(repo, ['persistent-lock.asset'], { indexLockRetryDelays: [1, 2] });
+  check('persistent index.lock returns a structured Unstage failure',
+    blockedUnstage.ok === false && blockedUnstage.errorCode === 'GIT_INDEX_LOCKED' && blockedUnstage.retryable === true,
+    JSON.stringify(blockedUnstage));
+  check('a refused Unstage leaves the file staged',
+    (await gitSvc.status(repo)).staged.some((f) => f.path === 'persistent-lock.asset'));
+  try { fs.rmSync(lockFile, { force: true }); } catch {}
+  const recoveredUnstage = await gitSvc.unstage(repo, ['persistent-lock.asset']);
+  check('Unstage succeeds after the stale lock is removed', recoveredUnstage.ok === true, recoveredUnstage.stderr);
 
   // A held index.lock must not stop reads (this is what keeps the UI alive).
   fs.writeFileSync(lockFile, '');
@@ -1724,6 +1750,41 @@ async function main() {
   LockService.claim(fl, ['Entity.cs'], 'full again', { full: true });
   const seen3 = locksM.classifyRegionEdit(flStore, asMate, 'Entity.cs', { s: 900, e: 900 });
   check('Full Lock blocks a teammate everywhere in the file', seen3.conflict === true, JSON.stringify(seen3));
+
+  // An owner retired by the verified access roster is already absent from lockMap/summary;
+  // the built-in editor must use the same truth, including the harder Lite path where an
+  // inactive overlapping record is mixed with a live non-overlapping one.
+  const inactiveEditorOwner = 'gone-editor@old-host#dead';
+  const liveEditorOwner = 'active-editor@host#live';
+  const inactiveCfg = { ...flCfg, owner: inactiveEditorOwner };
+  const liveCfg = { ...flCfg, owner: liveEditorOwner };
+  const inactiveAsset = locksM.makeClaimRecord(fl, inactiveCfg, 'Inactive.asset', {});
+  inactiveAsset.escalated = true;
+  inactiveAsset.everDiverged = true;
+  const inactiveWhole = locksM.makeClaimRecord(fl, inactiveCfg, 'Guard.cs', {});
+  inactiveWhole.escalated = true;
+  inactiveWhole.everDiverged = true;
+  const inactiveRegion = locksM.makeRegionRecord(fl, inactiveCfg, 'Guard.cs', [{ s: 1, e: 5 }]);
+  const liveRegion = locksM.makeRegionRecord(fl, liveCfg, 'Guard.cs', [{ s: 100, e: 110 }]);
+  const inactiveAt = new Date().toISOString();
+  flStore.write([
+    { path: locksM.lockStorePath('Inactive.asset'), content: JSON.stringify(inactiveAsset, null, 2) + '\n' },
+    { path: locksM.lockStorePath('Guard.cs'), content: JSON.stringify(inactiveWhole, null, 2) + '\n' },
+    { path: locksM.regionStorePath('Guard.cs', inactiveEditorOwner), content: JSON.stringify(inactiveRegion, null, 2) + '\n' },
+    { path: locksM.regionStorePath('Guard.cs', liveEditorOwner), content: JSON.stringify(liveRegion, null, 2) + '\n' },
+    { path: eng.presence.presenceStorePath(inactiveEditorOwner), content: JSON.stringify({
+      owner: inactiveEditorOwner, active: false, at: inactiveAt, updatedAt: inactiveAt,
+    }, null, 2) + '\n' },
+  ], 'editor inactive-owner fixture');
+  const inactiveMap = LockService.lockMap(fl);
+  const inactiveFullGuard = LockService.editGuard(fl, 'Inactive.asset', { s: 1, e: 1 });
+  const inactiveMixedGuard = LockService.editGuard(fl, 'Guard.cs', { s: 1, e: 1 });
+  check('inactive repository participants do not appear as file holders',
+    !inactiveMap['Inactive.asset'], JSON.stringify(inactiveMap['Inactive.asset']));
+  check('inactive Full Locks do not block the built-in editor',
+    inactiveFullGuard.conflict === false, JSON.stringify(inactiveFullGuard));
+  check('inactive overlapping Lite locks cannot beat a live non-overlapping record',
+    inactiveMixedGuard.conflict === false, JSON.stringify(inactiveMixedGuard));
 
   // ---- an edit's own line range ----
   // Line-level coordination is only as good as this number. Every path that answered "the

@@ -273,15 +273,20 @@ function workingRangeToBase(root, cfg, relPath, range) {
   return { s: Math.min(a.s, b.s), e: Math.max(a.e, b.e) };
 }
 
-/** All region claim records other owners hold on `relPath` (excluding `selfOwner`). */
-function otherRegionRecords(store, relPath, selfOwner) {
+/** All region claim records other owners hold on `relPath` (excluding `selfOwner`).
+ * `inactiveOwners` is optional so older hook callers keep their existing contract while
+ * roster-aware desktop checks can ignore people the verified access lease retired. */
+function otherRegionRecords(store, relPath, selfOwner, inactiveOwners = null) {
   const out = [];
   for (const p of store.listPrefix(`locks/${pathKey(relPath)}/`)) {
     const raw = store.read(p);
     if (!raw) continue;
     try {
       const rec = JSON.parse(raw);
-      if (rec.status === 'active' && rec.owner !== selfOwner) out.push(rec);
+      if (
+        rec.status === 'active' && rec.owner !== selfOwner &&
+        !(inactiveOwners && inactiveOwners.has(rec.owner))
+      ) out.push(rec);
     } catch {
       /* skip */
     }
@@ -326,7 +331,7 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
  * Returns { conflict:bool, owner, kind } where kind is 'region' (overlapping lines) or
  * 'file' (someone escalated to a whole-file lock on this path).
  */
-function classifyRegionEdit(store, cfg, relPath, targetRange, root) {
+function classifyRegionEdit(store, cfg, relPath, targetRange, root, inactiveOwners = null) {
   const whole = getLock(store, relPath);
   // Only a DELIBERATE escalation blocks the whole file. This used to test
   // `mode !== 'lite'`, which was true for every record ever minted by
@@ -338,6 +343,7 @@ function classifyRegionEdit(store, cfg, relPath, targetRange, root) {
     whole &&
     whole.status === 'active' &&
     whole.owner !== cfg.owner &&
+    !(inactiveOwners && inactiveOwners.has(whole.owner)) &&
     whole.escalated === true &&
     !isExpired(whole, cfg.ttlHours) &&
     !claimSettledElsewhere(root, cfg, whole)
@@ -348,7 +354,7 @@ function classifyRegionEdit(store, cfg, relPath, targetRange, root) {
     whole && whole.status === 'active' && whole.owner !== cfg.owner && whole.mode !== 'lite'
       ? { owner: whole.owner, kind: 'legacy-file' }
       : null;
-  for (const rec of otherRegionRecords(store, relPath, cfg.owner)) {
+  for (const rec of otherRegionRecords(store, relPath, cfg.owner, inactiveOwners)) {
     if (isExpired(rec, cfg.ttlHours)) continue;
     // Their work reached the server, so these lines are no longer anybody's to hold.
     if (claimSettledElsewhere(root, cfg, rec)) continue;
@@ -916,10 +922,11 @@ function claimSettledElsewhere(root, cfg, rec) {
  * already on the server reads as free here instead of waiting for its owner to publish the
  * release. Callers without a repository to hand behave exactly as before.
  */
-function classify(store, cfg, repoRelPath, root) {
+function classify(store, cfg, repoRelPath, root, inactiveOwners = null) {
   const lock = getLock(store, repoRelPath);
   if (!lock || lock.status !== 'active') return { state: 'free', lock: null };
   if (lock.owner === cfg.owner) return { state: 'self', lock };
+  if (inactiveOwners && inactiveOwners.has(lock.owner)) return { state: 'free', lock: null };
   if (isExpired(lock, cfg.ttlHours)) return { state: 'stale', lock };
   if (root && claimSettledElsewhere(root, cfg, lock)) return { state: 'done', lock };
   return { state: 'busy', lock };
