@@ -26,6 +26,64 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.5
+
+<!-- short
+- **Concurrent edits now use race-safe ownership and keep Unity asset pairs together.**
+- **Work-in-progress sharing is private by default and validates every transfer.**
+- **Desktop commands and updates now enforce stricter trust boundaries.**
+-->
+
+<!-- short-ru
+- **Параллельные правки защищены от гонок, а пары Unity-ассетов не разделяются.**
+- **Черновики теперь приватны по умолчанию, а каждая передача проверяется.**
+- **Команды приложения и обновления получили более строгие границы доверия.**
+-->
+
+<!-- ru
+- ⚡ **Параллельная работа больше не выдаёт один файл двум владельцам.** Захват файлов
+  выполняется атомарно, состояние очереди сходится после одновременных запросов, а Unity-ассет
+  и его `.meta` всегда передаются вместе. Если другой клиент успел первым, изменение
+  останавливается с явным конфликтом вместо скрытой перезаписи.
+
+- **Интеграция с Codex безопасно переживает одновременные и прерванные правки.** Наблюдение за
+  `apply_patch` защищено от обхода путей и повреждённых сообщений, незавершённая операция
+  записывается в журнал и корректно восстанавливается после перезапуска.
+
+- **Обмен незавершённой работой теперь выключен по умолчанию.** Передача включается явно,
+  отклоняет секреты, слишком большие файлы и пути вне репозитория, подтверждается получателем
+  и удаляется после успешного применения. Это уменьшает риск случайно показать локальный код.
+
+- **Desktop-интерфейс принимает только разрешённые команды и пути.** IPC ограничен явным
+  списком операций, все файловые действия остаются внутри выбранного репозитория, а завершение
+  приложения блокирует новые изменения до полной остановки фоновых задач.
+
+- **Публикация обновлений проверяет весь путь от исходников до установщика.** Релиз фиксирует
+  точный commit, повторно скачивает и сверяет SHA-512 загруженного файла, защищает историю
+  откатов и публикует канал обновлений только после успешной проверки всех артефактов.
+-->
+
+- ⚡ **Concurrent work no longer grants the same file to two owners.** Claims are acquired
+  atomically, queue state converges after simultaneous requests, and a Unity asset always
+  travels with its `.meta` file. If another client wins first, the edit stops with an explicit
+  conflict instead of silently overwriting work.
+
+- **Codex integration now survives concurrent and interrupted edits safely.** `apply_patch`
+  observation rejects path traversal and malformed messages, journals unfinished operations,
+  and recovers them consistently after a restart.
+
+- **Work-in-progress sharing is now disabled by default.** Transfers require explicit opt-in,
+  reject secrets, oversized files and paths outside the repository, require acknowledgement,
+  and are removed after successful application. This reduces accidental exposure of local code.
+
+- **The desktop interface accepts only approved commands and repository paths.** IPC uses an
+  explicit operation allowlist, filesystem actions stay within the selected repository, and
+  shutdown prevents new mutations until background work has fully stopped.
+
+- **Update publication now verifies the complete source-to-installer path.** A release freezes
+  the exact commit, downloads the uploaded installer and checks its SHA-512, preserves verified
+  rollback history, and publishes the update channel only after every artifact passes readback.
+
 ## 0.36.4
 
 <!-- short
