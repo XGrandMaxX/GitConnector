@@ -26,6 +26,43 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.3
+
+<!-- short
+- **Stage, Unstage and Pull now take priority over background Git previews.**
+- **Cancelled Git reads are fully reaped without leaving processes or busy-state behind.**
+-->
+
+<!-- short-ru
+- **Stage, Unstage и Pull теперь получают приоритет над фоновыми Git-превью.**
+- **Отменённые чтения Git завершаются полностью без оставшихся процессов и занятости.**
+-->
+
+<!-- ru
+- ⚡ **Stage, Unstage и Pull больше не сталкиваются с фоновым `index.lock` самого
+  GitConnector.** Перед изменением индекса уже запущенные `diff`, `status` и другие превью
+  отменяются, а новые чтения не запускаются до завершения записи. Это устраняет внутреннюю
+  гонку, из-за которой Fetch проходил успешно, но локальная часть Pull завершалась красной
+  ошибкой `Unable to create index.lock` на больших Unity-репозиториях.
+
+- ⚡ **Приоритет записи освобождает все ресурсы после операции.** На Windows GitConnector
+  дожидается завершения всего дерева отменённого Git-процесса, барьер снимается даже после
+  ошибки, а устаревшие превью не накапливаются в очереди. Блокировка от Unity, IDE или другого
+  клиента по-прежнему обрабатывается безопасным ограниченным повтором и никогда не удаляется
+  как активная.
+-->
+
+- ⚡ **Stage, Unstage and Pull no longer collide with GitConnector's own background
+  `index.lock`.** Existing `diff`, `status` and other previews are cancelled before an index
+  mutation, while new reads do not start until the write completes. This removes the internal
+  race where Fetch succeeded but the local part of Pull ended with `Unable to create
+  index.lock` on large Unity repositories.
+
+- ⚡ **Writer priority releases every resource after the operation.** On Windows GitConnector
+  waits for the complete cancelled Git process tree to exit, releases the barrier even after a
+  failure, and never accumulates obsolete previews in a queue. A lock held by Unity, an IDE or
+  another client still uses the safe bounded retry and is never removed while active.
+
 ## 0.36.2
 
 <!-- short

@@ -139,11 +139,25 @@ function controlProcess(child, { timeoutMs, signal } = {}) {
 // keeping an expensive diff/blob/status alive only delays the next repository and wastes
 // memory. Mutations and interactive network commands are deliberately never registered.
 const activeRepoReads = new Map();
+// An index writer has priority over disposable previews. Git for Windows may still take
+// index.lock for commands such as `git diff` even with GIT_OPTIONAL_LOCKS=0, so merely
+// serialising Stage/Unstage/Pull with each other is not enough: a large preview can race a
+// writer from the same app. Writers mark the repository before cancelling existing reads;
+// reads arriving in that window fail fast and the renderer refreshes them after the mutation.
+const activeRepoWrites = new Map();
 function repoReadKey(repo) {
   let key;
   try { key = path.resolve(String(repo || '')); }
   catch { key = String(repo || ''); }
   return process.platform === 'win32' ? key.toLowerCase() : key;
+}
+
+function takeRepoReads(repo) {
+  const key = repoReadKey(repo);
+  const set = activeRepoReads.get(key);
+  if (!set || !set.size) return [];
+  activeRepoReads.delete(key);
+  return [...set];
 }
 function trackRepoRead(repo, control) {
   const key = repoReadKey(repo);
@@ -163,12 +177,40 @@ function trackRepoRead(repo, control) {
 
 /** Cancel stale read-only git work when the active repository changes. */
 function cancelRepoReads(repo) {
+  const controls = takeRepoReads(repo);
+  for (const control of controls) control.stop('abort');
+  return controls.length;
+}
+
+/** Stop current reads and wait until Windows has acknowledged every process-tree kill. */
+async function cancelRepoReadsAndWait(repo) {
+  const controls = takeRepoReads(repo);
+  await Promise.allSettled(controls.map((control) => control.stop('abort')));
+  return controls.length;
+}
+
+function repoWriteActive(repo) {
+  return (activeRepoWrites.get(repoReadKey(repo)) || 0) > 0;
+}
+
+/**
+ * Give an index writer exclusive priority over GitConnector's own disposable reads.
+ *
+ * The IPC mutation queue orders writers, while this barrier covers the other half of the
+ * race: previews already running in git.exe and previews requested while the writer is in
+ * flight. External IDE/Unity Git processes remain protected by runGitMut's bounded retry.
+ */
+async function withRepoWriteBarrier(repo, work) {
   const key = repoReadKey(repo);
-  const set = activeRepoReads.get(key);
-  if (!set || !set.size) return 0;
-  activeRepoReads.delete(key);
-  for (const control of set) control.stop('abort');
-  return set.size;
+  activeRepoWrites.set(key, (activeRepoWrites.get(key) || 0) + 1);
+  try {
+    await cancelRepoReadsAndWait(repo);
+    return await work();
+  } finally {
+    const remaining = (activeRepoWrites.get(key) || 1) - 1;
+    if (remaining > 0) activeRepoWrites.set(key, remaining);
+    else activeRepoWrites.delete(key);
+  }
 }
 
 function runGit(repo, args, {
@@ -199,6 +241,12 @@ function runGit(repo, args, {
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
   const env = envOverride ? { ...base, ...envOverride } : base;
   const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive });
+  // Do not start a disposable preview behind an index writer. This is intentionally an
+  // aborted result rather than a wait: queued previews become stale while Stage/Pull runs,
+  // retain renderer state, and all get refreshed by the normal repo-changed event anyway.
+  if (readOnly && !interactive && repoWriteActive(repo)) {
+    return Promise.resolve(cancelledResult('abort', deadline));
+  }
   if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline));
   return new Promise((resolve) => {
     let control;
@@ -614,36 +662,38 @@ function indexLockRetryDelay(delay, jitter) {
  * other git error is returned untouched.
  */
 async function runGitMut(repo, args, opts = {}) {
-  // Tests may shorten only the backoff, never bypass the same real Git execution.
-  const customDelays = Array.isArray(opts.indexLockRetryDelays);
-  const delays = customDelays
-    ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
-    : INDEX_LOCK_RETRY_DELAYS;
-  // The retry classifier consumes Git's EEXIST text, so keep mutator diagnostics stable
-  // even on a Windows installation whose UI locale is not English.
-  const gitOpts = {
-    ...opts,
-    env: { ...(opts.env || {}), LC_ALL: 'C', LANG: 'C' },
-  };
-  let attempts = 1;
-  let waitedMs = 0;
-  let r = await runGit(repo, args, gitOpts);
-  if (!r.ok && isIndexLockContention(r.stderr)) {
-    const observed = annotateIndexLockFailure(repo, r, attempts, waitedMs);
-    // A minutes-old unchanged file will not disappear during a millisecond retry loop.
-    // Surface the checked recovery action immediately instead of wasting another 4.5s.
-    if (observed && observed.cleanupEligible) return observed;
-  }
-  for (let i = 0; i < delays.length && !r.ok && isIndexLockContention(r.stderr); i++) {
-    const waitMs = indexLockRetryDelay(delays[i], !customDelays);
-    if (!(await cancellableSleep(waitMs, opts.signal))) {
-      return cancelledResult('abort', commandTimeout(args, opts));
+  return withRepoWriteBarrier(repo, async () => {
+    // Tests may shorten only the backoff, never bypass the same real Git execution.
+    const customDelays = Array.isArray(opts.indexLockRetryDelays);
+    const delays = customDelays
+      ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
+      : INDEX_LOCK_RETRY_DELAYS;
+    // The retry classifier consumes Git's EEXIST text, so keep mutator diagnostics stable
+    // even on a Windows installation whose UI locale is not English.
+    const gitOpts = {
+      ...opts,
+      env: { ...(opts.env || {}), LC_ALL: 'C', LANG: 'C' },
+    };
+    let attempts = 1;
+    let waitedMs = 0;
+    let r = await runGit(repo, args, gitOpts);
+    if (!r.ok && isIndexLockContention(r.stderr)) {
+      const observed = annotateIndexLockFailure(repo, r, attempts, waitedMs);
+      // A minutes-old unchanged file will not disappear during a millisecond retry loop.
+      // Surface the checked recovery action immediately instead of wasting another 4.5s.
+      if (observed && observed.cleanupEligible) return observed;
     }
-    waitedMs += waitMs;
-    attempts++;
-    r = await runGit(repo, args, gitOpts);
-  }
-  return annotateIndexLockFailure(repo, r, attempts, waitedMs);
+    for (let i = 0; i < delays.length && !r.ok && isIndexLockContention(r.stderr); i++) {
+      const waitMs = indexLockRetryDelay(delays[i], !customDelays);
+      if (!(await cancellableSleep(waitMs, opts.signal))) {
+        return cancelledResult('abort', commandTimeout(args, opts));
+      }
+      waitedMs += waitMs;
+      attempts++;
+      r = await runGit(repo, args, gitOpts);
+    }
+    return annotateIndexLockFailure(repo, r, attempts, waitedMs);
+  });
 }
 
 /**
@@ -658,6 +708,7 @@ function runGitRaw(repo, args, {
 } = {}) {
   const deadline = Number.isFinite(timeoutMs) && timeoutMs > 0
     ? Math.floor(timeoutMs) : GIT_TIMEOUTS.rawRead;
+  if (repoWriteActive(repo)) return Promise.resolve(cancelledResult('abort', deadline, true));
   if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline, true));
   return new Promise((resolve) => {
     let control;
@@ -3633,27 +3684,29 @@ async function unstageSelectedLines(repo, diffText, selections, opts = {}) {
  * The patch is fed on stdin and is always bounded/cancellable like every other git job.
  */
 async function applyPatch(repo, patch, opts = {}) {
-  const customDelays = Array.isArray(opts.indexLockRetryDelays);
-  const delays = customDelays
-    ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
-    : INDEX_LOCK_RETRY_DELAYS;
-  let attempts = 1;
-  let waitedMs = 0;
-  let r = await applyPatchOnce(repo, patch, opts);
-  if (!r.ok && isIndexLockContention(r.stderr)) {
-    const observed = annotateIndexLockFailure(repo, r, attempts, waitedMs);
-    if (observed && observed.cleanupEligible) return observed;
-  }
-  for (let i = 0; i < delays.length && !r.ok && isIndexLockContention(r.stderr); i++) {
-    const waitMs = indexLockRetryDelay(delays[i], !customDelays);
-    if (!(await cancellableSleep(waitMs, opts.signal))) {
-      return cancelledResult('abort', opts.timeoutMs || GIT_TIMEOUTS.patch);
+  return withRepoWriteBarrier(repo, async () => {
+    const customDelays = Array.isArray(opts.indexLockRetryDelays);
+    const delays = customDelays
+      ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
+      : INDEX_LOCK_RETRY_DELAYS;
+    let attempts = 1;
+    let waitedMs = 0;
+    let r = await applyPatchOnce(repo, patch, opts);
+    if (!r.ok && isIndexLockContention(r.stderr)) {
+      const observed = annotateIndexLockFailure(repo, r, attempts, waitedMs);
+      if (observed && observed.cleanupEligible) return observed;
     }
-    waitedMs += waitMs;
-    attempts++;
-    r = await applyPatchOnce(repo, patch, opts);
-  }
-  return annotateIndexLockFailure(repo, r, attempts, waitedMs);
+    for (let i = 0; i < delays.length && !r.ok && isIndexLockContention(r.stderr); i++) {
+      const waitMs = indexLockRetryDelay(delays[i], !customDelays);
+      if (!(await cancellableSleep(waitMs, opts.signal))) {
+        return cancelledResult('abort', opts.timeoutMs || GIT_TIMEOUTS.patch);
+      }
+      waitedMs += waitMs;
+      attempts++;
+      r = await applyPatchOnce(repo, patch, opts);
+    }
+    return annotateIndexLockFailure(repo, r, attempts, waitedMs);
+  });
 }
 function applyPatchOnce(repo, patch, {
   reverse = false, timeoutMs = GIT_TIMEOUTS.patch, signal = null,

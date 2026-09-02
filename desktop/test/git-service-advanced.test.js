@@ -197,6 +197,53 @@ async function testDeadlinesAndCancellation(repo) {
   assert.strictEqual(result.timedOut, true, JSON.stringify(result));
 }
 
+async function testIndexWriterPreemptsReads(repo) {
+  const relative = 'writer-priority.txt';
+  write(path.join(repo, relative), 'writer wins\n');
+
+  // A preview that is already waiting in git.exe must be killed and fully reaped before
+  // the index mutation starts. This is the real regression: git diff can take index.lock
+  // on Windows even when it was launched as a read with GIT_OPTIONAL_LOCKS=0.
+  const staleRead = gitService.runGit(repo, ['hash-object', '--stdin'], {
+    readOnly: true,
+    timeoutMs: 5000,
+  });
+  const stageResult = await gitService.stage(repo, [relative]);
+  const staleResult = await staleRead;
+  assert.strictEqual(stageResult.ok, true, stageResult.stderr);
+  assert.strictEqual(staleResult.aborted, true, JSON.stringify(staleResult));
+  assert.strictEqual(gitService.cancelRepoReads(repo), 0, 'cancelled read remained registered');
+
+  // Reads requested after a writer has priority must fail fast instead of spawning another
+  // git.exe during the writer's index-lock retry window.
+  const gitDir = String(git(repo, ['rev-parse', '--absolute-git-dir'])).trim();
+  const lockPath = path.join(gitDir, 'index.lock');
+  write(path.join(repo, relative), 'writer still wins\n');
+  fs.writeFileSync(lockPath, '');
+  try {
+    const waitingWriter = gitService.stage(repo, [relative], {
+      indexLockRetryDelays: [40, 80, 120, 200],
+    });
+    const lateRead = await gitService.runGit(repo, ['hash-object', '--stdin'], {
+      readOnly: true,
+      timeoutMs: 5000,
+    });
+    assert.strictEqual(lateRead.aborted, true, JSON.stringify(lateRead));
+    fs.rmSync(lockPath, { force: true });
+    const retried = await waitingWriter;
+    assert.strictEqual(retried.ok, true, retried.stderr);
+  } finally {
+    fs.rmSync(lockPath, { force: true });
+  }
+
+  const readAfterWriter = await gitService.runGit(repo, ['hash-object', '--stdin'], {
+    readOnly: true,
+    timeoutMs: 120,
+  });
+  assert.strictEqual(readAfterWriter.timedOut, true, JSON.stringify(readAfterWriter));
+  assert.strictEqual(readAfterWriter.aborted, false, JSON.stringify(readAfterWriter));
+}
+
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitconnector-git-service-'));
   const repo = path.join(tmp, 'repo');
@@ -210,6 +257,7 @@ async function main() {
     await testSeparatedHunkCoordinates(repo);
     await testLargeDiffIsCappedBeforeIpc(repo);
     await testDeadlinesAndCancellation(repo);
+    await testIndexWriterPreemptsReads(repo);
     console.log('git-service advanced: ok');
   } finally {
     const resolved = path.resolve(tmp);
