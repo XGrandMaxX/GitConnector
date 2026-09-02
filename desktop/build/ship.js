@@ -15,12 +15,41 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 const { execFileSync, spawn, spawnSync } = require('child_process');
-const { uploadAll, exists, rangeWorks, authHeader, putText, tokenProblem } = require('./upload-gitlab');
+const {
+  uploadAll, exists, rangeWorks, authHeader, putText, getText, getSha512,
+  tokenProblem, readTokenProblem,
+} = require('./upload-gitlab');
 
 const DESKTOP = path.join(__dirname, '..');
 const ROOT = path.join(DESKTOP, '..');
 const OUT = path.join(DESKTOP, 'release');
 const NOTES = path.join(ROOT, 'RELEASE_NOTES.md');
+const RELEASE_COMMIT_PATHS = [
+  'desktop/package.json', 'package.json', '.claude-plugin/plugin.json',
+  'desktop/package-lock.json', 'package-lock.json', 'desktop/THIRD-PARTY-NOTICES.txt',
+];
+const RELEASE_BRANCH = 'master';
+const RELEASE_SOURCE_ID = 'gitlab.com/XGrandMaxX/gitconnector';
+const RELEASE_LEASE_REF = 'refs/heads/gitconnector-release-lock';
+const RELEASE_FEED = Object.freeze({
+  projectId: '84583184', packageName: 'gitconnector', packageVersion: 'latest',
+});
+
+/**
+ * Release credentials belong to this coordinator process, not to build tooling.
+ * npm lifecycle scripts and electron-builder execute third-party JavaScript, so allowing
+ * them to inherit the dist write token would turn any compromised dependency into a
+ * package-registry publisher.
+ */
+function sanitizedChildEnv({ allowReadToken = false, source = process.env } = {}) {
+  const env = { ...source };
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (upper === 'GITLAB_DIST_TOKEN' ||
+        (!allowReadToken && upper === 'GITLAB_DIST_READ_TOKEN')) delete env[key];
+  }
+  return env;
+}
 
 // Everything here is invoked as a real executable (node, git) - never through npm/npx.
 // On Windows those are .cmd shims, and current Node refuses to spawn a .cmd without a
@@ -31,18 +60,22 @@ function run(cmd, args, opts = {}) {
   // builder does) leaves it at EOF, and the smoke-test prompt then reads an empty line
   // and aborts the release the instant it is printed. Children still write straight to
   // our stdout/stderr, so their progress output is unchanged.
-  return execFileSync(cmd, args, { cwd: DESKTOP, stdio: ['ignore', 'inherit', 'inherit'], ...opts });
+  return execFileSync(cmd, args, {
+    cwd: DESKTOP,
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: sanitizedChildEnv(),
+    ...opts,
+  });
 }
 function capture(cmd, args, cwd = ROOT) {
-  return execFileSync(cmd, args, { cwd, encoding: 'utf8' }).trim();
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', env: sanitizedChildEnv() }).trim();
 }
 /** Absolute path to electron-builder's CLI, so we can run it with plain `node`. */
 function electronBuilderCli() {
   return require.resolve('electron-builder/out/cli/cli.js', { paths: [DESKTOP] });
 }
 function die(msg) {
-  console.error('\n  RELEASE ABORTED: ' + msg + '\n');
-  process.exit(1);
+  throw new Error(msg);
 }
 function step(n, msg) {
   // Leading blank line + carriage return: electron-builder leaves its progress line
@@ -85,6 +118,7 @@ function previousVersion() {
     const tag = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*'], {
       cwd: ROOT,
       encoding: 'utf8',
+      env: sanitizedChildEnv(),
       stdio: ['ignore', 'pipe', 'ignore'], // silent before the first release
     }).trim();
     return tag.replace(/^v/, '') || null;
@@ -102,7 +136,417 @@ function feedUrl() {
         '  Edit desktop/package.json > build.publish.url and put your dist project id in it.'
     );
   }
+  const identity = feedIdentity(url);
+  if (Object.keys(RELEASE_FEED).some((key) => identity[key] !== RELEASE_FEED[key])) {
+    die(
+      `update feed must be the pinned dist package ${RELEASE_FEED.projectId}/` +
+      `${RELEASE_FEED.packageName}/${RELEASE_FEED.packageVersion}`
+    );
+  }
   return url;
+}
+
+/** Canonical project identity for a credential-free HTTPS origin. */
+function sourceIdentity(value) {
+  const raw = String(value || '').trim();
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'gitlab.com') return '';
+    if (u.port || u.search || u.hash) return '';
+    if (u.username || u.password) return '';
+    return `gitlab.com/${u.pathname.replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '')}`;
+  } catch { return ''; }
+}
+
+function assertReleaseOrigin(root = ROOT, expected = RELEASE_SOURCE_ID) {
+  if (!expected) return;
+  const lines = (text) => String(text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const fetchUrls = lines(capture('git', ['remote', 'get-url', '--all', 'origin'], root));
+  const pushUrls = lines(capture('git', ['remote', 'get-url', '--push', '--all', 'origin'], root));
+  if (fetchUrls.length !== 1 || pushUrls.length !== 1 ||
+      sourceIdentity(fetchUrls[0]) !== expected || sourceIdentity(pushUrls[0]) !== expected) {
+    throw new Error(
+      `release origin must have exactly one canonical ${expected} URL for fetch and push; ` +
+      'refusing a fork, credential-bearing URL, or additional push destination'
+    );
+  }
+}
+
+/** Start only from a fresh, clean canonical integration tip. */
+function assertReleaseBaseline(root = ROOT, options = {}) {
+  const branch = options.branch || RELEASE_BRANCH;
+  const expectedOrigin = Object.prototype.hasOwnProperty.call(options, 'origin')
+    ? options.origin : RELEASE_SOURCE_ID;
+  const current = capture('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], root);
+  if (current !== branch) throw new Error(`release must run from ${branch}, not ${current || 'detached HEAD'}`);
+  assertReleaseOrigin(root, expectedOrigin);
+  if (capture('git', ['status', '--porcelain'], root)) {
+    throw new Error('the release baseline must be clean; commit or stash every change first');
+  }
+  run('git', ['fetch', '--no-tags', 'origin', branch], { cwd: root });
+  const head = capture('git', ['rev-parse', 'HEAD'], root);
+  const remote = capture('git', ['rev-parse', `refs/remotes/origin/${branch}`], root);
+  if (head !== remote) {
+    throw new Error(`local ${branch} must exactly match freshly fetched origin/${branch} (${head} != ${remote})`);
+  }
+  return { branch, commit: head, expectedOrigin };
+}
+
+function feedIdentity(urlValue) {
+  const u = new URL(urlValue);
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'gitlab.com' ||
+      u.port || u.username || u.password || u.search || u.hash) {
+    throw new Error('the release feed must be credential-free HTTPS on canonical gitlab.com');
+  }
+  const m = /\/projects\/(\d+)\/packages\/generic\/([^/]+)\/([^/]+)\/?$/.exec(u.pathname);
+  if (!m) throw new Error('the GitLab package URL must identify one numeric project and generic package');
+  return {
+    projectId: m[1],
+    packageName: decodeURIComponent(m[2]),
+    packageVersion: decodeURIComponent(m[3]),
+  };
+}
+
+/** Bind a channel document to the installer and source facts already verified locally. */
+function assertFeedBinding(textValue, expected) {
+  const text = String(textValue || '');
+  const versions = [...text.matchAll(/^version:\s*(.+)$/gm)].map((m) => m[1].trim());
+  const urls = [...text.matchAll(/^\s*-\s*url:\s*(.+)$/gm)].map((m) => m[1].trim());
+  const paths = [...text.matchAll(/^path:\s*(.+)$/gm)].map((m) => m[1].trim());
+  const hashes = [...text.matchAll(/^\s*sha512:\s*(.+)$/gm)].map((m) => m[1].trim());
+  if (versions.length !== 1 || versions[0] !== expected.version) {
+    throw new Error(`channel feed is not bound to version ${expected.version}`);
+  }
+  if (urls.length !== 1) throw new Error('channel feed must name exactly one installer URL');
+  let file;
+  try { file = decodeURIComponent(urls[0]); }
+  catch { throw new Error('channel feed installer URL is not valid percent-encoding'); }
+  if (file !== expected.file) throw new Error(`channel feed points at ${file}, expected ${expected.file}`);
+  if (paths.length && (paths.length !== 1 || paths[0] !== urls[0])) {
+    throw new Error('channel feed path and installer URL disagree');
+  }
+  if (!hashes.length || (expected.sha512 && hashes.some((hash) => hash !== expected.sha512))) {
+    throw new Error('channel feed SHA-512 is not bound to the verified installer');
+  }
+  if (expected.sourceCommit || expected.sourceTag) {
+    const commits = [...text.matchAll(/^sourceCommit:\s*(\S+)\s*$/gm)].map((m) => m[1]);
+    const tags = [...text.matchAll(/^sourceTag:\s*(\S+)\s*$/gm)].map((m) => m[1]);
+    if (commits.length !== 1 || commits[0] !== expected.sourceCommit ||
+        tags.length !== 1 || tags[0] !== expected.sourceTag) {
+      throw new Error('channel feed is not bound to the frozen source commit and tag');
+    }
+  }
+  return { version: versions[0], file, sha512: hashes[0] };
+}
+
+/** Refuse ignored leftovers in the package's generated asset directory. */
+function assertGeneratedAssets(directory) {
+  const expected = ['icon.ico', 'tray.ico'];
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  const names = entries.map((entry) => entry.name).sort();
+  if (JSON.stringify(names) !== JSON.stringify(expected) || entries.some((entry) => !entry.isFile())) {
+    throw new Error(`generated assets must contain only regular files: ${expected.join(', ')}`);
+  }
+  return names;
+}
+
+/** Re-download every advertised rollback through the credentials and URL clients use. */
+async function verifyRetainedArtifacts({
+  builds, baseUrl, token, skipFiles = [], readArtifact = getSha512,
+  attempts = 3, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  const skip = new Set(skipFiles);
+  let verified = 0;
+  for (const build of Array.isArray(builds) ? builds : []) {
+    if (!build || skip.has(build.file)) continue;
+    let last = null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        const response = await readArtifact(
+          baseUrl + encodeURIComponent(build.file), token, build.size
+        );
+        if (response.status !== 200 || response.size !== build.size || response.sha512 !== build.sha512) {
+          throw new Error(`HTTP ${response.status}; ${response.size}/${build.size} bytes or SHA-512 differs`);
+        }
+        last = null;
+        break;
+      } catch (err) {
+        last = err;
+        if (attempt + 1 < attempts) await delay(500 * (attempt + 1));
+      }
+    }
+    if (last) throw new Error(`rollback artifact ${build.file} failed client-path verification: ${last.message}`);
+    verified++;
+  }
+  return verified;
+}
+
+function showFile(root, commit, rel) {
+  return execFileSync('git', ['show', `${commit}:${rel}`], {
+    cwd: root, encoding: 'utf8', env: sanitizedChildEnv(),
+  });
+}
+
+/** Prove package metadata changed only in the version slots sync-version owns. */
+function assertVersionOnlyMetadata(version, baseline, head, root = ROOT) {
+  const specs = new Map([
+    ['desktop/package.json', { lock: false }],
+    ['package.json', { lock: false }],
+    ['.claude-plugin/plugin.json', { lock: false }],
+    ['desktop/package-lock.json', { lock: true }],
+    ['package-lock.json', { lock: true }],
+  ]);
+  const { isDeepStrictEqual } = require('util');
+  for (const [rel, spec] of specs) {
+    let before; let after;
+    try {
+      before = JSON.parse(showFile(root, baseline, rel));
+      after = JSON.parse(head == null
+        ? execFileSync('git', ['show', `:${rel}`], {
+          cwd: root, encoding: 'utf8', env: sanitizedChildEnv(),
+        })
+        : showFile(root, head, rel));
+    } catch (err) {
+      throw new Error(`could not structurally validate ${rel}: ${err.message}`);
+    }
+    if (after.version !== version) throw new Error(`${rel} does not contain release version ${version}`);
+    const normalized = JSON.parse(JSON.stringify(after));
+    normalized.version = before.version;
+    if (spec.lock) {
+      if (!normalized.packages || !normalized.packages[''] ||
+          after.packages[''].version !== version) {
+        throw new Error(`${rel} has no matching packages[\"\"].version ${version}`);
+      }
+      normalized.packages[''].version = before.packages && before.packages['']
+        ? before.packages[''].version : undefined;
+    }
+    if (!isDeepStrictEqual(normalized, before)) {
+      throw new Error(`${rel} changed outside its declared version slots`);
+    }
+  }
+}
+
+/**
+ * Freeze the exact source snapshot BEFORE staging/building it. Committing after the build
+ * can sweep an editor autosave or hook mutation into the tag even though those bytes were
+ * never used by the installer.
+ */
+function prepareSourceProvenance(
+  version, root = ROOT, allowedPaths = RELEASE_COMMIT_PATHS, options = {}
+) {
+  const releaseBranch = options.branch || RELEASE_BRANCH;
+  const expectedOrigin = Object.prototype.hasOwnProperty.call(options, 'origin')
+    ? options.origin : RELEASE_SOURCE_ID;
+  let branch = '';
+  try { branch = capture('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], root); }
+  catch { throw new Error('release must run from a named branch, not detached HEAD.'); }
+  if (branch !== releaseBranch) {
+    throw new Error(`release must run from ${releaseBranch}, not ${branch}`);
+  }
+  assertReleaseOrigin(root, expectedOrigin);
+  const tag = `v${version}`;
+  let tagged = '';
+  try { tagged = capture('git', ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`], root); }
+  catch { /* new tag */ }
+  if (tagged) throw new Error(`${tag} already exists locally; released version numbers are immutable`);
+
+  const pending = capture('git', ['status', '--porcelain'], root);
+  if (pending) {
+    const changed = pending.split('\n').filter(Boolean).map(statusPath);
+    const allowed = new Set(allowedPaths);
+    const foreign = changed.filter((file) => !allowed.has(file));
+    if (foreign.length) {
+      throw new Error('unexpected files changed before the release snapshot:\n  ' + foreign.join('\n  '));
+    }
+    // Never `git add -A` the repository here. A secret/editor temp file created after
+    // preflight must abort, not be swept into a public release commit.
+    run('git', ['add', '-A', '--', ...changed], { cwd: root });
+    if (options.baseline) {
+      // Validate the exact staged bytes, not merely filenames. This closes the path where
+      // an editor changes scripts/dependencies inside package*.json after preflight and the
+      // release allowlist mistakes it for a version bump.
+      assertVersionOnlyMetadata(version, options.baseline, null, root);
+      for (const [rel, expected] of Object.entries(options.expectedFiles || {})) {
+        const staged = execFileSync('git', ['show', `:${rel}`], {
+          cwd: root, encoding: 'utf8', env: sanitizedChildEnv(),
+        });
+        if (staged !== expected) throw new Error(`${rel} changed after its release input was generated`);
+      }
+    }
+    run('git', ['commit', '-m', `release ${version}`], { cwd: root });
+  }
+  if (capture('git', ['status', '--porcelain'], root)) {
+    throw new Error('the release tree changed during the provenance commit. Nothing was built.');
+  }
+
+  const head = capture('git', ['rev-parse', 'HEAD'], root);
+  if (options.baseline) {
+    const count = Number(capture('git', ['rev-list', '--count', `${options.baseline}..${head}`], root));
+    if (!Number.isInteger(count) || count > 1) {
+      throw new Error('release source contains commits beyond the one validated release snapshot');
+    }
+    const changed = count
+      ? capture('git', ['diff', '--name-only', `${options.baseline}..${head}`], root).split(/\r?\n/).filter(Boolean)
+      : [];
+    const allowed = new Set(allowedPaths);
+    const foreign = changed.filter((file) => !allowed.has(file));
+    if (foreign.length) {
+      throw new Error('release snapshot changed files outside the release allowlist:\n  ' + foreign.join('\n  '));
+    }
+    assertVersionOnlyMetadata(version, options.baseline, head, root);
+    for (const [rel, expected] of Object.entries(options.expectedFiles || {})) {
+      if (showFile(root, head, rel) !== expected) {
+        throw new Error(`${rel} changed after its release input was generated`);
+      }
+    }
+  }
+  console.log(`  frozen source: ${head} (${branch}, ${tag})`);
+  return { commit: head, tag, branch, baseline: options.baseline || '', expectedOrigin };
+}
+
+function assertFrozenSource(provenance, root = ROOT) {
+  const head = capture('git', ['rev-parse', 'HEAD'], root);
+  if (head !== provenance.commit) {
+    throw new Error(`HEAD moved during the build (${provenance.commit} -> ${head}). Nothing was uploaded.`);
+  }
+  const dirty = capture('git', ['status', '--porcelain'], root);
+  if (dirty) {
+    throw new Error('tracked source changed during the build. Nothing was uploaded:\n  ' +
+      dirty.split('\n').map(statusPath).join('\n  '));
+  }
+  const branch = capture('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], root);
+  if (branch !== provenance.branch) throw new Error(`release branch changed from ${provenance.branch} to ${branch}`);
+  assertReleaseOrigin(root, provenance.expectedOrigin);
+}
+
+function remoteTag(provenance, root = ROOT) {
+  const remoteTagText = capture('git', [
+    'ls-remote', '--tags', 'origin',
+    `refs/tags/${provenance.tag}`, `refs/tags/${provenance.tag}^{}`,
+  ], root);
+  let remoteDirect = '';
+  let remotePeeled = '';
+  for (const line of remoteTagText.split(/\r?\n/)) {
+    const m = /^([0-9a-f]{40,64})\s+(\S+)$/.exec(line.trim());
+    if (!m) continue;
+    if (m[2].endsWith('^{}')) remotePeeled = m[1];
+    else remoteDirect = m[1];
+  }
+  if (remoteDirect && !remotePeeled) {
+    throw new Error(`${provenance.tag} exists remotely as a lightweight tag; release tags must be annotated.`);
+  }
+  if (remotePeeled && remotePeeled !== provenance.commit) {
+    throw new Error(`${provenance.tag} already exists remotely at ${remotePeeled}, not ${provenance.commit}.`);
+  }
+  return { direct: remoteDirect, peeled: remotePeeled };
+}
+
+/** Publish the exact frozen commit to the canonical integration branch, without a tag. */
+function publishSourceBranch(provenance, root = ROOT) {
+  assertFrozenSource(provenance, root);
+  const remote = remoteTag(provenance, root);
+  if (remote.direct || remote.peeled) {
+    throw new Error(`${provenance.tag} is already published; version numbers cannot be rebuilt`);
+  }
+
+  // No force: branch protection and non-fast-forward checks remain in charge.
+  run('git', ['push', 'origin', `${provenance.commit}:refs/heads/${provenance.branch}`], { cwd: root });
+  return provenance;
+}
+
+/** Create the immutable annotated tag only after the installer bytes were read back. */
+function publishSourceTag(provenance, version, root = ROOT) {
+  assertFrozenSource(provenance, root);
+  const remote = remoteTag(provenance, root);
+  if (remote.direct || remote.peeled) {
+    throw new Error(`${provenance.tag} is already published; version numbers cannot be rebuilt`);
+  }
+  let created = false;
+  try {
+    run('git', ['tag', '-a', provenance.tag, '-m', `GitConnector ${version}`, provenance.commit], { cwd: root });
+    created = true;
+    run('git', ['push', 'origin', `refs/tags/${provenance.tag}`], { cwd: root });
+  } catch (err) {
+    if (created) {
+      try { run('git', ['tag', '-d', provenance.tag], { cwd: root }); } catch { /* best effort */ }
+    }
+    throw err;
+  }
+  console.log(`  source: ${provenance.commit} (${provenance.branch}, ${provenance.tag})`);
+  return provenance;
+}
+
+/** Compatibility helper used by provenance tests. */
+function publishSourceProvenance(provenance, version, root = ROOT) {
+  publishSourceBranch(provenance, root);
+  return publishSourceTag(provenance, version, root);
+}
+
+/** Acquire a remote create-only lease so two release scripts cannot publish feeds at once. */
+function acquireReleaseLease(provenance, root = ROOT) {
+  assertFrozenSource(provenance, root);
+  const tree = capture('git', ['rev-parse', `${provenance.commit}^{tree}`], root);
+  const leaseCommit = capture('git', [
+    'commit-tree', tree, '-p', provenance.commit, '-m',
+    `GitConnector release lease ${provenance.tag} ${crypto.randomUUID()}`,
+  ], root);
+  try {
+    // Each lease commit is a sibling, never a fast-forward of an existing lease. Git's
+    // ordinary non-force update is therefore an atomic create-only mutex.
+    run('git', [
+      'push', `--force-with-lease=${RELEASE_LEASE_REF}:`, 'origin',
+      `${leaseCommit}:${RELEASE_LEASE_REF}`,
+    ], { cwd: root });
+  } catch {
+    throw new Error(
+      `another release holds ${RELEASE_LEASE_REF}; wait for it or inspect and remove a stale lease manually`
+    );
+  }
+  const lease = { ref: RELEASE_LEASE_REF, commit: leaseCommit };
+  assertReleaseLease(lease, root);
+  return lease;
+}
+
+function assertReleaseLease(lease, root = ROOT) {
+  const line = capture('git', ['ls-remote', 'origin', lease.ref], root);
+  if (!line.startsWith(`${lease.commit}\t`)) {
+    throw new Error('the release serialization lease was lost; refusing to publish shared manifests');
+  }
+}
+
+function releaseReleaseLease(lease, root = ROOT) {
+  if (!lease) return true;
+  try {
+    assertReleaseLease(lease, root);
+    run('git', [
+      'push', `--force-with-lease=${lease.ref}:${lease.commit}`, 'origin', `:${lease.ref}`,
+    ], { cwd: root });
+    return true;
+  } catch (err) {
+    console.log(`  WARNING: could not remove release lease: ${err.message}`);
+    return false;
+  }
+}
+
+/** Revalidate that this lease still represents the newest canonical source release. */
+function assertRemoteReleaseHead(provenance, lease, root = ROOT) {
+  assertReleaseLease(lease, root);
+  const branchLine = capture('git', ['ls-remote', 'origin', `refs/heads/${provenance.branch}`], root);
+  if (!branchLine.startsWith(`${provenance.commit}\t`)) {
+    throw new Error(`origin/${provenance.branch} moved after the build; refusing to overwrite release feeds`);
+  }
+  const tagText = capture('git', ['ls-remote', '--tags', 'origin', 'refs/tags/v*'], root);
+  const { publishedTagsFromLsRemote, cmp } = require('./sync-version');
+  const tags = publishedTagsFromLsRemote(tagText);
+  const current = tags.find((item) => item.name === provenance.tag.slice(1));
+  if (!current || !current.annotated || current.commit !== provenance.commit) {
+    throw new Error(`${provenance.tag} is not an annotated remote tag for ${provenance.commit}`);
+  }
+  const newest = tags.reduce((best, item) =>
+    !best || cmp(item.version, best.version) > 0 ? item : best, null);
+  if (!newest || newest.name !== current.name) {
+    throw new Error(`a newer remote release (${newest ? 'v' + newest.name : 'unknown'}) won the race`);
+  }
 }
 
 async function main() {
@@ -116,28 +560,39 @@ async function main() {
   // storing the example text from an instruction instead of the actual secret.
   const wp = tokenProblem(token);
   if (wp) die(`GITLAB_DIST_TOKEN ${wp}.\n  It should be the value copied from GitLab, e.g. starting with "glpat-".`);
-  const rp = tokenProblem(readToken);
+  const rp = readTokenProblem(readToken);
   if (rp) die(`GITLAB_DIST_READ_TOKEN ${rp}.\n  It should be the deploy token's PASSWORD, starting with "gldt-".`);
+  if (!readToken.startsWith('gldt-')) {
+    die(
+      'GITLAB_DIST_READ_TOKEN must be a gldt- deploy token scoped only to read_package_registry.\n' +
+      '  Refusing to embed a personal/project access token in every installed client.'
+    );
+  }
   const url = feedUrl();
   const dirty = capture('git', ['status', '--porcelain']);
   if (dirty) {
-    // An aborted run leaves the version bump behind - changes WE made. Blocking the
-    // retry on those would make one cancelled smoke test require a manual cleanup
-    // before you could try again.
-    const OURS = ['desktop/package.json', 'package.json', '.claude-plugin/plugin.json', 'desktop/package-lock.json'];
-    const changed = dirty.split('\n').filter(Boolean).map(statusPath);
-    const foreign = changed.filter((f) => !OURS.includes(f));
-    if (foreign.length) {
-      die('the working tree has uncommitted changes. Commit or stash first:\n  ' + foreign.join('\n  '));
-    }
-    console.log('  note: resuming after an aborted run (version files already bumped)');
+    die('the working tree has uncommitted changes. Commit or stash every change first:\n  ' +
+      dirty.split('\n').filter(Boolean).map(statusPath).join('\n  '));
   }
+  const baseline = assertReleaseBaseline();
   if (!fs.existsSync(NOTES)) die('RELEASE_NOTES.md is missing - write one, it feeds the update prompt.');
   const notes = fs.readFileSync(NOTES, 'utf8');
   if (!new RegExp(`^##\\s*${version.replace(/\./g, '\\.')}\\b`, 'm').test(notes)) {
     die(`RELEASE_NOTES.md has no "## ${version}" section. Describe what changed before shipping it.`);
   }
   console.log('  ok: clean tree, tokens present, release notes present');
+
+  // Keep dependency lifecycle scripts outside the credential boundary. npm_execpath is
+  // provided by `npm run ship`; invoking its JS entry point avoids Windows .cmd shells.
+  const npmCli = String(process.env.npm_execpath || '');
+  if (!npmCli || !fs.existsSync(npmCli)) {
+    die('could not locate npm safely; invoke this command through `npm run ship -- <version>`');
+  }
+  run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund'], {
+    cwd: DESKTOP,
+    env: sanitizedChildEnv(),
+  });
+  console.log('  ok: dependencies installed without release credentials');
 
   // Prove the tokens actually work BEFORE spending three minutes on a build. A 401
   // discovered at the upload step wastes the whole build and the smoke test.
@@ -163,15 +618,9 @@ async function main() {
   // Checking only the write token is how a release once went out with a read token that
   // nobody could use: publishing succeeded, and every client silently failed to update.
   const feedFile = (url.endsWith('/') ? url : url + '/') + 'latest.yml';
-  const readProbe = await new Promise((res) => {
-    const u = new (require('url').URL)(feedFile);
-    require('https')
-      .get({ hostname: u.hostname, path: u.pathname, headers: authHeader(readToken) }, (r) => {
-        r.resume();
-        res(r.statusCode);
-      })
-      .on('error', () => res(0));
-  });
+  const readProbeResponse = await getText(feedFile, readToken)
+    .catch((err) => ({ status: 0, body: err.message }));
+  const readProbe = readProbeResponse.status;
   if (readProbe === 404) {
     console.log('  ok: read token accepted (no feed published yet - first release)');
   } else if (readProbe !== 200) {
@@ -188,7 +637,7 @@ async function main() {
   step(2, 'Version');
   {
     const r = spawnSync('node', [path.join(DESKTOP, 'build', 'sync-version.js'), version],
-      { cwd: DESKTOP, stdio: 'inherit' });
+      { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
     if (r.status === 3) {
       // Not a failure: there is simply nothing newer to publish.
       console.log('\n  Nothing was uploaded, and nothing needed to be.\n' +
@@ -199,21 +648,44 @@ async function main() {
     if (r.status !== 0) die('could not set the version.');
   }
 
-  step(3, 'winCodeSign cache');
+  step(3, 'Freeze the exact source snapshot');
+  // This tracked build input is regenerated from the installed dependency tree. Do it
+  // before the release commit; stage regenerates it again and the clean-tree gate before
+  // publish proves that both passes agreed.
+  run('node', ['build/third-party-notices.js']);
+  const expectedNotices = fs.readFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+  const provenance = prepareSourceProvenance(version, ROOT, RELEASE_COMMIT_PATHS, {
+    branch: baseline.branch,
+    origin: baseline.expectedOrigin,
+    baseline: baseline.commit,
+    expectedFiles: { 'desktop/THIRD-PARTY-NOTICES.txt': expectedNotices },
+  });
+
+  step(4, 'Generated icon + winCodeSign cache');
+  // assets/ is intentionally ignored, so a stale/missing icon cannot be detected by git
+  // status. Always regenerate it as part of the one canonical release path.
+  const assetsDir = path.join(DESKTOP, 'assets');
+  fs.rmSync(assetsDir, { recursive: true, force: true });
+  run('node', ['build/make-icon.js']);
+  assertGeneratedAssets(assetsDir);
   run('node', ['build/fix-wincodesign.js']);
 
-  step(4, 'Staging + obfuscation');
-  run('node', ['build/stage.js', '--obfuscate']);
+  step(5, 'Staging + obfuscation');
+  run('node', [
+    'build/stage.js', '--obfuscate', '--tracked-only', `--source-commit=${provenance.commit}`,
+  ], {
+    env: sanitizedChildEnv({ allowReadToken: true }),
+  });
 
   // A version carrying a prerelease tag (0.15.0-beta.1) is a beta.
   const isBeta = /-/.test(version);
   const channel = isBeta ? 'beta' : 'latest';
 
-  step(5, 'Build installer');
+  step(6, 'Build installer');
   fs.rmSync(OUT, { recursive: true, force: true });
   run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
 
-  step(6, 'Verify the feed manifest against the artifact on disk');
+  step(7, 'Verify the feed manifest against the artifact on disk');
   // The build config pins publish.channel to "latest", so electron-builder always writes
   // latest.yml - which is what we WANT baked into the installer, because the client's channel
   // is chosen at runtime (autoUpdater.channel defaults to latest) and a beta install must
@@ -230,17 +702,14 @@ async function main() {
   if (!fs.existsSync(ymlPath)) die(`${channel}.yml was not produced. Expected it for version ${version}.`);
   console.log(`  channel: ${isBeta ? 'beta' : 'stable'}`);
   const yml = fs.readFileSync(ymlPath, 'utf8');
-  const mVer = /^version:\s*(.+)$/m.exec(yml);
-  const mFile = /^\s*-\s*url:\s*(.+)$/m.exec(yml) || /^path:\s*(.+)$/m.exec(yml);
-  const mSha = /sha512:\s*(.+)$/m.exec(yml);
-  if (!mVer || !mFile || !mSha) die('latest.yml is not in the expected shape:\n' + yml);
-  if (mVer[1].trim() !== version) die(`latest.yml says version ${mVer[1].trim()}, expected ${version}.`);
-  const exeName = decodeURIComponent(mFile[1].trim());
+  const expectedExeName = `GitConnector-Setup-${version}.exe`;
+  const feedMetadata = assertFeedBinding(yml, { version, file: expectedExeName, sha512: '' });
+  const exeName = feedMetadata.file;
   const exePath = path.join(OUT, exeName);
   if (!fs.existsSync(exePath)) die(`latest.yml points at ${exeName}, which is not in ${OUT}.`);
   // electron-updater compares base64 sha512, not hex - compute it the same way.
   const actual = crypto.createHash('sha512').update(fs.readFileSync(exePath)).digest('base64');
-  if (actual !== mSha[1].trim()) die('sha512 in latest.yml does NOT match the built installer.');
+  assertFeedBinding(yml, { version, file: exeName, sha512: actual });
   console.log(`  ok: ${exeName}, sha512 verified`);
 
   {
@@ -285,7 +754,7 @@ async function main() {
     for (const l of shortNotesRu.split('\n')) console.log('    ' + l);
   }
 
-  step(7, 'Smoke test the built app');
+  step(8, 'Smoke test the built app');
   // This replaces "install it and click around", and it replaces it because that step
   // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever
   // ran the manual check happened to have no local changes at that moment, so the list
@@ -295,12 +764,12 @@ async function main() {
   const usageSmoke = spawnSync(process.execPath, [
     path.join(DESKTOP, 'test', 'usage-worker-smoke.js'),
     path.join(DESKTOP, 'build', 'stage', 'src', 'main'),
-  ], { cwd: DESKTOP, stdio: 'inherit' });
+  ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
   if (usageSmoke.status !== 0) {
     die('the staged AI usage worker failed its smoke test. Nothing was uploaded.');
   }
   const smoke = spawnSync(process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
-    cwd: DESKTOP, stdio: 'inherit',
+    cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(),
   });
   if (smoke.status !== 0) {
     die('the built app failed its smoke test. Nothing was uploaded.\n' +
@@ -313,7 +782,9 @@ async function main() {
     console.log('\n  Launching the installer so you can look at it as well.');
     console.log('  ' + exePath);
     try {
-      spawn(exePath, [], { detached: true, stdio: 'ignore' }).unref();
+      spawn(exePath, [], {
+        detached: true, stdio: 'ignore', env: sanitizedChildEnv(),
+      }).unref();
     } catch {
       console.log('  (could not launch it - open the path above by hand)');
     }
@@ -327,92 +798,157 @@ async function main() {
     if (answer[0] !== 'y') die('not confirmed. Nothing was uploaded.');
   }
 
-  step(8, 'Upload (latest.yml last - it is the commit point)');
-  const blockmap = exePath + '.blockmap';
-  // Fatal, not optional: without a blockmap, clients cannot diff against this release
-  // and every future update from it downloads the whole installer - with no error
-  // anywhere to tell you why.
-  if (!fs.existsSync(blockmap)) die('the .blockmap was not produced - differential updates would be dead.');
-  const files = [exePath, blockmap, ymlPath];
-  // A stable release is also the newest thing a beta tester should be offered. Without
-  // this, someone on the beta channel sits on the last beta forever while stable moves
-  // past it - the channel would mean "older", which is not what anyone signed up for.
-  if (!isBeta) {
-    const betaCopy = path.join(OUT, 'beta.yml');
-    fs.copyFileSync(ymlPath, betaCopy);
-    files.push(betaCopy);
-    console.log('  stable release: beta.yml points at it too');
-  }
-  await uploadAll({ baseUrl: url, token, files });
+  step(9, 'Acquire the cross-machine release lease');
+  const lease = acquireReleaseLease(provenance);
+  try {
+    step(10, 'Publish the frozen source branch');
+    publishSourceBranch(provenance);
+    fs.appendFileSync(ymlPath,
+      `sourceCommit: ${provenance.commit}\nsourceTag: ${provenance.tag}\n`);
+    // Capture the exact final bytes once. Publication below uses this immutable string,
+    // never a build-output file that an editor or concurrent process can change later.
+    const frozenChannelFeed = fs.readFileSync(ymlPath, 'utf8');
+    assertFeedBinding(frozenChannelFeed, {
+      version,
+      file: exeName,
+      sha512: actual,
+      sourceCommit: provenance.commit,
+      sourceTag: provenance.tag,
+    });
 
-  step(9, 'Prove a client can actually download this');
-  const base = url.endsWith('/') ? url : url + '/';
-  // Clients download the whole installer (see updater.js: GitLab's single-use signed
-  // URLs make block-level diffs impossible), so what matters is that the artifact is
-  // reachable with the token that ships inside the app - not that Range works.
-  const reachable = await exists(base + encodeURIComponent(exeName), readToken).catch(() => false);
-  if (!reachable) {
-    console.log('  WARNING: the app\'s read token could not fetch the installer just uploaded.');
-  } else {
-    console.log("  ok: the app's read token can download the installer");
-  }
+    step(11, 'Prepare the verified build index');
+    const base = url.endsWith('/') ? url : url + '/';
+    const identity = feedIdentity(url);
+    const listUrl = base + 'versions.json';
+    const {
+      previousBuilds, assembleManifest, verifyPublishedManifest,
+    } = require('./release-manifest');
+    // 404 is a first release. Every other read/parse failure is fatal: replacing an
+    // unreadable manifest with current-only history would permanently discard rollback
+    // checksums that cannot be reconstructed from the registry API.
+    const previousResponse = await getText(listUrl, readToken);
+    const previous = previousBuilds(previousResponse);
+    const { listBuilds, prune } = require('./prune-packages');
+    const registryBuilds = await listBuilds({ ...identity, token });
+    const current = {
+      version,
+      channel: isBeta ? 'beta' : 'stable',
+      file: exeName,
+      size: fs.statSync(exePath).size,
+      sha512: actual,
+      sourceCommit: provenance.commit,
+      sourceTag: provenance.tag,
+    };
+    const versionManifest = assembleManifest({
+      previous, registry: registryBuilds, current, keepPerChannel: 10,
+    });
 
-  step(10, 'Publish the list of builds');
-  // The app cannot ask the registry what exists: the token inside it can download package
-  // files and nothing else, by design. So the list is published AS a package file, next to
-  // the installers it describes, and read with the same token.
-  {
-    const projectId = /\/projects\/(\d+)\//.exec(url);
-    if (!projectId) console.log('  skipped: no project id in the publish URL');
-    else {
+    step(12, 'Upload and read back immutable artifact bytes');
+    const blockmap = exePath + '.blockmap';
+    // Current GitLab delivery deliberately uses full installers. Keep publishing a
+    // blockmap when electron-builder produces one so a future transport can re-enable
+    // differential delivery, but do not claim it is active today.
+    const artifacts = [exePath];
+    if (fs.existsSync(blockmap)) artifacts.push(blockmap);
+    else console.log('  note: no blockmap produced (full-download updater is unaffected)');
+    await uploadAll({ baseUrl: url, token, files: artifacts });
+
+    const readback = await getSha512(
+      base + encodeURIComponent(exeName), readToken, current.size
+    );
+    if (readback.status !== 200 || readback.size !== current.size || readback.sha512 !== current.sha512) {
+      die(
+        `client-path installer readback did not match (HTTP ${readback.status}, ` +
+        `${readback.size}/${current.size} bytes)`
+      );
+    }
+    console.log("  ok: the app's read token returned the exact installer SHA-512");
+
+    const rollbackCount = await verifyRetainedArtifacts({
+      builds: versionManifest.builds,
+      baseUrl: base,
+      token: readToken,
+      skipFiles: [current.file],
+    });
+    console.log(`  ok: ${rollbackCount} retained rollback artifact(s) re-hashed through the client path`);
+
+    step(13, 'Publish the immutable source tag');
+    publishSourceTag(provenance, version);
+    assertRemoteReleaseHead(provenance, lease);
+
+    step(14, 'Publish and read back the complete verified build index');
+    const manifestText = JSON.stringify(versionManifest, null, 2);
+    assertRemoteReleaseHead(provenance, lease);
+    const manifestPut = await putText(listUrl, manifestText, token);
+    if (manifestPut.status !== 200 && manifestPut.status !== 201) {
+      die(`versions.json upload failed (HTTP ${manifestPut.status}). The update feed was not changed.`);
+    }
+    // GitLab/object storage can take a moment to expose the newest duplicate-path upload.
+    // Read through the exact credentials clients use and require the complete intended list.
+    let readbackError = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        const { listBuilds } = require('./prune-packages');
-        const builds = await listBuilds({ projectId: projectId[1], token, keep: 10 });
-        // The version just uploaded may not be in the listing yet; it is certainly available.
-        if (!builds.some((b) => b.version === version)) {
-          builds.unshift({ version, channel: isBeta ? 'beta' : 'stable', file: exeName, size: fs.statSync(exePath).size });
-        }
-        const listUrl = (url.endsWith('/') ? url : url + '/') + 'versions.json';
-        const r = await putText(listUrl, JSON.stringify({ builds }, null, 2), token);
-        console.log(r.status === 200 || r.status === 201
-          ? `  versions.json: ${builds.length} build(s)`
-          : `  versions.json failed (HTTP ${r.status}) - the app will fall back to the update feed`);
-      } catch (e) {
-        console.log('  versions.json skipped: ' + e.message);
+        verifyPublishedManifest(await getText(listUrl, readToken), versionManifest);
+        readbackError = null;
+        break;
+      } catch (err) {
+        readbackError = err;
+        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
       }
     }
-  }
+    if (readbackError) die(readbackError.message + '. The update feed was not changed.');
+    console.log(`  versions.json: ${versionManifest.builds.length} verified build(s)`);
 
-  step(11, 'Trim the registry');
-  // After the upload, never before: if the cleanup ran first and the upload then failed,
-  // the newest kept version would be one nobody can install.
-  {
-    const projectId = /\/projects\/(\d+)\//.exec(url);
-    if (!projectId) console.log('  skipped: no project id in the publish URL');
-    else {
-      const { prune } = require('./prune-packages');
-      await prune({ projectId: projectId[1], token, keep: 10 })
-        .catch((e) => console.log('  cleanup failed (the release is published): ' + e.message));
+    step(15, 'Publish channel feed (the final commit point)');
+    assertRemoteReleaseHead(provenance, lease);
+    const feedNames = [];
+    // A stable release is also the newest thing a beta tester should be offered. Without
+    // this, someone on the beta channel sits on the last beta forever while stable moves
+    // past it - the channel would mean "older", which is not what anyone signed up for.
+    if (!isBeta) {
+      feedNames.push('beta.yml');
+      console.log('  stable release: beta.yml points at it too');
     }
+    // The stable channel is the broadest audience and remains the final commit point.
+    feedNames.push(path.basename(ymlPath));
+    for (const name of feedNames) {
+      const upload = await putText(base + encodeURIComponent(name), frozenChannelFeed, token);
+      if (upload.status !== 200 && upload.status !== 201) {
+        die(`upload of ${name} failed (HTTP ${upload.status}); channel commit point was not verified`);
+      }
+      let mismatch = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const response = await getText(base + encodeURIComponent(name), readToken);
+          if (response.status !== 200 || response.body !== frozenChannelFeed) {
+            throw new Error(`HTTP ${response.status}; returned bytes differ from ${name}`);
+          }
+          mismatch = null;
+          break;
+        } catch (err) {
+          mismatch = err;
+          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+        }
+      }
+      if (mismatch) die(`client-path ${name} readback failed: ${mismatch.message}`);
+      console.log(`  ok: client path returns the exact ${name} bytes`);
+    }
+
+    step(16, 'Trim only the configured release package');
+    // After the upload, never before: if the cleanup ran first and the upload then failed,
+    // the newest kept version would be one nobody can install.
+    await prune({
+      ...identity,
+      token,
+      keep: 10,
+      keepInstallers: versionManifest.builds.map((build) => build.file),
+    })
+      .catch((e) => console.log('  cleanup failed (the release is published): ' + e.message));
+  } finally {
+    releaseReleaseLease(lease);
   }
 
-  step(12, 'Tag');
-  // The artifacts are already published by this point, so nothing here may abort the
-  // run. A clean tree simply means the version bump was committed by hand earlier -
-  // that is normal, not a failure.
-  const pending = capture('git', ['status', '--porcelain']);
-  if (pending) {
-    run('git', ['add', '-A'], { cwd: ROOT });
-    run('git', ['commit', '-m', `release ${version}`], { cwd: ROOT });
-  } else {
-    console.log('  nothing to commit - the version bump is already in a commit');
-  }
-  try {
-    run('git', ['tag', `v${version}`], { cwd: ROOT });
-    console.log(`  tagged v${version}`);
-  } catch {
-    console.log(`  tag v${version} already exists - leaving it alone`);
-  }
+  step(17, 'Copy installer for first-time installs');
   // Put the installer somewhere obvious. "Which file do I send to a new teammate?"
   // should never require digging through build output folders.
   // ASCII name on purpose: a Cyrillic path here would have to survive git, npm scripts
@@ -431,10 +967,21 @@ async function main() {
   console.log('  Кто УЖЕ пользуется приложением - получит обновление сам, ничего слать не надо.');
   console.log('\n  Установщик для НОВОГО человека (только для первой установки):');
   console.log('    ' + shared);
-  console.log('\n  Осталось сохранить историю:');
-  console.log('    git push && git push --tags\n');
+  console.log(`\n  Исходники и аннотированный тег уже опубликованы: ${provenance.branch}, ${provenance.tag}`);
 
   console.log(`\n  DONE. Clients will offer ${version} within 4 hours, or immediately via tray > Check for updates.\n`);
 }
 
-main().catch((err) => die(err && err.message ? err.message : String(err)));
+if (require.main === module) main().catch((err) => {
+  console.error('\n  RELEASE ABORTED: ' + (err && err.message ? err.message : String(err)) + '\n');
+  process.exitCode = 1;
+});
+
+module.exports = {
+  statusPath, sourceIdentity, feedIdentity, assertFeedBinding, assertGeneratedAssets,
+  sanitizedChildEnv, verifyRetainedArtifacts, assertReleaseOrigin, assertReleaseBaseline,
+  assertVersionOnlyMetadata,
+  prepareSourceProvenance, publishSourceBranch, publishSourceTag, publishSourceProvenance,
+  acquireReleaseLease, assertReleaseLease, releaseReleaseLease, assertRemoteReleaseHead,
+  RELEASE_COMMIT_PATHS, RELEASE_BRANCH, RELEASE_SOURCE_ID, RELEASE_FEED, RELEASE_LEASE_REF,
+};

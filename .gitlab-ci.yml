@@ -1,0 +1,30 @@
+image: node:20-bookworm
+
+stages:
+  - test
+
+default:
+  interruptible: true
+  cache:
+    key:
+      files:
+        - package-lock.json
+        - desktop/package-lock.json
+    paths:
+      - .npm/
+  before_script:
+    - npm config set cache "$CI_PROJECT_DIR/.npm" --global
+
+coordination-engine:
+  stage: test
+  script:
+    - npm ci --ignore-scripts --no-audit --no-fund
+    - npm test
+
+desktop-headless:
+  stage: test
+  script:
+    - npm ci --prefix desktop --no-audit --no-fund
+    - npm test --prefix desktop
+    - node desktop/test/prune.test.js
+    - node desktop/test/xversion.test.js 1

@@ -13,6 +13,7 @@ const path = require('path');
 const H = require('./hook-common');
 const connector = require('./connector');
 const presence = require('./presence');
+const patchPost = require('./hook-posttooluse');
 const { isInitialized } = require('./config');
 
 /**
@@ -42,6 +43,7 @@ function main() {
   try {
     const fetched = store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
+    patchPost.recoverJournals(root, cfg, store, { minAgeMs: 5 * 60 * 1000 });
     granted = connector.runGc(root, cfg, store).granted || [];
     connector.refreshDeferred(root, cfg, store);
     const beat = presence.touch(store, cfg, undefined, { verified: fetched });
@@ -56,8 +58,9 @@ function main() {
   lines.push(
     `You are "${cfg.owner}". Policy for files locked by others: **${cfg.policy}**. ` +
       'This runs AUTOMATICALLY - you do not need to type any commands: the PreToolUse hook ' +
-      'checks locks before every edit and enforces the policy, PostToolUse auto-claims files ' +
-      'you edit, and locks auto-release once your change is reverted or merged. ' +
+      'checks locks before supported editor/apply_patch calls and enforces the policy, while ' +
+      'PostToolUse auto-claims their files. Shell commands and external editors are not intercepted, ' +
+      'and locks auto-release once your change is reverted or merged. ' +
       'Only act explicitly when it helps: for a big multi-file task, claim the files up front ' +
       'so teammates defer; and when the user asks in plain language ("что занято?", ' +
       '"заблокируй X", "добавь правило …", "что отложено?"), use the matching command. ' +

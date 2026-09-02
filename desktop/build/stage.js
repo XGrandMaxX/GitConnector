@@ -22,10 +22,15 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const DESKTOP = path.join(__dirname, '..');
+const ROOT = path.join(DESKTOP, '..');
 const STAGE = path.join(DESKTOP, 'build', 'stage');
 const OBFUSCATE = process.argv.includes('--obfuscate');
+const TRACKED_ONLY = process.argv.includes('--tracked-only');
+const SOURCE_COMMIT_ARG = process.argv.find((arg) => arg.startsWith('--source-commit='));
+const SOURCE_COMMIT = SOURCE_COMMIT_ARG ? SOURCE_COMMIT_ARG.slice('--source-commit='.length) : '';
 
 // Conservative options: obfuscate names/strings but DON'T rename globals or use
 // eval/self-defending (those break under the renderer CSP and dynamic requires).
@@ -57,6 +62,31 @@ const OPTIONS = {
 let obfuscated = 0;
 let copied = 0;
 
+function writeContent(label, content, dst, { obfuscate }) {
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  if (obfuscate && label.endsWith('.js') && !label.endsWith('.min.js')) {
+    const code = Buffer.isBuffer(content) ? content.toString('utf8') : String(content);
+    let out;
+    try {
+      const JO = require('javascript-obfuscator');
+      out = JO.obfuscate(code, OPTIONS).getObfuscatedCode();
+    } catch (err) {
+      // Fatal on purpose - see the header comment.
+      console.error(`stage: FAILED to obfuscate ${label}: ${err.message}`);
+      process.exit(1);
+    }
+    fs.writeFileSync(dst, out);
+    obfuscated++;
+  } else {
+    fs.writeFileSync(dst, content);
+    copied++;
+  }
+}
+
+function copyFile(src, dst, { obfuscate }) {
+  writeContent(path.relative(DESKTOP, src), fs.readFileSync(src), dst, { obfuscate });
+}
+
 function copyTree(from, to, { obfuscate }) {
   fs.mkdirSync(to, { recursive: true });
   for (const e of fs.readdirSync(from, { withFileTypes: true })) {
@@ -66,23 +96,62 @@ function copyTree(from, to, { obfuscate }) {
       copyTree(src, dst, { obfuscate });
       continue;
     }
-    if (obfuscate && e.name.endsWith('.js') && !e.name.endsWith('.min.js')) {
-      const code = fs.readFileSync(src, 'utf8');
-      let out;
-      try {
-        const JO = require('javascript-obfuscator');
-        out = JO.obfuscate(code, OPTIONS).getObfuscatedCode();
-      } catch (err) {
-        // Fatal on purpose - see the header comment.
-        console.error(`stage: FAILED to obfuscate ${path.relative(DESKTOP, src)}: ${err.message}`);
-        process.exit(1);
+    copyFile(src, dst, { obfuscate });
+  }
+}
+
+function gitEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (upper === 'GITLAB_DIST_TOKEN' || upper === 'GITLAB_DIST_READ_TOKEN') delete env[key];
+  }
+  return env;
+}
+
+function trackedInputPaths(root = ROOT, sourceCommit = '') {
+  if (sourceCommit && !/^[0-9a-f]{40}$/.test(sourceCommit)) {
+    throw new Error('release source commit must be a full lowercase SHA-1');
+  }
+  const args = sourceCommit
+    ? ['ls-tree', '-r', '-z', '--name-only', sourceCommit, '--', 'desktop/src', 'scripts']
+    : ['ls-files', '-z', '--', 'desktop/src', 'scripts'];
+  const text = execFileSync(
+    'git', args, { cwd: root, encoding: 'utf8', env: gitEnv() }
+  );
+  const files = text.split('\0').filter(Boolean);
+  if (!files.some((file) => file.startsWith('desktop/src/')) ||
+      !files.some((file) => file.startsWith('scripts/'))) {
+    throw new Error('tracked release inputs must include both desktop/src and scripts');
+  }
+  return files;
+}
+
+function copyTrackedSources({
+  root = ROOT, stage = STAGE, obfuscate = OBFUSCATE, sourceCommit = '',
+} = {}) {
+  for (const rel of trackedInputPaths(root, sourceCommit)) {
+    let content;
+    if (sourceCommit) {
+      const record = execFileSync('git', ['ls-tree', sourceCommit, '--', rel], {
+        cwd: root, encoding: 'utf8', env: gitEnv(),
+      }).trim();
+      if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(record)) {
+        throw new Error(`tracked release input must be a regular Git blob: ${rel}`);
       }
-      fs.writeFileSync(dst, out);
-      obfuscated++;
+      content = execFileSync('git', ['show', `${sourceCommit}:${rel}`], {
+        cwd: root, env: gitEnv(), maxBuffer: 16 * 1024 * 1024,
+      });
     } else {
-      fs.copyFileSync(src, dst);
-      copied++;
+      const source = path.join(root, rel);
+      const stat = fs.lstatSync(source);
+      if (!stat.isFile()) throw new Error(`tracked release input must be a regular file: ${rel}`);
+      content = fs.readFileSync(source);
     }
+    const targetRel = rel.startsWith('desktop/src/')
+      ? path.join('src', rel.slice('desktop/src/'.length))
+      : path.join('scripts', rel.slice('scripts/'.length));
+    writeContent(rel, content, path.join(stage, targetRel), { obfuscate });
   }
 }
 
@@ -94,6 +163,13 @@ function copyTree(from, to, { obfuscate }) {
  */
 function writeUpdateConfig() {
   const token = process.env.GITLAB_DIST_READ_TOKEN || '';
+  if (token) {
+    const { readTokenProblem } = require('./upload-gitlab');
+    const problem = readTokenProblem(token);
+    if (problem) {
+      throw new Error(`stage: refusing GITLAB_DIST_READ_TOKEN: ${problem}`);
+    }
+  }
   const file = path.join(STAGE, 'src', 'main', 'update-config.json');
   fs.writeFileSync(file, JSON.stringify({ readToken: token }, null, 2) + '\n');
   console.log(token ? '  update token: injected' : '  update token: ABSENT (updater will stay disabled)');
@@ -188,9 +264,16 @@ function main() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(STAGE, { recursive: true });
 
-  copyTree(path.join(DESKTOP, 'src'), path.join(STAGE, 'src'), { obfuscate: OBFUSCATE });
-  // The coordination engine ships as extraResources and must be obfuscated too.
-  copyTree(path.join(DESKTOP, '..', 'scripts'), path.join(STAGE, 'scripts'), { obfuscate: OBFUSCATE });
+  if (TRACKED_ONLY) {
+    // Release builds are derived from Git's tracked set. Ignored cache files, nested
+    // node_modules and editor leftovers must never become untagged installer payload.
+    if (!SOURCE_COMMIT) throw new Error('--tracked-only requires --source-commit=<full SHA>');
+    copyTrackedSources({ sourceCommit: SOURCE_COMMIT });
+  } else {
+    copyTree(path.join(DESKTOP, 'src'), path.join(STAGE, 'src'), { obfuscate: OBFUSCATE });
+    // The coordination engine ships as extraResources and must be obfuscated too.
+    copyTree(path.join(DESKTOP, '..', 'scripts'), path.join(STAGE, 'scripts'), { obfuscate: OBFUSCATE });
+  }
   writeUpdateConfig();
   writeWhatsNew();
   writeThirdPartyNotices();
@@ -204,4 +287,6 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { trackedInputPaths, copyTrackedSources };

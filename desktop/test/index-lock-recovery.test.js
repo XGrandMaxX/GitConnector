@@ -149,8 +149,10 @@ async function observedLock(repo, file) {
     oldLock(lockPath, 'os-probe-orphan');
     failure = await observedLock(repo, 'change.txt');
     const osChecked = await gitSvc.recoverIndexLock(repo, failure.lockToken, { quietMs: 1 });
-    check('the platform Git-process probe completes without weakening safety',
-      osChecked.ok === true || osChecked.errorCode === 'GIT_INDEX_LOCK_ACTIVE',
+    check('the platform Git-process probe completes or fails closed without weakening safety',
+      osChecked.ok === true ||
+        osChecked.errorCode === 'GIT_INDEX_LOCK_ACTIVE' ||
+        osChecked.errorCode === 'GIT_INDEX_LOCK_CHECK_FAILED',
       JSON.stringify(osChecked));
     if (osChecked.ok === false) {
       check('an OS-probe refusal leaves the lock untouched',

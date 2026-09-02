@@ -12,8 +12,9 @@ const path = require('path');
 const eng = require('./engine');
 const engine = eng.connector;
 const {
-  loadConfig, isInitialized, saveConfig, dataDir, SETTINGS_STORE_PATH,
+  loadConfig, invalidateConfig, isInitialized, saveConfig, dataDir, SETTINGS_STORE_PATH,
   REMOTE_MOVE_STORE_PATH, sharedOwner, sharedRemoteMove, urlProblem,
+  redactRemoteCredentials,
 } = eng.config;
 const { execFileSync } = require('child_process');
 
@@ -259,6 +260,7 @@ function unityRelation(a, b) {
 function incomingRecordFor(store, cfg, relPath, blob) {
   return locks.allLocks(store).find((rec) =>
     rec &&
+    !transfer.isExpired(rec, cfg) &&
     rec.path === relPath &&
     (
       (rec.handoffTo === cfg.owner && rec.transferBlob && (!blob || rec.transferBlob === blob)) ||
@@ -272,6 +274,11 @@ function severityRank(value) {
 }
 
 const core = {
+  /** Clear this worker's local view after another worker changed shared registry state. */
+  invalidateContext(repo) {
+    invalidateConfig(repo);
+    return { ok: true };
+  },
   isInitialized(repo) {
     return isInitialized(repo);
   },
@@ -342,6 +349,29 @@ const core = {
           // otherwise - the menu needs both to offer the right switch.
           escalated: l.escalated === true,
           mergeable,
+          claimPath: l.path,
+          related: false,
+        };
+      }
+    }
+    // Project Unity ownership onto the adjacent asset/.meta row. This is enforcement,
+    // not merely forecast decoration: staging and other main-process guards consume this
+    // map, so exact-path-only entries would let the unrecorded half bypass the claim.
+    const rank = { self: 0, lines: 1, stale: 1, busy: 2 };
+    for (const [claimPath, entry] of Object.entries({ ...map })) {
+      for (const relatedPath of locks.relatedCoordinationPaths(claimPath)) {
+        const projectedState = entry.state === 'lines' ? 'busy' : entry.state;
+        const cur = map[relatedPath];
+        if (cur && rank[cur.state] >= rank[projectedState]) continue;
+        map[relatedPath] = {
+          ...entry,
+          state: projectedState,
+          mode: 'file',
+          regions: null,
+          escalated: projectedState === 'busy',
+          mergeable: locks.lockModeFor(relatedPath, cfg) === 'lite',
+          claimPath,
+          related: true,
         };
       }
     }
@@ -371,6 +401,18 @@ const core = {
     const inactive = inactiveOwners(store);
     if (locks.isSelfOwned(rel) || matchesIgnore(rel, cfg.lockIgnore || [])) {
       return { conflict: false };
+    }
+    for (const related of locks.relatedCoordinationPaths(rel)) {
+      const held = locks.foreignClaimOnPath(store, cfg, related, repo, inactive);
+      if (held) {
+        return {
+          conflict: true,
+          owner: held.owner,
+          kind: 'unity-pair',
+          at: null,
+          claimPath: related,
+        };
+      }
     }
     if (locks.lockModeFor(rel, cfg) === 'lite') {
       // Mapping working lines onto the integration branch may invoke git. Most saves have
@@ -444,7 +486,7 @@ const core = {
       remoteMoveTrusted: !!cfg.remoteMoveTrusted,
       // The origin URL as it stands on this machine, so the renderer can tell whether the
       // move is already applied here without a round trip of its own.
-      originUrl: currentRemoteUrl(repo, cfg.remote),
+      originUrl: redactRemoteCredentials(currentRemoteUrl(repo, cfg.remote)),
       // What we are waiting for, with our place in each line.
       queue: queue.myEntries(store, cfg).map((r) => {
         const { holder, eligible } = queue.nextFor(store, cfg, r.path);
@@ -498,7 +540,10 @@ const core = {
         })),
       deferred: deferred.pending(repo),
       members: core._members(store, cfg),
-      autoClaimLocalChanges: cfg.autoClaimLocalChanges !== false,
+      // Both bits are required so a persisted value from the old default-on builds is
+      // not mistaken for informed consent after upgrading.
+      autoClaimLocalChanges: cfg.autoClaimLocalChanges === true && cfg.autoClaimLocalChangesConsent === true,
+      publishWorkingCopy: cfg.publishWorkingCopy === true && cfg.publishWorkingCopyConsent === true,
       notifications: cfg.notifications !== false,
       lockIgnore: cfg.lockIgnore || [],
       // Still a plain list of paths for anything reading the summary - the version each
@@ -731,7 +776,9 @@ const core = {
     if (!Array.isArray(changedPaths) || !changedPaths.length) return { ok: true, claimed: [], skipped: [] };
     if (!isInitialized(repo)) core.init(repo);
     const cfg = loadConfig(repo);
-    if (cfg.autoClaimLocalChanges === false) return { ok: true, claimed: [], skipped: changedPaths };
+    if (cfg.autoClaimLocalChanges !== true || cfg.autoClaimLocalChangesConsent !== true) {
+      return { ok: true, claimed: [], skipped: changedPaths };
+    }
     const { store } = ctx(repo);
     const ignore = cfg.lockIgnore || [];
     const exceptions = readExceptions(repo);
@@ -776,11 +823,19 @@ const core = {
       // Rider registered nothing at all and only Claude's edits were visible to the team.
       // Now the app publishes the same line ranges the Claude hook does.
       if (locks.lockModeFor(rel, cfg) === 'lite') {
-        const hunks = locks.fileHunks(repo, cfg, rel);
-        if (!hunks.length) continue; // identical to base: nothing to claim
+        let hunks = locks.fileHunks(repo, cfg, rel);
         const mine = locks.ownRegionRecord(store, rel, cfg.owner);
+        // A diff-driver/filter failure says nothing about whether the edit vanished.
+        // Preserve an existing claim; for a new known-local change use whole-file range.
+        if (hunks === null) {
+          if (mine && mine.status === 'active') continue;
+          hunks = [{ s: 1, e: 1e9 }];
+        }
+        if (!hunks.length) continue; // identical to base: nothing to claim
         // No-op guard: re-publishing identical ranges would commit on every poll.
-        if (mine && mine.status === 'active' && JSON.stringify(mine.regions) === JSON.stringify(hunks)) continue;
+        if (mine && mine.status === 'active' &&
+            JSON.stringify(mine.regions) === JSON.stringify(hunks) &&
+            (mine.baselineBlob || null) === (hunks.baselineBlob || null)) continue;
         const rec = locks.makeRegionRecord(repo, cfg, rel, hunks, {
           origin: 'auto-desktop',
           createdAt: mine ? mine.createdAt : undefined,
@@ -812,9 +867,19 @@ const core = {
     const batch = [...final, ...regionChanges];
     if (batch.length) {
       store.write(batch, `connector: auto-claim ${kept.length} lock(s), ${regionChanges.length} region(s) by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+      store.push(cfg.hookNetTimeoutMs, {
+        claimGuards: final.map((ch) => ({ path: ch.path, owner: cfg.owner })),
+      });
+      store.fetch(cfg.hookNetTimeoutMs);
+      store.reconcile();
     }
-    return { ok: true, claimed: kept, skipped, permanent, regioned };
+    const finalFetchVerified = !batch.length || !!(store.lastFetchResult && store.lastFetchResult.registryFetched);
+    const verified = finalFetchVerified ? kept.filter((rel) => {
+      const rec = locks.getLock(store, rel);
+      return rec && rec.status === 'active' && rec.owner === cfg.owner;
+    }) : [];
+    for (const rel of kept) if (!verified.includes(rel)) skipped.push(rel);
+    return { ok: true, claimed: verified, skipped, permanent, regioned };
   },
 
   /** Has the holder of `rel` stopped heartbeating? (surfaced, never acted on automatically) */
@@ -1057,7 +1122,7 @@ const core = {
         origin: 'manual',
         waitingOn: holder && holder.status === 'active' ? holder.owner : null,
         mode,
-        regions: mode === 'lite' ? locks.fileHunks(repo, cfg, rel) : null,
+        regions: mode === 'lite' ? (locks.fileHunks(repo, cfg, rel) || [{ s: 1, e: 1e9 }]) : null,
       });
       changes.push(...res.changes);
       queued.push({ path: rel, position: res.position });
@@ -1115,6 +1180,10 @@ const core = {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     if (!toOwner) return { ok: false, error: 'no recipient' };
     const { cfg, store } = ctx(repo);
+    // Best-effort cleanup of abandoned refs created by this checkout.  It only deletes a
+    // remote ref when its SHA still equals our old local ref, so a newer hand-off can never
+    // be removed by a stale sender.
+    transfer.pruneStale(repo, cfg);
     const sent = [];
     const registryChanges = [];
     const deliverable = [];
@@ -1213,6 +1282,7 @@ const core = {
     const out = [];
     for (const rec of locks.allLocks(store)) {
       if (rec.handoffTo !== cfg.owner || !rec.transferBlob) continue;
+      if (transfer.isExpired(rec, cfg)) continue;
       const state = transfer.inspect(repo, rec.path, rec.transferBlob);
       if (state.identical) continue; // already taken
       out.push({
@@ -1267,7 +1337,10 @@ const core = {
       locks.lockModeFor(relPath, cfg) === 'lite';
     if (lite) {
       const regions = locks.fileHunks(repo, cfg, relPath);
-      const claim = locks.makeRegionRecord(repo, cfg, relPath, regions.length ? regions : normalizeRanges(rec.transferRegions), {
+      // Sender ranges have no trustworthy coordinate system unless a baseline identity
+      // travels with them. A local diff failure therefore expands to the whole file.
+      const usable = regions === null ? [{ s: 1, e: 1e9 }] : regions;
+      const claim = locks.makeRegionRecord(repo, cfg, relPath, usable.length ? usable : [{ s: 1, e: 1e9 }], {
         note,
         origin: 'handoff-received',
       });
@@ -1290,6 +1363,12 @@ const core = {
     }
     store.write(changes, `connector: receive handover ${relPath} by ${cfg.owner}`);
     const pushed = store.push(interactiveNetTimeout(cfg));
+    // Receiving is the acknowledgement.  Delete the transport ref only after the fresh
+    // ownership record reached the registry; a force-with-lease protects a newer transfer
+    // of the same path from being deleted by this older receive.
+    const acknowledged = pushed && pushed.ok
+      ? transfer.acknowledge(repo, cfg, relPath, result.ref, result.transferCommit)
+      : { ok: false, deferred: true, error: 'claim was not published' };
     dropExceptions(repo, [relPath]);
     return {
       ...result,
@@ -1297,6 +1376,8 @@ const core = {
       claimMode: lite ? 'lite' : 'file',
       claimPushed: !!(pushed && pushed.ok),
       claimPushResult: pushed,
+      transferAcknowledged: acknowledged.ok === true,
+      transferAckResult: acknowledged,
     };
   },
 
@@ -1372,19 +1453,38 @@ const core = {
   claim(repo, files, note, opts) {
     if (!isInitialized(repo)) core.init(repo);
     const { cfg, store } = ctx(repo);
-    // No pre-fetch: manual Lock acts on the file the user already sees as free.
-    // push() reconciles on conflict, so we save a network round-trip (Lock ~= Unlock speed).
+    const publish = !opts || opts.push !== false;
+    // Manual acquisition is a distributed decision, not a local UI toggle. Refresh
+    // before deciding so a stale desktop cannot overwrite a claim already on the server.
+    if (publish) {
+      store.fetch(interactiveNetTimeout(cfg));
+      store.reconcile();
+    }
     const changes = [];
     const result = [];
+    const inactive = inactiveOwners(store);
     for (const rel of files) {
+      const unit = locks.coordinationConflict(store, cfg, rel, repo, inactive);
+      if (unit.conflict) {
+        result.push({
+          path: rel,
+          ok: false,
+          verified: publish,
+          reason: `locked by ${unit.owner}${unit.related ? ` via ${unit.claimPath}` : ''}`,
+        });
+        continue;
+      }
       const cl = locks.classify(store, cfg, rel);
       if (cl.state === 'busy') {
         result.push({ path: rel, ok: false, reason: `locked by ${cl.lock.owner}` });
         continue;
       }
-      const rec = locks.makeClaimRecord(repo, cfg, rel, {
+      // The shared Unity unit may already be anchored to its other half. Refresh that
+      // record in place so clicking Lock on .meta cannot forget unmerged asset work.
+      const recordPath = cl.state === 'self' && cl.lock ? cl.lock.path : rel;
+      const rec = locks.makeClaimRecord(repo, cfg, recordPath, {
         note: note || '',
-        origin: 'manual',
+        origin: cl.state === 'stale' ? 'takeover' : 'manual',
         // Whether this claim shuts the whole file to everyone else.
         //
         // For a scene, a prefab or a texture there is no other option: git cannot merge
@@ -1402,18 +1502,49 @@ const core = {
         createdAt: cl.state === 'self' && cl.lock ? cl.lock.createdAt : undefined,
       });
       changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });
-      result.push({ path: rel, ok: true });
+      result.push({ path: rel, ok: true, verified: false });
     }
+    let pushed = { ok: true, skipped: true };
     if (changes.length) {
       store.write(changes, `connector: claim by ${cfg.owner}`);
-      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
+      if (publish) {
+        pushed = store.push(interactiveNetTimeout(cfg), {
+          claimGuards: changes.map((ch) => ({ path: ch.path, owner: cfg.owner })),
+        });
+        // The push is serialised with a ref lease; fetch its final answer and verify
+        // ownership rather than trusting a local LWW candidate that may have lost.
+        store.fetch(interactiveNetTimeout(cfg));
+        store.reconcile();
+        const finalFetchVerified = !!(store.lastFetchResult && store.lastFetchResult.registryFetched);
+        for (const row of result) {
+          if (!row.ok) continue;
+          if (!finalFetchVerified) {
+            row.ok = false;
+            row.verified = false;
+            row.reason = 'could not verify the final remote owner';
+            continue;
+          }
+          const final = locks.getLock(store, row.path);
+          row.verified = true;
+          if (!final || final.status !== 'active' || final.owner !== cfg.owner) {
+            row.ok = false;
+            row.reason = final && final.owner
+              ? `claim won by ${final.owner}`
+              : 'claim was not published';
+          } else if (!pushed.ok && pushed.reason !== 'claim-conflict') {
+            row.ok = false;
+            row.verified = false;
+            row.reason = `claim publish failed: ${pushed.reason || 'unknown'}`;
+          }
+        }
+      }
     }
     // Manual Lock re-enables auto-claim for these files.
     const claimedOk = result.filter((r) => r.ok).map((r) => r.path);
     if (claimedOk.length) {
       dropExceptions(repo, claimedOk);
     }
-    return { ok: true, result };
+    return { ok: result.every((r) => r.ok), result, pushed };
   },
 
   release(repo, files, opts) {
@@ -1423,11 +1554,15 @@ const core = {
     // so we save a network round-trip and the button feels ~2x faster.
     const changes = [];
     const released = [];
-    for (const rel of files) {
-      const l = locks.getLock(store, rel);
-      if (!l || l.status !== 'active' || l.owner !== cfg.owner) continue;
-      changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
-      released.push(rel);
+    const unitPaths = new Set((files || []).flatMap((rel) => locks.coordinationUnitPaths(rel)));
+    const seenStorePaths = new Set();
+    for (const l of locks.allLocks(store)) {
+      if (!unitPaths.has(l.path) || l.status !== 'active' || l.owner !== cfg.owner) continue;
+      const spath = queue.storePathFor(l);
+      if (seenStorePaths.has(spath)) continue;
+      seenStorePaths.add(spath);
+      changes.push({ path: spath, content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
+      released.push(l.path);
     }
     if (changes.length) {
       store.write(changes, `connector: release by ${cfg.owner}`);
@@ -1535,7 +1670,7 @@ const core = {
         changes.push({ path: locks.regionStorePath(rec.path, newOwner), content: JSON.stringify(moved, null, 2) + '\n' });
         changes.push({ path: locks.regionStorePath(rec.path, rec.owner), content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
       } else {
-        changes.push({ path: locks.lockStorePath(rec.path), content: JSON.stringify(moved, null, 2) + '\n' });
+        changes.push({ path: locks.recordStorePath(rec), content: JSON.stringify(moved, null, 2) + '\n' });
       }
       migrated++;
     }
@@ -1549,18 +1684,22 @@ const core = {
   /** fetch -> auto-release resolved -> refresh deferred -> push. timeout bounds network. */
   sync(repo, timeout = 0) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
-    const { cfg, store } = ctx(repo);
+    let { cfg, store } = ctx(repo);
+    const fetchedIntegrationBranch = cfg.integrationBranch;
     const hasRemote = store.hasRemote();
     const fetched = store.fetch(timeout, { hasRemote });
-    const fetchResult = store.lastFetchResult || null;
+    let fetchResult = store.lastFetchResult || null;
     // A split fallback can prove repository access by refreshing the integration branch
     // while the coordination ref is missing or locally locked. That is enough to renew our
     // own verified presence, but NOT enough to retire other owners from a stale registry.
-    const accessProven = fetchResult && typeof fetchResult.accessProven === 'boolean'
+    let accessProven = fetchResult && typeof fetchResult.accessProven === 'boolean'
       ? fetchResult.accessProven
       : !!fetched;
-    const registryFetched = fetchResult && typeof fetchResult.registryFetched === 'boolean'
+    let registryFetched = fetchResult && typeof fetchResult.registryFetched === 'boolean'
       ? fetchResult.registryFetched
+      : !!fetched;
+    let integrationFetched = fetchResult && typeof fetchResult.integrationFetched === 'boolean'
+      ? fetchResult.integrationFetched
       : !!fetched;
     // Only explicit server/auth failures mean revoked access. DNS, timeout and an offline
     // laptop remain unknown and keep the last proven UI verdict.
@@ -1586,6 +1725,39 @@ const core = {
       };
     }
     store.reconcile();
+    // A fetch can replace shared coordination settings. loadConfig intentionally keeps a
+    // short UI cache, but using its pre-fetch value here would run GC against yesterday's
+    // integration branch and make the immediately following summary stale as well.
+    invalidateConfig(repo);
+    cfg = loadConfig(repo);
+    store.integrationBranch = cfg.integrationBranch;
+    // The first fetch used the setting that was known before it downloaded the registry.
+    // If that registry changes the integration branch, its remote-tracking ref was NOT in
+    // the first fetch. Refresh the new ref before GC decides that a claim was integrated.
+    // This second round trip happens only on an actual team setting change.
+    if (hasRemote && cfg.integrationBranch !== fetchedIntegrationBranch) {
+      integrationFetched = false;
+      store.fetch(timeout, { hasRemote: true });
+      const branchFetch = store.lastFetchResult || null;
+      if (branchFetch) {
+        accessProven = accessProven || !!branchFetch.accessProven;
+        registryFetched = registryFetched || !!branchFetch.registryFetched;
+        integrationFetched = !!branchFetch.integrationFetched;
+        if (branchFetch.registryFetched) {
+          store.reconcile();
+          // The retry fetched the registry too. If it changed the setting AGAIN, dev's
+          // successfully refreshed ref is no proof that release is fresh. Stop after two
+          // network rounds and defer destructive GC to the next poll instead of chasing
+          // an unbounded stream of setting changes in one synchronous operation.
+          invalidateConfig(repo);
+          const afterRetry = loadConfig(repo);
+          if (afterRetry.integrationBranch !== cfg.integrationBranch) integrationFetched = false;
+          cfg = afterRetry;
+          store.integrationBranch = cfg.integrationBranch;
+        }
+        fetchResult = branchFetch;
+      }
+    }
     // Do not act on a stale local registry after a network failure. Cleanup is safe only
     // after this pass has actually read the remote.
     const retired = registryFetched
@@ -1598,7 +1770,7 @@ const core = {
     // useful and safe there.
     let freed = [];
     let granted = [];
-    if (!hasRemote || registryFetched) {
+    if (!hasRemote || (registryFetched && integrationFetched)) {
       ({ freed, granted } = engine.runGc(repo, cfg, store));
       engine.refreshDeferred(repo, cfg, store);
     }
@@ -1614,6 +1786,7 @@ const core = {
       hasRemote,
       fetched: accessProven,
       registryFetched,
+      integrationFetched,
       freed: [...new Set([...(freed || []), ...(retired.released || [])])],
       granted,
       pushed,
@@ -1661,7 +1834,8 @@ const core = {
     const netTimeout = interactiveNetTimeout(cfg);
     store.fetch(netTimeout);
     store.reconcile();
-    const body = JSON.stringify({ integrationBranch: name, setBy: cfg.owner, setAt: new Date().toISOString() }, null, 2);
+    const now = new Date().toISOString();
+    const body = JSON.stringify({ integrationBranch: name, setBy: cfg.owner, setAt: now, updatedAt: now }, null, 2);
     // Where the registry stood before this write, so a failed push can be undone. write()
     // lands locally first, and loadConfig reads the shared value from the LOCAL ref - so
     // without this, a push that never left the machine still changed that machine.
@@ -1677,6 +1851,7 @@ const core = {
     if (!pushed || pushed.ok !== true) {
       store.resetLocal(beforeTip);
       storeCache.delete(repo);
+      invalidateConfig(repo);
       return {
         ok: false,
         pushed,
@@ -1722,7 +1897,10 @@ const core = {
     if (owner && owner.ownerId && owner.ownerId !== cfg.owner) {
       return { ok: false, error: `only the repo owner (${owner.ownerName || displayName(owner.ownerId)}) can announce a move.` };
     }
-    const oldUrl = currentRemoteUrl(repo, cfg.remote);
+    // A configured HTTPS remote may contain legacy inline credentials.  They are never
+    // copied into the shared registry (or returned to the renderer).
+    const oldUrl = redactRemoteCredentials(currentRemoteUrl(repo, cfg.remote));
+    if (!oldUrl) return { ok: false, error: 'could not read a credential-free current remote URL.' };
     if (sameUrl(oldUrl, newUrl)) return { ok: false, error: 'origin already points at that URL.' };
 
     const now = new Date().toISOString();
@@ -1744,6 +1922,7 @@ const core = {
     if (!pushed || pushed.ok !== true) {
       store.resetLocal(beforeTip);
       storeCache.delete(repo);
+      invalidateConfig(repo);
       return {
         ok: false,
         pushed,
@@ -1753,6 +1932,7 @@ const core = {
       };
     }
     storeCache.delete(repo);
+    invalidateConfig(repo);
     return { ok: true, oldUrl, newUrl };
   },
 
@@ -1783,9 +1963,11 @@ const core = {
     if (!pushed || pushed.ok !== true) {
       store.resetLocal(beforeTip);
       storeCache.delete(repo);
+      invalidateConfig(repo);
       return { ok: false, error: 'could not reach origin to tell the team; nothing changed.' };
     }
     storeCache.delete(repo);
+    invalidateConfig(repo);
     return { ok: true };
   },
 

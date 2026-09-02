@@ -13,15 +13,15 @@
  *  - Installing quits the app, so it is gated behind a quiescence check: this app
  *    coordinates git state and holds soft locks, and being killed mid-write is the
  *    one failure users would never forgive.
- *  - allowDowngrade = true from day one. It is the only rollback lever that exists:
- *    without it, re-publishing an older version does nothing for clients that already
- *    took the bad one.
+ *  - allowDowngrade = false. Rollback is a new, higher version containing the last good
+ *    code; re-advertising an older version can otherwise drag pre-release clients back.
  */
 
 const path = require('path');
 const fs = require('fs');
 const { app, dialog, shell } = require('electron');
 const https = require('https');
+const { verifiedBuilds, verifyBuffer } = require('./update-integrity');
 
 let autoUpdater = null;
 try {
@@ -64,6 +64,11 @@ function log(line) {
 let win = null;
 let downloadedPayload = null; // the last update:downloaded payload, for replay()
 let isBusy = () => false; // set by the host: "a git/lock operation is in flight"
+let reserveQuit = () => null; // atomically blocks new mutations once install is inevitable
+let releaseQuit = () => false;
+let installReservation = null;
+let pendingHistoricalInstall = null;
+let pendingAutoInstall = null;
 let getLanguage = () => 'en';
 let timer = null;
 
@@ -99,10 +104,187 @@ function readToken() {
   try {
     const file = path.join(__dirname, 'update-config.json');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return cfg.readToken || '';
+    const token = String(cfg.readToken || '');
+    // Defence in depth for an old/mis-staged build: never transmit an embedded account or
+    // project access token. Only a read-scoped deploy token is acceptable in client code.
+    return token.startsWith('gldt-') ? token : '';
   } catch {
     return '';
   }
+}
+
+function acquireInstallReservation(kind) {
+  if (installReservation) return false;
+  const token = reserveQuit();
+  if (!token) return false;
+  installReservation = { token, kind: String(kind || 'update') };
+  return installReservation;
+}
+
+function releaseInstallReservation(expected = null) {
+  if (!installReservation) return false;
+  // A delayed watchdog from a cancelled attempt must not release a NEW attempt merely
+  // because both are auto-updates. Accept the exact reservation object where one exists;
+  // the string form remains for synchronous owner-specific cleanup paths.
+  if (expected && typeof expected === 'object' && installReservation !== expected) return false;
+  if (typeof expected === 'string' && installReservation.kind !== expected) return false;
+  const { token } = installReservation;
+  installReservation = null;
+  try { releaseQuit(token); } catch { /* host is already shutting down */ }
+  return true;
+}
+
+const hasInstallReservation = () => !!installReservation;
+
+function cleanupHistoricalInstall(pending) {
+  if (!pending) return;
+  if (pending.window && pending.onClosed) {
+    try { pending.window.removeListener('closed', pending.onClosed); } catch { /* closed already */ }
+  }
+  if (!pending.launched && pending.dir) {
+    try { fs.rmSync(pending.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+}
+
+function cleanupAutoInstall(pending) {
+  if (!pending) return;
+  if (pending.window && pending.onClosed) {
+    try { pending.window.removeListener('closed', pending.onClosed); } catch { /* closed already */ }
+  }
+}
+
+/**
+ * Release an install attempt whose app quit was cancelled (normally by unsaved editor
+ * content). This is called by main.js from will-prevent-unload; without it the reservation
+ * would reject every later Stage/Commit operation for the rest of the process lifetime.
+ */
+function cancelInstallReservation(reason = '') {
+  const historical = pendingHistoricalInstall;
+  pendingHistoricalInstall = null;
+  cleanupHistoricalInstall(historical);
+  const automatic = pendingAutoInstall;
+  pendingAutoInstall = null;
+  cleanupAutoInstall(automatic);
+  const released = releaseInstallReservation();
+  if (released && reason) log('install cancelled: ' + reason);
+  return released || !!historical || !!automatic;
+}
+
+/** Spawn a staged historical installer only after the editor window really closed. */
+function launchHistoricalInstall(pending) {
+  if (!pending || pendingHistoricalInstall !== pending) return false;
+  const { spawn } = require('child_process');
+  try {
+    const child = spawn(pending.dest, [], { detached: true, stdio: 'ignore' });
+    // On a successful native spawn Node exposes the pid before returning. Do not let the
+    // app disappear on an asynchronous ENOENT/permission failure with no installer alive.
+    if (!child || !child.pid) throw new Error('the installer process did not start');
+    child.once('error', (err) => log('historical installer: ' + String(err.message || err)));
+    child.unref();
+    pending.launched = true;
+    pendingHistoricalInstall = null;
+    return true;
+  } catch (err) {
+    pendingHistoricalInstall = null;
+    cleanupHistoricalInstall(pending);
+    releaseInstallReservation(pending.reservation);
+    log('installBuild: ' + String(err.message || err));
+    return false;
+  }
+}
+
+/**
+ * Close the renderer first so its beforeunload guard gets the final say about unsaved work.
+ * Only the window's `closed` event is authority to launch the external installer.
+ */
+function beginHistoricalInstall(dest, dir, reservation) {
+  const pending = { dest, dir, reservation, window: null, onClosed: null, launched: false };
+  pendingHistoricalInstall = pending;
+  const targetWindow = win && !win.isDestroyed() ? win : null;
+  const launchAndQuit = () => {
+    pending.onClosed = null;
+    if (!launchHistoricalInstall(pending)) return;
+    try { app.quit(); } catch (err) {
+      releaseInstallReservation(pending.reservation);
+      log('installBuild quit: ' + String(err.message || err));
+    }
+  };
+  if (!targetWindow) {
+    launchAndQuit();
+    return pending.launched;
+  }
+  pending.window = targetWindow;
+  pending.onClosed = launchAndQuit;
+  targetWindow.once('closed', launchAndQuit);
+  try {
+    targetWindow.close();
+  } catch (err) {
+    cancelInstallReservation(String(err.message || err));
+    return false;
+  }
+  // will-prevent-unload calls cancelInstallReservation synchronously when the person keeps
+  // editing. If close completes asynchronously, the pending object remains the authority.
+  return pendingHistoricalInstall === pending || pending.launched;
+}
+
+/**
+ * Hand control to electron-updater only after the renderer has really closed. Its
+ * quitAndInstall() starts NSIS synchronously and calls app.quit() afterwards, so invoking
+ * it while beforeunload can still choose “Stay” would run an installer while mutations
+ * have been re-enabled.
+ */
+function launchAutoInstall(pending) {
+  if (!pending || pendingAutoInstall !== pending) return false;
+  pending.onClosed = null;
+  pending.launched = true;
+  pendingAutoInstall = null;
+
+  let quitCommitted = false;
+  const onWillQuit = () => { quitCommitted = true; };
+  try { app.once('will-quit', onWillQuit); } catch { /* test/minimal host */ }
+  try {
+    autoUpdater.quitAndInstall(true, true);
+  } catch (err) {
+    try { app.removeListener('will-quit', onWillQuit); } catch { /* minimal host */ }
+    releaseInstallReservation(pending.reservation);
+    noteError(err);
+    return false;
+  }
+  // quitAndInstall has no completion Promise. If it neither reaches will-quit nor throws,
+  // release the gate instead of freezing the app forever. This timer belongs to the exact
+  // reservation object, so a stale attempt cannot release a later install attempt.
+  const watchdog = setTimeout(() => {
+    try { app.removeListener('will-quit', onWillQuit); } catch { /* minimal host */ }
+    if (!quitCommitted && releaseInstallReservation(pending.reservation)) {
+      noteError(new Error('the updater did not start application shutdown'));
+    }
+  }, 5000);
+  if (watchdog && typeof watchdog.unref === 'function') watchdog.unref();
+  return true;
+}
+
+function beginAutoInstall(reservation) {
+  // install() intentionally schedules this after replying to IPC. A cancellation between
+  // those two turns invalidates the exact reservation and makes the scheduled work a no-op.
+  if (installReservation !== reservation) return false;
+  const pending = { reservation, window: null, onClosed: null, launched: false };
+  pendingAutoInstall = pending;
+  const targetWindow = win && !win.isDestroyed() ? win : null;
+  const launch = () => launchAutoInstall(pending);
+  if (!targetWindow) return launch();
+
+  pending.window = targetWindow;
+  pending.onClosed = launch;
+  targetWindow.once('closed', launch);
+  try {
+    targetWindow.close();
+  } catch (err) {
+    cancelInstallReservation(String(err.message || err));
+    return false;
+  }
+  // will-prevent-unload calls cancelInstallReservation synchronously when unsaved work is
+  // kept. Only a surviving pending object (or a completed close) means installation may run.
+  return pendingAutoInstall === pending || pending.launched;
 }
 
 /**
@@ -129,20 +311,20 @@ function feedBase() {
 }
 
 /** One GET with the app token, following the registry's redirect to storage. */
-function fetchUrl(urlStr, token, depth = 0) {
+function fetchUrl(urlStr, token, depth = 0, options = {}) {
   return new Promise((resolve, reject) => {
     if (depth > 5) return reject(new Error('too many redirects'));
     const u = new URL(urlStr);
     // Only the FIRST request carries our token. The redirect goes to object storage with
     // its own signature in the URL, and forwarding a credential there would hand it to a
     // host that never needed it.
-    const headers = depth === 0
-      ? (token.startsWith('gldt-') ? { 'DEPLOY-TOKEN': token } : { 'PRIVATE-TOKEN': token })
-      : {};
-    https.get({ hostname: u.hostname, path: u.pathname + u.search, headers }, (r) => {
+    const headers = depth === 0 ? { 'DEPLOY-TOKEN': token } : {};
+    const req = https.get({ hostname: u.hostname, path: u.pathname + u.search, headers }, (r) => {
       if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location) {
         r.resume();
-        return resolve(fetchUrl(new URL(r.headers.location, urlStr).toString(), token, depth + 1));
+        return resolve(fetchUrl(
+          new URL(r.headers.location, urlStr).toString(), token, depth + 1, options
+        ));
       }
       if (r.statusCode !== 200) {
         // Read a little of the body before giving up: a refusal that is about WHERE the
@@ -160,9 +342,26 @@ function fetchUrl(urlStr, token, depth = 0) {
         return;
       }
       const chunks = [];
-      r.on('data', (c) => chunks.push(c));
-      r.on('end', () => resolve(Buffer.concat(chunks)));
-    }).on('error', reject);
+      let size = 0;
+      let oversized = false;
+      const maxBytes = Number.isSafeInteger(options.maxBytes) ? options.maxBytes : 1024 * 1024 * 1024;
+      r.on('data', (c) => {
+        if (oversized) return;
+        size += c.length;
+        if (size > maxBytes) {
+          oversized = true;
+          r.destroy(new Error(`download exceeded ${maxBytes} bytes`));
+          return;
+        }
+        chunks.push(c);
+      });
+      r.on('end', () => { if (!oversized) resolve(Buffer.concat(chunks)); });
+      r.on('error', reject);
+    });
+    req.setTimeout(Number(options.timeoutMs) || 30000, () => {
+      req.destroy(new Error('update download timed out while idle'));
+    });
+    req.on('error', reject);
   });
 }
 
@@ -173,14 +372,38 @@ function fetchUrl(urlStr, token, depth = 0) {
  * download package files and nothing else - by design, it cannot ask the registry what
  * exists. So the release writes the answer down where that token can reach it.
  */
+async function fetchBuildList(token, base) {
+  const buf = await fetchUrl(base + 'versions.json', token, 0, {
+    maxBytes: 2 * 1024 * 1024,
+    timeoutMs: 15000,
+  });
+  const document = JSON.parse(buf.toString('utf8'));
+  if (!document || document.schemaVersion !== 2 || !Array.isArray(document.builds)) {
+    throw new Error('versions.json has an unsupported or missing schema');
+  }
+  return verifiedBuilds(document.builds);
+}
+
 async function builds() {
   const token = readToken();
   const base = feedBase();
   if (!token || !base) return { ok: false, error: 'this build has no update feed' };
   try {
-    const buf = await fetchUrl(base + 'versions.json', token);
-    const list = JSON.parse(buf.toString('utf8')).builds || [];
-    return { ok: true, builds: list, current: app.getVersion() };
+    const buf = await fetchUrl(base + 'versions.json', token, 0, {
+      maxBytes: 2 * 1024 * 1024,
+      timeoutMs: 15000,
+    });
+    const document = JSON.parse(buf.toString('utf8'));
+    if (!document || document.schemaVersion !== 2 || !Array.isArray(document.builds)) {
+      throw new Error('versions.json has an unsupported or missing schema');
+    }
+    const list = verifiedBuilds(document.builds);
+    return {
+      ok: true,
+      builds: list,
+      current: app.getVersion(),
+      rejected: document.builds.length - list.length,
+    };
   } catch (e) {
     log('builds: ' + e.message);
     return { ok: false, error: String(e.message || e) };
@@ -198,28 +421,83 @@ async function installBuild(file) {
   const token = readToken();
   const base = feedBase();
   if (!token || !base) return { ok: false, error: 'this build has no update feed' };
-  // The name comes from a list this app published, but it is still used to build a URL
-  // and a path on disk - so it has to look like exactly one thing.
-  if (!/^GitConnector-Setup-[0-9A-Za-z.\-]+\.exe$/.test(String(file || ''))) {
-    return { ok: false, error: 'not an installer name' };
-  }
+  // Re-read the manifest at the moment of installation. A build withdrawn after the
+  // list was opened must not remain executable merely because it is cached in memory.
+  let firstList;
+  try { firstList = await fetchBuildList(token, base); }
+  catch (err) { return { ok: false, error: String(err.message || err) }; }
+  // Resolve the request back to a validated, SHA-512-bearing versions.json entry. A
+  // filename alone is never authority to download and execute a program.
+  const entry = firstList.find((item) => item.file === String(file || ''));
+  if (!entry) return { ok: false, error: 'build is missing verified release metadata' };
   if (isBusy && isBusy()) {
     return { ok: false, error: 'a git operation is still running - try again in a moment' };
   }
+  let dir = null;
+  let reservation = null;
   try {
-    const buf = await fetchUrl(base + encodeURIComponent(file), token);
-    const dest = path.join(app.getPath('temp'), file);
-    fs.writeFileSync(dest, buf);
-    log('installing chosen build: ' + file);
-    // Detached, then quit OURSELVES. The installer tries to close the running copy, but
-    // this app lives in the tray and swallows the window-close message - so the installer
-    // gave up and asked the person to do it by hand. Quitting here is what electron-updater
-    // does for the same reason; the installer's retry then finds nothing running.
-    const { spawn } = require('child_process');
-    spawn(dest, [], { detached: true, stdio: 'ignore' }).unref();
-    setTimeout(() => { try { app.quit(); } catch { /* already going down */ } }, 400);
+    const buf = await fetchUrl(base + encodeURIComponent(entry.file), token, 0, {
+      maxBytes: 1024 * 1024 * 1024,
+      timeoutMs: 30000,
+    });
+    if (!verifyBuffer(buf, entry.sha512)) {
+      log('installBuild: SHA-512 mismatch for ' + entry.file);
+      return { ok: false, error: 'downloaded installer failed SHA-512 verification' };
+    }
+    dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'gitconnector-update-'));
+    const dest = path.join(dir, entry.file);
+    fs.writeFileSync(dest, buf, { mode: 0o600 });
+    // Verify what was written as well as what was received. This catches disk corruption
+    // and makes the exact executable handed to Windows the one the manifest described.
+    if (!verifyBuffer(fs.readFileSync(dest), entry.sha512)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: 'installer changed while being staged' };
+    }
+    // The download can take minutes. Atomically reserve shutdown: this both checks that
+    // no mutation is active and prevents a new one from entering before app.quit().
+    reservation = acquireInstallReservation('historical');
+    if (!reservation) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: 'a git operation started during the download - try again when it finishes' };
+    }
+    // A release can be withdrawn while those bytes are downloading. Re-read the signed
+    // metadata *after* reservation and require the exact same entry before executing it.
+    let finalEntry;
+    try {
+      finalEntry = (await fetchBuildList(token, base)).find((item) => item.file === entry.file);
+    } catch (err) {
+      releaseInstallReservation(reservation);
+      reservation = null;
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: String(err.message || err) };
+    }
+    const immutableFields = ['version', 'channel', 'file', 'size', 'sha512', 'sourceCommit', 'sourceTag'];
+    if (!finalEntry || immutableFields.some((key) => finalEntry[key] !== entry[key])) {
+      releaseInstallReservation(reservation);
+      reservation = null;
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: 'build metadata changed or was withdrawn during download' };
+    }
+    if (!verifyBuffer(fs.readFileSync(dest), finalEntry.sha512)) {
+      releaseInstallReservation(reservation);
+      reservation = null;
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: 'installer changed before execution' };
+    }
+    log('installing verified build: ' + entry.file);
+    // Never launch NSIS while the editor can still veto closing. beginHistoricalInstall()
+    // waits for BrowserWindow's `closed` event; choosing “Stay” releases the reservation
+    // and removes the staged executable without ever starting an external process.
+    if (!beginHistoricalInstall(dest, dir, reservation)) {
+      reservation = null; // cancellation/launch failure already released it
+      return { ok: false, error: 'installation was cancelled before the app closed' };
+    }
     return { ok: true, path: dest };
   } catch (e) {
+    if (reservation) releaseInstallReservation(reservation);
+    if (dir && (!pendingHistoricalInstall || pendingHistoricalInstall.dir !== dir)) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
     log('installBuild: ' + e.message);
     return { ok: false, error: String(e.message || e) };
   }
@@ -274,6 +552,8 @@ function replay() {
 function init(opts = {}) {
   win = opts.window || null;
   if (typeof opts.isBusy === 'function') isBusy = opts.isBusy;
+  if (typeof opts.reserveQuit === 'function') reserveQuit = opts.reserveQuit;
+  if (typeof opts.releaseQuit === 'function') releaseQuit = opts.releaseQuit;
   if (typeof opts.language === 'function') getLanguage = opts.language;
 
   if (!autoUpdater) {
@@ -290,12 +570,10 @@ function init(opts = {}) {
   }
 
   // GitLab uses a DIFFERENT header per token type, and the wrong one is a bare 401.
-  // The embedded read token is normally a deploy token (gldt-), because that is the
-  // only kind that can be scoped to read_package_registry alone - so it must go out as
-  // DEPLOY-TOKEN. addAuthHeader() cannot express this; requestHeaders can.
-  autoUpdater.requestHeaders = token.startsWith('gldt-')
-    ? { 'DEPLOY-TOKEN': token }
-    : { 'PRIVATE-TOKEN': token };
+  // The embedded read token is required to be a deploy token (gldt-), because that is the
+  // only kind that can be scoped to read_package_registry alone. It always goes out as
+  // DEPLOY-TOKEN; account/project tokens are rejected by staging and again by readToken().
+  autoUpdater.requestHeaders = { 'DEPLOY-TOKEN': token };
   autoUpdater.autoDownload = false;
 
   // Which feed to read: latest.yml or beta.yml. A stable release is published to both,
@@ -316,17 +594,18 @@ function init(opts = {}) {
   // Re-requesting the API URL per range works fine (6/6 measured), but electron-updater
   // does not do that, so a full download is the only reliable path here.
   autoUpdater.disableDifferentialDownload = true;
-  autoUpdater.autoInstallOnAppQuit = false; // flipped on once an update is downloaded
+  // main.js owns the quit path and acquires the atomic mutation reservation first. Letting
+  // electron-updater hook app quit on its own could run before our before-quit listener.
+  autoUpdater.autoInstallOnAppQuit = false;
   // Deliberately OFF. With it on, any client running a version NEWER than the feed is
   // offered a "downgrade" - so one build handed out before it was published would tell
   // everyone to move backwards. Rolling back is done by publishing a HIGHER version
   // containing the old code (e.g. 0.3.1 that reverts 0.3.0), which is unambiguous.
   autoUpdater.allowDowngrade = false;
 
-  // Updates are delivered as block-level diffs: only the changed parts of the
-  // installer are fetched. Whether that actually happened is reported ONLY through
-  // the logger - there is no event for it - so a silent fallback to a full 75 MB
-  // download would otherwise be invisible. These three lines are the whole signal.
+  // Differential download is disabled above. Keep transfer-size parsing only as
+  // diagnostics in case the transport changes later; current GitLab updates are full
+  // installer downloads.
   autoUpdater.logger = {
     info: (m) => {
       const s = String(m);
@@ -374,17 +653,18 @@ function init(opts = {}) {
   autoUpdater.on('update-downloaded', (info) => {
     state.downloaded = true;
     state.progress = 100;
-    // "Later" should mean "install when I close the app", not "hold this forever":
-    // a downloaded-but-uninstalled update left sitting across the NEXT release makes
-    // the cached installer and the running version disagree, and the following update
-    // then cannot diff against anything and falls back to a full download.
-    autoUpdater.autoInstallOnAppQuit = true;
+    // "Later" is installed by main.js's guarded before-quit path. Keep the library's own
+    // unreserved install-on-quit hook disabled.
     // Kept so a window created LATER can be told about it - the boolean flag above is
     // read as a condition elsewhere and cannot carry the payload.
     downloadedPayload = { version: info.version, transfer: state.transfer };
     send('update:downloaded', downloadedPayload);
   });
   autoUpdater.on('error', (err) => {
+    // An updater error can belong to a concurrent manual Check/Download. It is not proof
+    // that the install which owns the shutdown reservation failed, so it must never release
+    // somebody else's atomic gate. install() handles its own synchronous failure and a
+    // no-quit watchdog; historical install has a separate launch/error path above.
     state.checking = false;
     noteError(err);
     send('update:state', publicState());
@@ -521,19 +801,21 @@ async function download() {
  * Install and restart. Refuses while the app is mid-operation: quitAndInstall kills
  * the process, and this app may be holding a half-written coordination registry.
  */
-async function install() {
+async function install({ waitUntilReady = false } = {}) {
   if (!state.downloaded) return { ok: false, reason: 'nothing downloaded' };
+  if (hasInstallReservation()) return { ok: false, reason: 'installing' };
   // WAIT for in-flight work instead of refusing. Git commands finish in seconds, and
   // "press Restart, get told no" is a far worse outcome than a two-second pause. Only
   // if something is STILL running after the deadline do we fall back to install-on-quit.
-  const deadline = Date.now() + 25000;
+  const deadline = waitUntilReady ? Infinity : Date.now() + 25000;
   let waited = false;
-  while (isBusy() && Date.now() < deadline) {
+  let reservation = null;
+  while (Date.now() < deadline && !(reservation = acquireInstallReservation('auto-update'))) {
     waited = true;
     send('update:waiting', {});
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (isBusy()) {
+  if (!reservation) {
     log('install deferred: a git operation was still running after 25s');
     await dialog.showMessageBox(win, {
       type: 'info',
@@ -550,9 +832,16 @@ async function install() {
   }
   if (waited) log('waited for a git operation to finish, installing now');
   // isSilent = true: run the NSIS installer without showing its window at all. The
-  // visible installer during an UPDATE is pure noise - the user already said yes.
-  setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  // visible installer during an UPDATE is pure noise - the user already said yes. More
+  // importantly, beginAutoInstall waits for BrowserWindow `closed`: electron-updater
+  // starts NSIS before it asks Electron to quit, so beforeunload must be settled first.
+  setImmediate(() => beginAutoInstall(reservation));
   return { ok: true };
+}
+
+/** Reserve a normal app quit so electron-updater cannot interrupt an index mutation. */
+function reserveForQuit() {
+  return hasInstallReservation() || acquireInstallReservation();
 }
 
 function stop() {
@@ -569,4 +858,5 @@ module.exports = {
   setWindow,
   checkOnStartup,
   replay, init, check, download, install, stop, publicState, openReleasesPage, builds, installBuild,
+  reserveForQuit, hasInstallReservation, cancelInstallReservation,
   readableError };

@@ -22,9 +22,9 @@
  * there breaks claiming for the whole team; publishing is a convenience and must not be able
  * to do that. An older build simply publishes nothing, and readers see what they see today.
  *
- * WHAT IS NOT PUBLISHED: binaries and anything over the size limit (a Unity .asset is
- * megabytes of embedded data that answers nothing), and files the project's ignore list
- * already keeps out of automatic claiming.
+ * WHAT IS NOT PUBLISHED: untracked files, binaries, credential-like paths/content, unknown
+ * file types, or anything over the size limit.  Publishing is also a separate explicit
+ * opt-in from claiming; this module never decides consent for the caller.
  */
 
 const fs = require('fs');
@@ -76,22 +76,73 @@ async function out(args, cwd) {
 }
 
 const REF_ROOT = 'refs/gitconnector/wip';
+const LEDGER_REL = '.claude-connector/wip-ledger.json';
 /**
  * Two ceilings, because they answer two different questions.
  *
- * PUBLISH_MAX is how big a file may be to be worth sending at all. It used to be the same
- * 400 KB the diff panes use, which quietly excluded exactly the files this exists for: a Unity
- * scene or prefab is text, runs to megabytes, and is the thing two people most need not to
- * collide over. Raised so scenes actually travel - the binary test below still keeps textures
- * out, and a file is only sent when its bytes changed.
+ * PUBLISH_MAX is how big a file may be to be worth sending at all. It is larger than the
+ * diff-pane ceiling so ordinary text scenes/prefabs can travel, but remains a conservative
+ * 1 MiB privacy/bandwidth cap. The binary and secret checks below still apply first.
  */
-const PUBLISH_MAX = 3 * 1024 * 1024;
+const PUBLISH_MAX = 1024 * 1024;
 /** How much DIFF is worth drawing. Past this it stops answering "what changed here". */
 const MAX_BYTES = 400 * 1024;
 // Stat identity is an excellent hot-path signal, but not an eternal proof: a tool can restore
 // timestamps after replacing a file. Re-hash periodically so the optimisation can delay no
 // real edit indefinitely even on a filesystem that drops watcher events.
 const CACHE_VERIFY_MS = 5 * 60 * 1000;
+
+const TEXT_EXTENSIONS = new Set([
+  '.asmdef', '.asset', '.c', '.cc', '.cfg', '.cginc', '.cpp', '.cs', '.css', '.gd',
+  '.gdshader', '.go', '.h', '.hlsl', '.hpp', '.htm', '.html', '.ini', '.java', '.js',
+  '.json', '.jsonc', '.jsx', '.md', '.meta', '.prefab', '.py', '.rs', '.scss', '.shader',
+  '.toml', '.tres', '.ts', '.tscn', '.tsx', '.txt', '.unity', '.uss', '.uxml', '.xml',
+  '.yaml', '.yml',
+]);
+const TEXT_NAMES = new Set(['dockerfile', 'makefile', 'readme', 'license', 'changelog']);
+const SENSITIVE_NAME = /(^|\/)(\.env(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials?(?:\.[^/]*)?|secrets?(?:\.[^/]*)?|.*\.(?:pem|p12|pfx|key|keystore|jks))$/i;
+const SENSITIVE_CONTENT = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /\b(?:glpat-|gldt-|github_pat_|ghp_|sk-proj-|sk-live-)[A-Za-z0-9_-]{12,}/i,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /(?:^|[\s,{])(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|private[_-]?key)\s*[:=]\s*["']?[A-Za-z0-9_+\/=.-]{16,}/im,
+  /https?:\/\/[^\s/:@]+:[^\s/@]+@[^\s/]+/i,
+];
+
+function normalizedPath(relPath) {
+  return String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+/** Resolve a claimed path without following an out-of-tree symlink or reading internals. */
+function sourceFor(root, relPath) {
+  const rel = normalizedPath(relPath);
+  if (!rel || rel.includes('\0') || path.posix.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return null;
+  if (rel === '.git' || rel.startsWith('.git/') || rel === '.claude-connector' || rel.startsWith('.claude-connector/')) return null;
+  const abs = path.resolve(root, ...rel.split('/'));
+  const lexical = path.relative(path.resolve(root), abs);
+  if (!lexical || lexical === '..' || lexical.startsWith(`..${path.sep}`) || path.isAbsolute(lexical)) return null;
+  try {
+    if (fs.lstatSync(abs).isSymbolicLink()) return null;
+    const realRoot = fs.realpathSync(root);
+    const real = fs.realpathSync(abs);
+    const back = path.relative(realRoot, real);
+    if (!back || back === '..' || back.startsWith(`..${path.sep}`) || path.isAbsolute(back)) return null;
+    return { rel, abs: real };
+  } catch { return null; }
+}
+
+function allowedTextPath(relPath) {
+  const rel = normalizedPath(relPath);
+  if (SENSITIVE_NAME.test(rel)) return false;
+  const base = path.posix.basename(rel).toLowerCase();
+  const ext = path.posix.extname(base);
+  return TEXT_EXTENSIONS.has(ext) || TEXT_NAMES.has(base) || [...TEXT_NAMES].some((n) => base.startsWith(`${n}.`));
+}
+
+function containsLikelySecret(buf) {
+  const text = Buffer.isBuffer(buf) ? buf.toString('utf8') : String(buf || '');
+  return SENSITIVE_CONTENT.some((pattern) => pattern.test(text));
+}
 
 /** A stable, filesystem-safe piece of an owner id ("GrandMax#21ca0a9f" -> "GrandMax-21ca0a9f"). */
 function ownerKey(ownerId) {
@@ -103,24 +154,33 @@ function refFor(ownerId, relPath) {
 }
 
 function inspectPublishable(root, relPath, previous = null) {
+  const source = sourceFor(root, relPath);
+  if (!source) return null;
   let st;
-  try { st = fs.statSync(path.join(root, relPath)); } catch { return null; }
+  try { st = fs.statSync(source.abs); } catch { return null; }
   if (!st.isFile()) return null;
   const sig = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
-  if (st.size > PUBLISH_MAX) return { sig, st, publishable: false };
+  if (!allowedTextPath(source.rel)) return { sig, st, source, publishable: false, reason: 'file-type' };
+  if (st.size > PUBLISH_MAX) return { sig, st, source, publishable: false, reason: 'too-large' };
   // Most polls see the same locked files. A stable stat identity means the first 8 KB was
   // already classified and the blob hash below was already computed; avoid opening it again.
   if (previous && previous.sig === sig && Date.now() - (previous.checkedAt || 0) < CACHE_VERIFY_MS) {
-    return { sig, st, publishable: previous.publishable !== false, checkedAt: previous.checkedAt };
+    return { sig, st, source, publishable: previous.publishable !== false, checkedAt: previous.checkedAt };
   }
   // A NUL byte in the first block is git's own test for "binary", and it is the right one:
   // a diff of binary content is noise at any size.
   try {
-    const fd = fs.openSync(path.join(root, relPath), 'r');
+    const fd = fs.openSync(source.abs, 'r');
     try {
-      const buf = Buffer.allocUnsafe(Math.min(8000, st.size));
+      const buf = Buffer.allocUnsafe(st.size);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      return { sig, st, publishable: buf.slice(0, n).indexOf(0) < 0, checkedAt: Date.now() };
+      const bytes = buf.slice(0, n);
+      const binary = bytes.slice(0, Math.min(8000, n)).indexOf(0) >= 0;
+      const secret = !binary && containsLikelySecret(bytes);
+      return {
+        sig, st, source, publishable: !binary && !secret,
+        reason: binary ? 'binary' : secret ? 'likely-secret' : '', checkedAt: Date.now(),
+      };
     } finally { fs.closeSync(fd); }
   } catch { return null; }
 }
@@ -152,15 +212,83 @@ async function commitSingleFile(root, relPath, blob) {
   }
 }
 
-// repo -> Map<relPath, blob> already published, so an unchanged file costs nothing.
+// repo+owner -> Map<relPath, blob> already published, so an unchanged file costs nothing.
 const published = new Map();
+const ledgers = new Map();
+const remoteInventories = new Map();
+const withdrawn = new Set();
 // repo -> Map<relPath, {sig, blob, base, matchesBase, commit, publishable}>.
 // This turns an idle poll into stats plus one base-tip read instead of hash-object and
 // rev-parse per claimed file. It is bounded because the app may stay in the tray for weeks.
 const fileState = new Map();
 const flights = new Map();
+const withdrawalFlights = new Map();
 const queued = new Map();
 const MAX_CACHED_REPOS = 24;
+
+function publicationKey(root, owner) { return `${root}\0${ownerKey(owner)}`; }
+function ledgerPath(root) { return path.join(root, LEDGER_REL); }
+
+function loadLedger(root) {
+  if (ledgers.has(root)) return ledgers.get(root);
+  let value = { version: 1, owners: {} };
+  try {
+    const read = JSON.parse(fs.readFileSync(ledgerPath(root), 'utf8'));
+    if (read && read.version === 1 && read.owners && typeof read.owners === 'object') value = read;
+  } catch { /* first run, or an unreadable old ledger */ }
+  ledgers.set(root, value);
+  return value;
+}
+
+function writeLedger(root, value) {
+  const file = ledgerPath(root);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+    try { fs.chmodSync(file, 0o600); } catch { /* Windows */ }
+  } catch { /* cleanup still works in memory when the local ledger cannot be persisted */ }
+}
+
+function seenFor(root, owner) {
+  const key = publicationKey(root, owner);
+  if (published.has(key)) return new Map(published.get(key));
+  const rec = loadLedger(root).owners[ownerKey(owner)];
+  const seen = new Map(Object.entries((rec && rec.files) || {}).map(([rel, row]) => [rel, row && row.blob]).filter(([, blob]) => blob));
+  if (seen.size) published.set(key, seen);
+  return new Map(seen);
+}
+
+function persistSeen(root, owner, remote, seen) {
+  const key = publicationKey(root, owner);
+  const ledger = loadLedger(root);
+  if (seen.size) {
+    published.set(key, new Map(seen));
+    ledger.owners[ownerKey(owner)] = {
+      ownerKey: ownerKey(owner), remote, updatedAt: new Date().toISOString(),
+      files: Object.fromEntries([...seen].map(([rel, blob]) => [rel, { blob, ref: refFor(owner, rel) }])),
+    };
+  } else {
+    published.delete(key);
+    delete ledger.owners[ownerKey(owner)];
+  }
+  writeLedger(root, ledger);
+}
+
+async function remoteRefs(root, remote, owner) {
+  const key = `${root}\0${remote}\0${ownerKey(owner)}`;
+  if (remoteInventories.has(key)) return remoteInventories.get(key);
+  const prefix = `${REF_ROOT}/${ownerKey(owner)}/`;
+  const r = await git(['ls-remote', '--refs', remote, `${prefix}*`], root, 20000);
+  if (r.code !== 0) return null;
+  const refs = new Set(String(r.stdout || '').split('\n').map((line) => {
+    const m = /^[0-9a-f]{40,64}\s+(.+)$/.exec(line.trim());
+    return m && m[1].startsWith(prefix) ? m[1] : null;
+  }).filter(Boolean));
+  remoteInventories.set(key, refs);
+  return refs;
+}
 
 function stateFor(root) {
   const state = fileState.get(root) || new Map();
@@ -183,16 +311,27 @@ function stateFor(root) {
  * @param remote  where to push
  */
 async function publishOnce(root, owner, mine, remote = 'origin', integrationBranch = '') {
-  const seen = published.get(root) || new Map();
+  const seen = seenFor(root, owner);
   const nextSeen = new Map(seen);
   const cached = stateFor(root);
   const specs = [];
   const live = new Set();
+  const wantedRefs = new Set();
   const cacheLive = new Set();
-  const hasClaimPaths = (mine || []).some((lock) => lock && lock.path);
-  if (!hasClaimPaths && !seen.size) {
-    cached.clear();
-    return { ok: true, pushed: 0 };
+  const ledger = loadLedger(root);
+  const retiredOwnerKeys = [];
+  const claimPaths = [...new Set((mine || []).map((lock) => normalizedPath(lock && lock.path)).filter(Boolean))];
+  const hasClaimPaths = claimPaths.length > 0;
+
+  // `mine` comes from coordination records, not from git status.  Ask git which of those
+  // paths are tracked before opening any content: an untracked .env must never become a WIP
+  // object merely because a stale/forged claim names it.
+  const tracked = new Set();
+  if (claimPaths.length) {
+    const listed = await git(['ls-files', '-z', '--', ...claimPaths], root);
+    if (listed.code === 0) {
+      for (const rel of String(listed.stdout || '').split('\0').filter(Boolean)) tracked.add(normalizedPath(rel));
+    }
   }
 
   /**
@@ -211,8 +350,9 @@ async function publishOnce(root, owner, mine, remote = 'origin', integrationBran
     : 'HEAD';
 
   for (const lock of mine || []) {
-    const rel = lock && lock.path;
+    const rel = normalizedPath(lock && lock.path);
     if (!rel) continue;
+    if (!tracked.has(rel)) { cached.delete(rel); continue; }
     const previous = cached.get(rel) || null;
     const info = inspectPublishable(root, rel, previous);
     if (!info) { cached.delete(rel); continue; }
@@ -226,7 +366,7 @@ async function publishOnce(root, owner, mine, remote = 'origin', integrationBran
       Date.now() - (previous.hashedAt || 0) < CACHE_VERIFY_MS;
     const blob = sameBytes && previous.blob
       ? previous.blob
-      : await out(['hash-object', '-w', '--', rel], root);
+      : await out(['hash-object', '-w', '--', info.source.abs], root);
     if (!blob) continue;
     const rec = {
       sig: info.sig,
@@ -249,7 +389,10 @@ async function publishOnce(root, owner, mine, remote = 'origin', integrationBran
       continue;
     }
     // Identical to what is already on the server: nothing to say.
-    if (seen.get(rel) === blob) continue;
+    if (seen.get(rel) === blob) {
+      wantedRefs.add(refFor(owner, rel));
+      continue;
+    }
     // Identical to what the team already has: there is no work in progress to show, and
     // publishing it would be noise. Any previously published copy is withdrawn below.
     const head = await out(['rev-parse', '--verify', '--quiet', `${base}:${rel}`], root);
@@ -264,7 +407,9 @@ async function publishOnce(root, owner, mine, remote = 'origin', integrationBran
     const commit = rec.commit || await commitSingleFile(root, rel, blob);
     if (!commit) continue;
     rec.commit = commit;
-    specs.push(`+${commit}:${refFor(owner, rel)}`);
+    const ref = refFor(owner, rel);
+    specs.push(`+${commit}:${ref}`);
+    wantedRefs.add(ref);
     nextSeen.set(rel, blob);
   }
 
@@ -280,22 +425,53 @@ async function publishOnce(root, owner, mine, remote = 'origin', integrationBran
     if (!cacheLive.has(rel)) cached.delete(rel);
   }
 
-  if (!specs.length) return { ok: true, pushed: 0 };
+  // Reconcile refs left by pre-ledger versions or a process killed before it saved the
+  // ledger.  This query happens once per repo/owner/session.  Unknown refs under OUR stable
+  // owner prefix are deleted unless this exact pass still wants them.
+  const inventory = await remoteRefs(root, remote, owner);
+  if (inventory) {
+    for (const ref of inventory) {
+      if (!wantedRefs.has(ref)) specs.push(`:${ref}`);
+    }
+  }
+
+  // An identity rename changes the owner namespace.  The ledger is the proof that this
+  // installation created the old namespace; retire it after confirming what still exists
+  // remotely, without ever sweeping another teammate's refs.
+  for (const oldKey of Object.keys(ledger.owners || {})) {
+    if (oldKey === ownerKey(owner)) continue;
+    const oldRefs = await remoteRefs(root, remote, oldKey);
+    if (!oldRefs) continue;
+    for (const ref of oldRefs) specs.push(`:${ref}`);
+    retiredOwnerKeys.push(oldKey);
+  }
+
+  // Multiple reasons can request the same deletion (ledger + inventory). Keep one refspec.
+  const uniqueSpecs = [...new Set(specs)];
+
+  if (!uniqueSpecs.length) {
+    if (retiredOwnerKeys.length) {
+      for (const key of retiredOwnerKeys) delete ledger.owners[key];
+      writeLedger(root, ledger);
+    }
+    if (!hasClaimPaths) cached.clear();
+    return { ok: true, pushed: 0 };
+  }
   // One push for everything, because a push per file on a busy claim list is a stall the
   // person feels. Failure is not worth reporting: this is a convenience, and the next poll
   // tries again.
-  const r = await git(['push', '--porcelain', remote, ...specs], root, 25000);
+  const r = await git(['push', '--porcelain', remote, ...uniqueSpecs], root, 25000);
   // Only call something "published" after the server accepted it. Remembering a failed
   // attempt made every later poll skip the retry until the file changed again.
   if (r.code === 0) {
-    // `published` is not a speculative cache: it is the minimum ownership ledger needed
-    // to withdraw remote WIP refs later. Never evict a live entry merely because another
-    // repository displaced its heavier stat/hash cache; drop it exactly after the remote
-    // accepted the deletion.
-    if (nextSeen.size) published.set(root, nextSeen);
-    else published.delete(root);
+    // Persist the minimum ownership ledger needed to withdraw refs after a crash/restart.
+    // It changes only after the server accepted the same refspecs.
+    for (const key of retiredOwnerKeys) delete ledger.owners[key];
+    persistSeen(root, owner, remote, nextSeen);
+    const inventoryKey = `${root}\0${remote}\0${ownerKey(owner)}`;
+    remoteInventories.set(inventoryKey, new Set(wantedRefs));
   }
-  return { ok: r.code === 0, pushed: specs.length, stderr: r.code === 0 ? '' : (r.stderr || '').trim() };
+  return { ok: r.code === 0, pushed: uniqueSpecs.length, stderr: r.code === 0 ? '' : (r.stderr || '').trim() };
 }
 
 /**
@@ -306,6 +482,11 @@ async function publishOnce(root, owner, mine, remote = 'origin', integrationBran
  * latest request is retained and runs once after the current one, so no file change is lost.
  */
 function publish(root, owner, mine, remote = 'origin', integrationBranch = '') {
+  const withdrawing = withdrawalFlights.get(root);
+  if (withdrawing) {
+    return withdrawing.catch(() => {}).then(() => publish(root, owner, mine, remote, integrationBranch));
+  }
+  withdrawn.delete(`${root}\0${remote}`);
   const args = [root, owner, mine, remote, integrationBranch];
   const active = flights.get(root);
   if (active) {
@@ -326,6 +507,54 @@ function publish(root, owner, mine, remote = 'origin', integrationBranch = '') {
     queued.delete(root);
   });
   flights.set(root, flight);
+  return flight;
+}
+
+/**
+ * Withdraw every WIP ref this installation can prove it owns.
+ *
+ * Called while sharing is disabled.  The persistent ledger covers normal restarts; listing
+ * only the ledger/current owner prefixes also removes legacy pre-ledger refs without ever
+ * touching a teammate's namespace.
+ */
+async function withdrawOnce(root, owner, remote = 'origin') {
+  // If the setting was switched off while an upload was already in flight, let that exact
+  // attempt finish, then delete what it accepted. Running both pushes concurrently could
+  // leave the upload as the last writer and falsely mark cleanup complete.
+  const active = flights.get(root);
+  if (active) await active.catch(() => {});
+  const once = `${root}\0${remote}`;
+  if (withdrawn.has(once)) return { ok: true, pushed: 0, already: true };
+  const ledger = loadLedger(root);
+  const ownerKeys = new Set([ownerKey(owner), ...Object.keys(ledger.owners || {})]);
+  const refs = new Set();
+  for (const key of ownerKeys) {
+    const r = await git(['ls-remote', '--refs', remote, `${REF_ROOT}/${key}/*`], root, 20000);
+    if (r.code !== 0) return { ok: false, pushed: 0, stderr: (r.stderr || '').trim() };
+    for (const line of String(r.stdout || '').split('\n')) {
+      const m = /^[0-9a-f]{40,64}\s+(.+)$/.exec(line.trim());
+      if (m && m[1].startsWith(`${REF_ROOT}/${key}/`)) refs.add(m[1]);
+    }
+  }
+  if (refs.size) {
+    const r = await git(['push', '--porcelain', remote, ...[...refs].map((ref) => `:${ref}`)], root, 25000);
+    if (r.code !== 0) return { ok: false, pushed: 0, stderr: (r.stderr || '').trim() };
+  }
+  ledger.owners = {};
+  writeLedger(root, ledger);
+  for (const key of [...published.keys()]) if (key.startsWith(`${root}\0`)) published.delete(key);
+  for (const key of [...remoteInventories.keys()]) if (key.startsWith(`${root}\0${remote}\0`)) remoteInventories.delete(key);
+  withdrawn.add(once);
+  return { ok: true, pushed: refs.size };
+}
+
+function withdraw(root, owner, remote = 'origin') {
+  const active = withdrawalFlights.get(root);
+  if (active) return active;
+  const flight = withdrawOnce(root, owner, remote).finally(() => {
+    if (withdrawalFlights.get(root) === flight) withdrawalFlights.delete(root);
+  });
+  withdrawalFlights.set(root, flight);
   return flight;
 }
 
@@ -404,4 +633,7 @@ async function read(root, ownerId, relPath, remote = 'origin') {
   return { ok: true, text, at: when };
 }
 
-module.exports = { publish, read, refFor, ownerKey, publishable, REF_ROOT, MAX_BYTES, PUBLISH_MAX };
+module.exports = {
+  publish, withdraw, read, refFor, ownerKey, publishable, allowedTextPath, containsLikelySecret,
+  REF_ROOT, LEDGER_REL, MAX_BYTES, PUBLISH_MAX,
+};

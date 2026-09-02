@@ -56,7 +56,7 @@ function compareVersions(a, b) {
  * @param {number} keep  how many installers to keep per channel
  * @returns {{keep:Array, remove:Array, byChannel:Object}}
  */
-function plan(files, keep = 10) {
+function plan(files, keep = 10, keepInstallers = null) {
   const installers = [];
   for (const f of files) {
     const v = parseVersion(f.file_name);
@@ -75,12 +75,17 @@ function plan(files, keep = 10) {
   const kept = [];
   const dropped = [...superseded];
   const byChannel = {};
+  const exactKeep = keepInstallers == null ? null : new Set(keepInstallers);
   for (const channel of ['stable', 'beta']) {
     const list = [...newestByName.values()]
       .filter((f) => f.channel === channel)
       .sort((a, b) => compareVersions(a.v, b.v));
-    const keepThese = list.slice(-keep);
-    const dropThese = list.slice(0, Math.max(0, list.length - keep));
+    // After versions.json has been read back, it is the deletion authority. Counting an
+    // orphan/unverified installer inside a numeric top-N can otherwise delete a verified
+    // rollback that the manifest still advertises.
+    const keepThese = exactKeep ? list.filter((f) => exactKeep.has(f.file_name)) : list.slice(-keep);
+    const dropThese = exactKeep ? list.filter((f) => !exactKeep.has(f.file_name))
+      : list.slice(0, Math.max(0, list.length - keep));
     byChannel[channel] = { total: list.length, keeping: keepThese.length, dropping: dropThese.length };
     kept.push(...keepThese);
     dropped.push(...dropThese);
@@ -151,15 +156,51 @@ async function api(method, path, token) {
   return { status: 429 };
 }
 
-async function allFiles(projectId, packageId, token) {
+async function allFiles(projectId, packageId, token, request = api) {
   let out = [];
   for (let page = 1; page <= 50; page++) {
-    const r = await api('GET', `/api/v4/projects/${projectId}/packages/${packageId}/package_files?per_page=100&page=${page}`, token);
-    if (r.status !== 200 || !Array.isArray(r.json) || !r.json.length) break;
+    const r = await request('GET', `/api/v4/projects/${projectId}/packages/${packageId}/package_files?per_page=100&page=${page}`, token);
+    if (r.status !== 200 || !Array.isArray(r.json)) {
+      throw new Error(`could not list package ${packageId} files page ${page} (HTTP ${r.status})`);
+    }
+    if (!r.json.length) return out;
     out = out.concat(r.json);
-    if (r.json.length < 100) break;
+    if (r.json.length < 100) return out;
   }
-  return out;
+  throw new Error(`package ${packageId} has more than 5000 files; refusing a partial registry view`);
+}
+
+async function allPackages(projectId, token, request = api) {
+  const out = [];
+  for (let page = 1; page <= 50; page++) {
+    const r = await request(
+      'GET', `/api/v4/projects/${projectId}/packages?per_page=100&page=${page}`, token
+    );
+    if (r.status !== 200 || !Array.isArray(r.json)) {
+      throw new Error(`could not list release packages page ${page} (HTTP ${r.status})`);
+    }
+    if (!r.json.length) return out;
+    out.push(...r.json);
+    if (r.json.length < 100) return out;
+  }
+  throw new Error('more than 5000 release packages; refusing a partial registry view');
+}
+
+/** Select the one package addressed by the configured generic-package feed URL. */
+function releasePackage(packages, packageName, packageVersion) {
+  if (!packageName || !packageVersion) {
+    throw new Error('release package name/version are required');
+  }
+  const matches = (Array.isArray(packages) ? packages : []).filter((pkg) =>
+    pkg && pkg.package_type === 'generic' &&
+    pkg.name === packageName && pkg.version === packageVersion
+  );
+  if (matches.length > 1) {
+    throw new Error(
+      `ambiguous generic package ${packageName}/${packageVersion}: ${matches.length} records`
+    );
+  }
+  return matches[0] || null;
 }
 
 /**
@@ -169,34 +210,39 @@ async function allFiles(projectId, packageId, token) {
  * @param {number} [o.keep]     installers per channel
  * @param {boolean} [o.dryRun]  list what would go, delete nothing
  */
-async function prune({ projectId, token, keep = 10, dryRun = false, log = console.log }) {
-  const pkgs = await api('GET', `/api/v4/projects/${projectId}/packages?per_page=100`, token);
-  if (pkgs.status !== 200 || !Array.isArray(pkgs.json) || !pkgs.json.length) {
-    log(`  registry cleanup skipped: could not list packages (HTTP ${pkgs.status})`);
-    return { ok: false, removed: 0 };
+async function prune({
+  projectId, token, packageName, packageVersion, keep = 10, dryRun = false,
+  keepInstallers = null, log = console.log, request = api,
+}) {
+  const packages = await allPackages(projectId, token, request);
+  const pkg = releasePackage(packages, packageName, packageVersion);
+  if (!pkg) {
+    log(`  release package ${packageName}/${packageVersion} is absent; nothing to remove`);
+    return { ok: true, removed: 0, freed: 0 };
   }
-
   let removed = 0;
   let freed = 0;
-  for (const pkg of pkgs.json) {
-    const files = await allFiles(projectId, pkg.id, token);
-    const p = plan(files, keep);
-    for (const ch of ['stable', 'beta']) {
-      const c = p.byChannel[ch];
-      if (c && c.total) log(`  ${ch}: ${c.total} found, keeping ${c.keeping}, removing ${c.dropping}`);
-    }
-    if (!p.remove.length) { log('  nothing to remove'); continue; }
-    if (dryRun) {
-      for (const f of p.remove) log('    would remove ' + f.file_name);
-      removed += p.remove.length;
-      continue;
-    }
-    for (const f of p.remove) {
-      const r = await api('DELETE', `/api/v4/projects/${projectId}/packages/${pkg.id}/package_files/${f.id}`, token);
-      // 404 means somebody already removed it - not a failure worth stopping a release for.
-      if (r.status === 204 || r.status === 200 || r.status === 404) { removed++; freed += f.size || 0; }
-      else log(`    could not remove ${f.file_name} (HTTP ${r.status})`);
-    }
+  const files = await allFiles(projectId, pkg.id, token, request);
+  const p = plan(files, keep, keepInstallers);
+  for (const ch of ['stable', 'beta']) {
+    const c = p.byChannel[ch];
+    if (c && c.total) log(`  ${ch}: ${c.total} found, keeping ${c.keeping}, removing ${c.dropping}`);
+  }
+  if (!p.remove.length) {
+    log('  nothing to remove');
+    return { ok: true, removed: 0, freed: 0 };
+  }
+  if (dryRun) {
+    for (const f of p.remove) log('    would remove ' + f.file_name);
+    return { ok: true, removed: p.remove.length, freed: 0 };
+  }
+  for (const f of p.remove) {
+    const r = await request(
+      'DELETE', `/api/v4/projects/${projectId}/packages/${pkg.id}/package_files/${f.id}`, token
+    );
+    // 404 means somebody already removed it - not a failure worth stopping a release for.
+    if (r.status === 204 || r.status === 200 || r.status === 404) { removed++; freed += f.size || 0; }
+    else log(`    could not remove ${f.file_name} (HTTP ${r.status})`);
   }
   const mb = (freed / 1024 / 1024).toFixed(0);
   log(`  removed ${removed} file(s)${freed ? `, freed ~${mb} MB` : ''}`);
@@ -211,16 +257,20 @@ async function prune({ projectId, token, keep = 10, dryRun = false, log = consol
  * project or read its API. So the release writes the answer down where that token can
  * reach it.
  */
-async function listBuilds({ projectId, token, keep = 10 }) {
-  const pkgs = await api('GET', `/api/v4/projects/${projectId}/packages?per_page=100`, token);
-  if (pkgs.status !== 200 || !Array.isArray(pkgs.json) || !pkgs.json.length) return [];
+async function listBuilds({
+  projectId, token, packageName, packageVersion, request = api,
+}) {
+  const packages = await allPackages(projectId, token, request);
+  const pkg = releasePackage(packages, packageName, packageVersion);
+  if (!pkg) return [];
   const out = [];
-  for (const pkg of pkgs.json) {
-    const files = await allFiles(projectId, pkg.id, token);
-    for (const f of plan(files, keep).keep) {
-      out.push({ version: `${f.v.major}.${f.v.minor}.${f.v.patch}${f.v.pre ? '-' + f.v.pre : ''}`,
-        channel: f.channel, file: f.file_name, size: f.size || 0 });
-    }
+  const files = await allFiles(projectId, pkg.id, token, request);
+  // Return every newest installer. assembleManifest() intersects this with the prior
+  // verified metadata and applies the per-channel cap; unverified orphans cannot consume
+  // a retention slot before that integrity decision.
+  for (const f of plan(files, Number.MAX_SAFE_INTEGER).keep) {
+    out.push({ version: `${f.v.major}.${f.v.minor}.${f.v.patch}${f.v.pre ? '-' + f.v.pre : ''}`,
+      channel: f.channel, file: f.file_name, size: f.size || 0 });
   }
   // Newest first: the list is read top-down and the interesting one is at the top.
   return out.sort((a, b) => compareVersions(
@@ -229,4 +279,6 @@ async function listBuilds({ projectId, token, keep = 10 }) {
   ));
 }
 
-module.exports = { parseVersion, compareVersions, plan, prune, listBuilds };
+module.exports = {
+  parseVersion, compareVersions, plan, prune, listBuilds, allFiles, allPackages, releasePackage,
+};

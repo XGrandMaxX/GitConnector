@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/usage-service.test.js && node test/services.test.js && node test/ipc-mutations.test.js && node test/index-lock-recovery.test.js && node test/git-service-advanced.test.js && node test/working-file-editor.test.js && node test/discard-undo.test.js && node test/conflict-forecast.test.js && node test/handoff-safety.test.js && node test/subject-search.test.js && node test/renderer.test.js",
+    "test": "node test/usage-service.test.js && node test/services.test.js && node test/ipc-mutations.test.js && node test/security-boundaries.test.js && node test/index-lock-recovery.test.js && node test/git-service-advanced.test.js && node test/working-file-editor.test.js && node test/discard-undo.test.js && node test/conflict-forecast.test.js && node test/handoff-safety.test.js && node test/privacy-hardening.test.js && node test/subject-search.test.js && node test/renderer.test.js && node test/update-integrity.test.js && node test/updater-reservation.test.js && node test/release-manifest.test.js && node test/worker-cache.test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "icon": "node build/make-icon.js",

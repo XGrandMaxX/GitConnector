@@ -22,6 +22,9 @@ function defaults() {
     theme: 'dark',
     username: '',
     notifications: true,
+    // Looking up a commit avatar discloses its author email to the repository's GitLab
+    // host. Keep initials unless the user explicitly enables that network lookup.
+    avatarsEnabled: false,
     // Briefly mark the destination row after Stage / Unstage. This is visual feedback only
     // and stays optional for people who prefer a completely still changes list.
     stageMoveHighlight: true,

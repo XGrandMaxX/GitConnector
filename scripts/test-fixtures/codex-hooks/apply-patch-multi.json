@@ -1,0 +1,11 @@
+{
+  "session_id": "fixture-session",
+  "turn_id": "fixture-turn",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "apply_patch",
+  "tool_use_id": "fixture-tool",
+  "cwd": "__REPO__",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: src/free.js\n@@\n-export const free = 1;\n+export const free = 2;\n*** Update File: Assets/Busy.asset\n@@\n-busy: 1\n+busy: 2\n*** Add File: src/new.js\n+export const added = true;\n*** Update File: src/old-name.js\n*** Move to: src/new-name.js\n@@\n-export const oldName = true;\n+export const oldName = false;\n*** Delete File: src/obsolete.js\n*** End Patch"
+  }
+}

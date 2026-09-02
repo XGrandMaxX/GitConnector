@@ -11,6 +11,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { TextDecoder } = require('util');
 const { execFile, spawn } = require('child_process');
+const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security');
 
 const fsp = fs.promises;
 
@@ -3261,8 +3262,20 @@ async function stashPush(repo, files) {
  * work that neither side knows about, and restoring would erase it.
  */
 async function stashConflicts(repo, sha, files) {
+  if (!/^[0-9a-f]{40,64}$/i.test(String(sha || ''))) return [];
   const at = [];
-  for (const f of files || []) {
+  for (const value of files || []) {
+    let f;
+    let full;
+    try {
+      f = normalizeRepoRelative(value);
+      full = resolveRepoRelative(repo, f, { mustExist: false });
+    } catch {
+      // An unsafe path is a conflict by definition: restoring it must require the caller
+      // to stop rather than treating it as clear and reaching the filesystem later.
+      at.push(String(value || ''));
+      continue;
+    }
     // Three places the file can be, and the restore writes over two of them: checkout
     // replaces what is on disk, and the reset that follows replaces what is in the index.
     const [inStash, inIndex, inHead] = await Promise.all([
@@ -3272,8 +3285,8 @@ async function stashConflicts(repo, sha, files) {
     ]);
     let onDisk = null;
     try {
-      if (fs.existsSync(path.join(repo, f))) {
-        onDisk = await out(repo, ['hash-object', '--', path.join(repo, f)]);
+      if (fs.existsSync(full)) {
+        onDisk = await out(repo, ['hash-object', '--', full]);
       }
     } catch { /* unreadable: treat as absent */ }
     // Content that is in NEITHER the stash nor the last commit exists only here, and the
@@ -3296,8 +3309,20 @@ async function stashConflicts(repo, sha, files) {
  * before it was stashed. `checkout` stages it, so it is unstaged again afterwards.
  */
 async function stashRestore(repo, sha, files, { drop = false } = {}) {
-  const list = files && files.length ? files : null;
+  if (!/^[0-9a-f]{40,64}$/i.test(String(sha || ''))) {
+    return { ok: false, stderr: 'invalid stash id' };
+  }
+  let list = files && files.length ? files : null;
   if (!list) return { ok: false, stderr: 'nothing to restore' };
+  try {
+    list = list.map((value) => {
+      const relative = normalizeRepoRelative(value);
+      resolveRepoRelative(repo, relative, { mustExist: false });
+      return relative;
+    });
+  } catch (error) {
+    return { ok: false, stderr: `unsafe stash path: ${String(error && error.message || error)}` };
+  }
   // Which snapshot holds each path. A file that was DELETED when the entry was made is
   // in none of them, and one such path used to fail the whole checkout - it is atomic,
   // so the ordinary modifications beside it were not restored either, and the entry
@@ -3321,7 +3346,8 @@ async function stashRestore(repo, sha, files, { drop = false } = {}) {
     }
     // The entry records this file as gone, so restoring it means removing it here.
     try {
-      fs.rmSync(path.join(repo, f), { force: true });
+      const full = resolveRepoRelative(repo, f, { mustExist: false });
+      fs.rmSync(full, { force: true });
       await runGitMut(repo, ['reset', '-q', 'HEAD', '--', `:(literal)${f}`]);
       restored.push(f);
     } catch (e) {

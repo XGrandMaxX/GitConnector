@@ -702,6 +702,7 @@ function openSettings() {
   paintSettingsProfile();
   paintSettingsProject();
   $('set-notif').checked = appCfg.notifications !== false;
+  $('set-avatars').checked = appCfg.avatarsEnabled === true;
   $('set-autostart').checked = appCfg.autoStart !== false;
   $('set-stage-move-highlight').checked = appCfg.stageMoveHighlight !== false;
   // Per-project, so it is only meaningful with a repo open.
@@ -709,6 +710,10 @@ function openSettings() {
   const cur = state.overview && state.overview.coordination;
   ign.value = cur && cur.lockIgnore ? cur.lockIgnore.join('\n') : '';
   ign.disabled = !state.repo;
+  $('set-autoclaim-local').checked = !!(cur && cur.autoClaimLocalChanges === true);
+  $('set-share-wip').checked = !!(cur && cur.publishWorkingCopy === true);
+  $('set-autoclaim-local').disabled = !state.repo;
+  $('set-share-wip').disabled = !state.repo;
   showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
   refreshVersionRow();
@@ -788,6 +793,7 @@ async function saveSettings() {
   const updateChannel = chanBtn ? chanBtn.dataset.channel : 'stable';
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
+  const avatarsEnabled = $('set-avatars').checked;
   const autoStart = $('set-autostart').checked;
   const stageMoveHighlight = $('set-stage-move-highlight').checked;
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
@@ -799,9 +805,9 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, autoStart, stageMoveHighlight, textScale, language, updateChannel });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, textScale, language, updateChannel });
     if (!stageMoveHighlight) clearStageMoveHighlights();
-    if (state.repo) await saveIgnore({ quiet: true });
+    if (state.repo) await saveProjectPrivacy({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
     applyLanguage(language);
@@ -1377,12 +1383,11 @@ function maybeAutoClaim() {
   // longer coordinate with. Existing working-tree changes remain visible and untouched.
   if (repositoryAccessDenied()) return;
   const c = state.overview.coordination;
-  if (!c || c.autoClaimLocalChanges === false) return;
+  if (!c || c.autoClaimLocalChanges !== true) return;
   const s = state.overview.status;
   const changed = [
     ...s.staged.map((f) => f.path),
     ...s.unstaged.map((f) => f.path),
-    ...s.untracked,
     ...s.conflicted,
   ];
   const seen = new Set();
@@ -7742,7 +7747,11 @@ async function renderCoord() {
   if (!c || !c.initialized) {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
-    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(c.owner)}</b>`;
+    const privacy = t('coord.privacyState', {
+      claim: t(c.autoClaimLocalChanges === true ? 'coord.on' : 'coord.off'),
+      preview: t(c.publishWorkingCopy === true ? 'coord.on' : 'coord.off'),
+    });
+    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(c.owner)}</b> · ${esc(privacy)}`;
     $('policy-select').value = c.policy;
     fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
   }
@@ -7889,20 +7898,24 @@ function paintAgentRows(hostId, list) {
   if (!host) return;
   host.innerHTML = '';
   for (const a of list) {
+    const configured = a.configured === undefined ? !!a.installed : !!a.configured;
+    const stateLabel = configured
+      ? (a.installed ? t('setup.configured') : t('setup.needsAttention'))
+      : (a.detected ? t('setup.found') : t('setup.notFound'));
     const row = document.createElement('div');
     row.className = 'setup-agent' + (a.installed ? ' on' : '') + (a.detected ? '' : ' absent');
     row.innerHTML = '<span class="sa-name">' + esc(a.label) + '</span>' +
       '<span class="sa-state">' +
-      esc(a.installed ? t('setup.connected') : a.detected ? t('setup.found') : t('setup.notFound')) +
+      esc(stateLabel) +
       '</span>';
     const b = document.createElement('button');
-    b.className = a.installed ? '' : 'accent';
-    b.textContent = a.installed ? t('setup.disconnect') : t('setup.connect');
-    b.disabled = !a.detected && !a.installed;
+    b.className = configured ? '' : 'accent';
+    b.textContent = configured ? t('setup.disconnect') : t('setup.connect');
+    b.disabled = !a.detected && !configured;
     b.onclick = () => withBusy(async () => {
-      const r = await invoke(a.installed ? 'agents:uninstall' : 'agents:install', { id: a.id });
+      const r = await invoke(configured ? 'agents:uninstall' : 'agents:install', { id: a.id });
       if (!r || r.ok === false) { toast((r && r.error) || t('setup.failed'), 'err'); return; }
-      toast(t(a.installed ? 'setup.disconnected' : 'setup.connectedToast', { name: a.label }), 'ok');
+      toast(t(configured ? 'setup.disconnected' : 'setup.connectedToast', { name: a.label }), 'ok');
       await renderSetupAgents();
       await enforceGate();
       renderClaudeUsage().catch(() => {});
@@ -7948,10 +7961,16 @@ function applyCoordAvailability(any) {
   // Leaving someone stranded on a view that no longer works would be worse than moving them.
   if (!any && state.view === "coord") setView("changes");
 }
-async function saveIgnore({ quiet = false } = {}) {
+async function saveProjectPrivacy({ quiet = false } = {}) {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
   await invoke('lock:setConfig', { repo: state.repo, key: 'lockIgnore', value: patterns });
-  if (!quiet) toast('Ignore list saved', 'ok');
+  const autoClaimLocalChanges = $('set-autoclaim-local').checked;
+  const publishWorkingCopy = $('set-share-wip').checked;
+  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimLocalChanges', value: autoClaimLocalChanges });
+  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimLocalChangesConsent', value: autoClaimLocalChanges });
+  await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopy', value: publishWorkingCopy });
+  await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopyConsent', value: publishWorkingCopy });
+  if (!quiet) toast('Project privacy settings saved', 'ok');
   await refreshActive();
 }
 /** "a/b/c.cs" -> { dir: "a/b/", name: "c.cs" } so each part can be styled separately. */
@@ -8120,7 +8139,15 @@ function runClaim(files, full) {
   }
   if (state.view === 'changes') renderChanges();
   setBusy(true);
-  invoke('lock:claim', { repo: state.repo, files, note: 'via desktop', full: full === true })
+  return invoke('lock:claim', { repo: state.repo, files, note: 'via desktop', full: full === true })
+    .then((res) => {
+      const failed = ((res && res.result) || []).filter((row) => row && row.ok === false);
+      if (failed.length) {
+        const one = failed[0];
+        toast(`Lock conflict: ${one.path}${one.reason ? ` (${one.reason})` : ''}`, 'err');
+      }
+      return res;
+    })
     .catch(() => toast('Lock failed - will retry on next sync', 'err'))
     .finally(async () => {
       setBusy(false);

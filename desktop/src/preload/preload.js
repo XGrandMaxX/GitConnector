@@ -7,9 +7,55 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('api', {
-  // Request/response to a main-process handler. Returns { ok, data } | { ok:false, error }.
-  invoke: (channel, payload) => ipcRenderer.invoke(channel, payload),
+// This is a capability list, not a channel pass-through. A compromised renderer cannot
+// reach a newly added or Electron-internal handler merely by knowing its string name.
+const INVOKE_CHANNELS = new Set([
+  'agents:install', 'agents:status', 'agents:uninstall', 'ai:usage',
+  'app:avatars', 'app:getSettings', 'app:openExternal', 'app:readFile', 'app:reveal',
+  'app:setSettings', 'app:titleBarTheme', 'app:version', 'app:whatsNew',
+  'claude:install', 'claude:status', 'claude:uninstall',
+  'git:addRemote', 'git:aheadBehind', 'git:apply', 'git:applyLines', 'git:blobBase64',
+  'git:branchInfo', 'git:branches', 'git:cancelWorkingSymbol', 'git:checkout',
+  'git:checkoutRemote', 'git:commit', 'git:commitDetail', 'git:commitFileDiff',
+  'git:commitFiles', 'git:conflictInfo', 'git:createBranch', 'git:deleteBranch',
+  'git:deleteRemoteBranch', 'git:diff', 'git:discard', 'git:fetch', 'git:fileAtCommit',
+  'git:findWorkingSymbol', 'git:fullFile', 'git:lockedFileDiff', 'git:log', 'git:pull',
+  'git:push', 'git:readWorkingFile', 'git:recoverIndexLock', 'git:remoteBranches',
+  'git:remoteHasRegistry', 'git:remoteInfo', 'git:remotes', 'git:renameBranch',
+  'git:resolveConflict', 'git:run', 'git:setRemoteUrl', 'git:stage', 'git:stashConflicts',
+  'git:stashDrop', 'git:stashList', 'git:stashPush', 'git:stashRestore', 'git:stashes',
+  'git:status', 'git:subjects', 'git:tags', 'git:testRemote', 'git:treeFiles',
+  'git:undoDiscard', 'git:unstage', 'git:wipRead', 'git:writeWorkingFile',
+  'hidden:hide', 'hidden:ignore', 'hidden:info', 'hidden:list', 'hidden:read',
+  'hidden:remove', 'hidden:unhide',
+  'hooks:autoInstall', 'hooks:install', 'hooks:optOut', 'hooks:status', 'hooks:uninstall',
+  'lock:announceRemoteMove', 'lock:autoClaim', 'lock:claim', 'lock:clearRemoteMove',
+  'lock:dequeue', 'lock:enqueue', 'lock:forceRelease', 'lock:forceReleaseOwner',
+  'lock:getConfig', 'lock:handoff', 'lock:handoffPreview', 'lock:handoffSend',
+  'lock:incoming', 'lock:init', 'lock:map', 'lock:receive', 'lock:release',
+  'lock:renameOwner', 'lock:rulesGet', 'lock:rulesSet', 'lock:setConfig',
+  'lock:setIntegrationBranch', 'lock:summary', 'lock:sync', 'lock:undoReceive',
+  'repo:forecast', 'repo:localOverview', 'repo:overview',
+  'repos:add', 'repos:importFork', 'repos:list', 'repos:radar', 'repos:readFork',
+  'repos:remove', 'repos:reorder',
+  'update:builds', 'update:check', 'update:download', 'update:install',
+  'update:installBuild', 'update:state',
+]);
+const EVENT_CHANNELS = new Set([
+  'coord:pushRefused', 'repo:changed', 'update:available', 'update:downloaded',
+  'update:progress', 'update:state', 'update:waiting',
+]);
+
+function invoke(channel, payload) {
+  if (!INVOKE_CHANNELS.has(channel)) {
+    return Promise.reject(new Error(`IPC channel is not available: ${String(channel)}`));
+  }
+  return ipcRenderer.invoke(channel, payload);
+}
+
+contextBridge.exposeInMainWorld('api', Object.freeze({
+  // Request/response to an explicitly allowed main-process handler.
+  invoke,
 
   // Pick a folder via the native dialog.
   pickFolder: () => ipcRenderer.invoke('app:pickFolder'),
@@ -20,10 +66,9 @@ contextBridge.exposeInMainWorld('api', {
 
   // Subscribe to main-process events (e.g. background lock updates).
   on: (channel, cb) => {
-    const allowed = ['repo:changed', 'update:available', 'update:downloaded', 'update:progress', 'update:state', 'update:waiting'];
-    if (!allowed.includes(channel)) return () => {};
+    if (!EVENT_CHANNELS.has(channel) || typeof cb !== 'function') return () => {};
     const listener = (_e, data) => cb(data);
     ipcRenderer.on(channel, listener);
     return () => ipcRenderer.removeListener(channel, listener);
   },
-});
+}));

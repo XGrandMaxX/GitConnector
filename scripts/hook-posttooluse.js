@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * PostToolUse hook (matches Edit|Write|MultiEdit|NotebookEdit).
+ * PostToolUse hook (matches Claude edit tools and Codex apply_patch).
  * After an edit lands, record our claim so others coordinate:
  *   - "lite" files: store the line ranges we changed (git hunks vs base). Others only
  *     block if THEIR edit overlaps these lines. Cleared when the file returns to base.
@@ -11,6 +11,7 @@
  */
 
 const H = require('./hook-common');
+const patchJournal = require('./apply-patch-journal');
 
 function main() {
   const input = H.readInput();
@@ -18,54 +19,167 @@ function main() {
   if (!ctx) process.exit(0);
   const { root, cfg, store } = ctx;
 
-  const raw = H.targetPath(input);
-  if (!raw) process.exit(0);
-  const rel = H.util.toRepoRel(root, raw);
-  if (H.util.isOutsideRepo(rel) || rel.startsWith('.claude-connector/')) process.exit(0);
-  if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) process.exit(0);
+  const parsed = H.targetPaths(input);
+  if (!parsed.ok) process.exit(0); // PreToolUse rejects malformed apply_patch payloads
+  if (H.isApplyPatch(input) && parsed.environmentId) process.exit(0); // PreToolUse cannot verify this environment
+  const handled = new Map();
+  for (const target of parsed.targets) {
+    const resolved = H.targetRepoRels(root, input, target.path);
+    if (!resolved.ok) continue; // PreToolUse rejects unsafe paths before they run
+    for (const rel of resolved.rels) {
+      if (handled.has(rel)) continue;
+      if (rel.startsWith('.claude-connector/')) continue;
+      if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) continue;
+      handled.set(rel, target);
+    }
+  }
+  let rels = [...handled.keys()];
+  const journalEntry = H.isApplyPatch(input) ? patchJournal.load(root, input) : null;
+  // Older/untrusted installations may run Post without our corresponding Pre journal. In
+  // that case an explicit failure gives us no safe pre-image comparison, so retain the old
+  // no-claim behavior. With a journal, partial writes are measurable and must be recovered.
+  if (H.applyPatchFailed(input) && !journalEntry) process.exit(0);
+  if (journalEntry) {
+    const handledSet = new Set(rels);
+    rels = patchJournal.changed(root, journalEntry).filter((rel) => handledSet.has(rel));
+  }
+  const result = commitTargets(root, cfg, store, rels);
+  if (journalEntry && !result.error && !result.skipped.length) patchJournal.remove(root, input);
+  process.exit(0);
+}
 
-  if (H.locks.lockModeFor(rel, cfg) === 'lite') return liteUpdate(root, cfg, store, rel);
-  return fileUpdate(root, cfg, store, rel);
+/** Build and publish one coherent PostToolUse target set. */
+function commitTargets(root, cfg, store, rels) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Guard only the deterministic records that informed this target decision. GitStore checks
+    // these OIDs again on every ref-CAS retry, so unrelated desktop writes can coexist while a
+    // new owner/queue state on one of OUR targets restarts the complete classification.
+    const decisionOids = captureTargetOids(store, cfg, rels);
+    // Unity asset/.meta ownership includes legacy records whose exact paths cannot all be
+    // predicted. For those targets, guard the complete registry snapshot as well.
+    const decisionTip = rels.some((rel) => H.locks.relatedCoordinationPaths(rel).length)
+      ? store.captureSnapshotTip()
+      : null;
+    const { pending, unresolved } = buildPending(root, cfg, store, rels);
+    if (!pending.size) {
+      if (sameTargetOids(decisionOids, captureTargetOids(store, cfg, rels)) &&
+          (!decisionTip || store.localTip() === decisionTip)) {
+        return { applied: [], skipped: unresolved.slice(), unresolved };
+      }
+      continue;
+    }
+    try {
+      const result = writeBatch(store, pending, cfg, decisionOids, decisionTip);
+      if (!result.skipped.length || result.applied.length) {
+        return unresolved.length
+          ? { ...result, skipped: [...result.skipped, ...unresolved], unresolved }
+          : result;
+      }
+    } catch {
+      return { applied: [], skipped: [...pending.keys()], error: true };
+    }
+  }
+  return { applied: [], skipped: rels.slice(), aborted: 'target-state-changed' };
+}
+
+function buildPending(root, cfg, store, rels) {
+  const pending = new Map();
+  const unresolved = [];
+  // The batch precomputation turns the file-mode path from several git processes per target
+  // into a handful for the complete apply_patch call. It also gives us an observable post-
+  // condition: a free/stale path is auto-claimed only when it actually diverges from the
+  // shared branch. Codex versions that provide no reliable success bit can therefore not
+  // phantom-claim a clean target after a failed patch.
+  const pre = H.locks.gcPrecomp(root, cfg, rels);
+  for (const rel of rels) {
+    // Never create split ownership across a Unity asset/.meta pair. PreToolUse already
+    // refused this under defer; overwrite/ask may have proceeded, but the foreign claim
+    // remains authoritative until an explicit takeover/release.
+    const paired = H.locks.relatedCoordinationPaths(rel).some((related) =>
+      H.locks.foreignClaimOnPath(store, cfg, related, root));
+    if (paired) {
+      unresolved.push(rel);
+      continue;
+    }
+    const changes = H.locks.lockModeFor(rel, cfg) === 'lite'
+      ? liteUpdate(root, cfg, store, rel)
+      : fileUpdate(root, cfg, store, rel, pre);
+    if (changes === null) {
+      unresolved.push(rel);
+      continue;
+    }
+    for (const change of changes) pending.set(change.path, change);
+  }
+  return { pending, unresolved };
+}
+
+function captureTargetOids(store, cfg, rels) {
+  const paths = new Set();
+  for (const rel of rels) {
+    paths.add(H.locks.lockStorePath(rel));
+    paths.add(H.queue.queueStorePath(rel, cfg.owner));
+    paths.add(H.locks.regionStorePath(rel, cfg.owner));
+  }
+  return [...paths].sort().map((p) => ({ path: p, oid: store.readVersioned(p).oid }));
+}
+
+function sameTargetOids(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Recover partial failed patches for which Codex emitted no PostToolUse event. */
+function recoverJournals(root, cfg, store, { sessionId = null, minAgeMs = 0 } = {}) {
+  const now = Date.now();
+  for (const { file, entry } of patchJournal.list(root)) {
+    // Stops are session-scoped: a second Codex session must not consume a journal while
+    // the first session's patch is still running. SessionStart has no predecessor identity,
+    // so it recovers only entries old enough that they cannot plausibly be in flight.
+    if (sessionId && entry.sessionId !== sessionId) continue;
+    if (!sessionId && now - Date.parse(entry.createdAt || 0) < minAgeMs) continue;
+    const rels = patchJournal.changed(root, entry);
+    const result = commitTargets(root, cfg, store, rels);
+    if (!result.error && !result.skipped.length) patchJournal.removeFile(file);
+}
 }
 
 function liteUpdate(root, cfg, store, rel) {
   const hunks = H.locks.fileHunks(root, cfg, rel);
   const existing = H.locks.ownRegionRecord(store, rel, cfg.owner);
   const spath = H.locks.regionStorePath(rel, cfg.owner);
+  if (hunks === null) process.exit(0); // diff error: preserve any existing claim
   if (!hunks.length) {
     // back to base -> retire our region claim (tombstone survives union merge)
     if (existing && existing.status === 'active') {
-      put(store, cfg, spath, H.locks.tombstoneRecord(existing), `region release ${rel}`);
+      return changesFor(cfg, store, spath, H.locks.tombstoneRecord(existing));
     }
-    process.exit(0);
+    return [];
   }
   if (existing && existing.status === 'active' && JSON.stringify(existing.regions) === JSON.stringify(hunks)) {
-    process.exit(0); // unchanged
+    return []; // unchanged
   }
   const rec = H.locks.makeRegionRecord(root, cfg, rel, hunks, {
     createdAt: existing ? existing.createdAt : undefined,
   });
-  put(store, cfg, spath, rec, `region claim ${rel} (${hunks.length} range(s))`);
-  process.exit(0);
+  return changesFor(cfg, store, spath, rec);
 }
 
-function fileUpdate(root, cfg, store, rel) {
-  const { state, lock } = H.locks.classify(store, cfg, rel);
+function fileUpdate(root, cfg, store, rel, pre) {
+  const { state, lock } = H.locks.classify(store, cfg, rel, root);
   if (state === 'self') {
-    refresh(root, cfg, store, rel, lock);
+    return refresh(root, cfg, store, rel, lock, pre);
   } else if (state === 'busy') {
-    process.exit(0); // someone else's active lock (we got here via overwrite/ask) - respect it
-  } else if (cfg.autoClaimOnEdit) {
+    return null; // respect it, but keep the pre-image journal until that path can be claimed
+  } else if (cfg.autoClaimOnEdit && H.locks.divergesFromShared(root, cfg, rel, pre)) {
     const displaced = state === 'stale' && lock ? { owner: lock.owner, branch: lock.branch } : null;
-    write(root, cfg, store, rel, null, state === 'stale' ? 'takeover' : 'auto-edit', displaced);
+    return write(root, cfg, store, rel, null, state === 'stale' ? 'takeover' : 'auto-edit', displaced, pre);
   }
-  process.exit(0);
+  return [];
 }
 
-function refresh(root, cfg, store, rel, lock) {
-  const wh = H.util.workingBlobHash(root, rel);
-  const diverged = !lock.everDiverged && H.locks.divergesFromShared(root, cfg, rel);
-  if (wh === lock.workingHash && !diverged) return;
+function refresh(root, cfg, store, rel, lock, pre) {
+  const wh = pre && pre.working.has(rel) ? pre.working.get(rel) : H.util.workingBlobHash(root, rel);
+  const diverged = !lock.everDiverged && H.locks.divergesFromShared(root, cfg, rel, pre);
+  if (wh === lock.workingHash && !diverged) return [];
   lock.workingHash = wh;
   if (diverged) {
     lock.everDiverged = true;
@@ -74,37 +188,47 @@ function refresh(root, cfg, store, rel, lock) {
     if (wh) lock.divergedBlob = wh;
   }
   lock.updatedAt = H.util.nowIso();
-  put(store, cfg, H.locks.lockStorePath(rel), lock, `update ${rel}`);
+  return changesFor(cfg, store, H.locks.lockStorePath(rel), lock);
 }
 
-function write(root, cfg, store, rel, existing, origin, displaced) {
+function write(root, cfg, store, rel, existing, origin, displaced, pre) {
   const rec = H.locks.makeClaimRecord(root, cfg, rel, {
     origin,
     createdAt: existing ? existing.createdAt : undefined,
     note: existing ? existing.note : '',
     everDiverged: existing ? existing.everDiverged : false,
-  });
+  }, pre);
   if (displaced) rec.displaced = displaced;
-  put(store, cfg, H.locks.lockStorePath(rel), rec, `auto-claim ${rel}`);
+  return changesFor(cfg, store, H.locks.lockStorePath(rel), rec);
 }
 
-function put(store, cfg, spath, rec, msg) {
+function changesFor(cfg, store, spath, rec) {
+  const changes = [{ path: spath, content: JSON.stringify(rec, null, 2) + '\n' }];
+  // We are editing the file, so we are no longer waiting for it - retire our queue entry
+  // in the SAME batch as every claim made by this tool call.
+  if (rec.status === 'active') {
+    try {
+      changes.push(...H.queue.dequeue(cfg, store, rec.path));
+    } catch { /* queue is best effort */ }
+  }
+  return changes;
+}
+
+function writeBatch(store, pending, cfg, decisionOids, decisionTip = null) {
+  const guarded = [...pending.values()].map((change) => ({
+    ...change,
+    expectedOids: decisionOids,
+    ...(decisionTip ? { expectedTip: decisionTip } : {}),
+  }));
+  return store.write(guarded, `connector: auto-claim ${pending.size} change(s) by ${cfg.owner}`, { details: true });
+}
+
+if (require.main === module) {
   try {
-    const changes = [{ path: spath, content: JSON.stringify(rec, null, 2) + '\n' }];
-    // We are editing the file, so we are no longer waiting for it - retire our queue
-    // entry in the SAME commit as the claim (one registry write, no window where we
-    // appear both to hold and to be waiting for the same path).
-    if (rec.status === 'active') {
-      try {
-        changes.push(...H.queue.dequeue(cfg, store, rec.path));
-      } catch { /* queue is best effort */ }
-    }
-    store.write(changes, `connector: ${msg} by ${cfg.owner}`);
-  } catch { /* best-effort */ }
+    main();
+  } catch {
+    process.exit(0);
+  }
 }
 
-try {
-  main();
-} catch {
-  process.exit(0);
-}
+module.exports = { main, writeBatch, commitTargets, captureTargetOids, recoverJournals };

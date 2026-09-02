@@ -149,6 +149,47 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
 
 const WHOLE_RANGE = { s: 1, e: 1e9 };
 
+/**
+ * Unity treats an asset under Assets/ and its adjacent .meta file as one logical
+ * object. Keep the helper in the shared engine so the CLI, hooks and desktop do
+ * not each invent a slightly different definition of the pair.
+ */
+function coordinationUnitPaths(relPath) {
+  const rel = String(relPath || '').replace(/\\/g, '/');
+  const lower = rel.toLowerCase();
+  if (!(lower === 'assets' || lower.startsWith('assets/'))) return [rel];
+  if (lower.endsWith('.meta')) return [rel.slice(0, -5), rel];
+  return [rel, `${rel}.meta`];
+}
+
+function relatedCoordinationPaths(relPath) {
+  return coordinationUnitPaths(relPath).filter((p) => p !== String(relPath || '').replace(/\\/g, '/'));
+}
+
+/** Integration-branch identity used as the coordinate system for line claims. */
+function regionBaseline(root, cfg, relPath) {
+  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
+  const ref = refExists(root, intRef) ? intRef : 'HEAD';
+  const r = runGit(['rev-parse', '--verify', ref], { cwd: root });
+  return {
+    ref,
+    sha: r.ok ? r.stdout.trim() : null,
+    // The file blob is the actual line-number coordinate system. Keep the commit
+    // too for diagnostics, but do not reject two commits that changed unrelated files.
+    blob: relPath ? blobAtRev(root, ref, relPath) : null,
+  };
+}
+
+function taggedRegions(regions, baseline) {
+  const out = regions;
+  Object.defineProperties(out, {
+    baselineRef: { value: baseline.ref, enumerable: false },
+    baselineSha: { value: baseline.sha, enumerable: false },
+    baselineBlob: { value: baseline.blob, enumerable: false },
+  });
+  return out;
+}
+
 /** Simple glob -> RegExp (`*` within a segment, `**` across; no-slash pattern -> basename). */
 function globToRe(glob) {
   let re = '';
@@ -172,6 +213,11 @@ function matchesIgnore(relPath, patterns) {
 
 /** How a file should be coordinated: 'ignore' | 'lite' (line-level) | 'file' (whole). */
 function lockModeFor(relPath, cfg) {
+  // A Unity asset and its .meta sidecar share one arbitration key. Treat the unit as
+  // whole-file even when the asset's extension is normally mergeable: a line claim on
+  // the asset and a simultaneous whole claim on the .meta would otherwise publish to
+  // different records and split ownership of one Unity object.
+  if (relatedCoordinationPaths(relPath).length) return 'file';
   const dot = relPath.lastIndexOf('.');
   const ext = dot >= 0 ? relPath.slice(dot).toLowerCase() : '';
   const lite = (cfg.liteLockTypes || []).map((x) => x.toLowerCase());
@@ -198,15 +244,19 @@ function anyOverlap(range, ranges) {
  * machines and overlap == a real git merge conflict.
  */
 function fileHunks(root, cfg, relPath) {
-  const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
-  const base = refExists(root, intRef) ? intRef : 'HEAD';
+  const baseline = regionBaseline(root, cfg, relPath);
+  const base = baseline.ref;
   const baseBlob = blobAtRev(root, base, relPath);
+  baseline.blob = baseBlob;
   if (baseBlob === null) {
     // Not on base: a brand-new file -> treat as the whole file.
-    return workingBlobHash(root, relPath) !== null ? [{ ...WHOLE_RANGE }] : [];
+    return taggedRegions(workingBlobHash(root, relPath) !== null ? [{ ...WHOLE_RANGE }] : [], baseline);
   }
-  const r = runGit(['diff', '--unified=0', base, '--', relPath], { cwd: root });
-  if (!r.ok || !r.stdout) return [];
+  const r = runGit(['diff', '--unified=0', base, '--', `:(literal)${relPath}`], { cwd: root });
+  // null means "could not answer". It must never be confused with [] (proved no
+  // differences), because GC interprets [] as permission to release a claim.
+  if (!r.ok) return null;
+  if (!r.stdout) return taggedRegions([], baseline);
   const ranges = [];
   for (const line of r.stdout.split('\n')) {
     const m = /^@@ -(\d+)(?:,(\d+))? /.exec(line);
@@ -215,7 +265,7 @@ function fileHunks(root, cfg, relPath) {
     const cnt = m[2] != null ? parseInt(m[2], 10) : 1;
     ranges.push({ s, e: cnt === 0 ? s : s + cnt - 1 }); // cnt 0 = insertion at line s
   }
-  return ranges;
+  return taggedRegions(ranges, baseline);
 }
 
 /**
@@ -237,8 +287,9 @@ function workingRangeToBase(root, cfg, relPath, range) {
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   const base = refExists(root, intRef) ? intRef : 'HEAD';
   if (blobAtRev(root, base, relPath) === null) return { ...range }; // new file: whole-file anyway
-  const r = runGit(['diff', '--unified=0', base, '--', relPath], { cwd: root });
-  if (!r.ok || !r.stdout) return { ...range }; // identical to base -> same axis
+  const r = runGit(['diff', '--unified=0', base, '--', `:(literal)${relPath}`], { cwd: root });
+  if (!r.ok) return { ...WHOLE_RANGE }; // unknown mapping -> conservatively overlap
+  if (!r.stdout) return { ...range }; // identical to base -> same axis
   const hunks = [];
   for (const line of r.stdout.split('\n')) {
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? /.exec(line);
@@ -307,6 +358,9 @@ function ownRegionRecord(store, relPath, owner) {
 
 function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
   const now = nowIso();
+  const baseline = regions && regions.baselineSha !== undefined
+    ? { ref: regions.baselineRef, sha: regions.baselineSha, blob: regions.baselineBlob }
+    : regionBaseline(root, cfg, relPath);
   return {
     path: relPath,
     owner: cfg.owner,
@@ -317,6 +371,11 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
     // copy disagrees is visible: they hold every lock forever, and until now the only
     // symptom was somebody else asking why a file never freed.
     integrationBranch: cfg.integrationBranch || null,
+    // Line numbers only have meaning on the exact base commit that produced them.
+    // A branch name is insufficient: two machines can have different origin/dev tips.
+    baselineRef: baseline.ref || null,
+    baselineSha: baseline.sha || null,
+    baselineBlob: baseline.blob || null,
     note: opts.note || '',
     origin: opts.origin || 'auto-edit',
     status: 'active',
@@ -358,11 +417,60 @@ function classifyRegionEdit(store, cfg, relPath, targetRange, root, inactiveOwne
     if (isExpired(rec, cfg.ttlHours)) continue;
     // Their work reached the server, so these lines are no longer anybody's to hold.
     if (claimSettledElsewhere(root, cfg, rec)) continue;
+    if (root && (rec.baselineBlob || rec.baselineSha)) {
+      const ours = regionBaseline(root, cfg, relPath);
+      const sameAxis = rec.baselineBlob != null
+        ? ours.blob === rec.baselineBlob
+        : ours.sha && ours.sha === rec.baselineSha;
+      if (!sameAxis) {
+        return {
+          conflict: true,
+          owner: rec.owner,
+          kind: 'baseline',
+          at: rec.regions || [],
+          baseline: rec.baselineSha,
+          localBaseline: ours.sha,
+          baselineBlob: rec.baselineBlob || null,
+          localBaselineBlob: ours.blob || null,
+        };
+      }
+    }
     if (anyOverlap(targetRange, rec.regions || [])) {
       return { conflict: true, owner: rec.owner, kind: 'region', at: rec.regions };
     }
   }
   return { conflict: false, advisory };
+}
+
+/**
+ * Any active foreign ownership record on exactly one path. Unlike classify(),
+ * advisory line claims count: when checking the other half of a Unity pair, even
+ * non-overlapping lines belong to the same logical asset transaction.
+ */
+function foreignClaimOnPath(store, cfg, relPath, root, inactiveOwners = null) {
+  for (const whole of wholeClaimRecords(store, relPath)) {
+    if (
+      whole.status === 'active' && whole.owner !== cfg.owner &&
+      !(inactiveOwners && inactiveOwners.has(whole.owner)) &&
+      !isExpired(whole, cfg.ttlHours) &&
+      !claimSettledElsewhere(root, cfg, whole)
+    ) return whole;
+  }
+  for (const rec of otherRegionRecords(store, relPath, cfg.owner, inactiveOwners)) {
+    if (isExpired(rec, cfg.ttlHours)) continue;
+    if (claimSettledElsewhere(root, cfg, rec)) continue;
+    return rec;
+  }
+  return null;
+}
+
+/** Foreign claim on this path or either member of its Unity asset/.meta unit. */
+function coordinationConflict(store, cfg, relPath, root, inactiveOwners = null) {
+  for (const p of coordinationUnitPaths(relPath)) {
+    const lock = foreignClaimOnPath(store, cfg, p, root, inactiveOwners);
+    if (lock) return { conflict: true, owner: lock.owner, lock, claimPath: p, related: p !== relPath };
+  }
+  return { conflict: false, owner: null, lock: null, claimPath: null, related: false };
 }
 
 /**
@@ -396,8 +504,52 @@ function divergesFromShared(root, cfg, relPath, pre) {
   return !unchangedVsRev(root, baselineRev, relPath);
 }
 
-function lockStorePath(repoRelPath) {
+function directLockStorePath(repoRelPath) {
   return `locks/${pathKey(repoRelPath)}.json`;
+}
+
+function lockStorePath(repoRelPath) {
+  // Both halves of a Unity unit must contend on the same compare-and-swap key. The
+  // asset path is canonical, so existing asset-side records remain fully compatible;
+  // getLock/foreignClaimOnPath also read the legacy meta-only key during migration.
+  return directLockStorePath(coordinationUnitPaths(repoRelPath)[0]);
+}
+
+function lockStorePaths(repoRelPath) {
+  return [...new Set([lockStorePath(repoRelPath), directLockStorePath(repoRelPath)])];
+}
+
+function recordStorePath(rec) {
+  return rec && rec._storePath ? rec._storePath : lockStorePath(rec && rec.path);
+}
+
+function parseStoredLock(store, storePath) {
+  const versioned = typeof store.readVersioned === 'function'
+    ? store.readVersioned(storePath)
+    : { content: store.read(storePath), oid: null };
+  if (!versioned.content) return null;
+  try {
+    const rec = JSON.parse(versioned.content);
+    Object.defineProperty(rec, '_storePath', {
+      value: storePath,
+      enumerable: false,
+      configurable: false,
+    });
+    if (versioned.oid) {
+      Object.defineProperty(rec, '_storeOid', {
+        value: versioned.oid,
+        enumerable: false,
+        configurable: false,
+      });
+    }
+    return rec;
+  } catch {
+    return null;
+  }
+}
+
+function wholeClaimRecords(store, repoRelPath) {
+  return lockStorePaths(repoRelPath).map((p) => parseStoredLock(store, p)).filter(Boolean);
 }
 
 /**
@@ -426,27 +578,8 @@ function isExpired(rec, viewerTtlHours) {
 function allLocks(store) {
   const out = [];
   for (const p of store.listPrefix('locks/')) {
-    const versioned = typeof store.readVersioned === 'function'
-      ? store.readVersioned(p)
-      : { content: store.read(p), oid: null };
-    const raw = versioned.content;
-    if (!raw) continue;
-    try {
-      const rec = JSON.parse(raw);
-      // Internal snapshot metadata must never leak into the JSON record. GC passes the oid
-      // back as an expected version so a decision about this record cannot overwrite a newer
-      // claim that appeared while Git checks were running.
-      if (versioned.oid) {
-        Object.defineProperty(rec, '_storeOid', {
-          value: versioned.oid,
-          enumerable: false,
-          configurable: false,
-        });
-      }
-      out.push(rec);
-    } catch {
-      /* skip corrupt record */
-    }
+    const rec = parseStoredLock(store, p);
+    if (rec) out.push(rec);
   }
   return out;
 }
@@ -478,22 +611,24 @@ function expirySeconds(rec, store) {
 }
 
 function locksIndexChange(store, pendingChanges) {
+  // Apply pending writes by their registry key first. Unity asset and .meta claims share
+  // one key, so a new meta record replaces the prior asset record even though rec.path
+  // differs. Keying this intermediate view by rec.path would leave the overwritten owner
+  // behind in the shell-hook index.
+  const byStorePath = new Map();
+  for (const rec of allLocks(store)) byStorePath.set(recordStorePath(rec), rec);
+  for (const ch of pendingChanges || []) {
+    if (!ch || !ch.path || !ch.path.startsWith('locks/')) continue;
+    try { byStorePath.set(ch.path, JSON.parse(ch.content)); } catch { /* not a lock record */ }
+  }
+
   const byPath = new Map();
   const take = (rec) => {
     if (!rec || !rec.path) return;
     if (rec.status !== 'active') { byPath.delete(rec.path + '|' + rec.owner); return; }
     byPath.set(rec.path + '|' + rec.owner, rec);
   };
-  for (const rec of allLocks(store)) take(rec);
-  for (const p of store.listPrefix('locks/')) {
-    // Region records live under locks/<pathkey>/o-<owner>.json and allLocks reads the
-    // whole prefix, so they are already covered above.
-    void p;
-  }
-  for (const ch of pendingChanges || []) {
-    if (!ch || !ch.path || !ch.path.startsWith('locks/')) continue;
-    try { take(JSON.parse(ch.content)); } catch { /* not a lock record */ }
-  }
+  for (const rec of byStorePath.values()) take(rec);
 
   const lines = [
     '# Active file claims, mirrored from the JSON records for tools that cannot read them.',
@@ -529,13 +664,10 @@ function attachIndex(store) {
 }
 
 function getLock(store, repoRelPath) {
-  const raw = store.read(lockStorePath(repoRelPath));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+  const records = wholeClaimRecords(store, repoRelPath);
+  const active = records.filter((r) => r.status === 'active');
+  const pool = active.length ? active : records;
+  return pool.sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0))[0] || null;
 }
 
 /**
@@ -624,10 +756,9 @@ function isSelfOwned(p) {
  * while the change sat unmerged on a branch they had never fetched. That is the failure
  * this whole mechanism exists to prevent, produced by the mechanism itself.
  *
- * So the question asked here is about the BRANCH the work happened on, not about the
- * working tree: either it is already contained in the integration branch, or its version
- * of this file is the same one everybody else has. One `merge-base --is-ancestor` in the
- * common case.
+ * So the question asked here is whether the produced bytes reached the configured
+ * integration branch. A task branch is retrievable, but it is not integrated: declaring
+ * the file free there lets another task edit the same Unity asset before the MR lands.
  *
  * Records written before this field existed fall back to the branch captured at claim
  * time, which is the same answer whenever the work stayed where it started.
@@ -652,38 +783,30 @@ function workIsShared(root, cfg, rec, pre) {
   // being asked. Commit ancestry is only a proxy for it, and squash breaks the proxy.
   if ((pre ? pre.blobAt(intRef, rec.path) : blobAtRev(root, intRef, rec.path)) === mine) return true;
 
-  // Pushed anywhere counts as shared.
+  // Not integrated. Either it is still on a task branch/stash, or it was thrown away -
+  // opposite answers, so look for the content on the refs that belong to this claim.
+  // Found means unmerged work still exists; found nowhere means it was reverted/discarded.
   //
-  // A claim exists so that work living on ONE machine is not silently overwritten. The
-  // moment it is on the server, that stops being true: a teammate can fetch it, and the
-  // branch it sits on is visible whether or not it has been merged yet. Holding until the
-  // work reached the integration branch was stricter than the problem, and it produced the
-  // opposite failure - three claims still held on a branch that had been merged and
-  // deleted days earlier, with no local changes on either machine.
-  const remoteRefs = pre
-    ? pre.remoteRefs
-    : (runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root }).stdout || '')
-        .split('\n').map((s) => s.trim()).filter(Boolean);
-  for (const ref of remoteRefs) {
-    if (ref.endsWith('/HEAD') || ref.endsWith('/' + cfg.syncBranch)) continue;
-    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) === mine) return true;
-  }
-
-  // Not on the server. Either it is still only here, or it was thrown away - opposite
-  // answers, so look for the content on our own branches. Found means unshared work
-  // genuinely exists; found nowhere means it was discarded and the claim is finished.
-  //
-  // Deliberately not every remote ref for THIS half: a teammate's branch carrying the same
-  // bytes is not our unshared work. Above, on the shared side, that same coincidence is
-  // harmless - if those bytes are on the server, they are retrievable by definition.
+  // Deliberately not every remote ref: a teammate's branch carrying coincidentally equal
+  // bytes is not this claim's work. The owner workBranch remote is included explicitly.
   //
   // Bounded by the number of refs, and reached only when the working tree ALREADY matches
   // the shared branch - a claim that looks finished. It never runs on the ordinary tick of
   // a claim whose file is still being edited.
   for (const ref of candidateRefs(root, cfg, rec, pre)) {
-    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) === mine) return false;
+    if ((pre ? pre.blobAt(ref, rec.path) : blobAtRev(root, ref, rec.path)) !== mine) continue;
+    // A normal merge/fast-forward can be proved even if integration changed this file
+    // again after merging. Squash/rebase still use the exact-blob proof above.
+    if (!String(ref).match(/^[0-9a-f]{40,64}$/) && isAncestor(root, ref, intRef)) return true;
+    return false;
   }
-  return true;
+  // Ref absence is not proof of a revert: a task branch may have been deleted or renamed
+  // remotely while the work is still unmerged. Only the owner standing on the recorded
+  // work branch with the file visibly back at the integration bytes is an explicit local
+  // revert/discard. Every other ambiguous disappearance stays held until manual release.
+  const branchNow = pre ? pre.branch : currentBranch(root);
+  const workBranch = rec.workBranch || rec.branch || '';
+  return !!workBranch && branchNow === workBranch;
 }
 
 /**
@@ -863,9 +986,8 @@ function isResolved(root, cfg, rec, diverging, pre) {
  * file as held. Both were reading the same registry; only one of them had applied the test.
  *
  * The half that does travel is the half that matters to an onlooker - whether the work has
- * reached the server. `workIsShared` answers it from refs alone, so any machine can. If their
- * work is on the server there is nothing left to protect: it can be fetched, and an edit here
- * merges with it rather than overwriting anything.
+ * reached the integration branch. That fact is visible from refs alone, so any machine can
+ * retire the stale published record after the MR lands even if the owner went offline.
  *
  * Deliberately NOT asked:
  *  - a deliberate reservation with nothing yet edited. That is somebody saying "this is mine
@@ -894,12 +1016,11 @@ function claimSettledElsewhere(root, cfg, rec) {
   try {
     // Their bytes on the shared branch: merged, by whatever route.
     if (blobAtRev(root, intRef, rec.path) === mine) return true;
-    // Or on any branch they pushed. Either way it is fetchable, so nothing is at risk here.
-    const refs = (runGit(['for-each-ref', '--format=%(refname:short)', `refs/remotes/${cfg.remote}`], { cwd: root }).stdout || '')
-      .split('\n').map((s) => s.trim()).filter(Boolean);
-    for (const ref of refs) {
-      if (ref.endsWith('/HEAD') || ref.endsWith('/' + cfg.syncBranch)) continue;
-      if (blobAtRev(root, ref, rec.path) === mine) return true;
+    const wb = rec.workBranch;
+    if (wb && wb !== 'DETACHED' && wb !== cfg.integrationBranch) {
+      const remoteWork = `${cfg.remote}/${wb}`;
+      if (refExists(root, remoteWork) && blobAtRev(root, remoteWork, rec.path) === mine &&
+          isAncestor(root, remoteWork, intRef)) return true;
     }
   } catch { return false; }
   // Deliberately NOT workIsShared's last step. That one treats "these bytes exist nowhere"
@@ -938,6 +1059,7 @@ module.exports = {
   INDEX_PATH,
   locksIndexChange,
   lockStorePath,
+  recordStorePath,
   tombstoneRecord,
   isExpired,
   allLocks,
@@ -959,6 +1081,10 @@ module.exports = {
   // line-level ("lite") locking
   matchesIgnore,
   lockModeFor,
+  coordinationUnitPaths,
+  relatedCoordinationPaths,
+  coordinationConflict,
+  foreignClaimOnPath,
   regionStorePath,
   fileHunks,
   workingRangeToBase,

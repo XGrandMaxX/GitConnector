@@ -43,11 +43,13 @@ That design has consequences worth stating plainly:
 
 ### With AI agents
 
-Enabling coordination adds hooks to Claude Code on that machine:
+Enabling coordination adds hooks to supported local Claude Code and Codex installations on
+that machine:
 
-- **before an edit** — the file is checked against the registry. If a teammate (or their
-  agent) holds it, the agent defers and moves on instead of colliding.
-- **after an edit** — the file is claimed automatically, so the other side defers too.
+- **before a supported editor/apply_patch call** — every target file is checked against the
+  registry. If a teammate (or their agent) holds one, the patch is stopped before it runs.
+- **after that edit call** — all target files are claimed automatically, so the other side
+  defers too.
 - **`.cs` and other mergeable code** is claimed by *line range* rather than whole-file, so
   two people can work in one file as long as they are not on the same lines.
 
@@ -55,7 +57,7 @@ Enabling coordination adds hooks to Claude Code on that machine:
 
 | Path | What it is |
 | --- | --- |
-| `scripts/` | The engine: registry, lock semantics, queue, hand-off, Claude Code hooks. Node, no dependencies beyond git. |
+| `scripts/` | The engine: registry, lock semantics, queue, hand-off, Claude Code/Codex hooks. Node, no dependencies beyond git. |
 | `commands/`, `skills/` | Claude Code slash commands and the skill description. |
 | `desktop/` | A desktop git client (Electron) with the coordination built in — changes, history, branches, diffs, plus the lock views. |
 | `desktop/build/` | Release pipeline: staging, obfuscation, publishing to a package registry, registry cleanup. |
@@ -122,6 +124,16 @@ that is what this is for.
   across machines. A `.gitattributes` with `* text=auto eol=lf` keeps comparisons stable.
 - **The desktop app is Windows-first.** The engine is platform-independent Node; the
   installer and the pre-commit hook helper are not yet.
+- **Agent hooks are local and tool-scoped.** The desktop installer writes user hooks on that
+  machine. It does not cover Codex/ChatGPT sessions running in a browser or a separate cloud
+  environment, and it cannot preflight arbitrary shell writers or external editors. A Codex
+  config file proves only that hooks are configured; confirm they are trusted/active in
+  `/hooks` and that the installed runtime honors a test deny before relying on enforcement.
+- **Codex patches are preflight-bounded.** One local `apply_patch` call may coordinate at most
+  64 resolved targets; split larger patches so the deny cannot be lost to Codex's hook timeout.
+  Because the patch engine can write early targets before a later target fails, PreToolUse keeps
+  a machine-local pre-image journal; PostToolUse, Stop, or a later SessionStart claims only the
+  paths whose bytes actually changed. A different live session cannot consume that journal.
 
 ## Development
 
@@ -138,7 +150,7 @@ Nothing touches the network.
 
 Engine modules under `scripts/`: `util.js` (git helpers), `config.js`, `gitstore.js`
 (plumbing store), `locks.js` (lock model), `queue.js`, `deferred.js`, `connector.js` (CLI),
-`hook-*.js` (Claude Code integration).
+`hook-*.js` (local Claude Code/Codex integration).
 
 The comments in this codebase carry the reasoning behind decisions that are not obvious
 from the code — why differential downloads are disabled, why a rename uses `-m` and never
@@ -156,9 +168,9 @@ meant to be read before changing the lines around them.
 - **The built-in console runs git and only git.** It is a console for the person using the
   app on their own machine, with the reach they already have in a terminal.
 - **Hooks are installed on consent and are reversible.** Claude Code hooks are added to
-  `~/.claude/settings.json` when coordination is enabled. The optional pre-commit hook is
-  per-repository, never pushed, never blocks on error, and `git commit --no-verify` always
-  skips it.
+  `~/.claude/settings.json`; local Codex hooks go to `~/.codex/hooks.json`. The optional
+  pre-commit hook is per-repository, never pushed, never blocks on error, and
+  `git commit --no-verify` always skips it.
 
 If you find something exploitable, please report it privately rather than in an issue.
 

@@ -29,9 +29,6 @@ echo   staged, obfuscated app before publishing. Add --ask to the npm ship
 echo   command when a visual change also needs a manual installer check.
 echo.
 
-call npm install --no-audit --no-fund
-if errorlevel 1 goto :fail
-
 call npm run ship -- %VER%
 if errorlevel 1 goto :fail
 
@@ -43,7 +40,8 @@ exit /b 0
 
 :fail
 echo.
-echo *** RELEASE FAILED - see the messages above. Nothing was uploaded unless it said so. ***
+echo *** RELEASE FAILED - see the messages above. Source/artifacts may already exist. ***
+echo *** If an annotated tag was published, retry with a HIGHER version number. ***
 echo.
 pause
 exit /b 1

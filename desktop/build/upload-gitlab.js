@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const crypto = require('crypto');
 const { URL } = require('url');
 
 /**
@@ -52,6 +53,16 @@ function tokenProblem(token) {
   if (t.length < 20) return `is only ${t.length} characters long; GitLab tokens are longer`;
   if (!/^(glpat-|gldt-|glcbt[-_]|glptt-)/.test(t)) {
     return 'does not start with a GitLab token prefix (glpat- for access tokens, gldt- for deploy tokens)';
+  }
+  return null;
+}
+
+/** Embedded client credentials must be read-only deploy tokens, never account/PAT tokens. */
+function readTokenProblem(token) {
+  const generic = tokenProblem(token);
+  if (generic) return generic;
+  if (!String(token).startsWith('gldt-')) {
+    return 'must be a read-only deploy token beginning with gldt-; access tokens must never be embedded in the app';
   }
   return null;
 }
@@ -166,6 +177,81 @@ function get(urlStr, headers, depth = 0) {
   });
 }
 
+/** Download a small registry metadata file, without forwarding credentials to storage. */
+function getText(urlStr, token, depth = 0) {
+  return new Promise((resolve, reject) => {
+    if (depth > 5) return reject(new Error('too many redirects'));
+    const url = new URL(urlStr);
+    const headers = depth === 0 ? authHeader(token) : {};
+    https
+      .get(
+        { hostname: url.hostname, port: url.port || 443, path: url.pathname + url.search, headers },
+        (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume();
+            return resolve(getText(new URL(res.headers.location, urlStr).toString(), '', depth + 1));
+          }
+          const chunks = [];
+          let size = 0;
+          res.on('data', (chunk) => {
+            size += chunk.length;
+            if (size <= 2 * 1024 * 1024) chunks.push(chunk);
+          });
+          res.on('end', () => {
+            if (size > 2 * 1024 * 1024) return reject(new Error('metadata response is too large'));
+            resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') });
+          });
+        }
+      )
+      .on('error', reject);
+  });
+}
+
+/**
+ * Stream a package file through SHA-512 using the same read-only credentials clients use.
+ * A 200 response alone proves only that *something* is downloadable; release publication
+ * needs to prove that the bytes reached through the client path are the bytes just built.
+ */
+function getSha512(urlStr, token, maxBytes, depth = 0) {
+  return new Promise((resolve, reject) => {
+    if (depth > 5) return reject(new Error('too many redirects'));
+    const url = new URL(urlStr);
+    const headers = depth === 0 ? authHeader(token) : {};
+    https
+      .get(
+        { hostname: url.hostname, port: url.port || 443, path: url.pathname + url.search, headers },
+        (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume();
+            return resolve(getSha512(
+              new URL(res.headers.location, urlStr).toString(), '', maxBytes, depth + 1
+            ));
+          }
+          const hash = crypto.createHash('sha512');
+          let size = 0;
+          let failed = false;
+          res.on('data', (chunk) => {
+            if (failed) return;
+            size += chunk.length;
+            if (Number.isSafeInteger(maxBytes) && size > maxBytes) {
+              failed = true;
+              res.destroy();
+              reject(new Error(`download exceeded the expected ${maxBytes} bytes`));
+              return;
+            }
+            hash.update(chunk);
+          });
+          res.on('end', () => {
+            if (failed) return;
+            resolve({ status: res.statusCode, size, sha512: hash.digest('base64') });
+          });
+          res.on('error', (err) => { if (!failed) reject(err); });
+        }
+      )
+      .on('error', reject);
+  });
+}
+
 /** Is this artifact still on the server? Used to prove diff updates can still work. */
 async function exists(urlStr, token) {
   const r = await get(urlStr, authHeader(token));
@@ -185,4 +271,7 @@ async function rangeWorks(urlStr, token) {
   return { ok: r.status === 206 && r.length <= 1024, status: r.status, length: r.length };
 }
 
-module.exports = { uploadAll, exists, rangeWorks, authHeader, putText, tokenProblem };
+module.exports = {
+  uploadAll, exists, rangeWorks, authHeader, putText, getText, getSha512,
+  tokenProblem, readTokenProblem,
+};

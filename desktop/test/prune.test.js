@@ -9,7 +9,7 @@
  * against a fabricated listing rather than against whatever the server happens to hold.
  */
 
-const { parseVersion, compareVersions, plan } = require('../build/prune-packages');
+const { parseVersion, compareVersions, plan, releasePackage } = require('../build/prune-packages');
 
 let PASS = 0;
 let FAIL = 0;
@@ -42,6 +42,21 @@ check('beta.10 comes after beta.9 (numeric, not text)',
   compareVersions(V('1.0.0-beta.9'), V('1.0.0-beta.10')) < 0);
 
 console.log('\n[what gets deleted]');
+
+{
+  const packages = [
+    { id: 1, package_type: 'generic', name: 'unrelated', version: 'latest' },
+    { id: 2, package_type: 'npm', name: 'gitconnector', version: 'latest' },
+    { id: 3, package_type: 'generic', name: 'gitconnector', version: 'latest' },
+  ];
+  check('cleanup selects only the exact configured generic package',
+    releasePackage(packages, 'gitconnector', 'latest').id === 3);
+  let ambiguous = false;
+  try { releasePackage([...packages, { ...packages[2], id: 4 }], 'gitconnector', 'latest'); }
+  catch { ambiguous = true; }
+  check('ambiguous release packages fail closed', ambiguous);
+}
+
 {
   // 12 stable releases, keep 10.
   const files = [];
@@ -67,6 +82,19 @@ console.log('\n[what gets deleted]');
     names(p.remove).filter((n) => !n.includes('beta')).length === 2, JSON.stringify(names(p.remove)));
   check('...and stable does not push betas out',
     names(p.remove).filter((n) => n.includes('beta')).length === 2, JSON.stringify(names(p.remove)));
+}
+
+{
+  const files = [];
+  for (let i = 1; i <= 10; i++) files.push(exe(`0.25.${i}`, i));
+  const orphan = exe('0.25.99', 99);
+  files.push(orphan);
+  const advertised = files.filter((item) => item !== orphan).map((item) => item.file_name);
+  const p = plan(files, 10, advertised);
+  check('manifest-authoritative cleanup removes an unverified orphan, not an advertised rollback',
+    p.remove.length === 1 && p.remove[0].file_name === orphan.file_name &&
+    advertised.every((name) => p.keep.some((item) => item.file_name === name)),
+    JSON.stringify(names(p.remove)));
 }
 
 {

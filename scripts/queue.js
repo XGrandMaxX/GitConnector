@@ -44,7 +44,7 @@ function queueDirFor(relPath) {
 function storePathFor(rec) {
   return rec && rec.mode === 'lite'
     ? locks.regionStorePath(rec.path, rec.owner)
-    : locks.lockStorePath(rec.path);
+    : locks.recordStorePath(rec);
 }
 
 function makeRecord(root, cfg, relPath, opts = {}) {
@@ -56,6 +56,9 @@ function makeRecord(root, cfg, relPath, opts = {}) {
     branch: currentBranch(root),
     mode: opts.mode || locks.lockModeFor(relPath, cfg),
     regions: opts.regions || null,
+    baselineRef: opts.baselineRef || (opts.regions && opts.regions.baselineRef) || null,
+    baselineSha: opts.baselineSha || (opts.regions && opts.regions.baselineSha) || null,
+    baselineBlob: opts.baselineBlob || (opts.regions && opts.regions.baselineBlob) || null,
     note: opts.note || '',
     waitingOn: opts.waitingOn || null,
     origin: opts.origin || 'manual', // manual | auto-defer
@@ -165,6 +168,12 @@ function lockRecordFor(store, relPath, owner) {
  * whole point of line-level locking.
  */
 function isReadyFor(store, cfg, rec) {
+  // An asset and its Unity .meta sidecar form one ownership unit. A waiter for one
+  // half must not promote while somebody else owns the other half, even though the
+  // queue records themselves remain keyed by the concrete path the user requested.
+  for (const related of locks.relatedCoordinationPaths(rec.path)) {
+    if (locks.foreignClaimOnPath(store, { ...cfg, owner: rec.owner }, related)) return false;
+  }
   const whole = locks.getLock(store, rec.path);
   if (whole && whole.status === 'active' && whole.owner !== rec.owner) {
     if (whole.mode !== 'lite' && !locks.isExpired(whole, cfg.ttlHours)) return false;
@@ -173,6 +182,7 @@ function isReadyFor(store, cfg, rec) {
   if (rec.mode === 'lite' && rec.regions && rec.regions.length) {
     for (const o of others) {
       if (locks.isExpired(o, cfg.ttlHours)) continue;
+      if (rec.baselineBlob && o.baselineBlob && rec.baselineBlob !== o.baselineBlob) return false;
       const hit = (o.regions || []).some((r) => rec.regions.some((q) => locks.rangesOverlap(q, r)));
       if (hit) return false;
     }
@@ -241,8 +251,10 @@ function enqueue(root, cfg, store, relPath, opts = {}) {
 
   if (live) {
     const sameRegions = JSON.stringify(existing.regions || null) === JSON.stringify(regions);
+    const sameBaseline = (existing.baselineBlob || null) ===
+      ((regions && regions.baselineBlob) || opts.baselineBlob || null);
     const fresh = Date.now() - Date.parse(existing.updatedAt || 0) < hbMs;
-    if (sameRegions && fresh && existing.status === 'waiting') {
+    if (sameRegions && sameBaseline && fresh && existing.status === 'waiting') {
       return { changes: [], record: existing, position: positionOf(store, cfg, relPath, cfg.owner) };
     }
   }

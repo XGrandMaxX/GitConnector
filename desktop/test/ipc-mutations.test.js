@@ -7,7 +7,10 @@ const gitSvc = require('../src/main/git-service');
 const hidden = require('../src/main/hidden');
 const lockModule = require('../src/main/lock-service');
 const { LockService } = lockModule;
-const { registerIpc, mutationsInFlight, userGitCanBypassMutationGate } = require('../src/main/ipc');
+const {
+  registerIpc, mutationsInFlight, userGitCanBypassMutationGate,
+  reserveMutationShutdown, releaseMutationShutdown, mutationShutdownReserved,
+} = require('../src/main/ipc');
 
 let PASS = 0, FAIL = 0;
 const failures = [];
@@ -18,8 +21,8 @@ function check(name, condition, detail = '') {
 
 const handlers = new Map();
 const ipcMain = { handle(channel, fn) { handlers.set(channel, fn); } };
-const repoManager = { repos: [] };
-registerIpc(ipcMain, { repoManager });
+const repoManager = { repos: [{ path: 'D:/repo', name: 'initial fixture' }] };
+registerIpc(ipcMain, { repoManager, isTrustedSender: () => true });
 const invoke = (channel, payload) => handlers.get(channel)({}, payload);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
@@ -32,6 +35,7 @@ const originals = {
   runUserGit: gitSvc.runUserGit,
   hiddenList: hidden.list,
   lockMap: LockService.lockMap,
+  lockReceive: LockService.receive,
 };
 
 (async () => {
@@ -101,8 +105,8 @@ const originals = {
       lockPath: 'C:/victim.lock',
     });
     check('index-lock recovery refuses a repository not saved in GitConnector',
-      unknownRecovery.ok === true && unknownRecovery.data.ok === false &&
-      unknownRecovery.data.code === 'UNKNOWN_REPOSITORY' && recoverCalls.length === 1,
+      unknownRecovery.ok === false && /not saved/.test(unknownRecovery.error) &&
+      recoverCalls.length === 1,
       JSON.stringify(unknownRecovery));
 
     let releaseStageBeforeRecovery;
@@ -198,9 +202,10 @@ const originals = {
     check('console status does not make Stage wait behind a read-only command', stageEnteredDuringRead === true);
     releaseRead();
     await Promise.all([consoleRead, stageBesideRead]);
-    check('network reads bypass the index gate even with Git global options',
-      userGitCanBypassMutationGate(['-c', 'http.version=HTTP/1.1', 'fetch', 'origin']) === true &&
-      userGitCanBypassMutationGate(['-C', 'D:/repo', 'push', 'origin']) === true &&
+    check('network reads bypass the index gate only without dangerous Git global options',
+      userGitCanBypassMutationGate(['fetch', 'origin']) === true &&
+      userGitCanBypassMutationGate(['-c', 'http.version=HTTP/1.1', 'fetch', 'origin']) === false &&
+      userGitCanBypassMutationGate(['-C', 'D:/repo', 'push', 'origin']) === false &&
       userGitCanBypassMutationGate(['-c', 'alias.ship=!git add .', 'ship']) === false);
 
     // A rejected result is data, not a thrown gate failure, but either form must release
@@ -214,6 +219,43 @@ const originals = {
       afterError[0].data.ok === false && afterError[1].data.ok === true && sequence === 2,
       JSON.stringify(afterError));
     check('mutation activity returns to zero', mutationsInFlight() === 0, String(mutationsInFlight()));
+
+    let releaseReceive;
+    let receiveCalls = 0;
+    LockService.receive = async () => {
+      receiveCalls++;
+      await new Promise((resolve) => { releaseReceive = resolve; });
+      return { ok: true, written: true };
+    };
+    const receiveInFlight = invoke('lock:receive', {
+      repo: repoA, path: 'Assets/Handoff.asset', blob: 'a'.repeat(40),
+    });
+    await tick();
+    check('a working-tree hand-off participates in the mutation count',
+      mutationsInFlight() === 1 && receiveCalls === 1,
+      JSON.stringify({ inFlight: mutationsInFlight(), receiveCalls }));
+    check('updater cannot reserve shutdown during a coordination write',
+      reserveMutationShutdown() === null && !mutationShutdownReserved());
+    releaseReceive();
+    await receiveInFlight;
+
+    const reservation = reserveMutationShutdown();
+    check('updater atomically reserves a quiescent mutation gate',
+      !!reservation && mutationShutdownReserved() && mutationsInFlight() === 0);
+    const refusedDuringRestart = await invoke('git:stage', { repo: repoA, files: ['too-late.cs'] });
+    check('a new mutation cannot enter after shutdown is reserved',
+      refusedDuringRestart.ok === false && /restarting/.test(refusedDuringRestart.error || ''),
+      JSON.stringify(refusedDuringRestart));
+    const refusedReceive = await invoke('lock:receive', {
+      repo: repoA, path: 'Assets/TooLate.asset', blob: 'b'.repeat(40),
+    });
+    check('a coordination worktree write cannot enter after shutdown is reserved',
+      refusedReceive.ok === false && /restarting/.test(refusedReceive.error || '') && receiveCalls === 1,
+      JSON.stringify({ refusedReceive, receiveCalls }));
+    check('an unrelated caller cannot release the updater reservation',
+      releaseMutationShutdown({}) === false && mutationShutdownReserved());
+    check('the owner token releases the updater reservation',
+      releaseMutationShutdown(reservation) === true && !mutationShutdownReserved());
   } finally {
     gitSvc.stage = originals.stage;
     gitSvc.unstage = originals.unstage;
@@ -221,6 +263,7 @@ const originals = {
     gitSvc.runUserGit = originals.runUserGit;
     hidden.list = originals.hiddenList;
     LockService.lockMap = originals.lockMap;
+    LockService.receive = originals.lockReceive;
     try { lockModule.dispose(); } catch { /* no worker may have been started */ }
   }
 

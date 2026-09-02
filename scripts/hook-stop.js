@@ -10,27 +10,36 @@
 const H = require('./hook-common');
 const connector = require('./connector');
 const presence = require('./presence');
+const patchPost = require('./hook-posttooluse');
+
+// Codex requires Stop hooks that exit zero to emit JSON. An empty object is also harmless
+// for Claude Code and keeps this shared hook valid for both runtimes.
+function finish() {
+  process.stdout.write('{}\n');
+  process.exit(0);
+}
 
 function main() {
   const input = H.readInput();
   const ctx = H.activeContext(input);
-  if (!ctx) process.exit(0);
+  if (!ctx) finish();
   const { root, cfg, store } = ctx;
 
   try {
     const fetched = store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
+    patchPost.recoverJournals(root, cfg, store, { sessionId: input.session_id || null, minAgeMs: 5 * 60 * 1000 });
     connector.runGc(root, cfg, store);
     connector.refreshDeferred(root, cfg, store);
     const beat = presence.touch(store, cfg, undefined, { verified: fetched });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     store.push(cfg.hookNetTimeoutMs);
   } catch { /* ignore */ }
-  process.exit(0);
+  finish();
 }
 
 try {
   main();
 } catch {
-  process.exit(0);
+  finish();
 }

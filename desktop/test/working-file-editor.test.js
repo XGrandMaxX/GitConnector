@@ -446,17 +446,18 @@ function check(name, condition, detail = '') {
     const fakeIpcMain = { handle: (channel, fn) => handlers.set(channel, fn) };
     require('../src/main/ipc').registerIpc(fakeIpcMain, {
       repoManager: { repos: [{ path: tmp, name: 'fixture' }] },
+      isTrustedSender: () => true,
     });
     const unknownRead = await handlers.get('git:readWorkingFile')({}, {
       repo: path.dirname(tmp), file: path.basename(tmp) + '/Assets/Player.prefab',
     });
     check('editor IPC refuses repositories not saved in the app',
-      unknownRead.ok === true && unknownRead.data.code === 'UNKNOWN_REPOSITORY', JSON.stringify(unknownRead));
+      unknownRead.ok === false && /not saved/.test(unknownRead.error), JSON.stringify(unknownRead));
     const unknownFind = await handlers.get('git:findWorkingSymbol')({}, {
       repo: path.dirname(tmp), symbol: 'DeathRoutine', files: ['Assets/Player.cs'],
     });
     check('symbol navigation IPC refuses repositories not saved in the app',
-      unknownFind.ok === true && unknownFind.data.code === 'UNKNOWN_REPOSITORY', JSON.stringify(unknownFind));
+      unknownFind.ok === false && /not saved/.test(unknownFind.error), JSON.stringify(unknownFind));
     const knownCancel = await handlers.get('git:cancelWorkingSymbol')({}, { repo: tmp });
     check('symbol navigation IPC exposes scoped cancellation for the active repository',
       knownCancel.ok === true && knownCancel.data.ok === true, JSON.stringify(knownCancel));
