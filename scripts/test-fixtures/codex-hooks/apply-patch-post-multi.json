@@ -1,0 +1,12 @@
+{
+  "session_id": "fixture-session",
+  "turn_id": "fixture-turn",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "apply_patch",
+  "tool_use_id": "fixture-tool",
+  "cwd": "__REPO__",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: Assets/First.asset\n+value: 1\n*** Add File: Assets/Second.asset\n+value: 2\n*** End Patch"
+  },
+  "tool_response": "Done!"
+}

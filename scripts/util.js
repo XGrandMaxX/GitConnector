@@ -118,7 +118,7 @@ function randomId(bytes = 5) {
  * than a "../" path, so check for absolute/drive-prefixed forms too.
  */
 function isOutsideRepo(rel) {
-  return !rel || rel.startsWith('..') || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+  return !rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
 }
 
 /** Deterministic, filesystem-safe key for a repo-relative path. */

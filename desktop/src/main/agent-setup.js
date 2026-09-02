@@ -3,16 +3,16 @@
 /**
  * One-click setup of the coordination hooks for every AI agent on this machine.
  *
- * Two agents are supported today and both take the SAME hook shape - SessionStart, PreToolUse,
- * PostToolUse, Stop, each running a script from the bundled engine - so the only thing that
- * differs is which file the hooks are written into:
+ * Two local agents are supported today. Both expose SessionStart, PreToolUse, PostToolUse and
+ * Stop, but their tool payloads differ: Claude edit tools carry file_path while Codex reports
+ * apply_patch with the patch text in tool_input.command. The shared scripts normalize both.
  *
  *   Claude Code  ~/.claude/settings.json   (hooks live beside other settings)
  *   Codex        ~/.codex/hooks.json       (a hooks-only file)
  *
- * BOTH CAN BE ACTIVE AT ONCE, and that is the point. Coordination is enforced by the hooks: an
- * agent without them edits files without claiming them, and a teammate gets no warning. Wiring
- * only the agent you happen to prefer leaves the other one silently trampling locks.
+ * BOTH CAN BE ACTIVE AT ONCE, and that is the point. These are machine-local user hooks: they
+ * cover the local agent installation only, not a Codex/ChatGPT session running in a browser or
+ * cloud environment. Shell commands and external editors also remain outside the edit matcher.
  *
  * The engine is copied once to ~/.claude/gitconnector-engine and shared by both. That path is
  * historical - it is where existing installs already point, including Codex's - so it stays
@@ -25,6 +25,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const MARKER = 'gitconnector-engine'; // identifies our hook entries in an agent's config
 
@@ -77,10 +78,10 @@ function hookConfig() {
   return {
     SessionStart: [{ hooks: [{ type: 'command', command: hookCmd('hook-sessionstart.js'), timeout: 20 }] }],
     PreToolUse: [
-      { matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-pretooluse.js'), timeout: 15 }] },
+      { matcher: 'apply_patch|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-pretooluse.js'), timeout: 15 }] },
     ],
     PostToolUse: [
-      { matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-posttooluse.js'), timeout: 15 }] },
+      { matcher: 'apply_patch|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-posttooluse.js'), timeout: 15 }] },
     ],
     Stop: [{ hooks: [{ type: 'command', command: hookCmd('hook-stop.js'), timeout: 20 }] }],
   };
@@ -89,6 +90,23 @@ function hookConfig() {
 /** Does a hook group contain one of OUR entries? */
 function isOurs(entry) {
   return JSON.stringify(entry).includes(MARKER);
+}
+
+function healthyEvent(hooks, event) {
+  const script = {
+    SessionStart: 'hook-sessionstart.js',
+    PreToolUse: 'hook-pretooluse.js',
+    PostToolUse: 'hook-posttooluse.js',
+    Stop: 'hook-stop.js',
+  }[event];
+  return !!script && Array.isArray(hooks[event]) && hooks[event].some((group) => {
+    const text = JSON.stringify(group);
+    if (!isOurs(group) || !text.includes(script)) return false;
+    if (event === 'PreToolUse' || event === 'PostToolUse') {
+      return typeof group.matcher === 'string' && /(?:^|\|)apply_patch(?:\||$)/.test(group.matcher);
+    }
+    return true;
+  });
 }
 
 function readConfig(t) {
@@ -108,18 +126,34 @@ function statusOf(id) {
   if (!t) return { id, installed: false, detected: false };
   const cfg = (() => { try { return readConfig(t); } catch { return {}; } })();
   const hooks = cfg.hooks || {};
-  let installed = false;
+  let configured = false;
   for (const ev of Object.keys(hooks)) {
-    if (Array.isArray(hooks[ev]) && hooks[ev].some(isOurs)) installed = true;
+    if (Array.isArray(hooks[ev]) && hooks[ev].some(isOurs)) configured = true;
   }
+  const required = ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'];
+  const complete = required.every((ev) => healthyEvent(hooks, ev));
+  const node = nodeRuntimeStatus();
+  const installed = complete && node.ok;
   return {
     id: t.id,
     label: t.label,
     installed,
+    configured,
+    complete,
+    node,
     detected: fs.existsSync(t.home()),
     configPath: t.config(),
     engineDir: engineDir(),
   };
+}
+
+function nodeRuntimeStatus() {
+  const result = spawnSync('node', ['--version'], {
+    encoding: 'utf8', windowsHide: true, timeout: 3000,
+  });
+  const version = String(result.stdout || '').trim();
+  const major = Number((/^v(\d+)/.exec(version) || [])[1]);
+  return { ok: result.status === 0 && major >= 18, version, major: major || null };
 }
 
 /** Every known agent, whether or not it is present - the picker needs both answers. */
@@ -154,7 +188,7 @@ function copyEngine() {
  */
 function refreshEngine() {
   try {
-    if (!statusAll().some((s) => s.installed)) return { refreshed: false, reason: 'not installed' };
+    if (!statusAll().some((s) => s.configured)) return { refreshed: false, reason: 'not installed' };
     let have = '';
     try { have = fs.readFileSync(path.join(engineDir(), 'VERSION'), 'utf8').trim(); } catch { /* never stamped */ }
     if (have === appVersion()) return { refreshed: false, reason: 'current' };
@@ -178,6 +212,10 @@ function installFor(id) {
   const t = targetOf(id);
   if (!t) return { ok: false, error: `unknown agent: ${id}` };
   try {
+    const node = nodeRuntimeStatus();
+    if (!node.ok) {
+      return { ok: false, error: 'Node.js 18 or newer must be available as "node" on PATH before agent hooks can be enabled.' };
+    }
     fs.mkdirSync(t.home(), { recursive: true });
     copyEngine();
     const cfg = readConfig(t);
@@ -209,7 +247,7 @@ function uninstallFor(id) {
     }
     // The engine is shared, so it goes only when the last agent has let go of it. Removing it
     // while another agent still points at it would break that agent's hooks on the next run.
-    if (!statusAll().some((s) => s.installed)) {
+    if (!statusAll().some((s) => s.configured)) {
       try { fs.rmSync(engineDir(), { recursive: true, force: true }); } catch { /* ignore */ }
     }
     return { ok: true, ...statusOf(id) };

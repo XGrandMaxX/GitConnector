@@ -35,6 +35,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security');
 
 const MARK = '# gitconnector: hidden files (local only, not committed)';
 
@@ -68,6 +69,24 @@ function readList(gitDir) {
     const j = JSON.parse(fs.readFileSync(listFile(gitDir), 'utf8'));
     return Array.isArray(j.paths) ? j.paths.filter((p) => typeof p === 'string' && p) : [];
   } catch { return []; }
+}
+
+function safePaths(repo, values, { checkFilesystem = true } = {}) {
+  return (values || []).filter(Boolean).map((value) => {
+    const relative = normalizeRepoRelative(value);
+    if (checkFilesystem) resolveRepoRelative(repo, relative, { mustExist: false });
+    return relative;
+  });
+}
+
+function safeStoredPaths(repo, values) {
+  return (values || []).flatMap((value) => {
+    try { return safePaths(repo, [value]); } catch { return []; }
+  });
+}
+
+function literalPathspec(value) {
+  return `:(literal)${value}`;
 }
 
 function writeList(gitDir, paths) {
@@ -109,7 +128,7 @@ function syncExclude(gitDir, excludePaths) {
 /** Which of these paths does git already have? Those cannot be hidden by an exclude rule. */
 async function trackedAmong(repo, paths, out) {
   if (!paths.length) return new Set();
-  const raw = await out(repo, ['ls-files', '-z', '--', ...paths]);
+  const raw = await out(repo, ['ls-files', '-z', '--', ...paths.map(literalPathspec)]);
   return new Set((raw || '').split('\0').filter(Boolean));
 }
 
@@ -117,14 +136,18 @@ async function trackedAmong(repo, paths, out) {
 async function list(repo, out) {
   const gitDir = await gitDirOf(repo, out);
   if (!gitDir) return [];
-  return readList(gitDir);
+  // A hand-edited/corrupt metadata file must not turn later read/remove calls into a path
+  // capability. Keep unsafe rows out of every caller rather than trusting the JSON store.
+  return readList(gitDir).flatMap((value) => {
+    try { return [normalizeRepoRelative(value)]; } catch { return []; }
+  });
 }
 
 async function hide(repo, paths, out) {
   const gitDir = await gitDirOf(repo, out);
   if (!gitDir) return { ok: false, error: 'not a git repository' };
-  const want = (paths || []).filter(Boolean);
-  const next = writeList(gitDir, [...readList(gitDir), ...want]);
+  const want = safePaths(repo, paths);
+  const next = writeList(gitDir, [...safeStoredPaths(repo, readList(gitDir)), ...want]);
   const tracked = await trackedAmong(repo, next, out);
   syncExclude(gitDir, next.filter((p) => !tracked.has(p)));
   return {
@@ -138,8 +161,8 @@ async function hide(repo, paths, out) {
 async function unhide(repo, paths, out) {
   const gitDir = await gitDirOf(repo, out);
   if (!gitDir) return { ok: false, error: 'not a git repository' };
-  const drop = new Set(paths || []);
-  const next = writeList(gitDir, readList(gitDir).filter((p) => !drop.has(p)));
+  const drop = new Set(safePaths(repo, paths, { checkFilesystem: false }));
+  const next = writeList(gitDir, safeStoredPaths(repo, readList(gitDir)).filter((p) => !drop.has(p)));
   const tracked = await trackedAmong(repo, next, out);
   syncExclude(gitDir, next.filter((p) => !tracked.has(p)));
   return { ok: true, hidden: next };
@@ -158,7 +181,7 @@ async function unhide(repo, paths, out) {
  * everyone else's checkout on their next pull. Their local copy of it goes with it.
  */
 async function ignore(repo, paths, out, runGit) {
-  const want = (paths || []).filter(Boolean);
+  const want = safePaths(repo, paths);
   if (!want.length) return { ok: true, added: [], untracked: [], notIgnored: [] };
   const file = path.join(repo, '.gitignore');
   let raw = '';
@@ -181,7 +204,7 @@ async function ignore(repo, paths, out, runGit) {
   }
   // Anything already in the repository has to leave the index, or the rule changes nothing.
   const tracked = [...await trackedAmong(repo, want, out)];
-  if (tracked.length) await runGit(repo, ['rm', '--cached', '--quiet', '--', ...tracked]);
+  if (tracked.length) await runGit(repo, ['rm', '--cached', '--quiet', '--', ...tracked.map(literalPathspec)]);
   // Ask git, do not assume. check-ignore exits 0 only for paths it really would ignore.
   const notIgnored = [];
   for (const p of want) {
@@ -206,10 +229,16 @@ async function info(repo, out) {
   const tracked = await trackedAmong(repo, paths, out);
   return paths.map((p) => {
     let st = null;
-    try { st = fs.statSync(path.join(repo, p)); } catch { st = null; }
+    let unsafe = false;
+    try { st = fs.lstatSync(resolveRepoRelative(repo, p, { mustExist: true })); }
+    catch (error) {
+      st = null;
+      unsafe = !!(error && ['INVALID_PATH', 'SYMLINK', 'REPOSITORY_INTERNAL'].includes(error.code));
+    }
     return {
       path: p,
       missing: !st,
+      unsafe,
       size: st ? st.size : 0,
       mtime: st ? st.mtimeMs : 0,
       tracked: tracked.has(p),
@@ -220,15 +249,15 @@ async function info(repo, out) {
 /** Enough of a file to read it, with a ceiling so a huge one cannot lock the window. */
 const READ_MAX = 512 * 1024;
 function read(repo, rel) {
-  const full = path.join(repo, rel);
-  // The path comes from our own list, but it reaches the filesystem, so it is checked the
-  // same way a ref name is before it becomes a path: inside the repository or nowhere.
-  if (!path.resolve(full).startsWith(path.resolve(repo) + path.sep)) {
-    return { error: 'outside the repository' };
+  let full;
+  try { full = resolveRepoRelative(repo, rel, { mustExist: true, regularFile: true }); }
+  catch (error) {
+    if (error && error.code === 'NOT_FOUND') return { missing: true };
+    return { error: String(error && error.message || error), code: error && error.code };
   }
   let st = null;
-  try { st = fs.statSync(full); } catch { return { missing: true }; }
-  const fd = fs.openSync(full, 'r');
+  try { st = fs.lstatSync(full); } catch { return { missing: true }; }
+  const fd = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
     const len = Math.min(st.size, READ_MAX);
     const buf = Buffer.allocUnsafe(len);
@@ -257,9 +286,12 @@ async function remove(repo, paths, out) {
   const deleted = [];
   const failed = [];
   for (const p of want) {
-    const full = path.join(repo, p);
-    if (!path.resolve(full).startsWith(path.resolve(repo) + path.sep)) { failed.push(p); continue; }
-    try { fs.rmSync(full, { force: true }); deleted.push(p); } catch { failed.push(p); }
+    try {
+      const relative = normalizeRepoRelative(p);
+      const full = resolveRepoRelative(repo, relative, { mustExist: false });
+      fs.rmSync(full, { force: true });
+      deleted.push(relative);
+    } catch { failed.push(p); }
   }
   await unhide(repo, deleted, out);
   return { ok: true, deleted, failed };

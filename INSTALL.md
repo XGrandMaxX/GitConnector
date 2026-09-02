@@ -65,10 +65,10 @@ git push -u origin main
       { "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-sessionstart.js\"", "timeout": 20 } ] }
     ],
     "PreToolUse": [
-      { "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-pretooluse.js\"", "timeout": 15 } ] }
+      { "matcher": "apply_patch|Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-pretooluse.js\"", "timeout": 15 } ] }
     ],
     "PostToolUse": [
-      { "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-posttooluse.js\"", "timeout": 15 } ] }
+      { "matcher": "apply_patch|Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-posttooluse.js\"", "timeout": 15 } ] }
     ],
     "Stop": [
       { "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-stop.js\"", "timeout": 20 } ] }
@@ -78,6 +78,28 @@ git push -u origin main
 ```
 Минус способа: путь абсолютный и свой на каждой машине; команды/скил через marketplace
 подключать всё равно удобнее. Плюс: не нужен marketplace вовсе.
+
+Для локального Codex тот же объект `hooks` записывается в `~/.codex/hooks.json`. Codex
+передаёт файловые правки как `tool_name: "apply_patch"`, а сам патч — в
+`tool_input.command`; matcher выше и скрипты учитывают этот формат. После установки проверь
+и доверь определения через `/hooks`, как требует
+[документация Codex hooks](https://developers.openai.com/codex/hooks).
+Само наличие `~/.codex/hooks.json` означает только, что hook настроен: конкретная версия
+локального Codex должна показать его trusted/active в `/hooks` и действительно остановить
+тестовый deny до того, как на эту защиту можно полагаться. `policy=ask` для Codex работает
+как безопасный defer: текущий hook API не даёт одноразового approval, поэтому пользователь
+должен сам выбрать другую policy в GitConnector Settings перед повтором.
+
+Desktop-подключение проверяет, что команда `node` версии 18+ доступна в `PATH`, и считает
+подключение исправным только при наличии всех четырёх hook events. Это всё ещё не доказывает
+trust/activation внутри Codex — это подтверждается только через `/hooks` и тестовый deny.
+Один вызов `apply_patch` ограничен 64 целями: более крупный патч нужно разделить, иначе
+проверка не уложится в timeout. Если сам patch engine успел изменить ранний файл, а затем
+упал на более позднем, локальный pre-image journal восстанавливает claims на Stop/SessionStart.
+
+Это подключение машинное: оно не распространяется на Codex/ChatGPT, запущенный в браузере
+или в отдельном cloud-окружении. Оно также не перехватывает произвольную запись файла через
+shell-команду или внешний редактор — такие изменения обнаруживаются только постфактум.
 
 ---
 

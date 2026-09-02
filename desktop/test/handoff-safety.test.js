@@ -135,5 +135,24 @@ function write(file, content) {
   check('forecast carries WIP and team-ready normalized claim data',
     forecast.claims.some((c) => c.path === 'src/Game.cs' && c.wip.state === 'advertised'));
 
+  // Receiving acknowledges the exact commit it verified.  The lease means this cannot
+  // erase a newer transfer of the same path.
+  const resent = transfer.send(sender, cfg, rel, { message: 'newer transfer wins lease' });
+  check('a newer transfer can replace the same path ref', resent.ok && resent.blob !== sent.blob, JSON.stringify(resent));
+  const staleAck = transfer.acknowledge(receiver, cfg, rel, sent.ref, preview.transferCommit);
+  check('a stale acknowledgement cannot delete the newer transfer', staleAck.ok === false && staleAck.changed === true,
+    JSON.stringify(staleAck));
+  const freshPreview = transfer.preview(receiver, cfg, rel, resent.blob);
+  const ack = transfer.acknowledge(receiver, cfg, rel, resent.ref, freshPreview.transferCommit);
+  check('a verified receive can acknowledge and delete its transport ref', ack.ok === true, JSON.stringify(ack));
+  check('the acknowledged ref is gone from the remote',
+    !git(receiver, ['ls-remote', '--refs', 'origin', resent.ref]).trim());
+
+  check('old hand-offs stop being offered after the transfer TTL',
+    transfer.isExpired({ transferAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString() }, cfg));
+  const pruned = transfer.pruneStale(sender, cfg, Date.now() + 8 * 24 * 60 * 60 * 1000);
+  check('abandoned refs created by this checkout are pruned after TTL', pruned.ok && pruned.deleted >= 1,
+    JSON.stringify(pruned));
+
   console.log(`\nALL PASS: ${pass} passed`);
 })()

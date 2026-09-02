@@ -10,7 +10,8 @@
  * only ever sees bytes it already has.
  *
  * GitLab's /api/v4/avatar?email= answers with the avatar it would show for that address
- * (its own upload, or the Gravatar it falls back to). It needs no token for gitlab.com.
+ * (its own upload, or the Gravatar it falls back to). The endpoint host is derived from the
+ * open repository's remote; commit email is never sent to a hard-coded third-party host.
  *
  * Everything degrades to nothing: no network, a blocked country, an address nobody has
  * registered - the call returns no avatar and the interface keeps its coloured initial.
@@ -21,9 +22,12 @@
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { gitOut } = require('../../../scripts/util');
+const { loadConfig } = require('../../../scripts/config');
 
-const MEM = new Map(); // email -> { uri: string, at: number }  ('' uri = known to have none)
-const INFLIGHT = new Map(); // email -> Promise, so a burst of rows asks once
+const MEM = new Map(); // sha256(host\0email) -> { uri: string, at: number }  ('' = miss)
+const INFLIGHT = new Map(); // same scoped hash -> Promise, so a burst of rows asks once
 const MAX_ENTRIES = 400;
 const MISS_TTL_MS = 24 * 60 * 60 * 1000; // re-ask about a missing avatar once a day
 const HIT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -43,7 +47,9 @@ function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
     for (const [k, v] of Object.entries(raw || {})) {
-      if (v && typeof v.uri === 'string' && typeof v.at === 'number') MEM.set(k, v);
+      // Old cache keys contained raw email addresses and had no host provenance.  Only load
+      // scoped hashes; this also stops persisting commit emails in plaintext.
+      if (/^[0-9a-f]{64}$/.test(k) && v && typeof v.uri === 'string' && typeof v.at === 'number') MEM.set(k, v);
     }
   } catch { /* no cache yet, or unreadable: start empty */ }
 }
@@ -105,8 +111,8 @@ function get(urlStr, { json = false, depth = 0 } = {}) {
   });
 }
 
-async function fetchOne(email, size) {
-  const meta = await get(`https://gitlab.com/api/v4/avatar?email=${encodeURIComponent(email)}&size=${size}`, { json: true });
+async function fetchOne(host, email, size) {
+  const meta = await get(`https://${host}/api/v4/avatar?email=${encodeURIComponent(email)}&size=${size}`, { json: true });
   const url = meta && typeof meta.avatar_url === 'string' ? meta.avatar_url : '';
   if (!url) return '';
   const img = await get(url);
@@ -115,34 +121,63 @@ async function fetchOne(email, size) {
   return `data:${img.type};base64,${img.buf.toString('base64')}`;
 }
 
+function scopedKey(host, email) {
+  return crypto.createHash('sha256').update(`${host}\0${email}`).digest('hex');
+}
+
 /**
  * @param {string[]} emails
  * @returns {Promise<Object<string,string>>} email -> data: URI, only for the ones that have one
  */
-async function forEmails(emails, size = 48) {
+async function forEmails(emails, size = 48, host = '') {
   load();
+  const safeHost = String(host || '').trim().toLowerCase();
+  if (!/^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/.test(safeHost)) return {};
   const want = [...new Set((emails || [])
     .map((e) => String(e || '').trim().toLowerCase())
     .filter((e) => /^[^@\s]+@[^@\s]+$/.test(e)))].slice(0, 60);
 
   await Promise.all(want.map(async (email) => {
-    if (fresh(MEM.get(email))) return;
-    if (INFLIGHT.has(email)) return INFLIGHT.get(email);
-    const p = fetchOne(email, size)
+    const key = scopedKey(safeHost, email);
+    if (fresh(MEM.get(key))) return;
+    if (INFLIGHT.has(key)) return INFLIGHT.get(key);
+    const p = fetchOne(safeHost, email, size)
       .catch(() => '')
-      .then((uri) => { MEM.set(email, { uri: uri || '', at: Date.now() }); dirty = true; })
-      .finally(() => INFLIGHT.delete(email));
-    INFLIGHT.set(email, p);
+      .then((uri) => { MEM.set(key, { uri: uri || '', at: Date.now() }); dirty = true; })
+      .finally(() => INFLIGHT.delete(key));
+    INFLIGHT.set(key, p);
     return p;
   }));
 
   save();
   const out = {};
   for (const email of want) {
-    const hit = MEM.get(email);
+    const hit = MEM.get(scopedKey(safeHost, email));
     if (hit && hit.uri) out[email] = hit.uri;
   }
   return out;
 }
 
-module.exports = { init, forEmails };
+/** Host of an HTTPS/SSH/scp git remote; local/file remotes have no avatar endpoint. */
+function remoteHost(remoteUrl) {
+  const raw = String(remoteUrl || '').trim();
+  if (!raw) return '';
+  try {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+      const u = new URL(raw);
+      if (!['https:', 'ssh:', 'git:'].includes(u.protocol)) return '';
+      return u.hostname.toLowerCase();
+    }
+  } catch { return ''; }
+  const scp = /^(?:[^@\s]+@)?([^:/\s]+):.+$/.exec(raw);
+  return scp ? scp[1].toLowerCase() : '';
+}
+
+async function forRepository(root, emails, size = 48) {
+  const cfg = loadConfig(root);
+  const url = gitOut(['remote', 'get-url', cfg.remote || 'origin'], { cwd: root });
+  const host = remoteHost(url);
+  return host ? forEmails(emails, size, host) : {};
+}
+
+module.exports = { init, forEmails, forRepository, remoteHost };

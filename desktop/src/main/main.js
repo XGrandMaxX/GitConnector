@@ -8,15 +8,25 @@
 const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 
 const { RepoManager } = require('./repo-manager');
-const { registerIpc, mutationsInFlight } = require('./ipc');
+const {
+  registerIpc, mutationsInFlight, reserveMutationShutdown, releaseMutationShutdown,
+} = require('./ipc');
 const { LockService, dispose: disposeLockWorkers } = require('./lock-service');
 const gitSvc = require('./git-service');
 const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
+const {
+  APP_FILE_READ_MAX_BYTES,
+  readRegisteredFile,
+  registeredRepo,
+  resolveRegisteredTarget,
+  trustedRendererEvent,
+} = require('./ipc-security');
 
 // This is a lightweight local git UI - it needs no GPU acceleration or HTTP disk
 // cache. Disabling them avoids the noisy Chromium "Unable to create/move cache"
@@ -37,6 +47,27 @@ if (!app.requestSingleInstanceLock()) {
 
 let win = null;
 let tray = null;
+const RENDERER_FILE = path.join(__dirname, '..', 'renderer', 'index.html');
+const RENDERER_URL = pathToFileURL(RENDERER_FILE).toString();
+
+function isTrustedIpcSender(event) {
+  return trustedRendererEvent(event, () => win, RENDERER_URL);
+}
+
+function handleTrusted(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event)) {
+      return { ok: false, error: 'IPC request rejected: untrusted renderer' };
+    }
+    return handler(event, ...args);
+  });
+}
+
+function onTrusted(channel, handler) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (isTrustedIpcSender(event)) handler(event, ...args);
+  });
+}
 // Launched by Windows at login carries --autostart, and then the window starts in the
 // tray rather than in front of whatever the person is doing. A launch from the Start
 // menu or the installer has no such arg and opens normally.
@@ -170,11 +201,18 @@ function createWindow() {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   win.setMenuBarVisibility(false);
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // The app has no embedded browser. Links are opened through the validated http(s)-only
+  // IPC handler below; popups, webviews and renderer navigation have no legitimate use.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  win.webContents.on('will-navigate', (event, url) => {
+    if (String(url) !== RENDERER_URL) event.preventDefault();
+  });
+  win.loadFile(RENDERER_FILE);
   win.webContents.on('will-prevent-unload', (event) => {
     const ru = (() => {
       try { return appSettings.get().language === 'ru'; } catch { return false; }
@@ -195,6 +233,12 @@ function createWindow() {
     });
     // For this Electron event preventDefault means “ignore beforeunload and continue”.
     if (choice === 1) event.preventDefault();
+    else {
+      // An updater may already own the atomic mutation reservation while it waits for this
+      // exact unload decision. Keeping the editor open must also return that reservation;
+      // otherwise every later Stage/Commit is rejected until the whole process restarts.
+      try { updater.cancelInstallReservation('unsaved editor changes were kept'); } catch { /* no install pending */ }
+    }
   });
   win.on('closed', () => {
     win = null;
@@ -416,13 +460,15 @@ async function pollActiveRepo() {
       }
     }
     const summary = await LockService.summary(repo);
-    // Publish the working copy of everything this person holds, so teammates opening one of
-    // those files see what is being done RIGHT NOW instead of "nothing to read". Deliberately
-    // not awaited and never surfaced: it is a convenience riding on the poll, and a slow or
-    // refused push must not delay the interface or produce an error nobody asked for.
+    // Sharing working-copy bytes is independent from sharing claims and requires an explicit
+    // project opt-in.  While off, reconcile/withdraw only refs this installation owns; this
+    // also cleans up a former opt-in after a restart without uploading any content.
     if (summary && summary.owner) {
-      require('./wip').publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin', summary.integrationBranch || '')
-        .catch(() => {});
+      const wip = require('./wip');
+      const job = summary.publishWorkingCopy === true
+        ? wip.publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin', summary.integrationBranch || '')
+        : wip.withdraw(repo, summary.owner, summary.remote || 'origin');
+      job.catch(() => {});
     }
     // Is anyone waiting on anything right now - us on a file, or a teammate on us? That is
     // the window where poll latency is felt, and the only one.
@@ -473,7 +519,7 @@ app.whenReady().then(() => {
   // default-on takes effect on the first packaged run and a later change is honoured.
   applyAutoStart(appSettings.get().autoStart !== false);
   repoManager = new RepoManager(app.getPath('userData'));
-  registerIpc(ipcMain, { repoManager });
+  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender });
 
   // Claude Code runs the engine from ~/.claude/gitconnector-engine, not from this app.
   // That copy used to be written exactly once - at Enable - so every update afterwards
@@ -486,18 +532,19 @@ app.whenReady().then(() => {
 
   // App-only settings (theme, display name, notifications) - never touches git/Fork.
   // The renderer owns the theme; the OS-drawn window buttons have to be told about it.
-  ipcMain.handle('app:titleBarTheme', (_e, payload) => {
+  handleTrusted('app:titleBarTheme', (_e, payload) => {
     applyOverlayTheme(payload && payload.theme);
     return { ok: true };
   });
   // ---- GitLab: the roles and push rules that are actually enforced -------
   // Reveal a path in the OS file manager. Selects the file itself where the platform
   // supports it, which is the difference between "here is the folder" and "here it is".
-  ipcMain.handle('app:reveal', (_e, { path: p, folder } = {}) => {
+  handleTrusted('app:reveal', (_e, { path: p, folder } = {}) => {
     try {
       if (!p) return { ok: false, error: 'no path' };
-      if (folder) shell.openPath(p);
-      else shell.showItemInFolder(p);
+      const safe = resolveRegisteredTarget(repoManager, p, { allowRoot: true, mustExist: true });
+      if (folder) shell.openPath(safe.path);
+      else shell.showItemInFolder(safe.path);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
@@ -507,22 +554,17 @@ app.whenReady().then(() => {
   // Read a working-tree file for the preview pane. Capped, because the point is to SHOW
   // the file - a 200 MB video is not going to be shown, and reading it would only stall
   // the app to produce something unusable.
-  ipcMain.handle('app:readFile', (_e, { path: p, max = 24 * 1024 * 1024, statOnly = false } = {}) => {
+  handleTrusted('app:readFile', (_e, { path: p, max = APP_FILE_READ_MAX_BYTES, statOnly = false } = {}) => {
     try {
-      const fsx = require("fs");
-      const st = fsx.statSync(p);
-      // "Has this changed?" costs a stat; "show me it again" costs the whole file, encoded,
-      // and then sent across the process boundary as a string a third larger again. A 46 MB
-      // sound measured 286 ms against 0 for the stat - and staging a file, which does not
-      // touch its contents at all, was paying that twice over.
-      if (statOnly) return { ok: true, data: { ok: true, size: st.size, mtimeMs: st.mtimeMs } };
       // Always a successful ENVELOPE, with the answer inside it. A missing file is an
       // ordinary state here - a deleted file has no working copy - and reporting that as
       // a transport failure made the generic wrapper raise a red error toast for it, over
       // a pane that had already recovered by reading the file from HEAD.
-      if (st.size > max) return { ok: true, data: { ok: false, tooBig: true, size: st.size } };
-      return { ok: true, data: { ok: true, size: st.size, mtimeMs: st.mtimeMs, base64: fsx.readFileSync(p).toString("base64") } };
+      return { ok: true, data: readRegisteredFile(repoManager, p, { max, statOnly }) };
     } catch (e) {
+      if (e && ['UNKNOWN_REPOSITORY', 'INVALID_PATH', 'SYMLINK', 'NOT_FILE', 'REPOSITORY_INTERNAL'].includes(e.code)) {
+        return { ok: false, error: String(e.message || e) };
+      }
       return { ok: true, data: { ok: false, error: String(e.message || e) } };
     }
   });
@@ -530,7 +572,7 @@ app.whenReady().then(() => {
   // Open a link in the real browser. Restricted to http(s) on purpose: the only URLs
   // handed here come from git output, and shell.openExternal will happily run a
   // file:// or a custom scheme if given one.
-  ipcMain.handle('app:openExternal', async (_e, { url } = {}) => {
+  handleTrusted('app:openExternal', async (_e, { url } = {}) => {
     try {
       const u = new URL(String(url || ""));
       if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, error: "not a web link" };
@@ -544,8 +586,8 @@ app.whenReady().then(() => {
     }
   });
 
-  ipcMain.handle('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
-  ipcMain.handle('app:setSettings', (_e, patch) => {
+  handleTrusted('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
+  handleTrusted('app:setSettings', (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
     // by getPublic, and a bulk patch must not be able to put one back.
     const { gitlabTokens, gitlabHosts, ...safe } = patch || {};
@@ -562,7 +604,8 @@ app.whenReady().then(() => {
   });
 
   // Renderer tells us which repo is in focus (drives the background poller).
-  ipcMain.on('app:setActiveRepo', (_e, repo) => {
+  onTrusted('app:setActiveRepo', (_e, repo) => {
+    if (repo && !registeredRepo(repoManager, repo)) return;
     const previousRepo = activeRepo;
     const changed = repo !== activeRepo;
     activeRepo = repo;
@@ -585,9 +628,9 @@ app.whenReady().then(() => {
   });
   // Opening a view that shows shared state - Coordination, the commit list - is a direct
   // request for current information, so it syncs rather than waiting out the interval.
-  ipcMain.on('app:pollNow', () => { pollActiveRepo(); });
+  onTrusted('app:pollNow', () => { pollActiveRepo(); });
 
-  ipcMain.handle('app:pickFolder', async () => {
+  handleTrusted('app:pickFolder', async () => {
     const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
     return { ok: true, data: res.canceled ? null : res.filePaths[0] };
   });
@@ -603,28 +646,33 @@ app.whenReady().then(() => {
   updater.init({
     window: win,
     isBusy: () => mutationsInFlight() > 0,
+    reserveQuit: reserveMutationShutdown,
+    releaseQuit: releaseMutationShutdown,
     channel: appSettings.get().updateChannel,
     language: () => appSettings.get().language || 'en',
   });
-  ipcMain.handle('update:state', () => ({ ok: true, data: updater.publicState() }));
-  ipcMain.handle('update:check', () => updater.check({ silent: false }).then((d) => ({ ok: true, data: d })));
-  ipcMain.handle('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
-  ipcMain.handle('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
-  ipcMain.handle('app:version', () => ({ ok: true, data: app.getVersion() }));
+  handleTrusted('update:state', () => ({ ok: true, data: updater.publicState() }));
+  handleTrusted('update:check', () => updater.check({ silent: false }).then((d) => ({ ok: true, data: d })));
+  handleTrusted('update:download', () => updater.download().then((d) => ({ ok: true, data: d })));
+  handleTrusted('update:install', () => updater.install().then((d) => ({ ok: true, data: d })));
+  handleTrusted('app:version', () => ({ ok: true, data: app.getVersion() }));
   // Avatars are fetched here, never in the renderer: its CSP allows images from 'self' and
   // data: only, and that is worth keeping. Failure is silent - the interface keeps initials.
-  ipcMain.handle('app:avatars', async (_e, { emails, size } = {}) => {
-    try { return { ok: true, data: await require('./avatars').forEmails(emails, size || 48) }; }
+  handleTrusted('app:avatars', async (_e, { emails, size } = {}) => {
+    // Commit email lookup is a network disclosure, so it is opt-in and its destination is
+    // derived from the active repository's remote. The renderer cannot nominate a host.
+    if (appSettings.get().avatarsEnabled !== true || !activeRepo) return { ok: true, data: {} };
+    try { return { ok: true, data: await require('./avatars').forRepository(activeRepo, emails, size || 48) }; }
     catch { return { ok: true, data: {} }; }
   });
-  ipcMain.handle('update:builds', () => updater.builds().then((d) => ({ ok: true, data: d })));
-  ipcMain.handle('update:installBuild', (_e, { file } = {}) =>
+  handleTrusted('update:builds', () => updater.builds().then((d) => ({ ok: true, data: d })));
+  handleTrusted('update:installBuild', (_e, { file } = {}) =>
     updater.installBuild(file).then((d) => ({ ok: true, data: d })));
 
   // The changelog, baked in at build time (see build/stage.js). Running from source there
   // is no baked copy, so parse RELEASE_NOTES.md directly - otherwise the panel would be
   // empty for exactly the person most likely to be editing it.
-  ipcMain.handle('app:whatsNew', () => {
+  handleTrusted('app:whatsNew', () => {
     try {
       const baked = path.join(__dirname, 'whatsnew.json');
       if (fs.existsSync(baked)) {
@@ -710,6 +758,25 @@ app.on('window-all-closed', () => {
   } catch { /* ignore */ }
   // If there is no tray, quit; otherwise stay resident.
   if (!tray) app.quit();
+});
+
+// "Later" must pass the same atomic mutation barrier as the Restart button. The library's
+// automatic install-on-quit hook is disabled; cancel this quit once, wait through our
+// updater.install(), then allow quitAndInstall because it already owns the reservation.
+let deferredUpdateQuit = false;
+app.on('before-quit', (event) => {
+  let downloaded = false;
+  try { downloaded = updater.publicState().downloaded === true; } catch { /* updater absent */ }
+  if (!downloaded || updater.hasInstallReservation()) return;
+  event.preventDefault();
+  if (deferredUpdateQuit) return;
+  deferredUpdateQuit = true;
+  // This is already the user's request to close the app. Keep waiting for the current
+  // mutation instead of applying the Restart button's 25-second UI deadline and silently
+  // cancelling the original quit when that deadline expires.
+  updater.install({ waitUntilReady: true })
+    .catch(() => {})
+    .finally(() => { deferredUpdateQuit = false; });
 });
 
 /**

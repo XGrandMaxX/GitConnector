@@ -7,7 +7,7 @@
  * Run: node test/services.test.js
  */
 
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -35,6 +35,10 @@ function git(cwd, args) {
   return (r.stdout || '').trim();
 }
 function write(p, c) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); }
+function enableAutoClaim(repo) {
+  LockService.setConfig(repo, 'autoClaimLocalChanges', true);
+  LockService.setConfig(repo, 'autoClaimLocalChangesConsent', true);
+}
 
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gcd-test-'));
@@ -351,11 +355,95 @@ async function main() {
       JSON.stringify({ gcChecks, deferredChecks, localSync }));
   }
 
+  // A settings record can change the integration branch in the same registry fetch that
+  // starts a sync. The first fetch necessarily named the OLD branch; GC must not use the
+  // new setting until that new remote-tracking ref has itself been refreshed.
+  {
+    const branchRepo = path.join(tmp, 'integration-switch-fetch');
+    git(tmp, ['clone', '-q', remote, branchRepo]);
+    git(branchRepo, ['config', 'user.email', 'switch@x']);
+    git(branchRepo, ['config', 'user.name', 'Switch']);
+    LockService.init(branchRepo);
+    LockService.setIntegrationBranch(branchRepo, 'main');
+    LockService.sync(branchRepo); // warm the per-repo store before installing test doubles
+
+    const Store = eng.gitstore.GitStore;
+    const originalFetch = Store.prototype.fetch;
+    const originalPush = Store.prototype.push;
+    const originalReconcile = Store.prototype.reconcile;
+    const originalExpire = LockService._expireAccessLeases;
+    const originalRunGc = eng.connector.runGc;
+    const originalRefreshDeferred = eng.connector.refreshDeferred;
+    const fetchedBranches = [];
+    let injected = 0;
+    let gcChecks = 0;
+    let switched;
+    let nextPass;
+    try {
+      Store.prototype.fetch = function () {
+        fetchedBranches.push(this.integrationBranch);
+        const refreshingNewBranch = this.integrationBranch === 'dev';
+        const firstNewBranchAttempt = refreshingNewBranch &&
+          fetchedBranches.filter((name) => name === 'dev').length === 1;
+        this.lastFetchResult = {
+          ok: true,
+          accessProven: true,
+          registryFetched: true,
+          integrationFetched: !firstNewBranchAttempt,
+          reason: 'ok', accessDenied: false, detail: '',
+        };
+        return true;
+      };
+      Store.prototype.push = () => ({ ok: true, skipped: true, reason: 'up-to-date' });
+      Store.prototype.reconcile = function () {
+        const result = originalReconcile.call(this);
+        if (injected < 2) {
+          const now = new Date().toISOString();
+          const nextBranch = injected === 0 ? 'dev' : 'release';
+          this.write([{
+            path: eng.config.SETTINGS_STORE_PATH,
+            content: JSON.stringify({
+              integrationBranch: nextBranch, setBy: 'test', setAt: now, updatedAt: now,
+            }, null, 2) + '\n',
+          }], `test: fetched integration branch change -> ${nextBranch}`);
+          injected++;
+        }
+        return result;
+      };
+      LockService._expireAccessLeases = () => ({ owners: [], released: [], dequeued: [] });
+      eng.connector.runGc = () => { gcChecks++; return { freed: [], granted: [] }; };
+      eng.connector.refreshDeferred = () => {};
+
+      switched = LockService.sync(branchRepo);
+      nextPass = LockService.sync(branchRepo);
+    } finally {
+      Store.prototype.fetch = originalFetch;
+      Store.prototype.push = originalPush;
+      Store.prototype.reconcile = originalReconcile;
+      LockService._expireAccessLeases = originalExpire;
+      eng.connector.runGc = originalRunGc;
+      eng.connector.refreshDeferred = originalRefreshDeferred;
+    }
+    check('a fetched integration-branch change triggers a fetch of that new branch',
+      fetchedBranches[0] === 'main' && fetchedBranches[1] === 'dev',
+      JSON.stringify(fetchedBranches));
+    check('GC waits when the new integration ref did not refresh',
+      switched.integrationFetched === false && gcChecks === 1,
+      JSON.stringify({ switched, gcChecks }));
+    check('GC resumes after a later pass refreshes the selected integration ref',
+      nextPass.integrationFetched === true && fetchedBranches[2] === 'release',
+      JSON.stringify({ nextPass, fetchedBranches }));
+  }
+
   LockService.release(repo, ['src/b.js']);
   sum = LockService.summary(repo);
   check('release removes the lock', !sum.mine.some((l) => l.path === 'src/b.js'));
 
   // auto-claim of local changes with an ignore list
+  const privacyDefault = LockService.autoClaimChanges(repo, ['src/keep.asset']);
+  check('auto-claim is off until this project explicitly opts in', privacyDefault.claimed.length === 0,
+    JSON.stringify(privacyDefault));
+  enableAutoClaim(repo);
   LockService.setConfig(repo, 'lockIgnore', ['*.tmp', 'TMPText*']);
   write(path.join(repo, 'src', 'keep.asset'), 'export const k = 1;\n');
   write(path.join(repo, 'scratch.tmp'), 'temp\n');
@@ -389,6 +477,24 @@ async function main() {
   fstore.write([{ path: eng.locks.lockStorePath('src/foreign.js'), content: JSON.stringify(foreign, null, 2) + '\n' }], 'inject foreign lock');
   let sumF = LockService.summary(repo);
   check('foreign lock shows under others', sumF.others.some((l) => l.path === 'src/foreign.js' && l.owner === 'departed@host#dead01'));
+
+  // Unity asset/.meta ownership is enforced, not only shown by the forecast panel.
+  const pair = eng.locks.makeClaimRecord(repo, fcfg, 'Assets/Pair.prefab', { note: 'pair owner', escalated: true });
+  pair.owner = 'pair-owner@host#pair01';
+  fstore.write([{ path: eng.locks.lockStorePath(pair.path), content: JSON.stringify(pair, null, 2) + '\n' }],
+    'inject Unity pair lock');
+  const pairMap = LockService.lockMap(repo);
+  check('lockMap projects a Unity asset claim onto its .meta',
+    pairMap['Assets/Pair.prefab.meta'] && pairMap['Assets/Pair.prefab.meta'].state === 'busy' &&
+      pairMap['Assets/Pair.prefab.meta'].claimPath === 'Assets/Pair.prefab',
+    JSON.stringify(pairMap['Assets/Pair.prefab.meta']));
+  const pairGuard = LockService.editGuard(repo, 'Assets/Pair.prefab.meta', { s: 1, e: 1 });
+  check('built-in editor blocks the paired Unity .meta',
+    pairGuard.conflict === true && pairGuard.kind === 'unity-pair', JSON.stringify(pairGuard));
+  const pairClaim = LockService.claim(repo, ['Assets/Pair.prefab.meta'], 'try split ownership');
+  check('manual Lock cannot split Unity asset/.meta ownership',
+    pairClaim.ok === false && pairClaim.result[0].reason.includes('Assets/Pair.prefab'), JSON.stringify(pairClaim));
+
   const fr = LockService.forceRelease(repo, ['src/foreign.js']);
   check('force-release clears a foreign lock', fr.released.includes('src/foreign.js'));
   check('foreign lock gone after force-release', !LockService.summary(repo).others.some((l) => l.path === 'src/foreign.js'));
@@ -1090,6 +1196,28 @@ async function main() {
   check('...rc outranks beta', order('0.18.0-rc.1', '0.18.0-beta.9') === 1);
   check('...equal versions compare equal', order('0.18.0-beta.1', '0.18.0-beta.1') === 0);
   {
+    const published = sv.publishedVersionsFromLsRemote([
+      `${'a'.repeat(40)} refs/tags/v0.9.12`,
+      `${'b'.repeat(40)} refs/tags/v0.10.0-beta.2`,
+      `${'c'.repeat(40)} refs/tags/v0.10.0-beta.2^{}`,
+      `${'d'.repeat(40)} refs/tags/not-a-release`,
+    ].join('\n'));
+    check('published versions come only from real remote tag refs',
+      published.map(sv.fmt).join(',') === '0.9.12,0.10.0-beta.2',
+      published.map(sv.fmt).join(','));
+    const tags = sv.publishedTagsFromLsRemote([
+      `${'a'.repeat(40)} refs/tags/v1.2.3`,
+      `${'b'.repeat(40)} refs/tags/v1.2.3^{}`,
+      `${'c'.repeat(40)} refs/tags/v1.2.2`,
+    ].join('\n'));
+    const annotated = tags.find((tag) => tag.name === '1.2.3');
+    const lightweight = tags.find((tag) => tag.name === '1.2.2');
+    check('remote annotated tags use their peeled source commit',
+      annotated && annotated.annotated === true && annotated.commit === 'b'.repeat(40));
+    check('remote lightweight tags remain distinguishable',
+      lightweight && lightweight.annotated === false && lightweight.commit === 'c'.repeat(40));
+  }
+  {
     const lockPath = require('path').join(__dirname, '..', 'package-lock.json');
     const lock = JSON.parse(require('fs').readFileSync(lockPath, 'utf8'));
     const desktopVersion = require('../package.json').version;
@@ -1167,10 +1295,12 @@ async function main() {
   // Adding an operation to one and not the other throws at the call site, in production,
   // as "LockService[...] is not a function" - which is what shipped in 0.10.0.
   check('sync is on the net lane', LANE_OF.sync === 'net');
-  // Interactive writes are local-first: the click must not wait for a push.
-  check('interactive writes are on the local lane',
-    ['claim', 'release', 'enqueue', 'dequeue', 'handoff'].every((op) => LANE_OF[op] === 'read'),
-    JSON.stringify(['claim', 'release', 'enqueue', 'dequeue', 'handoff'].map((op) => `${op}:${LANE_OF[op]}`)));
+  // Acquisition needs a fresh remote view and final-owner verification. Other interactive
+  // writes remain local-first because they do not decide between competing owners.
+  check('claim is on the net lane', LANE_OF.claim === 'net', LANE_OF.claim);
+  check('non-acquisition interactive writes are on the local lane',
+    ['release', 'enqueue', 'dequeue', 'handoff'].every((op) => LANE_OF[op] === 'read'),
+    JSON.stringify(['release', 'enqueue', 'dequeue', 'handoff'].map((op) => `${op}:${LANE_OF[op]}`)));
   check('the deferred push itself is on the net lane', LANE_OF.pushNow === 'net');
   // ...and they must honour push:false, or "local write" is a lie.
   const noPush = LockService.enqueue(repo, ['src/nopush.asset'], '', { push: false });
@@ -1479,14 +1609,14 @@ async function main() {
   const heldRow = LockService.summary(sem).mine.find((m) => m.path === 'Assets/Main.unity') || {};
   check('and says which branch is holding it', heldRow.unmergedOn === 'feature/scene', heldRow.unmergedOn);
 
-  // Pushed - a teammate can fetch it now, so it is no longer only ours.
+  // Pushed to a task branch is still not integrated. It remains claimed until merge.
   git(sem, ['checkout', '-q', 'feature/scene']);
   git(sem, ['push', '-q', 'origin', 'feature/scene']);
   git(sem, ['checkout', '-q', 'main']);
   git(sem, ['fetch', '-q', 'origin']);
   LockService.sync(sem);
-  check('pushing the branch releases the claim',
-    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'),
+  check('pushing only the task branch keeps the claim',
+    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Main.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
   // Merging it is what finishes the work - and then the lock must actually go.
@@ -1543,11 +1673,15 @@ async function main() {
   git(sem, ['branch', '-qD', 'feature/gone']);
   git(sem, ['fetch', '-q', 'origin']);
   LockService.sync(sem);
-  // Pushed, then the local branch deleted - routine after a merge request. The work is on
-  // the server, so the claim is finished. Holding it is how three files stayed locked on a
-  // branch that had been merged and deleted days earlier.
-  check('a pushed branch deleted locally releases its claim',
-    !LockService.summary(sem).mine.some((m) => m.path === 'Assets/Deleted.unity'),
+  // Deleting the local branch does not make its remote task branch integrated.
+  check('a pushed task branch deleted locally keeps its claim',
+    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Deleted.unity'),
+    JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
+  git(sem, ['push', '-q', 'origin', '--delete', 'feature/gone']);
+  git(sem, ['fetch', '-q', '--prune', 'origin']);
+  LockService.sync(sem);
+  check('deleting the remote task branch is not mistaken for a revert',
+    LockService.summary(sem).mine.some((m) => m.path === 'Assets/Deleted.unity'),
     JSON.stringify(LockService.summary(sem).mine.map((m) => m.path)));
 
   // Re-claiming a file you already hold must not throw away what is known about the work.
@@ -1660,6 +1794,22 @@ async function main() {
     LockService.summary(B).others.some((l) => l.path === 'Assets/Pending.unity'),
     JSON.stringify(LockService.summary(B).others.map((l) => l.path)));
 
+  // B caches a free local view first. Manual Lock must fetch before deciding, so A's
+  // subsequently published owner wins instead of being overwritten by B's stale UI.
+  const manualRace = 'Assets/ManualRace.prefab';
+  LockService.summary(B);
+  const ownerA = LockService.summary(A).owner;
+  const firstManual = LockService.claim(A, [manualRace], 'first');
+  const staleManual = LockService.claim(B, [manualRace], 'stale contender');
+  check('manual Lock publishes and verifies the first owner',
+    firstManual.ok === true && firstManual.result[0].verified === true, JSON.stringify(firstManual));
+  check('manual Lock refreshes stale state and reports the incumbent',
+    staleManual.ok === false && staleManual.result[0].reason.includes(ownerA), JSON.stringify(staleManual));
+  LockService.sync(B);
+  check('the losing desktop converges on one remote owner',
+    LockService.summary(B).others.some((l) => l.path === manualRace && l.owner === ownerA),
+    JSON.stringify(LockService.summary(B).others.filter((l) => l.path === manualRace)));
+
   // ---- handing a file over actually moves the file ----
   // A claim is permission; it never moved bytes, so the recipient held a lock on a file
   // whose work they could not see. Delivering it by committing to the shared branch wrote
@@ -1703,15 +1853,9 @@ async function main() {
   check('the recipient sees it coming', inc.length === 1 && inc[0].path === scenePath, JSON.stringify(inc));
   check('with who it is from and how big', !!inc[0].from && inc[0].size > 0, JSON.stringify(inc[0]));
 
-  const got = LockService.receive(Rr, scenePath, inc[0].blob);
-  check('receiving writes it into the working tree', got.ok === true, JSON.stringify(got));
-  check('the work is really there',
-    noCR(P.join(Rr, scenePath)) === 'scene v2 - the work being handed over\n');
-  check('and shows up as an ordinary local change, with no pull',
-    /Handover\.unity/.test(git(Rr, ['status', '--porcelain'])), git(Rr, ['status', '--porcelain']));
-  check('taken transfers stop being listed', LockService.incoming(Rr).length === 0);
-
-  // A recipient who has their own edits to that file must be asked, not overwritten.
+  // A recipient who has their own edits must be asked first. A successful receive is now
+  // also the acknowledgement that deletes the one-shot transport ref, so exercise the
+  // refusal and explicit overwrite before consuming it.
   write(P.join(Rr, scenePath), 'my own competing edit\n');
   const clash = LockService.receive(Rr, scenePath, inc[0].blob);
   check('a locally modified file is not overwritten', clash.ok === false && clash.conflict === true, JSON.stringify(clash));
@@ -1719,6 +1863,12 @@ async function main() {
   const forced = LockService.receive(Rr, scenePath, inc[0].blob, { force: true });
   check('choosing theirs overwrites it', forced.ok === true &&
     noCR(P.join(Rr, scenePath)) === 'scene v2 - the work being handed over\n');
+  check('receiving writes it into the working tree', forced.ok === true, JSON.stringify(forced));
+  check('the work is really there',
+    noCR(P.join(Rr, scenePath)) === 'scene v2 - the work being handed over\n');
+  check('and shows up as an ordinary local change, with no pull',
+    /Handover\.unity/.test(git(Rr, ['status', '--porcelain'])), git(Rr, ['status', '--porcelain']));
+  check('taken transfers stop being listed', LockService.incoming(Rr).length === 0);
 
   // ---- Lock on code is not a wall; Full Lock is ----
   // A teammate holding lines 38, 318 and 331 of Entity.cs was refusing every edit to that
@@ -1914,6 +2064,7 @@ async function main() {
   git(lg, ['config', 'user.email', 'lg@x']);
   git(lg, ['config', 'user.name', 'lg']);
   LockService.init(lg);
+  enableAutoClaim(lg);
   LockService.setIntegrationBranch(lg, 'main');
   const lgRel = 'ProjectSettings/GraphicsSettings.asset';
   write(P.join(lg, lgRel), 'v1\n');
@@ -2028,6 +2179,7 @@ async function main() {
   git(ar_ac, ['config', 'user.email', 'ac@x']);
   git(ar_ac, ['config', 'user.name', 'ac']);
   LockService.init(ar_ac);
+  enableAutoClaim(ar_ac);
   LockService.setConfig(ar_ac, 'lockIgnore', ['*.tmp']);
   write(P.join(ar_ac, 'notes.txt'), 'v1\n');
   write(P.join(ar_ac, 'scratch.tmp'), 'v1\n');
@@ -2082,17 +2234,30 @@ async function main() {
   const svcSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
   check('the desktop app sets both on every non-interactive git call',
     /GIT_TERMINAL_PROMPT: '0'[\s\S]{0,60}GCM_INTERACTIVE: 'never'/.test(svcSrc));
-  // An unreachable host with no credentials must FAIL, not hang.
+  // A local server that deliberately asks for Basic auth makes this deterministic and
+  // offline. Using the public GitLab host made CI depend on DNS/load and occasionally
+  // crossed the 25s assertion even though prompting was correctly disabled.
+  const authServer = spawn(process.execPath, ['-e', [
+    "const http=require('http')",
+    "const s=http.createServer((_q,r)=>{r.writeHead(401,{'WWW-Authenticate':'Basic realm=\"test\"'});r.end('auth')})",
+    "s.listen(0,'127.0.0.1',()=>console.log(s.address().port))",
+  ].join(';')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const authPort = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('auth test server did not start')), 5000);
+    authServer.stdout.once('data', (chunk) => { clearTimeout(timer); resolve(String(chunk).trim()); });
+    authServer.once('error', reject);
+  });
   const noAuth = path.join(tmp, 'noauth');
   git(tmp, ['init', '-q', '-b', 'main', noAuth]);
-  git(noAuth, ['remote', 'add', 'origin', 'https://gitlab.com/definitely-not/a-real-project-xyz.git']);
+  git(noAuth, ['remote', 'add', 'origin', `http://127.0.0.1:${authPort}/repo.git`]);
   const t0 = Date.now();
   const authProbe = spawnSync('git', ['ls-remote', 'origin'], {
-    cwd: noAuth, encoding: 'utf8', timeout: 30000,
+    cwd: noAuth, encoding: 'utf8', timeout: 5000,
     env: { ...process.env, ...utilMod.NO_PROMPT },
   });
+  authServer.kill();
   check('a remote needing credentials fails instead of hanging',
-    authProbe.status !== 0 && Date.now() - t0 < 25000, `${Date.now() - t0}ms status=${authProbe.status}`);
+    authProbe.status !== 0 && Date.now() - t0 < 4000, `${Date.now() - t0}ms status=${authProbe.status}`);
 
   // ---- the integration branch is a team fact, not a machine preference ----
   // This is the bug a teammate hit: the owner set "dev", their own clone had detected
@@ -2154,6 +2319,7 @@ async function main() {
     git(bp, ['config', 'user.email', 'bp@x']);
     git(bp, ['config', 'user.name', 'bp']);
     LockService.init(bp);
+    enableAutoClaim(bp);
     LockService.setIntegrationBranch(bp, 'main');
 
     write(P.join(bp, 'Assets', 'Real.asset'), 'committed\n');
@@ -2612,6 +2778,7 @@ async function main() {
     git(st, ['config', 'user.email', 'st@x']);
     git(st, ['config', 'user.name', 'st']);
     LockService.init(st);
+    enableAutoClaim(st);
     LockService.setIntegrationBranch(st, 'main');
     write(P.join(st, 'Assets', 'Held.asset'), 'v1\n');
     git(st, ['add', '-A']); git(st, ['commit', '-qm', 'add held']); git(st, ['push', '-q', 'origin', 'main']);
@@ -2786,6 +2953,7 @@ async function main() {
     git(lf, ['config', 'user.email', 'lf@x']);
     git(lf, ['config', 'user.name', 'GrandMax']);
     LockService.init(lf);
+    enableAutoClaim(lf);
     const F2 = 'src/app.js';
     fs.writeFileSync(P.join(lf, 'src', 'app.js'), 'const a = 1;\nconst b = 2;\n');
     await LockService.autoClaimChanges(lf, [F2]);
@@ -2902,6 +3070,7 @@ async function main() {
     git(sp, ['config', 'user.email', 'sp@x']);
     git(sp, ['config', 'user.name', 'GrandMax']);
     LockService.init(sp);
+    enableAutoClaim(sp);
     const SCENE = 'Assets/Scenes/Game.unity';
     fs.mkdirSync(P.join(sp, 'Assets', 'Scenes'), { recursive: true });
     fs.writeFileSync(P.join(sp, SCENE), 'scene v1\n');
@@ -3126,12 +3295,14 @@ async function main() {
     check('the owner can announce a move', a.ok === true, JSON.stringify(a).slice(0, 80));
     await LockService.sync(mv, 20000); await LockService.sync(mvB, 20000);
 
-    await new Promise((r) => setTimeout(r, 550));
-    const cB = cfgMod.loadConfig(mvB);
+    // sync invalidates the separate read worker before it resolves; no TTL sleep should
+    // be needed for the UI's very next summary/config read.
+    const cB = await LockService.getConfig(mvB);
     check('a teammate sees the move as trusted', cB.remoteMoveTrusted === true && cB.remoteMove.newUrl === NEW,
       JSON.stringify({ trusted: cB.remoteMoveTrusted, url: cB.remoteMove && cB.remoteMove.newUrl }));
     check('...and is not the owner', cB.isOwner === false);
-    check('...and the owner is who announced it', cB.remoteMoveOwnerId === cfgMod.loadConfig(mv).owner);
+    const cOwner = await LockService.getConfig(mv);
+    check('...and the owner is who announced it', cB.remoteMoveOwnerId === cOwner.owner);
 
     // Owner and move live in ONE record: there is no separate owner.json for the union
     // merge to split from the move on a tie (which would leave a move whose announcer is not
@@ -3148,6 +3319,10 @@ async function main() {
     const NEW2 = 'https://gitlab.com/ashen-depths/ashen-swarm-moved.git';
     const a2 = await LockService.announceRemoteMove(mv, NEW2);
     check('the owner can re-announce a different URL', a2.ok === true, JSON.stringify(a2).slice(0, 80));
+    const immediateMove = await LockService.getConfig(mv);
+    check('...and the read worker sees the re-announcement immediately',
+      immediateMove.remoteMove && immediateMove.remoteMove.newUrl === NEW2,
+      JSON.stringify(immediateMove.remoteMove));
     const recA2 = JSON.parse(rawMove(mv));
     check('...re-announce keeps the original claim time', recA2.ownerClaimedAt === recA.ownerClaimedAt,
       JSON.stringify({ before: recA.ownerClaimedAt, after: recA2.ownerClaimedAt }));
@@ -3166,6 +3341,9 @@ async function main() {
 
     const cl = await LockService.clearRemoteMove(mv);
     check('the owner can withdraw the announcement', cl.ok === true);
+    const immediateClear = await LockService.getConfig(mv);
+    check('...and the read worker sees the withdrawal immediately', immediateClear.remoteMove === null,
+      JSON.stringify(immediateClear.remoteMove));
     // The withdrawal is written and pushed by the owner; its propagation to teammates
     // rides the same sync path the announce did (proved by the trusted-move check above).
     check('...and the withdrawal is recorded', /"cleared"\s*:\s*true/.test(rawMove(mv)),
@@ -3176,8 +3354,8 @@ async function main() {
 
     // The future-date guard is enforced on the MERGE path, not only on read: a shared
     // settings record dated past the horizon must NOT win a union merge, or a bad clock (or
-    // a forged record) shrugs off every later retraction. Scoped to settings/, so lock
-    // records under locks/ keep the plain newest-wins they rely on.
+    // a forged record) shrugs off every later retraction. The same rule applies to locks,
+    // presence and queue entries: a future tombstone/claim must not become immortal.
     {
       const st = new eng.gitstore.GitStore(mv, cfgMod.loadConfig(mv));
       const hashObj = (obj) => {
@@ -3195,8 +3373,45 @@ async function main() {
       check('...and the clamp marks the result clock-dependent', st._timeResolved === true);
       st._timeResolved = false;
       const winL = st._resolveConflict('locks/deadbeef.json', eFut, eReal, true);
-      check('...but locks keep plain newest-wins - the guard is settings-only', winL.sha === eFut.sha);
-      check('...and a locks resolution is not flagged clock-dependent', st._timeResolved === false);
+      check('a future-dated lock record also loses to a real one', winL.sha === eReal.sha);
+      check('...and the lock clamp is also marked clock-dependent', st._timeResolved === true);
+      for (const storePath of ['queue/deadbeef.json', 'presence/deadbeef.json']) {
+        st._timeResolved = false;
+        const winner = st._resolveConflict(storePath, eFut, eReal, true);
+        check(`a future-dated ${storePath.split('/')[0]} record loses to a real one`,
+          winner.sha === eReal.sha);
+      }
+      let bothFutureThrew = null;
+      const eFut2 = {
+        sha: hashObj({ updatedAt: new Date(Date.now() + 7200e3).toISOString(), tag: 'future-2' }),
+        mode: '100644',
+      };
+      try { st._resolveConflict('locks/two-future.json', eFut, eFut2, true); }
+      catch (err) { bothFutureThrew = err; }
+      check('two future-dated records abort instead of selecting one to publish',
+        !!bothFutureThrew && /two future-dated records/i.test(String(bothFutureThrew.message)),
+        String(bothFutureThrew && bothFutureThrew.message));
+
+      const eFutureLegacyPresence = {
+        sha: hashObj({ at: new Date(Date.now() + 3600e3).toISOString(), tag: 'future-legacy-presence' }),
+        mode: '100644',
+      };
+      const eUnstamped = { sha: hashObj({ tag: 'honest-unstamped' }), mode: '100644' };
+      const nonFutureWins = st._resolveConflict(
+        'presence/legacy-future.json', eFutureLegacyPresence, eUnstamped, true
+      );
+      check('a future legacy presence cannot beat an unstamped non-future record',
+        nonFutureWins.sha === eUnstamped.sha);
+
+      const eLegacySetting = {
+        sha: hashObj({ integrationBranch: 'dev', tag: 'legacy-setting' }), mode: '100644',
+      };
+      st._timeResolved = false;
+      const newerLegacySetting = st._resolveConflict(
+        'settings/coordination.json', eReal, eLegacySetting, false
+      );
+      check('a later legacy unstamped setting can replace an older stamped setting',
+        newerLegacySetting.sha === eLegacySetting.sha);
 
       const oldInactiveAt = new Date(Date.now() - 60000).toISOString();
       const newerLegacyAt = new Date().toISOString();
@@ -3581,10 +3796,69 @@ async function main() {
     let threw = null;
     try { store.reconcile(); } catch (e) { threw = e; }
     check('a union holding an unwritable path stops loudly',
-      !!threw && /drop/i.test(String(threw && threw.message)), String(threw && threw.message));
+      !!threw && /non-portable|drop/i.test(String(threw && threw.message)), String(threw && threw.message));
     check('...and the local registry did not move',
       (store.read('locks/aaaa.json') || '').includes('updatedAt'),
       'local record must survive an aborted merge');
+
+    // The empty-local fast path used to adopt the remote commit directly, never calling
+    // _buildTree and therefore never reaching its path validation.
+    git(md, ['update-ref', '-d', 'refs/claude-connector/registry']);
+    let fastPathThrew = null;
+    try { store.reconcile(); } catch (e) { fastPathThrew = e; }
+    check('an unsafe remote tree is rejected even when the local registry is empty',
+      !!fastPathThrew && /non-portable registry path/i.test(String(fastPathThrew.message)),
+      String(fastPathThrew && fastPathThrew.message));
+    check('...and the hostile remote commit was not adopted', !store.localTip(),
+      String(store.localTip()));
+
+    const futureBlob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: md, input: JSON.stringify({ updatedAt: new Date(Date.now() + 3600e3).toISOString() }),
+      encoding: 'utf8',
+    }).stdout.trim();
+    const futureInner = spawnSync('git', ['mktree'], {
+      cwd: md, encoding: 'utf8', input: `100644 blob ${futureBlob}\tfuture.json\n`,
+    }).stdout.trim();
+    const futureTree = spawnSync('git', ['mktree'], {
+      cwd: md, encoding: 'utf8', input: `040000 tree ${futureInner}\tlocks\n`,
+    }).stdout.trim();
+    const futureCommit = git(md, ['commit-tree', futureTree, '-m', 'future registry']);
+    git(md, ['update-ref', 'refs/remotes/origin/claude-connector', futureCommit]);
+    let futureThrew = null;
+    try { store.reconcile(); } catch (e) { futureThrew = e; }
+    check('a one-sided future-dated remote record is rejected before direct adoption',
+      !!futureThrew && /future-dated registry record/i.test(String(futureThrew.message)),
+      String(futureThrew && futureThrew.message));
+    check('...and the future record did not become the local registry', !store.localTip(),
+      String(store.localTip()));
+
+    git(md, ['update-ref', '-d', 'refs/remotes/origin/claude-connector']);
+    git(md, ['update-ref', '-d', 'refs/claude-connector/registry']);
+
+    let unicodeThrew = null;
+    try { store.write([{ path: 'locks/é.json', content: '{}\n' }], 'unsafe unicode path'); }
+    catch (err) { unicodeThrew = err; }
+    check('registry writes reject non-ASCII paths before Git can reinterpret bytes',
+      !!unicodeThrew && /unsafe registry path/i.test(String(unicodeThrew.message)),
+      String(unicodeThrew && unicodeThrew.message));
+
+    // mtime+size is only a hint. Restore the exact loose-ref timestamp after another
+    // process moves it and prove the short TTL still forces an actual SHA read.
+    const cacheA = locksMod.attachIndex(new GitStore(md, cfg));
+    cacheA.ensureBranch({ allowFetch: false });
+    cacheA.write([{ path: 'locks/cache.json', content: '{"value":"old"}\n' }], 'cache old');
+    check('snapshot cache is warmed with the old value', /old/.test(cacheA.read('locks/cache.json') || ''));
+    const oldStamp = cacheA._refStamp();
+    const cacheB = locksMod.attachIndex(new GitStore(md, cfg));
+    cacheB.ensureBranch({ allowFetch: false });
+    cacheB.write([{ path: 'locks/cache.json', content: '{"value":"new"}\n' }], 'cache new');
+    // Deterministically model a coarse/restored filesystem timestamp. Real utimes() cannot
+    // round-trip sub-millisecond precision on every CI filesystem, which made the probe
+    // test the filesystem rather than this cache invariant.
+    cacheA._refStamp = () => oldStamp;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    check('same-stamp external ref replacement is visible after the bounded TTL',
+      /new/.test(cacheA.read('locks/cache.json') || ''));
   }
 
   console.log('\n[a claim that stopped diverging can still age out]');
@@ -3599,6 +3873,7 @@ async function main() {
     git(hb, ['config', 'user.email', 'hb@x']);
     git(hb, ['config', 'user.name', 'hb']);
     LockService.init(hb);
+    enableAutoClaim(hb);
     LockService.setIntegrationBranch(hb, 'main');
     write(P.join(hb, 'Assets', 'Away.asset'), 'v1\n');
     git(hb, ['add', '-A']); git(hb, ['commit', '-qm', 'add away']); git(hb, ['push', '-q', 'origin', 'main']);
@@ -4321,12 +4596,12 @@ async function main() {
       local.ok === true && /Sprint/.test(local.text || ''),
       JSON.stringify({ ok: local.ok, has: /Sprint/.test(local.text || '') }));
 
-    // Unity scenes are text and run to megabytes; the old ceiling was the diff-drawing one and
-    // silently excluded exactly the files this exists for.
-    fs.writeFileSync(P.join(A, 'Big.unity'), 'x: 1\n'.repeat(200000));
-    check('wip: a megabyte-sized scene is publishable', wip.publishable(A, 'Big.unity') === true, '1.2MB');
-    fs.writeFileSync(P.join(A, 'Huge.unity'), 'x: 1\n'.repeat(900000));
-    check('wip: ...but there is still a ceiling', wip.publishable(A, 'Huge.unity') === false, '5.4MB');
+    // Preview sharing uses a conservative 1 MiB ceiling: enough for ordinary text assets,
+    // without silently uploading multi-megabyte generated content.
+    fs.writeFileSync(P.join(A, 'Big.unity'), 'x: 1\n'.repeat(100000));
+    check('wip: a normal text scene is publishable', wip.publishable(A, 'Big.unity') === true, '0.6MB');
+    fs.writeFileSync(P.join(A, 'Huge.unity'), 'x: 1\n'.repeat(220000));
+    check('wip: ...but the 1 MiB privacy ceiling is enforced', wip.publishable(A, 'Huge.unity') === false, '1.1MB');
 
     // ── A server you cannot reach is not an answer about the file ────────────────────────
     // Reported as "reading files is broken again": every locked file said "this file matches
@@ -4612,6 +4887,9 @@ async function main() {
     check('agents: Codex gets the same four hook events',
       ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'].every((k) => cx.hooks[k]),
       JSON.stringify(Object.keys(cx.hooks)));
+    check('agents: Codex edit hooks explicitly match apply_patch',
+      ['PreToolUse', 'PostToolUse'].every((k) => cx.hooks[k].some((g) => /apply_patch/.test(g.matcher || ''))),
+      JSON.stringify(cx.hooks));
     check('agents: ...pointing at the shared engine', /gitconnector-engine/.test(JSON.stringify(cx.hooks)));
     check('agents: the engine is on disk', fs.existsSync(P.join(home, '.claude', 'gitconnector-engine')));
 

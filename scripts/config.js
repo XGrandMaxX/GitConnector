@@ -14,8 +14,8 @@ const DATA_DIR = '.claude-connector';
 // Where the team's shared coordination settings live inside the registry branch.
 const SETTINGS_STORE_PATH = 'settings/coordination.json';
 // The de-facto repo owner, and a pending "origin moved" announcement. Each in its OWN
-// file: the registry's union merge resolves per file, and the settings file carries no
-// updatedAt, so two machines editing two different fields of one file would let one erase
+// file: the registry's union merge resolves per file, and legacy settings records may lack
+// updatedAt, so two machines editing two different fields of one file could let one erase
 // the other by commit time. Separate files (each with its own updatedAt) never collide.
 const OWNER_STORE_PATH = 'settings/owner.json';
 const REMOTE_MOVE_STORE_PATH = 'settings/remote-move.json';
@@ -108,9 +108,17 @@ function defaults(root, opts = {}) {
     autoInit: true,
     // Automatically create a soft claim the first time Claude edits a free file.
     autoClaimOnEdit: true,
-    // Desktop app: auto-claim every file that appears in Local Changes (so human
+    // Desktop app: auto-claim tracked files that appear in Local Changes (so human
     // edits made outside Claude are locked too), except files matching lockIgnore.
-    autoClaimLocalChanges: true,
+    // Privacy-sensitive automation is opt-in.  The separate consent bit deliberately
+    // keeps upgrades safe: old config files persisted the former default `true`, which
+    // must not silently become a user's consent after this behaviour changes.
+    autoClaimLocalChanges: false,
+    autoClaimLocalChangesConsent: false,
+    // Publishing working-copy bytes to refs/gitconnector/wip is a separate choice from
+    // publishing a claim.  Off by default; a claim remains useful without sharing bytes.
+    publishWorkingCopy: false,
+    publishWorkingCopyConsent: false,
     // Glob patterns (a * matches within a path segment, ** across segments; a pattern
     // with no "/" matches the file's basename) that are never auto-claimed.
     lockIgnore: ['*.tmp', '*.TMP', 'TMPText*', '**/Temp/**', '**/obj/**', '*.csproj', '*.sln'],
@@ -145,6 +153,9 @@ function defaults(root, opts = {}) {
     // A hand-off reserves the file for the named teammate for this long; after that
     // it lapses back to plain FIFO so an absent recipient cannot park a file.
     handoffGraceMinutes: 60,
+    // Transfer refs are acknowledged (deleted) after a successful receive.  Abandoned
+    // transfers are no longer offered after this window and are pruned by later sends.
+    handoffTransferTtlHours: 168,
     // Throttle for network fetch inside the fast PreToolUse hook (seconds).
     fetchThrottleSec: 20,
     // Hard timeout for any network git call triggered from a hook (ms).
@@ -205,7 +216,7 @@ function sharedRemoteMove(root) { return sharedFile(root, REMOTE_MOVE_STORE_PATH
 function validMove(m) {
   if (!m || m.cleared) return null;
   if (!m.newUrl || !m.oldUrl) return null;
-  if (urlProblem(m.newUrl)) return null;
+  if (urlProblem(m.newUrl) || urlProblem(m.oldUrl)) return null;
   return m;
 }
 
@@ -218,12 +229,34 @@ function urlProblem(url) {
   const u = String(url || '').trim();
   if (!u) return 'give the repository URL';
   if (/\s/.test(u)) return 'a URL cannot contain spaces';
+  // A shared remote-move record is visible to everyone who can read the coordination
+  // ref.  HTTP basic-auth/userinfo frequently contains a PAT, so never let it enter that
+  // record.  SSH/scp usernames (git@host:path) are identities, not embedded credentials.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) {
+    try {
+      const parsed = new URL(u);
+      const usernameIsCredential = ['http:', 'https:', 'ftp:', 'ftps:'].includes(parsed.protocol) && parsed.username;
+      if (usernameIsCredential || parsed.password) return 'remove embedded credentials from the URL';
+    } catch { return 'that does not look like a git URL'; }
+  }
   // scheme://host/path (https, ssh, git, ftp), scp-style user@host:path, or a local path.
   const scheme = /^(https?|ssh|git|ftps?):\/\/[^/]+\/.+/i.test(u);
   const scp = /^[^@\s]+@[^:\s]+:.+/.test(u);
   const local = /^(file:\/\/|[A-Za-z]:[\\/]|\/).+/.test(u);
   if (!scheme && !scp && !local) return 'that does not look like a git URL';
   return '';
+}
+
+/** Remove HTTP(S) userinfo before a configured remote is shown or copied to shared data. */
+function redactRemoteCredentials(url) {
+  const raw = String(url || '').trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (['http:', 'https:', 'ftp:', 'ftps:'].includes(parsed.protocol)) parsed.username = '';
+    parsed.password = '';
+    return parsed.toString();
+  } catch { return ''; }
 }
 
 /**
@@ -326,6 +359,7 @@ module.exports = {
   urlProblem,
   validMove,
   sharedSettings,
+  redactRemoteCredentials,
   dataDir,
   configPath,
   defaults,

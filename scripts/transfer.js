@@ -37,6 +37,16 @@ function refFor(relPath) {
   return `${REF_ROOT}/${pathKey(relPath)}`;
 }
 
+function ttlMs(cfg) {
+  return Math.max(1, Number(cfg && cfg.handoffTransferTtlHours) || 168) * 60 * 60 * 1000;
+}
+
+/** Whether a registry pointer is too old to offer as a live transfer. */
+function isExpired(record, cfg, now = Date.now()) {
+  const at = Date.parse((record && (record.transferAt || record.handoffAt)) || '');
+  return Number.isFinite(at) && now - at > ttlMs(cfg);
+}
+
 /**
  * Resolve an untrusted registry path without ever letting it escape the checkout.
  *
@@ -253,7 +263,8 @@ function fetchAndVerify(root, cfg, relPath, blob, expectedRef) {
       actualBlob: actual || null,
     };
   }
-  return { ok: true, target, ref, blob: actual };
+  const commit = gitOut(['rev-parse', ref], { cwd: root });
+  return { ok: true, target, ref, blob: actual, commit: commit || null };
 }
 
 /** Fetch and describe a transfer without touching the worktree. */
@@ -288,6 +299,7 @@ function preview(root, cfg, relPath, blob, opts = {}) {
     ref: fetched.ref,
     path: fetched.target.rel,
     incomingBlob: fetched.blob,
+    transferCommit: fetched.commit,
     size: bytes.length,
     binary,
     additions: stats.additions,
@@ -411,7 +423,9 @@ function receive(root, cfg, relPath, blob, opts = {}) {
   if (!fetched.ok) return fetched;
   const state = inspect(root, fetched.target.rel, fetched.blob);
   if (!state.safe) return { ok: false, ...state };
-  if (state.identical) return { ok: true, already: true, ...state };
+  if (state.identical) {
+    return { ok: true, already: true, ...state, ref: fetched.ref, transferCommit: fetched.commit };
+  }
   if (opts.expectedLocalBlob !== undefined && opts.expectedLocalBlob !== state.localBlob) {
     return { ok: false, conflict: true, changed: true, error: 'the local file changed after preview', ...state };
   }
@@ -437,9 +451,78 @@ function receive(root, cfg, relPath, blob, opts = {}) {
     ok: true,
     ...state,
     written: true,
+    ref: fetched.ref,
+    transferCommit: fetched.commit,
     undoToken: backup.token,
     undoExpiresAt: backup.manifest.expiresAt,
   };
+}
+
+/**
+ * A successful receive is the acknowledgement for its transport ref.
+ *
+ * The ref name is derived from the path, never trusted from the registry.  Deletion uses
+ * force-with-lease against the commit that was verified before applying, so a newer send of
+ * the same path wins the race and remains available.
+ */
+function acknowledge(root, cfg, relPath, expectedRef, expectedCommit) {
+  const target = targetFor(root, relPath);
+  if (!target.ok) return target;
+  const ref = refFor(target.rel);
+  if (expectedRef && expectedRef !== ref) return { ok: false, error: 'invalid transfer ref' };
+  if (!BLOB_RE.test(String(expectedCommit || ''))) return { ok: false, error: 'missing verified transfer commit' };
+  const lease = `--force-with-lease=${ref}:${expectedCommit}`;
+  const pushed = runGit(['push', lease, cfg.remote, `:${ref}`], {
+    cwd: root, timeoutMs: cfg.hookNetTimeoutMs || 20000,
+  });
+  if (!pushed.ok) {
+    return {
+      ok: false,
+      changed: /stale info|rejected|fetch first/i.test(pushed.stderr || ''),
+      error: `could not acknowledge transfer: ${(pushed.stderr || '').trim().split('\n').pop()}`,
+    };
+  }
+  runGit(['update-ref', '-d', ref, expectedCommit], { cwd: root });
+  return { ok: true, ref, deleted: true };
+}
+
+/**
+ * Best-effort TTL cleanup for refs this checkout created.
+ *
+ * Only a local ref with an old commit is considered, and the remote SHA must still match it.
+ * A lease on deletion closes the final race.  Thus this cannot delete a newer hand-off or a
+ * ref which merely happens to share the same path on another machine.
+ */
+function pruneStale(root, cfg, now = Date.now()) {
+  const rows = String(gitOut([
+    'for-each-ref', '--format=%(objectname) %(committerdate:unix) %(refname)', REF_ROOT,
+  ], { cwd: root }) || '').split('\n').filter(Boolean);
+  const old = rows.map((line) => {
+    const m = /^([0-9a-f]{40,64})\s+(\d+)\s+(refs\/gitconnector\/transfer\/.+)$/.exec(line.trim());
+    return m ? { sha: m[1], at: Number(m[2]) * 1000, ref: m[3] } : null;
+  }).filter((row) => row && now - row.at > ttlMs(cfg));
+  if (!old.length) return { ok: true, deleted: 0 };
+
+  const listed = runGit(['ls-remote', '--refs', cfg.remote, `${REF_ROOT}/*`], {
+    cwd: root, timeoutMs: cfg.hookNetTimeoutMs || 20000,
+  });
+  if (!listed.ok) return { ok: false, deleted: 0, error: 'could not inspect stale transfer refs' };
+  const remote = new Map(String(listed.stdout || '').split('\n').map((line) => {
+    const m = /^([0-9a-f]{40,64})\s+(.+)$/.exec(line.trim());
+    return m ? [m[2], m[1]] : null;
+  }).filter(Boolean));
+
+  let deleted = 0;
+  for (const row of old) {
+    if (remote.get(row.ref) !== row.sha) continue;
+    const pushed = runGit(['push', `--force-with-lease=${row.ref}:${row.sha}`, cfg.remote, `:${row.ref}`], {
+      cwd: root, timeoutMs: cfg.hookNetTimeoutMs || 20000,
+    });
+    if (!pushed.ok) continue;
+    runGit(['update-ref', '-d', row.ref, row.sha], { cwd: root });
+    deleted++;
+  }
+  return { ok: true, deleted };
 }
 
 /** Restore a received file, unless it has been edited again since receipt. */
@@ -519,4 +602,7 @@ module.exports = {
   undo,
   describe,
   clearAfterSend,
+  acknowledge,
+  pruneStale,
+  isExpired,
 };

@@ -143,14 +143,24 @@ function main() {
   write(path.join(A, 'src', 'util.js'), 'export const util = 2;\n');
   git(A, ['add', 'src/util.js']);
   git(A, ['commit', '-q', '-m', 'update util']);
+  git(A, ['push', '-q', 'origin', 'feature-a']);
   connector(A, ['sync']);
   let mb = checkJson(B, ['src/util.js']);
   connector(B, ['sync']);
   mb = checkJson(B, ['src/util.js']);
   check('util BUSY before merge', mb.files[0].state === 'busy', mb.files[0].state);
 
-  // Merge feature-a -> main and push (simulating a PR merge).
+  // Publishing the task branch is not integration. Switching to main makes the
+  // working copy look clean, but the claim must stay until the MR/merge actually lands.
   git(A, ['checkout', '-q', 'main']);
+  const taskOnlySync = connector(A, ['sync']).out;
+  connector(B, ['sync']);
+  const taskOnly = checkJson(B, ['src/util.js']).files[0];
+  check('pushing only a task branch does NOT free the claim',
+    !/freed: .*src\/util\.js/.test(taskOnlySync) && taskOnly.state === 'busy',
+    taskOnlySync.replace(/\n/g, ' ') + ' / ' + taskOnly.state);
+
+  // Merge feature-a -> main and push (simulating a PR merge).
   git(A, ['merge', '-q', 'feature-a']);
   git(A, ['push', '-q', 'origin', 'main']);
   git(A, ['checkout', '-q', 'feature-a']);
@@ -221,6 +231,68 @@ function main() {
   check('A still has README claim after union', readmeState === 'self', readmeState);
   check('A sees B src/app.js claim after union', appState === 'busy', appState);
   check('no claims lost in union merge', readmeState === 'self' && appState === 'busy');
+
+  // Same-path acquisition is different from the union above: exactly one owner may
+  // win. Both stores start from the same remote registry snapshot on purpose.
+  storeA.fetch(); storeA.reconcile();
+  storeB.fetch(); storeB.reconcile();
+  const racePath = 'Assets/Race.prefab';
+  const raceStorePath = locks.lockStorePath(racePath);
+  const raceA = locks.makeClaimRecord(A, cfgA, racePath, { note: 'race A', escalated: true });
+  const raceB = locks.makeClaimRecord(B, cfgB, racePath, { note: 'race B', escalated: true });
+  storeA.write([{ path: raceStorePath, content: JSON.stringify(raceA, null, 2) + '\n' }], 'race A');
+  storeB.write([{ path: raceStorePath, content: JSON.stringify(raceB, null, 2) + '\n' }], 'race B');
+  const racePushA = storeA.push(0, { claimGuards: [{ path: raceStorePath, owner: cfgA.owner }] });
+  const racePushB = storeB.push(0, { claimGuards: [{ path: raceStorePath, owner: cfgB.owner }] });
+  storeA.fetch(); storeA.reconcile();
+  storeB.fetch(); storeB.reconcile();
+  const raceFinalA = locks.getLock(storeA, racePath);
+  const raceFinalB = locks.getLock(storeB, racePath);
+  check('same-path race has one explicit winner', racePushA.ok === true &&
+    racePushB.ok === false && racePushB.reason === 'claim-conflict', JSON.stringify({ racePushA, racePushB }));
+  check('same-path race converges on the first remote owner', raceFinalA && raceFinalB &&
+    raceFinalA.owner === cfgA.owner && raceFinalB.owner === cfgA.owner,
+    JSON.stringify({ a: raceFinalA && raceFinalA.owner, b: raceFinalB && raceFinalB.owner }));
+
+  // Different filenames, one Unity object: both halves must still serialize on one key.
+  storeA.fetch(); storeA.reconcile();
+  storeB.fetch(); storeB.reconcile();
+  const unitAsset = 'Assets/Atomic.prefab';
+  const unitMeta = `${unitAsset}.meta`;
+  const unitPathA = locks.lockStorePath(unitAsset);
+  const unitPathB = locks.lockStorePath(unitMeta);
+  const unitA = locks.makeClaimRecord(A, cfgA, unitAsset, { escalated: true });
+  const unitB = locks.makeClaimRecord(B, cfgB, unitMeta, { escalated: true });
+  storeA.write([{ path: unitPathA, content: JSON.stringify(unitA, null, 2) + '\n' }], 'unit race A');
+  storeB.write([{ path: unitPathB, content: JSON.stringify(unitB, null, 2) + '\n' }], 'unit race B');
+  const unitPushA = storeA.push(0, { claimGuards: [{ path: unitPathA, owner: cfgA.owner }] });
+  const unitPushB = storeB.push(0, { claimGuards: [{ path: unitPathB, owner: cfgB.owner }] });
+  storeB.fetch(); storeB.reconcile();
+  const unitFinal = locks.getLock(storeB, unitMeta);
+  check('Unity asset and .meta use one arbitration key', unitPathA === unitPathB, `${unitPathA} / ${unitPathB}`);
+  check('cross-path Unity race has one winner and explicit loser',
+    unitPushA.ok === true && unitPushB.ok === false && unitPushB.reason === 'claim-conflict' &&
+      unitFinal && unitFinal.owner === cfgA.owner,
+    JSON.stringify({ unitPushA, unitPushB, owner: unitFinal && unitFinal.owner }));
+
+  // A stale takeover may win only on its original fresh lease. A holder heartbeat that
+  // lands first invalidates that lease and remains the incumbent.
+  storeA.fetch(); storeA.reconcile();
+  storeB.fetch(); storeB.reconcile();
+  const renewPath = 'Assets/Renewed.prefab';
+  const renewStorePath = locks.lockStorePath(renewPath);
+  const incumbent = locks.makeClaimRecord(A, cfgA, renewPath, { escalated: true });
+  storeA.write([{ path: renewStorePath, content: JSON.stringify(incumbent, null, 2) + '\n' }], 'initial incumbent');
+  storeA.push();
+  storeA.fetch(); storeA.reconcile(); storeB.fetch(); storeB.reconcile();
+  const takeover = locks.makeClaimRecord(B, cfgB, renewPath, { origin: 'takeover', escalated: true });
+  storeB.write([{ path: renewStorePath, content: JSON.stringify(takeover, null, 2) + '\n' }], 'stale takeover');
+  incumbent.updatedAt = new Date(Date.now() + 1000).toISOString();
+  storeA.write([{ path: renewStorePath, content: JSON.stringify(incumbent, null, 2) + '\n' }], 'holder heartbeat');
+  storeA.push();
+  const takeoverPush = storeB.push(0, { claimGuards: [{ path: renewStorePath, owner: cfgB.owner }] });
+  check('a concurrent holder heartbeat defeats stale takeover',
+    takeoverPush.ok === false && takeoverPush.reason === 'claim-conflict', JSON.stringify(takeoverPush));
 
   // ---- TTL / stale -------------------------------------------------------
   console.log('\n[T5] stale locks (TTL expiry) are treated as free-with-note');
@@ -666,6 +738,8 @@ function main() {
   git(seed3, ['config', 'user.email', 's@t']);
   git(seed3, ['config', 'user.name', 's']);
   write(path.join(seed3, 'Scene.unity'), 'scene: 1\n');
+  write(path.join(seed3, 'Assets', 'Hero.prefab'), 'hero: 1\n');
+  write(path.join(seed3, 'Assets', 'Hero.prefab.meta'), 'guid: hero\n');
   git(seed3, ['add', '-A']);
   git(seed3, ['commit', '-qm', 'seed']);
   git(seed3, ['push', '-q', 'origin', 'main']);
@@ -807,6 +881,33 @@ function main() {
   const qjD2 = JSON.parse(connector(qD, ['queue', '--json']).out).queue;
   check('retry keeps the original place in line', qjD2[0] && qjD2[0].createdAt === qjD[0].createdAt);
 
+  // Unity's asset and .meta sidecar are one coordination unit in both directions.
+  connector(qA, ['claim', 'Assets/Hero.prefab']);
+  connector(qA, ['sync']);
+  connector(qD, ['sync']);
+  let pairDecision = runHook(preHook, qD, {
+    tool_name: 'Write', cwd: qD,
+    tool_input: { file_path: path.join(qD, 'Assets', 'Hero.prefab.meta'), content: 'guid: changed\n' },
+  });
+  check('a Unity asset claim blocks editing its .meta',
+    pairDecision.json && pairDecision.json.hookSpecificOutput.permissionDecision === 'deny');
+  const ownPair = runHook(preHook, qA, {
+    tool_name: 'Write', cwd: qA,
+    tool_input: { file_path: path.join(qA, 'Assets', 'Hero.prefab.meta'), content: 'guid: mine\n' },
+  });
+  check('the owner may edit the paired Unity .meta',
+    ownPair.code === 0 && (!ownPair.json || ownPair.json.hookSpecificOutput.permissionDecision !== 'deny'));
+  connector(qA, ['release', 'Assets/Hero.prefab']);
+  connector(qA, ['claim', 'Assets/Hero.prefab.meta']);
+  connector(qA, ['sync']);
+  connector(qD, ['sync']);
+  pairDecision = runHook(preHook, qD, {
+    tool_name: 'Write', cwd: qD,
+    tool_input: { file_path: path.join(qD, 'Assets', 'Hero.prefab'), content: 'hero: changed\n' },
+  });
+  check('a Unity .meta claim blocks editing its asset',
+    pairDecision.json && pairDecision.json.hookSpecificOutput.permissionDecision === 'deny');
+
   // ---- The reported false-block ------------------------------------------
   console.log('\n[T15] a whole-file record on mergeable code must NOT block other lines');
   const rem4 = path.join(tmp, 'remote4.git');
@@ -867,6 +968,67 @@ function main() {
   connector(fB, ['sync']);
   const wr = locks.workingRangeToBase(fB, loadConfig(fB), 'PlayerRespawn.cs', { s: 45, e: 45 });
   check('working line maps back onto the base axis', wr.s < 45, JSON.stringify(wr));
+
+  // replace_all must cover every occurrence, not only the first matching line.
+  const rangeHook = require('./hook-pretooluse');
+  write(path.join(fB, 'Repeated.cs'), 'top\nhit\nmiddle\nmore\nhit\nbottom\n');
+  const replaceOne = rangeHook.editTargetRange(fB, 'Repeated.cs', {
+    tool_name: 'Edit', tool_input: { old_string: 'hit', new_string: 'done' },
+  });
+  const replaceAll = rangeHook.editTargetRange(fB, 'Repeated.cs', {
+    tool_name: 'Edit', tool_input: { old_string: 'hit', new_string: 'done', replace_all: true },
+  });
+  check('ordinary Edit targets only its first match', replaceOne.s === 2 && replaceOne.e === 2, JSON.stringify(replaceOne));
+  check('replace_all covers every matching line', replaceAll.s === 2 && replaceAll.e === 5, JSON.stringify(replaceAll));
+
+  // Region records name their exact coordinate system. Advancing the integration
+  // version of that file makes numeric ranges incomparable and therefore conflicting.
+  const oldCfg = loadConfig(fA);
+  const oldRegion = locks.makeRegionRecord(fA, oldCfg, 'PlayerRespawn.cs', [{ s: 10, e: 10 }]);
+  check('line claims record baseline commit and file blob SHAs',
+    !!oldRegion.baselineSha && !!oldRegion.baselineBlob,
+    JSON.stringify({ sha: oldRegion.baselineSha, blob: oldRegion.baselineBlob }));
+  const fakeRegionPath = locks.regionStorePath('PlayerRespawn.cs', oldRegion.owner);
+  const fakeRegionStore = {
+    read: (p) => p === fakeRegionPath ? JSON.stringify(oldRegion) : null,
+    listPrefix: (prefix) => fakeRegionPath.startsWith(prefix) ? [fakeRegionPath] : [],
+  };
+  write(path.join(seed4, 'PlayerRespawn.cs'), `// integration inserted a line\npublic class PlayerRespawn {\n${BIG}\n}\n`);
+  git(seed4, ['add', 'PlayerRespawn.cs']);
+  git(seed4, ['commit', '-qm', 'move line baseline']);
+  git(seed4, ['push', '-q', 'origin', 'main']);
+  git(fB, ['fetch', '-q', 'origin']);
+  const baselineVerdict = locks.classifyRegionEdit(
+    fakeRegionStore, { ...loadConfig(fB), owner: 'viewer#2' }, 'PlayerRespawn.cs', { s: 50, e: 50 }, fB
+  );
+  check('different line baseline refuses numeric comparison',
+    baselineVerdict.conflict === true && baselineVerdict.kind === 'baseline', JSON.stringify(baselineVerdict));
+
+  // An errored diff is unknown, distinct from the successful empty set used to release.
+  const errRepo = path.join(tmp, 'diff-error');
+  git(tmp, ['init', '-q', errRepo]);
+  git(errRepo, ['config', 'user.email', 'err@t']);
+  git(errRepo, ['config', 'user.name', 'err']);
+  write(path.join(errRepo, '.gitattributes'), '*.cs diff=alwaysfail\n');
+  write(path.join(errRepo, 'Error.cs'), 'class Error {}\n');
+  git(errRepo, ['add', '-A']); git(errRepo, ['commit', '-qm', 'seed']);
+  git(errRepo, ['config', 'diff.alwaysfail.command', 'false']);
+  write(path.join(errRepo, 'Error.cs'), 'class Error { int changed; }\n');
+  const errCfg = { ...require('./config').defaults(errRepo), owner: 'err#1', remote: 'origin', integrationBranch: 'main', autoPromote: false };
+  const failedHunks = locks.fileHunks(errRepo, errCfg, 'Error.cs');
+  const heldRegion = locks.makeRegionRecord(errRepo, errCfg, 'Error.cs', [{ s: 1, e: 1 }]);
+  const heldPath = locks.regionStorePath('Error.cs', errCfg.owner);
+  const attemptedWrites = [];
+  const errorStore = {
+    read: (p) => p === heldPath ? JSON.stringify(heldRegion) : null,
+    listPrefix: (prefix) => heldPath.startsWith(prefix) ? [heldPath] : [],
+    write: (changes) => { attemptedWrites.push(...changes); return 'x'; },
+  };
+  const errorGc = require('./connector').runGc(errRepo, errCfg, errorStore);
+  check('fileHunks distinguishes diff failure from no changes', failedHunks === null, String(failedHunks));
+  check('diff failure cannot release a line claim',
+    errorGc.freed.length === 0 && attemptedWrites.length === 0,
+    JSON.stringify({ errorGc, attemptedWrites }));
 
   // ---- Summary -----------------------------------------------------------
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);

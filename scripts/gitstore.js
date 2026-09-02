@@ -26,6 +26,28 @@ const { runGit, gitOut, runGitBuffer } = require('./util');
 const SNAPSHOT_TTL_MS = 300;
 
 /**
+ * Registry paths must round-trip on every supported OS and through update-index's
+ * line-oriented input. Rejecting a hostile remote path is safer than building a union
+ * that silently drops it on Windows and thereby deletes somebody else's record.
+ */
+function registryPathProblem(value) {
+  const p = String(value || '');
+  // Every path this registry generates is ASCII (fixed prefixes plus SHA-1 keys). Git
+  // itself permits arbitrary bytes in a tree name, while our ls-tree parser decodes UTF-8;
+  // rejecting non-ASCII also rejects U+FFFD produced by an invalid-byte hostile path
+  // before a rebuild can silently replace or drop it.
+  if (!p || !/^[\x20-\x7e]+$/.test(p) || p.startsWith('/') || p.includes('\\')) return 'unsafe path';
+  const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+  for (const part of p.split('/')) {
+    if (!part || part === '.' || part === '..') return 'unsafe component';
+    if (/[<>:"|?*]/.test(part) || /[ .]$/.test(part) || reserved.test(part)) {
+      return 'non-portable component';
+    }
+  }
+  return '';
+}
+
+/**
  * A fetch that leaves FETCH_HEAD alone.
  *
  * FETCH_HEAD is a side effect this store never reads - it wants remote-tracking refs and
@@ -179,6 +201,10 @@ class GitStore {
     this.remoteRef = `refs/remotes/${this.remote}/${this.branch}`;
     // Default bound for any network git call (used by hooks so nothing hangs).
     this.netTimeoutMs = cfg.hookNetTimeoutMs || 0;
+    // Commit objects are immutable. Once every path in a registry tree has passed the
+    // portable-path gate, later idle reconciles can reuse that verdict without another
+    // ls-tree process. A newly fetched commit necessarily has a different id.
+    this._portableTrees = new Set();
   }
 
   // ---- ref helpers -------------------------------------------------------
@@ -505,6 +531,13 @@ class GitStore {
         any = true;
         if (kind === 'registry') registryFetched = true;
         if (kind === 'integration') integrationFetched = true;
+      } else if (kind === 'registry' && fetchMissingRemoteRef(r.stderr)) {
+        // An explicit refspec fetch does not prune a destination when the source branch
+        // was deleted. Leaving that stale tracking ref makes the next first push use a
+        // force-with-lease expectation for an object the server no longer has, which can
+        // never succeed. Missing is a definitive server answer, so mirror it locally.
+        runGit(['update-ref', '-d', this.remoteRef], { cwd: this.root });
+        this._invalidate();
       }
       return r.ok;
     };
@@ -525,6 +558,31 @@ class GitStore {
     // retry argument for the internal/testing API that predates it.
     if (attempts && typeof attempts === 'object') { opts = attempts; attempts = 5; }
     if (typeof opts === 'boolean') opts = { hasRemote: opts };
+    const claimGuards = Array.isArray(opts.claimGuards)
+      ? opts.claimGuards.filter((g) => g && g.path && g.owner)
+      : [];
+    const claimConflicts = new Map();
+    const inspectClaimGuards = () => {
+      for (const guard of claimGuards) {
+        let rec = null;
+        try { rec = JSON.parse(this.read(guard.path) || 'null'); } catch { /* corrupt = no proof */ }
+        if (rec && rec.status === 'active' && rec.owner && rec.owner !== guard.owner) {
+          claimConflicts.set(guard.path, { path: guard.path, owner: rec.owner });
+        }
+      }
+    };
+    const success = (extra = {}) => {
+      inspectClaimGuards();
+      if (claimConflicts.size) {
+        return {
+          ...extra,
+          ok: false,
+          reason: 'claim-conflict',
+          conflicts: [...claimConflicts.values()],
+        };
+      }
+      return { ok: true, ...extra };
+    };
     const hasRemote = typeof opts.hasRemote === 'boolean' ? opts.hasRemote : this.hasRemote();
     if (!hasRemote) return { ok: false, reason: 'no-remote' };
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
@@ -533,26 +591,30 @@ class GitStore {
     // push must not be counted as "the remote is reachable", or an offline machine would
     // look healthy forever and never back off.
     let tip = this.localTip();
-    if (!tip) return { ok: true, reason: 'nothing-to-push' };
+    if (!tip) return success({ reason: 'nothing-to-push' });
     let remoteExpected = this.remoteTip();
     if (tip === remoteExpected) {
-      return { ok: true, reason: 'up-to-date', skipped: true };
+      return success({ reason: 'up-to-date', skipped: true });
     }
     for (let i = 0; i < attempts; i++) {
       const args = ['push', '--quiet'];
       if (remoteExpected) args.push(`--force-with-lease=${this.remotePushRef}:${remoteExpected}`);
       args.push(this.remote, `${this.localRef}:${this.remotePushRef}`);
       const r = runGit(args, { cwd: this.root, timeoutMs: t });
-      if (r.ok) return { ok: true };
+      if (r.ok) return success();
       if (r.timedOut) return { ok: false, reason: 'timeout' };
       // Lease failed or rejected: pull the other side in, union, and retry.
       this.fetch(t, { hasRemote: true });
       const merged = this.reconcile();
+      // Whole-file conflicts are resolved remote-incumbent-first below. Inspect the
+      // reconciled snapshot before retrying so callers get an explicit losing owner,
+      // rather than a nominally successful push whose claim silently disappeared.
+      inspectClaimGuards();
       if (!merged.changed && i > 0) {
         return { ok: false, reason: 'rejected', detail: r.stderr };
       }
       tip = this.localTip();
-      if (!tip) return { ok: true, reason: 'nothing-to-push' };
+      if (!tip) return success({ reason: 'nothing-to-push' });
       remoteExpected = this.remoteTip();
     }
     return { ok: false, reason: 'exhausted-retries' };
@@ -581,7 +643,14 @@ class GitStore {
     const local = this.localTip();
     const remote = this.remoteTip();
     if (!remote) return { changed: false };
+    // Validate BEFORE every fast path below. In particular, adopting a remote commit into
+    // an empty local ref and returning an identical/one-sided tree used to bypass
+    // _buildTree(), which is where this check previously lived. A hostile `con`, newline,
+    // or traversal path could therefore enter the registry without ever being rebuilt.
+    this._assertPortableTree(remote);
+    if (local) this._assertPortableTree(local);
     if (!local) {
+      this._assertNoFutureRecords(remote);
       runGit(['update-ref', this.localRef, remote], { cwd: this.root });
       this._invalidate();
       return { changed: true };
@@ -595,19 +664,23 @@ class GitStore {
     if (this._reconciled === pair) return { changed: false };
     const localTree = this._treeOf(local);
     const remoteTree = this._treeOf(remote);
-    if (localTree === remoteTree) { this._reconciled = pair; return { changed: false }; }
+    if (localTree === remoteTree) {
+      this._assertNoFutureRecords(remote);
+      this._reconciled = pair;
+      return { changed: false };
+    }
     this._timeResolved = false;
     const unionTree = this._unionTrees(local, remote);
     // A union that leaned on commit time is not a settled answer - clocks move, and the
     // next look at the same pair may legitimately pick the other side. Lock records all
-    // carry updatedAt and never take that path; this only leaves rules/settings conflicts
+    // carry updatedAt and never take that path; this mainly leaves legacy rules/settings conflicts
     // re-examined, which is what the pre-memo code always did.
     const settled = !this._timeResolved;
     if (unionTree === localTree) {
       if (settled) this._reconciled = pair;
       return { changed: false };
     }
-    const commit = this._commitTree(unionTree, [], 'connector: registry');
+    const commit = this._commitTree(unionTree, [], 'connector: registry', [local, remote]);
     runGit(['update-ref', this.localRef, commit, local], { cwd: this.root });
     this._invalidate();
     // The new local tip already contains the union with THIS remote tip.
@@ -631,6 +704,18 @@ class GitStore {
     return map;
   }
 
+  /** Refuse a registry commit containing a path that cannot round-trip on every client. */
+  _assertPortableTree(commit) {
+    if (!commit || this._portableTrees.has(commit)) return;
+    const unsafe = [...this._lsTree(commit).keys()].find((p) => registryPathProblem(p));
+    if (unsafe) {
+      throw new Error(
+        `GitStore.reconcile: refusing non-portable registry path ${JSON.stringify(unsafe)}`
+      );
+    }
+    this._portableTrees.add(commit);
+  }
+
   _commitTime(commit) {
     const t = gitOut(['show', '-s', '--format=%ct', commit], { cwd: this.root });
     return t ? parseInt(t, 10) : 0;
@@ -648,15 +733,31 @@ class GitStore {
   _unionTrees(a, b) {
     const ta = this._lsTree(a);
     const tb = this._lsTree(b);
-    const aNewer = this._commitTime(a) >= this._commitTime(b);
+    const horizon = Math.floor(Date.now() / 1000) + 5 * 60;
+    const rawTimeA = this._commitTime(a);
+    const rawTimeB = this._commitTime(b);
+    // A forged/faulty far-future commit must not become an immortal LWW winner.
+    const timeA = rawTimeA <= horizon ? rawTimeA : 0;
+    const timeB = rawTimeB <= horizon ? rawTimeB : 0;
+    // A causal write receives a logical commit time greater than the registry tip it
+    // observed (see _commitTree). Truly concurrent writes may still have the same time;
+    // use the commit id as a stable final tie-break so both machines choose the same side.
+    const aNewer = timeA === timeB ? a < b : timeA > timeB;
     const entries = new Map();
     const allPaths = new Set([...ta.keys(), ...tb.keys()]);
     for (const p of allPaths) {
       const ea = ta.get(p);
       const eb = tb.get(p);
-      if (ea && !eb) entries.set(p, ea);
-      else if (eb && !ea) entries.set(p, eb);
-      else if (ea.sha === eb.sha) entries.set(p, ea);
+      if (ea && !eb) {
+        this._assertEntryNotFuture(p, ea);
+        entries.set(p, ea);
+      } else if (eb && !ea) {
+        this._assertEntryNotFuture(p, eb);
+        entries.set(p, eb);
+      } else if (ea.sha === eb.sha) {
+        this._assertEntryNotFuture(p, ea);
+        entries.set(p, ea);
+      }
       else entries.set(p, this._resolveConflict(p, ea, eb, aNewer));
     }
     // The union that IS one side needs no new tree at all - and this is the common case:
@@ -683,6 +784,21 @@ class GitStore {
     if (p.endsWith('.json')) {
       const ra = this._readBlobJson(ea.sha);
       const rb = this._readBlobJson(eb.sha);
+      // A whole-file claim has one shared store path. If two owners acquired from the
+      // same stale snapshot, timestamp LWW let both report success and the later clock
+      // silently erased the first. The remote side is the already-serialised incumbent:
+      // keep it when acquisitions race. Only an explicit admin override may replace a
+      // different active owner after losing the observed-ref lease.
+      if (/^locks\/[^/]+\.json$/.test(p) && ra && rb &&
+          ra.status === 'active' && rb.status === 'active' &&
+          ra.owner && rb.owner && ra.owner !== rb.owner) {
+        // A stale takeover is still an ordinary acquisition after its initial fresh
+        // lease. If the lease loses to a holder heartbeat, the remote incumbent wins.
+        // Only an explicit administrative override may replace it during reconciliation.
+        const forced = (r) => r.origin === 'override';
+        if (forced(ra) !== forced(rb)) return forced(ra) ? ea : eb;
+        return eb;
+      }
       // Presence records from 0.31.x predate `updatedAt` and heartbeat with `at` only.
       // A newer legacy active heartbeat must be able to beat an inactive lease tombstone
       // written by a new client; otherwise an upgraded teammate can permanently erase a
@@ -694,23 +810,35 @@ class GitStore {
       };
       let ua = recordStamp(ra);
       let ub = recordStamp(rb);
-      // A shared-settings record dated well into the future cannot be allowed to WIN the
-      // merge: that is precisely how a bad clock or a forged record shrugs off every later
-      // retraction (config.sharedFile refuses such a record on read - the merge has to
-      // agree, or the read guard is defeated on the path that actually decides what ships).
-      // Scoped to settings/ so lock and region records, which live under locks/, keep the
-      // plain newest-wins they rely on. A real record simply beats one dated past the
-      // horizon; two future records fall through to the deterministic tie-break below.
+      // No registry record dated well into the future can be allowed to WIN the merge.
+      // A future release tombstone could otherwise mask a genuine active lock forever;
+      // a future active claim/presence/queue item could be made impossible to expire.
+      // A real record beats one dated past the horizon; two future records use a stable
+      // content tie-break until wall time catches up enough to evaluate them normally.
       //
       // The horizon is THIS machine's wall clock, so a clamp is not a settled answer - like
       // commit-time resolution, another machine (or this one a minute later) may clamp
       // differently until real time passes the future date. Flag _timeResolved so reconcile
       // re-examines it instead of memoising a clock-dependent winner as final; it converges
       // for everyone once the date is no longer in the future.
-      if (p.startsWith('settings/')) {
-        const horizon = Date.now() + 5 * 60 * 1000;
-        if (ua > horizon) { ua = 0; this._timeResolved = true; }
-        if (ub > horizon) { ub = 0; this._timeResolved = true; }
+      const horizon = Date.now() + 5 * 60 * 1000;
+      const futureA = ua > horizon;
+      const futureB = ub > horizon;
+      if (futureA || futureB) this._timeResolved = true;
+      // Reject the bad-clock/forged side before the legacy-settings fallback below.
+      // Merely zeroing it would make a future setting indistinguishable from an honest
+      // unstamped legacy setting and could hand the choice back to commit time.
+      if (futureA !== futureB) return futureA ? eb : ea;
+      if (futureA && futureB) {
+        throw new Error(`GitStore.reconcile: refusing two future-dated records at ${JSON.stringify(p)}`);
+      }
+      // Settings written by deployed pre-upgrade clients have no updatedAt. Treating
+      // "missing" as timestamp zero lets an older stamped local copy resurrect over a
+      // later legacy write. When either side is unstamped, commit order is the only
+      // compatibility signal available; aNewer includes a stable sha tie-break.
+      if (p.startsWith('settings/') && (!ua || !ub)) {
+        this._timeResolved = true;
+        return aNewer ? ea : eb;
       }
       if (ua || ub) {
         if (ub !== ua) return ub > ua ? eb : ea;
@@ -722,6 +850,25 @@ class GitStore {
     // Marked so reconcile() knows this answer must not be memoized as final.
     this._timeResolved = true;
     return aNewer ? ea : eb;
+  }
+
+  /** Timestamp used by LWW records; presence from 0.31.x used `at` only. */
+  _entryStamp(p, entry) {
+    if (!p.endsWith('.json') || !entry) return 0;
+    const record = this._readBlobJson(entry.sha);
+    if (!record) return 0;
+    const raw = record.updatedAt || (p.startsWith('presence/') ? record.at : null);
+    return raw ? Date.parse(raw) || 0 : 0;
+  }
+
+  _assertEntryNotFuture(p, entry) {
+    if (this._entryStamp(p, entry) > Date.now() + 5 * 60 * 1000) {
+      throw new Error(`GitStore.reconcile: refusing future-dated registry record ${JSON.stringify(p)}`);
+    }
+  }
+
+  _assertNoFutureRecords(commit) {
+    for (const [p, entry] of this._lsTree(commit)) this._assertEntryNotFuture(p, entry);
   }
 
   _readBlobJson(sha) {
@@ -774,6 +921,12 @@ class GitStore {
       // Sorted, so both machines feed identical input and cannot build different trees
       // from the same two commits when entries collide.
       const paths = [...entries.keys()].sort();
+      const unsafe = paths.find((p) => registryPathProblem(p));
+      if (unsafe) {
+        throw new Error(
+          `GitStore._buildTree: refusing a merge that would drop non-portable path ${JSON.stringify(unsafe)}`
+        );
+      }
       const lines = paths.map((p) => {
         const e = entries.get(p);
         return `${e.mode || '100644'} ${e.sha} 0\t${p}`;
@@ -821,11 +974,27 @@ class GitStore {
       `cc-index-${Date.now().toString(36)}-${process.pid}-${GitStore._idxCounter}`);
   }
 
-  _commitTree(tree, parents, message) {
+  _commitTree(tree, parents, message, observed = []) {
     const args = ['commit-tree', tree];
     for (const p of parents.filter(Boolean)) args.push('-p', p);
     args.push('-m', message);
-    return gitOut(args, { cwd: this.root, env: COMMIT_IDENTITY });
+    // Git timestamps have one-second resolution. Two machines initialising and then
+    // updating RULES.md inside that second used to produce an ambiguous LWW result. Use
+    // a Lamport-style second: later than every tip this write observed, while concurrent
+    // unseen writes remain deterministic through the commit-id tie-break above.
+    const seen = [...new Set([...parents, ...observed].filter(Boolean))];
+    const wall = Math.floor(Date.now() / 1000);
+    const horizon = wall + 5 * 60;
+    const newest = seen.reduce((n, sha) => {
+      const t = this._commitTime(sha);
+      return t > horizon ? n : Math.max(n, t);
+    }, 0);
+    const logical = Math.max(wall, newest + 1);
+    const date = `${logical} +0000`;
+    return gitOut(args, {
+      cwd: this.root,
+      env: { ...COMMIT_IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    });
   }
 
   // ---- reads -------------------------------------------------------------
@@ -856,9 +1025,9 @@ class GitStore {
   /**
    * Cheap change detector for the registry ref: the loose ref file's mtime+size, read
    * with a stat (no process spawn). update-ref always writes a loose ref, so this
-   * catches writes from OTHER processes too - a Claude Code hook claiming a file is
-   * visible to the app immediately, not after a timeout. Returns null when the ref is
-   * packed or missing, in which case we fall back to the short TTL.
+   * catches ordinary writes from OTHER processes immediately. It is still only a hint:
+   * equal-size replacement plus a restored/coarse timestamp is possible, so _snapshot()
+   * never trusts it beyond the short TTL. Returns null when the ref is packed or missing.
    */
   _refStamp() {
     const f = this._refFile();
@@ -875,8 +1044,12 @@ class GitStore {
     const now = Date.now();
     const stamp = this._refStamp();
     if (this._snap) {
-      // Exact match on the ref file: the registry provably has not changed.
-      if (stamp && this._snap.stamp === stamp) return this._snap.map;
+      // mtime+size is a cheap hint, not an identity: coarse filesystems and an attacker
+      // can replace a 41-byte loose ref and restore the same timestamp. Trust the hint
+      // only for the short TTL, then read the actual ref SHA.
+      if (stamp && this._snap.stamp === stamp && now - this._snap.at < SNAPSHOT_TTL_MS) {
+        return this._snap.map;
+      }
       // Packed/missing ref: fall back to a short time window.
       if (!stamp && !this._snap.stamp && now - this._snap.at < SNAPSHOT_TTL_MS) return this._snap.map;
     }
@@ -1094,6 +1267,10 @@ class GitStore {
       if (typeof this.augment === 'function') {
         try { attemptChanges = this.augment(active) || active; } catch { /* never block a write */ }
       }
+      const unsafe = attemptChanges.find((ch) => registryPathProblem(ch && ch.path));
+      if (unsafe) {
+        throw new Error(`GitStore.write: unsafe registry path ${JSON.stringify(unsafe.path)}`);
+      }
 
       const idx = this._tempIndexPath();
       const env = { GIT_INDEX_FILE: idx };
@@ -1149,7 +1326,7 @@ class GitStore {
 
         const tree = gitOut(['write-tree'], { cwd: this.root, env });
         // Orphan commit: no parent -> the registry never accumulates history.
-        const commit = this._commitTree(tree, [], message);
+        const commit = this._commitTree(tree, [], message, [tip]);
 
         // Compare-and-swap: only move the ref if it still points at `tip`
         // (empty oldvalue = "must not exist yet" for the first-ever write).
@@ -1222,7 +1399,7 @@ class GitStore {
     if (!tip) return;
     const line = gitOut(['rev-list', '--parents', '-n', '1', tip], { cwd: this.root });
     if (line && line.split(' ').length > 1) {
-      const orphan = this._commitTree(this._treeOf(tip), [], 'connector: registry');
+      const orphan = this._commitTree(this._treeOf(tip), [], 'connector: registry', [tip]);
       runGit(['update-ref', this.localRef, orphan, tip], { cwd: this.root });
       this._invalidate();
     }

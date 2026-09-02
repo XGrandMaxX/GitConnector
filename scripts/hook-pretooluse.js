@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * PreToolUse hook (matches Edit|Write|MultiEdit|NotebookEdit).
+ * PreToolUse hook (matches Claude edit tools and Codex apply_patch).
  * Enforcement backbone. Two coordination modes per file (see config.liteLockTypes):
  *
  *  - "file" (scenes, prefabs, binaries, text git can't merge): whole-file lock.
@@ -19,6 +19,14 @@
 const fs = require('fs');
 const path = require('path');
 const H = require('./hook-common');
+const patchJournal = require('./apply-patch-journal');
+
+// A command hook that hits Codex's configured 15-second timeout fails open. Large patches can
+// otherwise spend that budget spawning per-file git checks, so reject them while there is still
+// time to return a real deny. PostToolUse still understands the parser's full 512-target ceiling
+// in case an older or untrusted runtime lets such a patch run.
+const APPLY_PATCH_PREFLIGHT_TARGET_LIMIT = 64;
+const APPLY_PATCH_PREFLIGHT_BUDGET_MS = 8000;
 
 /**
  * The lines this edit actually touches, as a range in the CURRENT file.
@@ -42,7 +50,7 @@ function changedLineRange(oldText, newText) {
 }
 
 /** Line range [s,e] (1-based, inclusive) this edit targets, in the current file. */
-function editTargetRange(root, rel, input) {
+function editTargetRange(root, rel, input, target = null) {
   const ti = input.tool_input || {};
   const tool = input.tool_name;
   let content = '';
@@ -57,14 +65,31 @@ function editTargetRange(root, rel, input) {
   // "\r\n" -> "\n" removes no newlines.
   const norm = (s) => String(s).replace(/\r\n/g, '\n');
   const hay = norm(content);
-  const rangeOf = (str) => {
+  const rangeOf = (str, all = false) => {
     if (!str) return null;
     const needle = norm(str);
-    const idx = hay.indexOf(needle);
-    if (idx < 0) return { s: 1, e: 1e9 }; // can't locate -> conservative whole-file
-    const start = hay.slice(0, idx).split('\n').length;
-    return { s: start, e: start + needle.split('\n').length - 1 };
+    const first = hay.indexOf(needle);
+    if (first < 0) return { s: 1, e: 1e9 }; // can't locate -> conservative whole-file
+    let last = first;
+    if (all) {
+      let from = first + Math.max(needle.length, 1);
+      for (;;) {
+        const at = hay.indexOf(needle, from);
+        if (at < 0) break;
+        last = at;
+        from = at + Math.max(needle.length, 1);
+      }
+    }
+    const start = hay.slice(0, first).split('\n').length;
+    const endStart = hay.slice(0, last).split('\n').length;
+    return { s: start, e: endStart + needle.split('\n').length - 1 };
   };
+  if (tool === 'apply_patch') {
+    if (!target || target.action !== 'update' || !target.operation || target.operation.moveTo) {
+      return { s: 1, e: 1e9 }; // add/delete/move changes file identity: coordinate the whole path
+    }
+    return applyPatchTargetRange(hay, target.operation);
+  }
   // A whole-file write usually changes a few lines, not the file. Diffing what is on disk
   // against what is about to be written gives the lines that actually differ; claiming the
   // file end to end was a guess, and the pessimistic one.
@@ -78,12 +103,106 @@ function editTargetRange(root, rel, input) {
     let e = 0;
     let found = false;
     for (const ed of ti.edits) {
-      const r = rangeOf(ed.old_string);
+      const r = rangeOf(ed.old_string, ed.replace_all === true);
       if (r) { found = true; s = Math.min(s, r.s); e = Math.max(e, r.e); }
     }
     return found ? { s, e } : { s: 1, e: 1e9 };
   }
-  return rangeOf(ti.old_string) || { s: 1, e: 1e9 };
+  return rangeOf(ti.old_string, ti.replace_all === true) || { s: 1, e: 1e9 };
+}
+
+/**
+ * Locate changed lines from one Codex Update File section without applying it.
+ * Any ambiguity falls back to the whole file; a narrow but wrong range would be a bypass.
+ */
+function applyPatchTargetRange(content, operation) {
+  const fileLines = content.split('\n');
+  const body = Array.isArray(operation.body) ? operation.body : [];
+  if (!body.length || operation.endOfFile) return { s: 1, e: 1e9 };
+
+  const hunks = [];
+  let current = { anchor: null, lines: [] };
+  for (const line of body) {
+    if (line.startsWith('@@')) {
+      if (current.lines.length) hunks.push(current);
+      current = { anchor: line.slice(2).trim() || null, lines: [] };
+    } else {
+      current.lines.push(line);
+    }
+  }
+  if (current.lines.length) hunks.push(current);
+  if (!hunks.length) return { s: 1, e: 1e9 };
+
+  const uniqueIndex = (needles, from) => {
+    let found = -1;
+    outer: for (let i = from; i + needles.length <= fileLines.length; i++) {
+      for (let j = 0; j < needles.length; j++) {
+        if (fileLines[i + j] !== needles[j]) continue outer;
+      }
+      if (found >= 0) return -1; // ambiguous: the patch engine may select another copy
+      found = i;
+    }
+    return found;
+  };
+
+  let cursor = 0;
+  let first = Infinity;
+  let last = 0;
+  for (const hunk of hunks) {
+    let searchFrom = cursor;
+    if (hunk.anchor) {
+      const matches = [];
+      for (let i = cursor; i < fileLines.length; i++) {
+        if (fileLines[i] === hunk.anchor || fileLines[i].trim() === hunk.anchor) matches.push(i);
+      }
+      if (matches.length !== 1) return { s: 1, e: 1e9 };
+      searchFrom = matches[0] + 1;
+    }
+
+    const oldLines = [];
+    const changedOffsets = [];
+    let oldOffset = 0;
+    for (const raw of hunk.lines) {
+      const line = raw === '' ? ' ' : raw;
+      const prefix = line[0];
+      const value = line.slice(1);
+      if (prefix === ' ') {
+        oldLines.push(value);
+        oldOffset++;
+      } else if (prefix === '-') {
+        changedOffsets.push(oldOffset);
+        oldLines.push(value);
+        oldOffset++;
+      } else if (prefix === '+') {
+        // git's base-coordinate axis represents an insertion before line 1 as line 0
+        // (`@@ -0,0 ...`). Preserve that sentinel or two agents inserting at the top of
+        // the same file appear to edit disjoint lines 0 and 1.
+        changedOffsets.push(oldOffset === 0 ? -1 : oldOffset - 1);
+      } else {
+        return { s: 1, e: 1e9 };
+      }
+    }
+    if (!changedOffsets.length) continue;
+
+    let start;
+    if (oldLines.length) {
+      start = uniqueIndex(oldLines, searchFrom);
+      if (start < 0) return { s: 1, e: 1e9 };
+      cursor = start + oldLines.length;
+    } else {
+      // Pure insertions have no old byte sequence to locate. Even an @@ label is not a
+      // reliable coordinate across Codex patch implementations, so never narrow this.
+      return { s: 1, e: 1e9 };
+    }
+
+    for (const offset of changedOffsets) {
+      const bounded = oldLines.length ? Math.min(offset, oldLines.length - 1) : 0;
+      const lineNo = start + bounded + 1;
+      first = Math.min(first, lineNo);
+      last = Math.max(last, lineNo);
+    }
+  }
+  return first === Infinity ? { s: 1, e: 1e9 } : { s: first, e: last };
 }
 
 /**
@@ -105,36 +224,173 @@ function editTargetRange(root, rel, input) {
  * the gate.
  */
 function refreshBeforeRefusing(ctx) {
-  if (ctx._refreshed) return;
+  if (ctx._refreshed) return false;
   ctx._refreshed = true;
+  // Re-scan the whole target set after every one-shot refresh attempt. Even a failed
+  // network fetch can be followed by reconcile() consuming an already-updated remote-
+  // tracking ref (for example another process fetched it). Basing the generation only on
+  // fetch's network result therefore lets an earlier target escape the newer snapshot.
+  ctx._refreshGeneration = (ctx._refreshGeneration || 0) + 1;
   try {
     ctx.store.fetch(ctx.cfg.hookNetTimeoutMs || 4000);
     ctx.store.reconcile();
   } catch { /* offline, or no permission: the claim we already have stands */ }
+  return true;
 }
 
 function main() {
   const input = H.readInput();
   const ctx = H.activeContext(input);
   if (!ctx) H.passThrough();
+  const { cfg, root } = ctx;
+
+  const parsed = H.targetPaths(input);
+  if (!parsed.ok) {
+    // A malformed Codex patch has no trustworthy complete target set. Letting it through
+    // would make an unknown write bypass the lock check; deny before the patch engine runs.
+    if (H.isApplyPatch(input)) {
+      H.decide('deny', `git-connector: cannot safely inspect apply_patch (${parsed.error}). Split or repair the patch and retry.`, input);
+    }
+    H.passThrough();
+  }
+  if (!parsed.targets.length) H.passThrough();
+  if (H.isApplyPatch(input) && parsed.environmentId) {
+    H.decide('deny',
+      `git-connector: apply_patch selected Environment ID "${parsed.environmentId}", but this local hook cannot ` +
+      'verify that environment\'s checkout or locks. Run the patch in the current local environment or split it there.', input);
+  }
+  // Reject on the parsed list before realpath/stat traversal. A deep set of missing targets
+  // can consume the entire command-hook timeout merely finding each nearest existing parent.
+  if (H.isApplyPatch(input) && parsed.targets.length > APPLY_PATCH_PREFLIGHT_TARGET_LIMIT) {
+    H.decide('deny',
+      `git-connector: apply_patch touches ${parsed.targets.length} targets; one local hook cannot safely ` +
+      `preflight more than ${APPLY_PATCH_PREFLIGHT_TARGET_LIMIT} before its timeout. Split the patch into smaller calls.`,
+    input);
+  }
+  const preflightStarted = Date.now();
+
+  // Resolve first, then aggregate by the actual repo path. Different spellings (`./x` and
+  // `x`) or a symlink alias can make multiple patch operations hit the same file. Checking
+  // only the first operation's narrow range would let a later range bypass a region lock.
+  const groups = new Map();
+  for (const target of parsed.targets) {
+    const resolved = H.targetRepoRels(root, input, target.path);
+    if (!resolved.ok) {
+      if (H.isApplyPatch(input)) {
+        H.decide('deny', `git-connector: unsafe apply_patch target "${target.path}" (${resolved.error}).`, input);
+      }
+      continue;
+    }
+    for (const rel of resolved.rels) {
+      if (rel.startsWith('.claude-connector/')) continue;
+      if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) continue;
+      if (!groups.has(rel)) groups.set(rel, []);
+      groups.get(rel).push(target);
+    }
+  }
+  if (H.isApplyPatch(input) && groups.size > APPLY_PATCH_PREFLIGHT_TARGET_LIMIT) {
+    H.decide('deny',
+      `git-connector: apply_patch touches ${groups.size} repository paths; one local hook cannot safely ` +
+      `preflight more than ${APPLY_PATCH_PREFLIGHT_TARGET_LIMIT} before its timeout. Split the patch into smaller calls.`,
+    input);
+  }
+
+  let generation = ctx._refreshGeneration || 0;
+  while (true) {
+    // Every sweep describes one snapshot. Do not publish a queue entry collected before a
+    // refresh if that holder disappeared on the second sweep.
+    if (H.isApplyPatch(input) && cfg.policy === 'overwrite') ctx._queueBatch = new Map();
+    const decisionTip = ctx.store.captureSnapshotTip();
+    const allowReasons = [];
+    let restart = false;
+    for (const [rel, targets] of groups) {
+      if (H.isApplyPatch(input) && Date.now() - preflightStarted >= APPLY_PATCH_PREFLIGHT_BUDGET_MS) {
+        H.decide('deny',
+          'git-connector: apply_patch preflight reached its safe time budget. Split the patch into smaller calls.',
+        input);
+      }
+      const target = targets.length === 1
+        ? targets[0]
+        : { path: rel, action: 'multiple', operation: null };
+      const result = checkTarget(ctx, input, rel, target);
+      if (result && result.allowReason) allowReasons.push(result.allowReason);
+      if ((ctx._refreshGeneration || 0) !== generation) {
+        generation = ctx._refreshGeneration || 0;
+        restart = true;
+        break;
+      }
+    }
+    // A conflict-triggered fetch can change an earlier target from free to busy. Restart
+    // the complete target set once against the fetched snapshot; the network call itself
+    // remains one-shot via ctx._refreshed.
+    if (restart) continue;
+    // An allow result is model-visible context, not permission for the unchecked remainder of
+    // a multi-file patch. Emit it only after every target has passed its own policy check.
+    // Another local process may update the registry without going through this hook's own
+    // refresh path. Re-run the COMPLETE set on that new snapshot; the time budget below
+    // bounds a machine whose registry is moving continuously.
+    if (ctx.store.localTip() !== decisionTip) continue;
+    if (H.isApplyPatch(input) && Date.now() - preflightStarted >= APPLY_PATCH_PREFLIGHT_BUDGET_MS) {
+      H.decide('deny',
+        'git-connector: apply_patch preflight reached its safe time budget. Split the patch into smaller calls.',
+      input);
+    }
+    if (H.isApplyPatch(input) && !patchJournal.record(root, input, [...groups.keys()])) {
+      H.decide('deny',
+        'git-connector: could not record a safe apply_patch preflight journal. No files were changed; retry after checking local disk access.',
+      input);
+    }
+    if (H.isApplyPatch(input) && Date.now() - preflightStarted >= APPLY_PATCH_PREFLIGHT_BUDGET_MS) {
+      patchJournal.remove(root, input);
+      H.decide('deny',
+        'git-connector: apply_patch preflight reached its safe time budget. No files were changed; split the patch into smaller calls.',
+      input);
+    }
+    if (allowReasons.length) {
+      flushQueueBatch(ctx);
+      H.allowNotice(allowReasons.join('\n'), input);
+    }
+    H.passThrough();
+  }
+}
+
+/** Check one member of an edit/apply_patch target set. A decision exits; free returns. */
+function checkTarget(ctx, input, rel, target) {
   const { cfg, store, root } = ctx;
 
-  const raw = H.targetPath(input);
-  if (!raw) H.passThrough();
-  const rel = H.util.toRepoRel(root, raw);
-  if (H.util.isOutsideRepo(rel)) H.passThrough();
-  if (rel.startsWith('.claude-connector/')) H.passThrough();
-  if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) H.passThrough();
-
   const mode = H.locks.lockModeFor(rel, cfg);
-
+  // Unity's asset and its .meta sidecar are one logical edit. A claim on either half
+  // blocks edits to the other, even when the asset itself is mergeable text.
+  const relatedConflict = () => {
+    for (const related of H.locks.relatedCoordinationPaths(rel)) {
+      const lock = H.locks.foreignClaimOnPath(store, cfg, related, root);
+      if (lock) return { lock, related };
+    }
+    return null;
+  };
+  let paired = relatedConflict();
+  if (paired) {
+    refreshBeforeRefusing(ctx);
+    paired = relatedConflict();
+  }
+  if (paired) {
+    return decideBusy(
+      ctx,
+      input,
+      rel,
+      paired.lock.owner,
+      `this Unity pair is locked by ${paired.lock.owner} via ${paired.related}`,
+      `Unity pair (${rel} + ${paired.related})`,
+      { mode: 'file', regions: null }
+    );
+  }
 
   if (mode === 'lite') {
     // Measured in the working file, then mapped onto the shared base axis - stored
     // regions live in base coordinates and the two only coincide when your copy of the
     // file matches the integration branch above the edit point.
-    const raw = editTargetRange(root, rel, input);
-    const range = H.locks.workingRangeToBase(root, cfg, rel, raw);
+    const rawRange = editTargetRange(root, rel, input, target);
+    const range = H.locks.workingRangeToBase(root, cfg, rel, rawRange);
     let cr = H.locks.classifyRegionEdit(store, cfg, rel, range, root);
     // Only a conflict is worth a round trip, and only the first one in this process.
     if (cr.conflict) {
@@ -147,11 +403,16 @@ function main() {
     // else was actively holding. Being out of date is the lesser question; it is asked
     // second.
     if (!cr.conflict) {
-      if (staleGuard(ctx, input, rel, mode)) return;
-      H.passThrough(); // different lines / free -> git will merge
+      const guard = staleGuard(ctx, input, rel, mode);
+      if (guard) return guard;
+      return; // different lines / free -> git will merge
     }
-    const where = cr.kind === 'file' ? 'has a full lock on this file' : `is editing overlapping lines (${fmtRanges(cr.at)})`;
-    return decideBusy(ctx, input, rel, cr.owner, `${cr.owner} ${where}`, `lines ${raw.s}-${raw.e}`, {
+    const where = cr.kind === 'file'
+      ? 'has a full lock on this file'
+      : cr.kind === 'baseline'
+      ? 'has line claims measured against a different integration baseline'
+      : `is editing overlapping lines (${fmtRanges(cr.at)})`;
+    return decideBusy(ctx, input, rel, cr.owner, `${cr.owner} ${where}`, `lines ${rawRange.s}-${rawRange.e}`, {
       mode: 'lite',
       regions: [range],
     });
@@ -164,8 +425,9 @@ function main() {
     ({ state, lock } = H.locks.classify(store, cfg, rel, root));
   }
   if (state !== 'busy') {
-    if (staleGuard(ctx, input, rel, mode)) return;
-    H.passThrough();
+    const guard = staleGuard(ctx, input, rel, mode);
+    if (guard) return guard;
+    return;
   }
   return decideBusy(ctx, input, rel, lock.owner, `locked by ${lock.owner} on ${lock.branch}`, 'whole file', {
     mode: 'file',
@@ -219,20 +481,17 @@ function staleGuard(ctx, input, rel, mode) {
   const why = `"${rel}" changed on ${shared} and this checkout does not have that change yet`;
 
   if (dirty) {
-    H.decide('allow',
-      `git-connector: ${why}, and it is ALSO modified here. Two versions of this file now exist and it is ` +
+    return { allowReason: `git-connector: ${why}, and it is ALSO modified here. Two versions of this file now exist and it is ` +
       `coordinated as a whole file, so merging them is a manual job at best. Tell the user before doing ` +
-      `anything else: they need to pull and reconcile the two by hand, or decide which version to keep.`);
-    return true;
+      `anything else: they need to pull and reconcile the two by hand, or decide which version to keep.` };
   }
   if (cfg.policy === 'overwrite') {
-    H.decide('allow', `git-connector: ${why}, but policy=overwrite. Editing the old version means the newer one ` +
-      `is lost when this is merged; tell the user you proceeded on a stale file.`);
-    return true;
+    return { allowReason: `git-connector: ${why}, but policy=overwrite. Editing the old version means the newer one ` +
+      `is lost when this is merged; tell the user you proceeded on a stale file.` };
   }
   if (cfg.policy === 'ask') {
     H.decide('ask', `git-connector: ${why}. Editing it now builds on a version nobody else has. Pull first, ` +
-      `or confirm with the user that you should proceed anyway.`);
+      `or confirm with the user that you should proceed anyway.`, input);
     return true;
   }
   H.decide('deny',
@@ -244,7 +503,7 @@ function staleGuard(ctx, input, rel, mode) {
     `If the user says to go ahead without pulling, they can set policy=overwrite in Settings (or ` +
     `.claude-connector/config.json) and you may retry the edit once after they have.\n\n` +
     `DO NOT: retry this edit before then, or work around it by writing the file some other way - the problem is ` +
-    `the base you would be editing, not the tool being used.`);
+    `the base you would be editing, not the tool being used.`, input);
   return true;
 }
 
@@ -265,14 +524,34 @@ function joinQueue(ctx, input, rel, owner, opts) {
       mode: opts.mode,
       regions: opts.regions,
     });
-    if (res.changes.length) store.write(res.changes, `connector: queue ${rel} by ${cfg.owner}`);
-    const line = H.queue.waitersFor(store, cfg, rel);
+    if (res.changes.length) {
+      if (ctx._queueBatch) {
+        for (const change of res.changes) ctx._queueBatch.set(change.path, change);
+      } else {
+        store.write(res.changes, `connector: queue ${rel} by ${cfg.owner}`);
+      }
+    }
+    let line = H.queue.waitersFor(store, cfg, rel);
+    // A batched record is not in the store snapshot yet. Include it virtually so the warning
+    // reports the same queue position it will have after the single batch commit.
+    if (ctx._queueBatch && res.record && !line.some((r) => r.owner === cfg.owner)) {
+      line = H.queue.sortLine([...line, res.record]);
+    }
     const pos = line.findIndex((r) => r.owner === cfg.owner);
     const ahead = pos > 0 ? line.slice(0, pos).map((r) => r.owner) : [];
     return { position: pos < 0 ? line.length + 1 : pos + 1, total: line.length || 1, ahead };
   } catch {
     return null; // queueing is best effort; it must never change the decision
   }
+}
+
+function flushQueueBatch(ctx) {
+  if (!ctx._queueBatch || !ctx._queueBatch.size) return;
+  const changes = [...ctx._queueBatch.values()];
+  ctx._queueBatch.clear();
+  try {
+    ctx.store.write(changes, `connector: queue ${changes.length} path(s) by ${ctx.cfg.owner}`);
+  } catch { /* queueing is best effort and never changes the permission decision */ }
 }
 
 /** "3 min ago" / "4 h ago" for a lock's last heartbeat, or null if unknown. */
@@ -308,11 +587,11 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
   const active = seen ? ` ${owner} was last active ${seen.text}.` : '';
 
   if (cfg.policy === 'overwrite') {
-    H.decide('allow', `git-connector: "${rel}" (${scope}) - ${why}, but policy=overwrite. Proceeding may clobber their unpushed work` +
-      (q && q.total > 1 ? ` and ${q.total - 1} other person(s) are queued for it` : '') + '; tell the user you overrode it.');
+    return { allowReason: `git-connector: "${rel}" (${scope}) - ${why}, but policy=overwrite. Proceeding may clobber their unpushed work` +
+      (q && q.total > 1 ? ` and ${q.total - 1} other person(s) are queued for it` : '') + '; tell the user you overrode it.' };
   }
   if (cfg.policy === 'ask') {
-    H.decide('ask', `git-connector: "${rel}" (${scope}) - ${why}, not yet merged. Editing risks a conflict, and ${place}${behind} - overriding jumps the line. Confirm with the user.`);
+    H.decide('ask', `git-connector: "${rel}" (${scope}) - ${why}, not yet merged. Editing risks a conflict, and ${place}${behind} - overriding jumps the line. Confirm with the user.`, input);
   }
   try {
     H.deferred.add(root, { path: rel, waitingOn: owner, note: `blocked while ${why}` });
@@ -332,7 +611,8 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
       `the user in one line: "${rel} is held by ${owner}; you're #${q ? q.position : 1} in line and it will be claimed for you automatically." ` +
       `The user can ask ${owner} to hand it off, or set policy=overwrite to override.\n\n` +
       'You will be told when it is yours - at the start of your next session, or simply by the edit being allowed.' +
-      awayNote
+      awayNote,
+    input
   );
 }
 
@@ -346,4 +626,10 @@ if (require.main === module) {
   }
 }
 
-module.exports = { editTargetRange, changedLineRange };
+module.exports = {
+  editTargetRange,
+  applyPatchTargetRange,
+  changedLineRange,
+  APPLY_PATCH_PREFLIGHT_TARGET_LIMIT,
+  APPLY_PATCH_PREFLIGHT_BUDGET_MS,
+};

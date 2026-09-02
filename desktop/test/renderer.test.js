@@ -309,12 +309,12 @@ const gitPushCode = GIT_SERVICE.slice(
   GIT_SERVICE.indexOf('async function remotes(repo)', GIT_SERVICE.indexOf('async function push(repo,')),
 );
 const openExternalCode = MAIN.slice(
-  MAIN.indexOf("ipcMain.handle('app:openExternal'"),
-  MAIN.indexOf("ipcMain.handle('app:getSettings'", MAIN.indexOf("ipcMain.handle('app:openExternal'")),
+  MAIN.indexOf("handleTrusted('app:openExternal'"),
+  MAIN.indexOf("handleTrusted('app:getSettings'", MAIN.indexOf("handleTrusted('app:openExternal'")),
 );
 
 check('the browser IPC waits for shell.openExternal and reports launch rejection',
-  /ipcMain\.handle\('app:openExternal',\s*async/.test(openExternalCode) &&
+  /handleTrusted\('app:openExternal',\s*async/.test(openExternalCode) &&
     /await\s+shell\.openExternal\(u\.toString\(\)\)/.test(openExternalCode) &&
     /catch\s*\(e\)[\s\S]{0,100}?ok:\s*false/.test(openExternalCode),
   openExternalCode.slice(0, 220));

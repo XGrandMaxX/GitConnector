@@ -312,12 +312,10 @@
           <section id="view-coord" class="view hidden">
             <div class="coord-wrap">
               <div class="coord-intro" data-i18n-html="coord.intro">
-                <b data-i18n="ui.coordination">Coordination</b> shows which files are being edited on other machines (by
-                teammates or by Claude) but not yet pushed/merged, so you don't collide.
-                Everything in <b data-i18n="ui.localChanges">Local Changes</b> is claimed automatically (except the ignore
-                patterns set in Settings); a lock frees itself once your change is reverted or merged, or
-                you can release it by hand. <b data-i18n="ui.syncLocks">Sync locks</b> publishes your claims and picks up
-                others' - it never touches your code or branches.
+                <b data-i18n="ui.coordination">Coordination</b> shows claimed files so teammates and agents do not collide.
+                Automatic claiming and working-copy previews are separate, off-by-default choices in Project settings.
+                <b data-i18n="ui.syncLocks">Sync locks</b> exchanges claim metadata; contents are uploaded only after
+                preview sharing is explicitly enabled.
               </div>
               <!-- Connector setup lives in Settings > AI connectors now: it is a per-machine
                    install, not a coordination setting, and it belongs where the other
@@ -722,6 +720,10 @@
                       <span class="settings-switch"><input type="checkbox" id="set-notif" /><span aria-hidden="true"></span></span>
                     </label>
                     <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.avatars">Load GitLab avatars</b><small data-i18n="ui.avatarsHint">Off by default. Sends commit author emails only to the GitLab host of the open repository.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-avatars" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="settings-toggle-row">
                       <span class="settings-toggle-copy"><b data-i18n="ui.autoStart">Launch on system startup</b><small data-i18n="ui.autoStartHint">Starts into the tray when Windows starts, so your locks are published even before you open the app.</small></span>
                       <span class="settings-switch"><input type="checkbox" id="set-autostart" /><span aria-hidden="true"></span></span>
                     </label>
@@ -763,6 +765,14 @@
                     <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
                   </div>
                   <div class="settings-card">
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.autoClaimLocal">Auto-claim tracked local changes</b><small data-i18n="ui.autoClaimLocalHint">Off by default. Shares file paths and ownership, but never file contents.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-autoclaim-local" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.shareWorkingCopy">Share working-copy previews</b><small data-i18n="ui.shareWorkingCopyHint">Off by default. Uploads eligible tracked text files to hidden service refs on the remote; repository readers may fetch them. Secrets, untracked files and large files are excluded.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-share-wip" /><span aria-hidden="true"></span></span>
+                    </label>
                     <div class="set-row">
                       <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
                       <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />

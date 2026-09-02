@@ -8,7 +8,8 @@
     "git-connector": "scripts/connector.js"
   },
   "scripts": {
-    "test": "node scripts/selftest.js"
+    "test": "node scripts/selftest.js && node scripts/hook-codex.test.js",
+    "test:codex-hooks": "node scripts/hook-codex.test.js"
   },
   "engines": {
     "node": ">=18"

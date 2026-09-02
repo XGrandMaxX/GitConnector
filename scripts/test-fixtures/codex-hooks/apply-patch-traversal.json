@@ -1,0 +1,11 @@
+{
+  "session_id": "fixture-session",
+  "turn_id": "fixture-turn",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "apply_patch",
+  "tool_use_id": "fixture-tool",
+  "cwd": "__REPO__",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: ../outside.txt\n+must not bypass repository checks\n*** End Patch"
+  }
+}

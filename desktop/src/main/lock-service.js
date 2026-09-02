@@ -102,6 +102,17 @@ function call(lane, op, ...args) {
 const read = (op, ...args) => call('read', op, ...args);
 const net = (op, ...args) => call('net', op, ...args);
 
+/** A net worker can move the registry ref, but the read worker owns a separate cfg cache. */
+async function netThenInvalidate(op, repo, ...args) {
+  try {
+    return await net(op, repo, ...args);
+  } finally {
+    // Cache refresh is bookkeeping, not a reason to report a successful remote write as
+    // failed. If the read worker died, its replacement starts with an empty cache anyway.
+    await read('invalidateContext', repo).catch(() => {});
+  }
+}
+
 /**
  * Interactive write: do the LOCAL registry write on the read lane (fast, no network)
  * and publish it on the net lane afterwards without making the caller wait.
@@ -126,9 +137,12 @@ const LockService = {
   conflictForecast: (repo, options) => read('conflictForecast', repo, options),
   rulesGet: (repo) => read('rulesGet', repo),
   getConfig: (repo) => read('getConfig', repo),
+  invalidateContext: (repo) => read('invalidateContext', repo),
 
-  // --- interactive writes: local first, push in the background ---
-  claim: (repo, files, note) => localThenPush('claim', repo, files, note),
+  // --- interactive writes ---
+  // Claim is an acquisition: it must fetch before deciding and verify the final remote
+  // owner, so it belongs on the network lane. The options argument also carries Full/Lite.
+  claim: (repo, files, note, opts) => net('claim', repo, files, note, opts),
   release: (repo, files) => localThenPush('release', repo, files),
   enqueue: (repo, files, note) => localThenPush('enqueue', repo, files, note),
   dequeue: (repo, files) => localThenPush('dequeue', repo, files),
@@ -152,7 +166,7 @@ const LockService = {
   // Every route to Sync (poller and button alike) updates the main-process access verdict.
   // An ordinary network outage returns "unknown" and deliberately leaves the last proven
   // state alone; only an explicit denial or a successful remote operation changes it.
-  sync: (repo, timeout) => net('sync', repo, timeout).then((r) => {
+  sync: (repo, timeout) => netThenInvalidate('sync', repo, timeout).then((r) => {
     repoAccess.note(repo, r);
     return r;
   }),
@@ -161,10 +175,10 @@ const LockService = {
   // which is what made saving Settings sit there for seconds at a time.
   setConfig: (repo, key, value) => read('setConfig', repo, key, value),
   // The one setting that belongs to the team: it publishes and pushes.
-  setIntegrationBranch: (repo, value) => net('setIntegrationBranch', repo, value),
+  setIntegrationBranch: (repo, value) => netThenInvalidate('setIntegrationBranch', repo, value),
   // Announcing / withdrawing a remote move publishes and pushes, like the integration branch.
-  announceRemoteMove: (repo, url) => net('announceRemoteMove', repo, url),
-  clearRemoteMove: (repo) => net('clearRemoteMove', repo),
+  announceRemoteMove: (repo, url) => netThenInvalidate('announceRemoteMove', repo, url),
+  clearRemoteMove: (repo) => netThenInvalidate('clearRemoteMove', repo),
   handoffSend: (repo, files, toOwner, note) => net('handoffSend', repo, files, toOwner, note),
   // Both fetch the dedicated transfer ref, so neither belongs on the local read lane.
   handoffPreview: (repo, path, blob) => net('handoffPreview', repo, path, blob),
@@ -174,13 +188,13 @@ const LockService = {
 // Which lane each op uses, exported so a test can assert the table stays in sync with
 // the engine (a typo here would silently route a read onto the network worker).
 const LANE_OF = {
-  isInitialized: 'read', lockMap: 'read', editGuard: 'read', summary: 'read', conflictForecast: 'read', rulesGet: 'read', getConfig: 'read',
+  isInitialized: 'read', lockMap: 'read', editGuard: 'read', summary: 'read', conflictForecast: 'read', rulesGet: 'read', getConfig: 'read', invalidateContext: 'read',
   // Local write now, push after - so these never wait on the network.
-  claim: 'read', release: 'read', enqueue: 'read', dequeue: 'read', handoff: 'read',
+  release: 'read', enqueue: 'read', dequeue: 'read', handoff: 'read',
   incoming: 'read', undoReceive: 'read',
   // handoffSend pushes a ref, so it belongs on the network lane.
   handoffSend: 'net', handoffPreview: 'net', receive: 'net',
-  init: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
+  init: 'net', claim: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
   forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
   // Shared with the team: it publishes and pushes.
   setIntegrationBranch: 'net',

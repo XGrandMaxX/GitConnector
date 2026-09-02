@@ -14,6 +14,7 @@ const conflictForecast = require('./conflict-forecast');
 const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
+const { registeredRepo, validateUserGitArgv } = require('./ipc-security');
 
 /**
  * How many index-mutating git commands are running right now.
@@ -25,6 +26,24 @@ const claudeSetup = require('./claude-setup');
  */
 let inFlight = 0;
 const mutationsInFlight = () => inFlight;
+let shutdownReservation = null;
+
+/**
+ * Atomically stop new index/ref mutations once an installer has reached its final gate.
+ * JavaScript runs this check-and-set in one turn, so no renderer mutation can enter
+ * between observing inFlight === 0 and reserving shutdown.
+ */
+function reserveMutationShutdown() {
+  if (shutdownReservation || inFlight !== 0) return null;
+  shutdownReservation = Object.freeze({ kind: 'update-shutdown' });
+  return shutdownReservation;
+}
+function releaseMutationShutdown(token) {
+  if (!token || shutdownReservation !== token) return false;
+  shutdownReservation = null;
+  return true;
+}
+const mutationShutdownReserved = () => !!shutdownReservation;
 
 const gitHooks = require('./git-hooks');
 
@@ -83,26 +102,23 @@ const USER_GIT_READ_OR_NETWORK = new Set([
 ]);
 
 function userGitSubcommand(argv) {
-  const args = Array.isArray(argv) ? argv.map(String) : [];
-  const takesValue = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--config-env']);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (takesValue.has(arg)) { i++; continue; }
-    if (arg === '--') return String(args[i + 1] || '').toLowerCase();
-    if (arg.startsWith('-')) continue;
-    return arg.toLowerCase();
-  }
-  return '';
+  const checked = validateUserGitArgv(argv);
+  return checked.ok ? checked.command : '';
 }
 
 function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager }) {
+function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   const handle = (channel, fn) => {
-    ipcMain.handle(channel, async (_evt, payload = {}) => {
+    ipcMain.handle(channel, async (evt, payload = {}) => {
       try {
+        if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
+        if (payload && Object.prototype.hasOwnProperty.call(payload, 'repo') &&
+            !registeredRepo(repoManager, payload.repo)) {
+          throw new Error('IPC request rejected: repository is not saved in GitConnector');
+        }
         return { ok: true, data: await fn(payload) };
       } catch (err) {
         return { ok: false, error: err && err.message ? err.message : String(err) };
@@ -138,6 +154,9 @@ function registerIpc(ipcMain, { repoManager }) {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   };
   const enqueueMutation = (payload, fn) => {
+      if (shutdownReservation) {
+        return Promise.reject(new Error('the application is restarting for an update'));
+      }
       const repo = repoGateKey(payload && payload.repo);
       const run = () => {
         inFlight++;
@@ -541,7 +560,11 @@ function registerIpc(ipcMain, { repoManager }) {
   // Free-form Git typed in the console. Known reads and network-only commands stay outside
   // the index queue; unknown commands and known writers remain serialized with Stage.
   handle('git:run', (payload) => {
-    const run = ({ repo, argv }) => gitSvc.runUserGit(repo, argv);
+    const checked = validateUserGitArgv(payload.argv);
+    if (!checked.ok) {
+      return { ok: false, code: 'UNSAFE_GIT_COMMAND', stderr: checked.error };
+    }
+    const run = ({ repo }) => gitSvc.runUserGit(repo, checked.argv);
     return userGitCanBypassMutationGate(payload.argv)
       ? run(payload)
       : enqueueMutation(payload, run);
@@ -580,7 +603,10 @@ function registerIpc(ipcMain, { repoManager }) {
   });
   handleMut('git:setRemoteUrl', async ({ repo, name, url }) => {
     const r = await gitSvc.setRemoteUrl(repo, name, url);
-    if (r && r.ok) repoAccess.clear(repo);
+    if (r && r.ok) {
+      repoAccess.clear(repo);
+      await LockService.invalidateContext(repo).catch(() => {});
+    }
     return r;
   });
   handleMut('git:deleteRemoteBranch', ({ repo, remote, branch }) => gitSvc.deleteRemoteBranch(repo, remote, branch));
@@ -651,41 +677,45 @@ function registerIpc(ipcMain, { repoManager }) {
   // ---- coordination ------------------------------------------------------
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
   handle('lock:map', ({ repo }) => LockService.lockMap(repo));
-  handle('lock:init', ({ repo, opts }) => LockService.init(repo, opts));
-  handle('lock:claim', ({ repo, files, note, full }) => LockService.claim(repo, files, note, { full: full === true }));
-  handle('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
-  handle('lock:release', ({ repo, files }) => LockService.release(repo, files));
-  handle('lock:enqueue', ({ repo, files, note }) => LockService.enqueue(repo, files, note));
-  handle('lock:dequeue', ({ repo, files }) => LockService.dequeue(repo, files));
-  handle('lock:handoff', ({ repo, files, toOwner, note }) => LockService.handoff(repo, files, toOwner, note));
-  handle('lock:handoffSend', ({ repo, files, toOwner, note }) => LockService.handoffSend(repo, files, toOwner, note));
+  // Coordination writes use the same shutdown gate as index writes. Several of them are
+  // not merely registry metadata: Receive/Undo replace a working-tree file and Send can
+  // remove the sender's copy after publishing it. Letting one enter after the updater had
+  // reserved shutdown reopened the exact mid-write quit race the reservation exists for.
+  handleMut('lock:init', ({ repo, opts }) => LockService.init(repo, opts));
+  handleMut('lock:claim', ({ repo, files, note, full }) => LockService.claim(repo, files, note, { full: full === true }));
+  handleMut('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
+  handleMut('lock:release', ({ repo, files }) => LockService.release(repo, files));
+  handleMut('lock:enqueue', ({ repo, files, note }) => LockService.enqueue(repo, files, note));
+  handleMut('lock:dequeue', ({ repo, files }) => LockService.dequeue(repo, files));
+  handleMut('lock:handoff', ({ repo, files, toOwner, note }) => LockService.handoff(repo, files, toOwner, note));
+  handleMut('lock:handoffSend', ({ repo, files, toOwner, note }) => LockService.handoffSend(repo, files, toOwner, note));
   handle('lock:incoming', ({ repo }) => LockService.incoming(repo));
   // Receiving starts with a read-only preview. Besides making the decision visible in the
   // UI, the returned localBlob is an optimistic-concurrency token: if an editor saves the
   // file between preview and Apply, receive refuses instead of overwriting the newer bytes.
   handle('lock:handoffPreview', ({ repo, path: p, blob }) => LockService.handoffPreview(repo, p, blob));
-  handle('lock:receive', ({ repo, path: p, blob, force, expectedLocalBlob }) =>
+  handleMut('lock:receive', ({ repo, path: p, blob, force, expectedLocalBlob }) =>
     LockService.receive(repo, p, blob, {
       force: force === true,
       // null is a meaningful preview token: the path did not exist. Preserve it so a
       // file created by an editor during the confirmation dialog is detected too.
       expectedLocalBlob,
     }));
-  handle('lock:undoReceive', ({ repo, undoToken, force }) =>
+  handleMut('lock:undoReceive', ({ repo, undoToken, force }) =>
     LockService.undoReceive(repo, undoToken, { force: force === true }));
-  handle('lock:forceRelease', ({ repo, files, takeOver }) =>
+  handleMut('lock:forceRelease', ({ repo, files, takeOver }) =>
     LockService.forceRelease(repo, files, { takeOver: takeOver === true }));
-  handle('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
-  handle('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
+  handleMut('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
+  handleMut('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
   // Bounded: an unreachable remote must not wedge the coordination worker forever.
-  handle('lock:sync', ({ repo }) => LockService.sync(repo, 20000));
+  handleMut('lock:sync', ({ repo }) => LockService.sync(repo, 20000));
   handle('lock:rulesGet', ({ repo }) => LockService.rulesGet(repo));
-  handle('lock:rulesSet', ({ repo, text }) => LockService.rulesSet(repo, text));
+  handleMut('lock:rulesSet', ({ repo, text }) => LockService.rulesSet(repo, text));
   handle('lock:getConfig', ({ repo }) => LockService.getConfig(repo));
-  handle('lock:setConfig', ({ repo, key, value }) => LockService.setConfig(repo, key, value));
-  handle('lock:setIntegrationBranch', ({ repo, value }) => LockService.setIntegrationBranch(repo, value));
-  handle('lock:announceRemoteMove', ({ repo, url }) => LockService.announceRemoteMove(repo, url));
-  handle('lock:clearRemoteMove', ({ repo }) => LockService.clearRemoteMove(repo));
+  handleMut('lock:setConfig', ({ repo, key, value }) => LockService.setConfig(repo, key, value));
+  handleMut('lock:setIntegrationBranch', ({ repo, value }) => LockService.setIntegrationBranch(repo, value));
+  handleMut('lock:announceRemoteMove', ({ repo, url }) => LockService.announceRemoteMove(repo, url));
+  handleMut('lock:clearRemoteMove', ({ repo }) => LockService.clearRemoteMove(repo));
 
   // ---- Claude Code integration ------------------------------------------
   handle('claude:status', () => claudeSetup.status());
@@ -697,4 +727,7 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('agents:uninstall', ({ id }) => require('./agent-setup').uninstallFor(id));
 }
 
-module.exports = { registerIpc, mutationsInFlight, userGitCanBypassMutationGate };
+module.exports = {
+  registerIpc, mutationsInFlight, userGitCanBypassMutationGate,
+  reserveMutationShutdown, releaseMutationShutdown, mutationShutdownReserved,
+};

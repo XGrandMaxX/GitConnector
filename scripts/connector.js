@@ -197,15 +197,27 @@ function cmdClaim(argv) {
   const changes = [];
   for (const p of positionals) {
     const rel = util.toRepoRel(root, p);
+    const unit = locks.coordinationConflict(store, cfg, rel, root);
+    if (unit.conflict) {
+      results.push({
+        path: rel,
+        action: 'skipped',
+        reason: `locked by ${unit.owner}${unit.related ? ` via ${unit.claimPath}` : ''}`,
+      });
+      continue;
+    }
     const { state, lock } = locks.classify(store, cfg, rel);
     if (state === 'busy') {
       results.push({ path: rel, action: 'skipped', reason: `locked by ${lock.owner}` });
       continue;
     }
-    const rec = locks.makeClaimRecord(root, cfg, rel, {
+    // Re-locking the other half of a Unity pair refreshes the existing unit; it must not
+    // move the lifecycle anchor from the asset work to an unchanged .meta (or vice versa).
+    const recordPath = state === 'self' && lock ? lock.path : rel;
+    const rec = locks.makeClaimRecord(root, cfg, recordPath, {
       note: opts.note || (state === 'self' && lock ? lock.note : ''),
       sessionId: opts.session || null,
-      origin: 'manual',
+      origin: state === 'stale' ? 'takeover' : 'manual',
       // `claim` is an explicit act ("I am taking this file"), so it escalates even a
       // mergeable file to a whole-file lock. Automatic claims never do.
       escalated: true,
@@ -220,9 +232,31 @@ function cmdClaim(argv) {
     changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(rec, null, 2) + '\n' });
     results.push({ path: rel, action: state === 'self' ? 'refreshed' : 'claimed' });
   }
+  let pushed = { ok: true, skipped: true };
   if (changes.length) {
     store.write(changes, `connector: claim by ${cfg.owner}`);
-    store.push(cfg.hookNetTimeoutMs);
+    pushed = store.push(cfg.hookNetTimeoutMs, {
+      claimGuards: changes.map((ch) => ({ path: ch.path, owner: cfg.owner })),
+    });
+    store.fetch(cfg.hookNetTimeoutMs);
+    store.reconcile();
+    const finalFetchVerified = !!(store.lastFetchResult && store.lastFetchResult.registryFetched);
+    for (const r of results) {
+      if (r.action === 'skipped') continue;
+      if (!finalFetchVerified) {
+        r.action = 'pending';
+        r.reason = 'could not verify the final remote owner';
+        continue;
+      }
+      const final = locks.getLock(store, r.path);
+      if (!final || final.status !== 'active' || final.owner !== cfg.owner) {
+        r.action = 'conflict';
+        r.reason = final && final.owner ? `claim won by ${final.owner}` : 'claim was not published';
+      } else if (!pushed.ok && pushed.reason !== 'claim-conflict') {
+        r.action = 'pending';
+        r.reason = `local only; publish ${pushed.reason || 'failed'}`;
+      }
+    }
   }
   for (const r of results) {
     process.stdout.write(`  ${r.action.padEnd(9)} ${r.path}${r.reason ? '  (' + r.reason + ')' : ''}\n`);
@@ -243,20 +277,25 @@ function cmdRelease(argv) {
     targets = locks.allLocks(store).filter((l) => l.owner === cfg.owner).map((l) => l.path);
   } else {
     if (positionals.length === 0) fail('release: give file paths or use --all.');
-    targets = positionals.map((p) => util.toRepoRel(root, p));
+    targets = positionals.flatMap((p) => locks.coordinationUnitPaths(util.toRepoRel(root, p)));
   }
 
   const changes = [];
   const done = [];
-  for (const rel of targets) {
-    const lock = locks.getLock(store, rel);
-    if (!lock || lock.status !== 'active') continue;
+  const wanted = new Set(targets);
+  const seen = new Set();
+  for (const lock of locks.allLocks(store)) {
+    const rel = lock.path;
+    if (!wanted.has(rel) || lock.status !== 'active') continue;
     if (lock.owner !== cfg.owner && !opts.force) {
       process.stdout.write(`  skipped   ${rel}  (owned by ${lock.owner}; use --force)\n`);
       continue;
     }
     const tomb = locks.tombstoneRecord(lock);
-    changes.push({ path: locks.lockStorePath(rel), content: JSON.stringify(tomb, null, 2) + '\n' });
+    const spath = queue.storePathFor(lock);
+    if (seen.has(spath)) continue;
+    seen.add(spath);
+    changes.push({ path: spath, content: JSON.stringify(tomb, null, 2) + '\n' });
     done.push(rel);
   }
   if (changes.length) {
@@ -306,14 +345,17 @@ function cmdQueue(argv) {
   const lines = [];
   for (const p of positionals) {
     const rel = util.toRepoRel(root, p);
-    const { state, lock } = locks.classify(store, cfg, rel);
+    const unit = locks.coordinationConflict(store, cfg, rel, root);
+    const direct = locks.classify(store, cfg, rel);
+    const state = unit.conflict ? 'busy' : direct.state;
+    const lock = unit.conflict ? unit.lock : direct.lock;
     const mode = locks.lockModeFor(rel, cfg);
     const res = queue.enqueue(root, cfg, store, rel, {
       note: opts.note || '',
       origin: 'manual',
       waitingOn: lock ? lock.owner : null,
       mode,
-      regions: mode === 'lite' ? locks.fileHunks(root, cfg, rel) : null,
+      regions: mode === 'lite' ? (locks.fileHunks(root, cfg, rel) || [{ s: 1, e: 1e9 }]) : null,
     });
     changes.push(...res.changes);
     lines.push({ rel, state, pos: res.position });
@@ -406,7 +448,10 @@ function cmdCheck(argv) {
 
   const report = positionals.map((p) => {
     const rel = util.toRepoRel(root, p);
-    const { state, lock } = locks.classify(store, cfg, rel);
+    const unit = locks.coordinationConflict(store, cfg, rel, root);
+    const direct = locks.classify(store, cfg, rel);
+    const state = unit.conflict ? 'busy' : direct.state;
+    const lock = unit.conflict ? unit.lock : direct.lock;
     return {
       path: rel,
       state, // free | self | busy | stale
@@ -548,6 +593,7 @@ function runQueue(root, cfg, store) {
       // and if we have nothing to claim there, drop the queue entry instead of
       // falling through to a whole-file lock, which is what used to happen.
       const regions = locks.fileHunks(root, cfg, rec.path);
+      if (regions === null) continue; // diff failed: unknown is held, never released
       if (!regions.length) {
         changes.push(...queue.dequeue(cfg, store, rec.path));
         continue;
@@ -656,6 +702,7 @@ function runGc(root, cfg, store) {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
       const hunks = locks.fileHunks(root, cfg, rec.path);
       const spath = locks.regionStorePath(rec.path, rec.owner);
+      if (hunks === null) continue; // a failed diff is not proof that the edit vanished
       if (!hunks.length) {
         const change = guarded(rec, {
           path: spath,
@@ -663,8 +710,12 @@ function runGc(root, cfg, store) {
         });
         changes.push(change);
         pendingFreed.set(change.path, rec.path);
-      } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) || heartbeatStale(rec)) {
+      } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) ||
+          (hunks.baselineBlob || null) !== (rec.baselineBlob || null) || heartbeatStale(rec)) {
         rec.regions = hunks;
+        rec.baselineRef = hunks.baselineRef || rec.baselineRef || null;
+        rec.baselineSha = hunks.baselineSha || rec.baselineSha || null;
+        rec.baselineBlob = hunks.baselineBlob || null;
         rec.updatedAt = util.nowIso();
         changes.push(guarded(rec, { path: spath, content: JSON.stringify(rec, null, 2) + '\n' }));
       }
@@ -701,7 +752,7 @@ function runGc(root, cfg, store) {
       if (heartbeatStale(rec) && rec.checkedDiverging === true) {
         rec.updatedAt = util.nowIso();
         changes.push(guarded(rec, {
-          path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n',
+          path: locks.recordStorePath(rec), content: JSON.stringify(rec, null, 2) + '\n',
         }));
       }
       continue;
@@ -712,7 +763,7 @@ function runGc(root, cfg, store) {
     if (locks.isResolved(root, cfg, rec, diverging, pre)) {
       const tomb = locks.tombstoneRecord(rec);
       const change = guarded(rec, {
-        path: locks.lockStorePath(rec.path), content: JSON.stringify(tomb, null, 2) + '\n',
+        path: locks.recordStorePath(rec), content: JSON.stringify(tomb, null, 2) + '\n',
       });
       changes.push(change);
       pendingFreed.set(change.path, rec.path);
@@ -775,7 +826,7 @@ function runGc(root, cfg, store) {
       if (changed || (heartbeatStale(rec) && diverging)) {
         rec.updatedAt = util.nowIso();
         changes.push(guarded(rec, {
-          path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n',
+          path: locks.recordStorePath(rec), content: JSON.stringify(rec, null, 2) + '\n',
         }));
       } else if (restamped) {
         // The verdict cache moved but the claim itself did not. Persist WITHOUT touching
@@ -784,7 +835,7 @@ function runGc(root, cfg, store) {
         // updatedAt stays put because nothing about the claim's life happened: bumping it
         // here would reset the 72-hour expiry on every commit anyone makes.
         changes.push(guarded(rec, {
-          path: locks.lockStorePath(rec.path), content: JSON.stringify(rec, null, 2) + '\n',
+          path: locks.recordStorePath(rec), content: JSON.stringify(rec, null, 2) + '\n',
         }));
       }
     }
@@ -808,7 +859,7 @@ function runGc(root, cfg, store) {
       // blobAtRev() call spawned once per teammate claim.
       if (foreignPre.blobAt(intRef, rec.path) !== rec.divergedBlob) continue;
       const change = guarded(rec, {
-        path: locks.lockStorePath(rec.path),
+        path: locks.recordStorePath(rec),
         content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n',
       });
       changes.push(change);

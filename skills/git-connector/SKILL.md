@@ -75,4 +75,6 @@ For a full rewrite of the rules, write the new document to a temp file and run t
 - Never edit files under `.claude-connector/` as part of user work — that's machine-local state.
 - Coordination is best-effort and eventually-consistent; it prevents *most* collisions, not a
   hard mutex. If offline, it degrades to local-only and re-syncs later.
+- Local hooks cover supported edit/apply_patch tools. Arbitrary shell writers, external editors,
+  and Codex/ChatGPT sessions running in another browser/cloud environment are not intercepted.
 - Do not disable the plugin or override a lock without telling the user.

@@ -15,7 +15,7 @@
 const https = require('https');
 const path = require('path');
 const { URL } = require('url');
-const { authHeader, tokenProblem } = require('./upload-gitlab');
+const { authHeader, tokenProblem, readTokenProblem } = require('./upload-gitlab');
 
 const CFG = require(path.join(__dirname, '..', 'package.json'));
 const FEED = (CFG.build && CFG.build.publish && CFG.build.publish.url) || '';
@@ -50,13 +50,21 @@ function describe(name, token) {
   );
 }
 
+function describeRead(name, token) {
+  if (!token) return `${name}: NOT SET`;
+  const kind = Object.keys(authHeader(token))[0];
+  const problem = readTokenProblem(token);
+  return `${name}: ${token.slice(0, 5)}… (${token.length} chars, sent as ${kind})` +
+    (problem ? `\n      >>> PROBLEM: this ${problem}` : '');
+}
+
 async function main() {
   const write = process.env.GITLAB_DIST_TOKEN;
   const read = process.env.GITLAB_DIST_READ_TOKEN;
 
   console.log('\n=== Tokens ===');
   console.log('  ' + describe('GITLAB_DIST_TOKEN     ', write));
-  console.log('  ' + describe('GITLAB_DIST_READ_TOKEN', read));
+  console.log('  ' + describeRead('GITLAB_DIST_READ_TOKEN', read));
 
   const m = /\/projects\/(\d+)\//.exec(FEED);
   const projectId = m ? m[1] : null;

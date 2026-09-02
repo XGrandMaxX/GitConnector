@@ -81,22 +81,35 @@ ship.bat 0.12.0
 
 What it does, aborting on any failure:
 
-1. Preflight — clean tree, both tokens set, feed URL filled in, `RELEASE_NOTES.md` has a
-   `## 0.12.0` section.
+1. Preflight — clean tree on the freshly fetched canonical `origin/master`, pinned dist
+   feed, write token, **gldt- read-only deploy token**, and a matching release-notes section.
+   `npm ci` runs with both release credentials removed from the child environment.
 2. Writes the version into every manifest at once.
-3. Checks the winCodeSign cache (see below).
-4. Copies `src` + `scripts` into `build/stage` and **obfuscates them**. Any failure here
-   is fatal — a half-obfuscated build would now reach every install at once.
-5. Builds the NSIS installer.
-6. Verifies `latest.yml`'s version and sha512 against the actual file on disk.
-7. Runs automated smoke tests against the staged, obfuscated app, including the packaged
+3. Regenerates third-party notices, commits the exact source snapshot, and records its SHA
+   **before** the build. Late edits abort publishing instead of being swept into the tag.
+4. Regenerates the ignored icon and checks the winCodeSign cache (see below).
+5. Copies only Git-tracked files from `src` + `scripts` into `build/stage` and
+   **obfuscates them**. Ignored leftovers cannot enter a tagged installer. Any failure
+   here is fatal — a half-obfuscated build would now reach every install at once.
+6. Builds the NSIS installer.
+7. Verifies `latest.yml`'s version and sha512 against the actual file on disk.
+8. Runs automated smoke tests against the staged, obfuscated app, including the packaged
    worker boundary. For a visual change, run `npm run ship -- <version> --ask` as well: it
    launches the installer and waits for `y` before publishing.
-8. Uploads `.exe`, then `.blockmap`, then `latest.yml` **last** — the manifest is the
-   commit point, so it must never advertise a version whose installer is still uploading.
-9. Commits the version bump and tags `v0.12.0`.
-
-Then `git push && git push --tags`.
+9. Acquires a remote compare-and-swap release lease, then proves `HEAD` and the working tree
+   still match the frozen SHA and pushes that exact `master` commit without force.
+10. Reads the previous `versions.json` and a complete registry listing. Any incomplete read
+    aborts rather than replacing rollback history with a partial list.
+11. Uploads the `.exe` and optional `.blockmap`, then downloads the installer through the
+    app's read token and compares its full byte count and SHA-512.
+12. Creates and pushes the immutable **annotated** source tag only after artifact readback.
+13. Re-downloads and SHA-512 checks every retained rollback artifact, publishes
+    `versions.json`, then reads the complete ordered list back through the client token.
+14. Freezes the channel manifest in memory, uploads `beta.yml` and then `latest.yml`
+    **last**, then reads each back byte-for-byte.
+15. Trims only the pinned generic package and only installers absent from the verified final
+    manifest; cleanup failure cannot unpublish a build. The lease is then released.
+16. Copies the installer to `SEND-TO-DEVS` for first-time installs.
 
 Clients pick it up within 4 hours, or immediately via tray → **Check for updates**.
 
@@ -108,15 +121,20 @@ Clients pick it up within 4 hours, or immediately via tray → **Check for updat
 does not support portable builds. Everyone installs the NSIS build once by hand; after
 that they are on the update track permanently.
 
-**No code signing.** Windows shows a SmartScreen warning on first install. Updates
+**No code signing.** SHA-512 detects corruption and a mismatched registry artifact, but
+it does not prove publisher identity if the distribution project itself is compromised.
+Windows shows a SmartScreen warning on first install. Updates
 themselves still work. Two cases where unsigned breaks outright: Windows 11 Smart App
 Control, and enterprises that disable the "Run anyway" bypass. If you sell to businesses,
 budget signing (~$10/month for Microsoft Artifact Signing). Do **not** buy EV — it no
 longer bypasses SmartScreen. Never ship a mixed-signing release: switching signing state
 mid-stream is what produces the "not signed by the application owner" update failure.
 
-**Rollback.** The client sets `allowDowngrade = true`, so re-publishing an older version
-does bring clients back. Test that once deliberately, not during an incident.
+**Rollback.** The client sets `allowDowngrade = false`. Publish the last good code as a
+newer version; re-publishing an older number is intentionally ignored. Historical-build
+installation is available only for entries carrying release-generated SHA-512 metadata.
+Once an annotated tag exists, that version is immutable: an interrupted tagged release is
+recovered with a higher version, never by rebuilding the same number.
 
 **"Cannot create symbolic link" from electron-builder.** That error is misleading — it
 means the winCodeSign cache is half-downloaded, not that your machine is unsupported.

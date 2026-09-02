@@ -14,12 +14,10 @@
  * Run: node build/set-read-token.js     (or set-read-token.bat from the repo root)
  */
 
-const https = require('https');
 const path = require('path');
 const readline = require('readline');
 const { execFileSync } = require('child_process');
-const { URL } = require('url');
-const { authHeader, tokenProblem } = require('./upload-gitlab');
+const { getText, readTokenProblem } = require('./upload-gitlab');
 
 const FEED = require(path.join(__dirname, '..', 'package.json')).build.publish.url;
 
@@ -28,34 +26,22 @@ function ask(q) {
   return new Promise((res) => rl.question(q, (a) => { rl.close(); res(a.trim()); }));
 }
 
-function fetchFeed(token) {
-  return new Promise((res) => {
-    const u = new URL((FEED.endsWith('/') ? FEED : FEED + '/') + 'latest.yml');
-    https
-      .get({ hostname: u.hostname, path: u.pathname, headers: authHeader(token) }, (r) => {
-        let b = '';
-        r.on('data', (d) => (b += d));
-        r.on('end', () => res({ status: r.statusCode, body: b }));
-      })
-      .on('error', (e) => res({ status: 0, body: e.message }));
-  });
-}
-
 async function main() {
   console.log('\n  Вставь ПАРОЛЬ deploy-токена (начинается на gldt-).');
   console.log('  Взять: dist-проект > Settings > Repository > Deploy tokens > Add token,');
   console.log('  область read_package_registry. Пароль показывается только один раз.\n');
   const token = await ask('  Токен: ');
 
-  const shape = tokenProblem(token);
+  const shape = readTokenProblem(token);
   if (shape) {
-    console.log(`\n  Не похоже на токен: ${shape}.\n  Ничего не сохранено.\n`);
+    console.log(`\n  Не похоже на безопасный read-only deploy-токен: ${shape}.\n  Ничего не сохранено.\n`);
     process.exitCode = 1;
     return;
   }
 
   process.stdout.write('  Проверяю доступ к каналу обновлений... ');
-  const r = await fetchFeed(token);
+  const r = await getText((FEED.endsWith('/') ? FEED : FEED + '/') + 'latest.yml', token)
+    .catch((e) => ({ status: 0, body: e.message }));
   if (r.status === 200) {
     const v = /^version:\s*(.+)$/m.exec(r.body);
     console.log(`ok (в канале версия ${v ? v[1].trim() : '?'})`);

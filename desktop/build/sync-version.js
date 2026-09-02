@@ -16,11 +16,14 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
-const PACKAGE_LOCK = path.join(ROOT, 'desktop', 'package-lock.json');
+const DESKTOP_PACKAGE_LOCK = path.join(ROOT, 'desktop', 'package-lock.json');
+const ROOT_PACKAGE_LOCK = path.join(ROOT, 'package-lock.json');
+const PACKAGE_LOCKS = new Set([DESKTOP_PACKAGE_LOCK, ROOT_PACKAGE_LOCK].map((p) => path.resolve(p)));
 const MANIFESTS = [
   path.join(ROOT, 'desktop', 'package.json'),
-  PACKAGE_LOCK,
+  DESKTOP_PACKAGE_LOCK,
   path.join(ROOT, 'package.json'),
+  ROOT_PACKAGE_LOCK,
   path.join(ROOT, '.claude-plugin', 'plugin.json'),
 ];
 
@@ -80,7 +83,7 @@ function readManifests() {
 }
 
 function isPackageLock(file) {
-  return path.resolve(file) === path.resolve(PACKAGE_LOCK);
+  return PACKAGE_LOCKS.has(path.resolve(file));
 }
 
 /** Every version slot that must agree. package-lock has a second root-package slot. */
@@ -112,25 +115,56 @@ function currentVersion() {
 }
 
 /**
- * The last version actually PUBLISHED, from git tags.
+ * The last version actually PUBLISHED, from tags visible on the source remote.
  *
  * Deliberately not the manifest: an aborted release leaves the manifest already bumped,
  * and comparing against it would make retrying the same version impossible. What must
  * never happen is re-using a version that clients have already seen - and that is
  * exactly what the tags record.
  */
+function publishedTagsFromLsRemote(text) {
+  const byName = new Map();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = /^([0-9a-f]{40,64})\s+refs\/tags\/v([^\s^]+)(\^\{\})?$/.exec(line.trim());
+    if (!m) continue;
+    const version = parse(m[2]);
+    if (!version) continue;
+    let record = byName.get(m[2]);
+    if (!record) {
+      record = { name: m[2], version, direct: '', peeled: '', annotated: false };
+      byName.set(m[2], record);
+    }
+    if (m[3]) { record.peeled = m[1]; record.annotated = true; }
+    else record.direct = m[1];
+  }
+  return [...byName.values()].map((record) => ({
+    ...record,
+    // Lightweight refs point directly at the commit; annotated refs need the peeled line.
+    commit: record.peeled || record.direct,
+  }));
+}
+
+function publishedVersionsFromLsRemote(text) {
+  return publishedTagsFromLsRemote(text).map((record) => record.version);
+}
+
 function lastPublished() {
   try {
-    const tag = require('child_process')
-      .execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*'], {
+    const out = require('child_process')
+      .execFileSync('git', ['ls-remote', '--tags', 'origin', 'refs/tags/v*'], {
         cwd: ROOT,
         encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'], // "no names found" is expected before the first release
+        stdio: ['ignore', 'pipe', 'pipe'],
       })
       .trim();
-    return parse(tag.replace(/^v/, ''));
-  } catch {
-    return null; // nothing published yet
+    const tags = publishedTagsFromLsRemote(out);
+    return tags.reduce((best, tag) => !best || cmp(tag.version, best.version) > 0 ? tag : best, null);
+  } catch (err) {
+    console.error(
+      'sync-version: could not verify published versions on origin; refusing to guess.\n' +
+      String(err && (err.stderr || err.message) || err).trim()
+    );
+    process.exit(1);
   }
 }
 
@@ -152,19 +186,19 @@ function main() {
     console.error(`sync-version: "${arg}" is not a valid version (expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-prerelease).`);
     process.exit(1);
   }
+  const manifests = readManifests();
+  const allCurrent = manifests.flatMap((m) => versionSlots(m.file, m.json))
+    .every((slot) => slot.version === arg);
   const published = lastPublished();
-  if (published && cmp(next, published) <= 0) {
+  if (published && cmp(next, published.version) <= 0) {
     console.log(
-      `  v${fmt(published)} is already released, and ${arg} is not higher.\n` +
-        '  Clients only ever move to a HIGHER version, so publishing this again would\n' +
-        '  reach nobody. Nothing to do.'
+      `  v${fmt(published.version)} is already released, and ${arg} is not higher.\n` +
+        '  Release versions and installer bytes are immutable. Use a HIGHER version;\n' +
+        '  an interrupted tagged release is recovered by publishing the next version.'
     );
     // A distinct code so the caller can tell "nothing to release" from "the build broke".
     process.exit(3);
   }
-  const manifests = readManifests();
-  const allCurrent = manifests.flatMap((m) => versionSlots(m.file, m.json))
-    .every((slot) => slot.version === arg);
   if (currentVersion() === arg && allCurrent) {
     console.log(`  already at ${arg} (resuming an earlier run)`);
     return;
@@ -183,4 +217,7 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { parse, cmp, fmt, cmpPre, versionSlots, setManifestVersion };
+module.exports = {
+  parse, cmp, fmt, cmpPre, versionSlots, setManifestVersion,
+  publishedVersionsFromLsRemote, publishedTagsFromLsRemote,
+};
