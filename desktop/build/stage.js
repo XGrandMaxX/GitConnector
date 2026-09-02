@@ -255,9 +255,12 @@ function writeWhatsNew() {
 function writeThirdPartyNotices() {
   const { build } = require('./third-party-notices');
   const { text, entries, missing } = build();
+  if (missing.length) {
+    throw new Error('third-party licence text is missing for: ' +
+      missing.map((entry) => `${entry.name}@${entry.version}`).join(', '));
+  }
   fs.writeFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), text);
-  console.log(`  third-party notices: ${entries.length} package(s)` +
-    (missing.length ? `, no licence text for ${missing.map((m) => m.name).join(', ')}` : ''));
+  console.log(`  third-party notices: ${entries.length} package(s)`);
 }
 
 function main() {

@@ -10,6 +10,7 @@ const {
   prepareSourceProvenance, publishSourceProvenance, acquireReleaseLease, releaseReleaseLease,
   assertVersionOnlyMetadata, assertReleaseOrigin, sourceIdentity, feedIdentity,
   assertFeedBinding, assertGeneratedAssets, sanitizedChildEnv, verifyRetainedArtifacts,
+  assertReleaseLicense,
 } = require('../build/ship');
 const { trackedInputPaths, copyTrackedSources } = require('../build/stage');
 const fs = require('fs');
@@ -64,6 +65,20 @@ async function main() {
     !childEnv.GITLAB_DIST_READ_TOKEN && stageEnv.GITLAB_DIST_READ_TOKEN === 'read-secret');
   check('npm ci no longer runs outside the sanitized release coordinator',
     !require('../package.json').scripts.ship.includes('npm ci'));
+
+  const legalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'release-licence-'));
+  fs.writeFileSync(path.join(legalRoot, 'LICENSE'),
+    'Copyright (c) 2026 <COPYRIGHT HOLDER>. All rights reserved.\n');
+  await rejects('a placeholder copyright holder blocks publication', () =>
+    assertReleaseLicense(legalRoot));
+  fs.writeFileSync(path.join(legalRoot, 'LICENSE'),
+    'Copyright (c) 2026 Example Legal Owner. All rights reserved.\n');
+  check('an explicit copyright holder passes the legal preflight',
+    assertReleaseLicense(legalRoot).includes('Example Legal Owner'));
+  fs.rmSync(legalRoot, { recursive: true, force: true });
+  const packagedLegalFiles = require('../package.json').build.extraFiles;
+  check('the installer includes the proprietary licence beside third-party notices',
+    packagedLegalFiles.some((entry) => entry.from === '../LICENSE' && entry.to === 'LICENSE.txt'));
 
   const feedHash = sha512(Buffer.from('installer'));
   const feedCommit = 'c'.repeat(40);
