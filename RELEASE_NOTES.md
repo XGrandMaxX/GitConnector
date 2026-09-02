@@ -26,6 +26,58 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.2
+
+<!-- short
+- **A verified stale index.lock can now be recovered safely inside GitConnector.**
+- **Ctrl+click navigation cancels obsolete searches and stays bounded under rapid use.**
+- **Editor highlighting remains responsive on dense and very large files.**
+-->
+
+<!-- short-ru
+- **Проверенный зависший index.lock теперь безопасно восстанавливается внутри GitConnector.**
+- **Ctrl+клик отменяет устаревший поиск и не перегружает приложение при частых переходах.**
+- **Подсветка редактора остаётся быстрой на плотных и очень больших файлах.**
+-->
+
+<!-- ru
+- **Зависший `index.lock` теперь можно безопасно убрать прямо из уведомления.** GitConnector
+  предлагает это действие только для неизменного старого обычного файла блокировки, повторно
+  проверяет активные Git-процессы и состояние файла перед восстановлением, а затем повторяет
+  исходную операцию. Путь из интерфейса не принимается на доверие; свежая, изменившаяся или
+  используемая блокировка остаётся нетронутой с понятным объяснением на русском и английском.
+
+- ⚡ **Ctrl+клик больше не накапливает устаревшие поиски методов.** Быстрая серия переходов
+  объединяется до последнего запроса, поиск отменяется при смене файла или репозитория, число
+  параллельных чтений ограничено, а горячие записи кэша удерживаются до завершения текущего
+  прохода. Координаты результата сверяются со снимком редактора, поэтому внешняя правка файла
+  не переносит курсор в неверную строку старого текста.
+
+- ⚡ **Подсветка и частичное Stage/Unstage получили дополнительные ограничения ресурсов.**
+  Токенизация прерывается на чрезмерно плотных строках, перерисовка редактора ограничена видимым
+  диапазоном, а отменённые поиски освобождают файловые дескрипторы и очередь. Ошибка доступа к
+  `index.lock` больше не распознаётся как зависшая блокировка, а разрешение конфликта не удаляет
+  файл после постороннего сбоя Git.
+-->
+
+- **A stale `index.lock` can now be recovered safely from its notification.** GitConnector offers
+  the action only for an unchanged old regular lock file, rechecks active Git processes and the
+  file state immediately before recovery, then retries the original operation. A renderer path
+  is never trusted; a fresh, changed or active lock remains untouched with a clear explanation
+  in both English and Russian.
+
+- ⚡ **Ctrl+click no longer accumulates obsolete method searches.** Rapid navigation is coalesced
+  to the newest request, searches are cancelled when the file or repository changes, concurrent
+  reads are capped, and hot cache entries stay pinned for the active pass. Result coordinates are
+  checked against the editor snapshot, so an external file edit cannot move the cursor to a stale
+  line in older text.
+
+- ⚡ **Highlighting and partial Stage/Unstage now have tighter resource bounds.** Tokenisation
+  stops safely on excessively dense lines, editor repainting stays limited to the visible range,
+  and cancelled searches release file handles and queue slots. An `index.lock` permission error
+  is no longer mistaken for a stale lock, and conflict resolution never deletes a file after an
+  unrelated Git failure.
+
 ## 0.36.1
 
 <!-- short

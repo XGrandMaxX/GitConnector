@@ -393,10 +393,16 @@ function registerIpc(ipcMain, { repoManager }) {
   handle('git:fullFile', ({ repo, file, staged }) => gitSvc.fullFile(repo, file, { staged }));
   handle('git:readWorkingFile', ({ repo, file }) =>
     editorRepoKnown(repo) ? gitSvc.readWorkingFile(repo, file) : unknownEditorRepo());
-  handle('git:findWorkingSymbol', ({ repo, symbol, files, currentFile, currentText, scopeLimited }) =>
+  handle('git:findWorkingSymbol', ({
+    repo, symbol, files, currentFile, currentText, expectedSnapshot, scopeLimited,
+  }) =>
     editorRepoKnown(repo)
-      ? gitSvc.findWorkingSymbol(repo, symbol, files, { currentFile, currentText, scopeLimited })
+      ? gitSvc.findWorkingSymbol(repo, symbol, files, {
+        currentFile, currentText, expectedSnapshot, scopeLimited,
+      })
       : unknownEditorRepo());
+  handle('git:cancelWorkingSymbol', ({ repo }) =>
+    editorRepoKnown(repo) ? gitSvc.cancelWorkingSymbolSearch(repo) : unknownEditorRepo());
   handle('git:commitFiles', ({ repo, sha, parents }) => gitSvc.commitFiles(repo, sha, parents));
   handle('git:commitDetail', ({ repo, sha }) => gitSvc.commitDetail(repo, sha));
   handle('git:treeFiles', ({ repo, sha }) => gitSvc.treeFiles(repo, sha));
@@ -420,6 +426,15 @@ function registerIpc(ipcMain, { repoManager }) {
       // slip through a map captured earlier.
       editGuard: (safePath, range) => LockService.editGuard(repo, safePath, range),
     });
+  });
+
+  // A renderer can repeat the opaque token returned with an index-lock failure, but it
+  // never gets to choose a filesystem path for recovery. The service resolves the private
+  // git directory (including linked worktrees) and verifies the token itself. Keep recovery
+  // in the same repository mutation queue as Stage/Unstage so our own Git cannot race it.
+  handleMut('git:recoverIndexLock', ({ repo, expectedToken }) => {
+    if (!editorRepoKnown(repo)) return unknownEditorRepo();
+    return gitSvc.recoverIndexLock(repo, expectedToken);
   });
 
   /**

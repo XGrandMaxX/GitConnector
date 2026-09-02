@@ -18,13 +18,17 @@ function check(name, condition, detail = '') {
 
 const handlers = new Map();
 const ipcMain = { handle(channel, fn) { handlers.set(channel, fn); } };
-registerIpc(ipcMain, { repoManager: { repos: [] } });
+const repoManager = { repos: [] };
+registerIpc(ipcMain, { repoManager });
 const invoke = (channel, payload) => handlers.get(channel)({}, payload);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
+const repoB = process.platform === 'win32' ? 'd:/team/repo' : '/tmp/team/repo';
 
 const originals = {
   stage: gitSvc.stage,
   unstage: gitSvc.unstage,
+  recoverIndexLock: gitSvc.recoverIndexLock,
   runUserGit: gitSvc.runUserGit,
   hiddenList: hidden.list,
   lockMap: LockService.lockMap,
@@ -68,6 +72,69 @@ const originals = {
       failedUnstage.ok === true && failedUnstage.data.ok === false && failedUnstage.data.errorCode === 'GIT_INDEX_LOCKED',
       JSON.stringify(failedUnstage));
 
+    // Index-lock recovery is a filesystem mutation with a deliberately tiny trust surface.
+    // Only a saved repository and the opaque token emitted by main may reach the service;
+    // a renderer-supplied path must never become a deletion target.
+    repoManager.repos = [{ path: repoA, name: 'Team Repo' }];
+    const recoverCalls = [];
+    gitSvc.recoverIndexLock = async (...args) => {
+      recoverCalls.push(args);
+      return { ok: true, recovered: true };
+    };
+    const recoveryToken = 'opaque-index-lock-token';
+    const recovered = await invoke('git:recoverIndexLock', {
+      repo: repoA,
+      expectedToken: recoveryToken,
+      lockPath: 'C:/Windows/System32/renderer-must-not-choose-this.lock',
+    });
+    check('index-lock recovery accepts a repository saved in GitConnector',
+      recovered.ok === true && recovered.data.ok === true && recovered.data.recovered === true,
+      JSON.stringify(recovered));
+    check('index-lock recovery passes only repo and expectedToken, ignoring renderer lockPath',
+      recoverCalls.length === 1 && recoverCalls[0].length === 2 &&
+      recoverCalls[0][0] === repoA && recoverCalls[0][1] === recoveryToken,
+      JSON.stringify(recoverCalls));
+
+    const unknownRecovery = await invoke('git:recoverIndexLock', {
+      repo: `${repoA}-not-saved`,
+      expectedToken: recoveryToken,
+      lockPath: 'C:/victim.lock',
+    });
+    check('index-lock recovery refuses a repository not saved in GitConnector',
+      unknownRecovery.ok === true && unknownRecovery.data.ok === false &&
+      unknownRecovery.data.code === 'UNKNOWN_REPOSITORY' && recoverCalls.length === 1,
+      JSON.stringify(unknownRecovery));
+
+    let releaseStageBeforeRecovery;
+    let recoveryEntered = false;
+    const recoveryOrder = [];
+    gitSvc.stage = async () => {
+      recoveryOrder.push('stage:start');
+      await new Promise((resolve) => { releaseStageBeforeRecovery = resolve; });
+      recoveryOrder.push('stage:end');
+      return { ok: true, code: 0 };
+    };
+    gitSvc.recoverIndexLock = async () => {
+      recoveryEntered = true;
+      recoveryOrder.push('recover');
+      return { ok: true, recovered: true };
+    };
+    const stageBeforeRecovery = invoke('git:stage', { repo: repoA, files: ['before-recovery.cs'] });
+    for (let i = 0; i < 10 && !releaseStageBeforeRecovery; i++) await tick();
+    const queuedRecovery = invoke('git:recoverIndexLock', {
+      repo: repoA, expectedToken: recoveryToken, lockPath: 'C:/ignored-again.lock',
+    });
+    await tick();
+    check('index-lock recovery waits behind an active mutation in the same repository',
+      !!releaseStageBeforeRecovery && recoveryEntered === false,
+      JSON.stringify(recoveryOrder));
+    releaseStageBeforeRecovery();
+    const gatedRecovery = await Promise.all([stageBeforeRecovery, queuedRecovery]);
+    check('queued index-lock recovery runs after Stage releases the repository gate',
+      recoveryOrder.join('|') === 'stage:start|stage:end|recover' &&
+      gatedRecovery.every((result) => result.ok && result.data.ok),
+      JSON.stringify({ recoveryOrder, gatedRecovery }));
+
     // Two spellings of one Windows checkout must still be one queue. Hold the first real
     // handler open and prove the second has not entered gitSvc.stage yet.
     let releaseFirst;
@@ -82,8 +149,6 @@ const originals = {
       active--;
       return { ok: true, code: 0 };
     };
-    const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
-    const repoB = process.platform === 'win32' ? 'd:/team/repo' : '/tmp/team/repo';
     const first = invoke('git:stage', { repo: repoA, files: ['one.cs'] });
     await tick();
     const second = invoke('git:stage', { repo: repoB, files: ['two.cs'] });
@@ -152,6 +217,7 @@ const originals = {
   } finally {
     gitSvc.stage = originals.stage;
     gitSvc.unstage = originals.unstage;
+    gitSvc.recoverIndexLock = originals.recoverIndexLock;
     gitSvc.runUserGit = originals.runUserGit;
     hidden.list = originals.hiddenList;
     LockService.lockMap = originals.lockMap;

@@ -1193,6 +1193,12 @@ async function main() {
 
   // ---- index.lock contention + auto-claim convergence --------------------
   console.log('\n[contention]');
+  check('index.lock permission failures are not stale-lock contention',
+    gitSvc.isIndexLockContention(
+      "fatal: Unable to create 'D:/repo/.git/index.lock': File exists."
+    ) && !gitSvc.isIndexLockContention(
+      "fatal: Unable to create 'D:/repo/.git/index.lock': Permission denied"
+    ));
   // Another git process (our own worker, a Claude hook, or Fork) holds .git/index.lock.
   // Staging must ride it out instead of dying with "Unable to create index.lock".
   const lockFile = path.join(repo, '.git', 'index.lock');
@@ -4381,6 +4387,25 @@ async function main() {
       JSON.stringify({ ok: inMerge.ok, rebase: inMerge.rebase }));
     check('conflict: during a merge "mine" maps to --ours', gitSvc.sideFlag(cw, 'mine') === '--ours');
     check('conflict: ...and "server" to --theirs', gitSvc.sideFlag(cw, 'server') === '--theirs');
+    // A checkout that loses index.lock is not a missing-side signal. In particular it must
+    // never fall through to `git rm`, which could win a moment later and delete the file.
+    const conflictLock = P.join(cw, '.git', 'index.lock');
+    const beforeLockedResolve = fs.readFileSync(P.join(cw, 'f.txt'), 'utf8');
+    fs.writeFileSync(conflictLock, '');
+    let lockedResolve;
+    try {
+      lockedResolve = await gitSvc.resolveConflict(cw, 'f.txt', 'mine', {
+        indexLockRetryDelays: [1, 2],
+      });
+    } finally {
+      try { fs.rmSync(conflictLock, { force: true }); } catch {}
+    }
+    check('conflict: index.lock is structured and never deletes the conflicted path',
+      lockedResolve.ok === false && lockedResolve.errorCode === 'GIT_INDEX_LOCKED' &&
+      fs.existsSync(P.join(cw, 'f.txt')) &&
+      fs.readFileSync(P.join(cw, 'f.txt'), 'utf8') === beforeLockedResolve &&
+      /^UU/m.test(g('status', '--porcelain')),
+      JSON.stringify(lockedResolve));
     let r = await gitSvc.resolveConflict(cw, 'f.txt', 'mine');
     check('conflict: taking my side keeps MY bytes', r.ok === true &&
       fs.readFileSync(P.join(cw, 'f.txt'), 'utf8').trim() === 'MINE',

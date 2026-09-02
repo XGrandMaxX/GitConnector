@@ -177,10 +177,30 @@ function check(name, condition, detail = '') {
     const oversizedDirty = await svc.findWorkingSymbol(tmp, 'DiskMethod', ['Assets/Dirty.cs'], {
       currentFile: 'Assets/Dirty.cs',
       currentText: 'x'.repeat(800000),
+      expectedSnapshot: (await svc.readWorkingFile(tmp, 'Assets/Dirty.cs')).snapshot,
     });
     check('an oversized live buffer never falls back to stale disk coordinates',
       oversizedDirty.matches.length === 0 && oversizedDirty.limited === true,
       JSON.stringify(oversizedDirty));
+
+    const cleanScript = path.join(assets, 'Clean.cs');
+    fs.writeFileSync(cleanScript, 'class Clean { void CleanMethod() {} }\n');
+    const cleanOpened = await svc.readWorkingFile(tmp, 'Assets/Clean.cs');
+    const cleanIndexed = await svc.findWorkingSymbol(tmp, 'CleanMethod', ['Assets/Clean.cs'], {
+      currentFile: 'Assets/Clean.cs', expectedSnapshot: cleanOpened.snapshot,
+    });
+    check('a clean editor snapshot uses the fast disk index without losing its declaration',
+      cleanIndexed.matches.length === 1 && cleanIndexed.limited === false,
+      JSON.stringify(cleanIndexed));
+    fs.writeFileSync(cleanScript, '\n\nclass Clean { void CleanMethod() {} }\n');
+    const changedTime = new Date(Date.now() + 3000);
+    fs.utimesSync(cleanScript, changedTime, changedTime);
+    const staleClean = await svc.findWorkingSymbol(tmp, 'CleanMethod', ['Assets/Clean.cs'], {
+      currentFile: 'Assets/Clean.cs', expectedSnapshot: cleanOpened.snapshot,
+    });
+    check('external edits never apply new disk coordinates to an older clean textarea snapshot',
+      staleClean.matches.length === 0 && staleClean.limited === true,
+      JSON.stringify(staleClean));
 
     const edgeCases = path.join(assets, 'EdgeCases.cs');
     fs.writeFileSync(edgeCases, [
@@ -203,6 +223,100 @@ function check(name, condition, detail = '') {
     check('constructor indexing supports nested types without mistaking new expressions for declarations',
       falseConstructor.matches.length === 0 && nestedConstructor.matches.length === 1,
       JSON.stringify({ falseConstructor, nestedConstructor }));
+
+    const burstFiles = [];
+    for (let i = 0; i < 12; i++) {
+      const relative = `Assets/Burst${i}.cs`;
+      burstFiles.push(relative);
+      fs.writeFileSync(path.join(tmp, relative), `class Burst${i} { void Only${i}() {} }\n`);
+    }
+    const realReadFile = fs.promises.readFile;
+    let burstReads = 0;
+    fs.promises.readFile = async (...args) => {
+      if (/[/\\]Burst\d+\.cs$/i.test(String(args[0]))) burstReads++;
+      return realReadFile(...args);
+    };
+    let burstResults;
+    try {
+      burstResults = await Promise.all(Array.from({ length: 24 }, (_, index) =>
+        svc.findWorkingSymbol(tmp, `MissingBurst${index}`, burstFiles)));
+    } finally {
+      fs.promises.readFile = realReadFile;
+    }
+    check('a rapid Ctrl-click burst runs only the latest pending repository scan',
+      burstResults.filter((result) => result.cancelled).length === 23 &&
+      burstResults[23].cancelled !== true && burstResults[23].scanned === burstFiles.length,
+      JSON.stringify(burstResults.map((result) => ({ cancelled: result.cancelled, scanned: result.scanned }))));
+    check('superseded method searches are cancelled before they read their first disk batch',
+      burstReads === burstFiles.length, `readFile calls=${burstReads}`);
+
+    const cancelRelative = 'Assets/CancelRunning.cs';
+    const cancelPath = path.join(tmp, cancelRelative);
+    fs.writeFileSync(cancelPath, 'class CancelRunning { void ResumeAfterCancel() {} }\n');
+    let markCancelReadStarted;
+    const cancelReadStarted = new Promise((resolve) => { markCancelReadStarted = resolve; });
+    fs.promises.readFile = async (...args) => {
+      if (path.resolve(String(args[0])) !== path.resolve(cancelPath)) return realReadFile(...args);
+      markCancelReadStarted();
+      const signal = args[1] && args[1].signal;
+      await new Promise((resolve, reject) => {
+        if (signal && signal.aborted) {
+          const error = new Error('cancelled'); error.name = 'AbortError'; reject(error); return;
+        }
+        if (signal) signal.addEventListener('abort', () => {
+          const error = new Error('cancelled'); error.name = 'AbortError'; reject(error);
+        }, { once: true });
+        else resolve();
+      });
+      return realReadFile(...args);
+    };
+    let cancelledRunning;
+    let cancelAnswer;
+    try {
+      const running = svc.findWorkingSymbol(tmp, 'ResumeAfterCancel', [cancelRelative]);
+      await cancelReadStarted;
+      cancelAnswer = svc.cancelWorkingSymbolSearch(tmp);
+      cancelledRunning = await running;
+    } finally {
+      fs.promises.readFile = realReadFile;
+    }
+    const resumedAfterCancel = await svc.findWorkingSymbol(tmp, 'ResumeAfterCancel', [cancelRelative]);
+    check('explicit navigation cancellation aborts an active file read and releases its slot',
+      cancelAnswer.cancelled === true && cancelledRunning.cancelled === true,
+      JSON.stringify({ cancelAnswer, cancelledRunning }));
+    check('a cancelled scan leaves the repository scheduler reusable',
+      resumedAfterCancel.matches.length === 1, JSON.stringify(resumedAfterCancel));
+
+    const scanFiles = [];
+    for (let i = 0; i < 100; i++) {
+      const relative = `Assets/CacheScan${i}.cs`;
+      scanFiles.push(relative);
+      fs.writeFileSync(path.join(tmp, relative), `class CacheScan${i} { void ScanMethod${i}() {} }\n`);
+    }
+    let scanReads = 0;
+    let rootResolves = 0;
+    const realRealpath = fs.promises.realpath;
+    fs.promises.readFile = async (...args) => {
+      if (/[/\\]CacheScan\d+\.cs$/i.test(String(args[0]))) scanReads++;
+      return realReadFile(...args);
+    };
+    fs.promises.realpath = async (...args) => {
+      if (path.resolve(String(args[0])) === path.resolve(tmp)) rootResolves++;
+      return realRealpath(...args);
+    };
+    try {
+      await svc.findWorkingSymbol(tmp, 'NeverInCacheScan', scanFiles);
+      scanReads = 0;
+      rootResolves = 0;
+      await svc.findWorkingSymbol(tmp, 'NeverInCacheScan', scanFiles);
+    } finally {
+      fs.promises.readFile = realReadFile;
+      fs.promises.realpath = realRealpath;
+    }
+    check('a scan just beyond cache capacity keeps its hot entries instead of thrashing all files',
+      scanReads <= 4, `warm readFile calls=${scanReads}`);
+    check('one symbol search resolves the repository root once, not once per candidate file',
+      rootResolves === 1, `root realpath calls=${rootResolves}`);
 
     // Deterministically place an external save immediately after our atomic rename. The
     // service must never adopt that foreign hash while the renderer still contains ours.
@@ -343,6 +457,9 @@ function check(name, condition, detail = '') {
     });
     check('symbol navigation IPC refuses repositories not saved in the app',
       unknownFind.ok === true && unknownFind.data.code === 'UNKNOWN_REPOSITORY', JSON.stringify(unknownFind));
+    const knownCancel = await handlers.get('git:cancelWorkingSymbol')({}, { repo: tmp });
+    check('symbol navigation IPC exposes scoped cancellation for the active repository',
+      knownCancel.ok === true && knownCancel.data.ok === true, JSON.stringify(knownCancel));
 
     // Creating symlinks needs Developer Mode/admin rights on some Windows machines. Test the
     // safety rule wherever the OS permits creating one, without making that privilege a CI

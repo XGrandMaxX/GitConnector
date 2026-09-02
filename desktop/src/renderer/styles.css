@@ -752,12 +752,22 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   flex: 1 1 auto; min-width: 0; padding: 3px 0; white-space: pre-line;
   overflow-wrap: anywhere; user-select: text; -webkit-user-select: text;
 }
-.toast-controls { flex: none; display: flex; align-items: center; gap: 6px; }
+.toast-controls {
+  flex: none; display: flex; align-items: center; justify-content: flex-end;
+  flex-wrap: wrap; gap: 6px; max-width: 100%;
+}
 .toast-action {
   flex: none; padding: 3px 9px; border-color: var(--line-2); color: var(--text);
-  background: var(--panel); font-weight: 700;
+  background: var(--panel); font-weight: 700; white-space: nowrap;
 }
 .toast-action:hover { border-color: var(--accent); background: var(--hover); }
+.toast-action.danger {
+  color: var(--red); border-color: color-mix(in srgb, var(--red) 58%, var(--line-2));
+  background: color-mix(in srgb, var(--red) 8%, var(--panel));
+}
+.toast-action.danger:hover {
+  border-color: var(--red); background: color-mix(in srgb, var(--red) 15%, var(--panel));
+}
 .toast-action:disabled { opacity: .6; cursor: default; }
 .toast-close {
   width: 30px; height: 30px; padding: 0; border: 0; background: transparent;
@@ -767,8 +777,9 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .toast-close:focus-visible, .toast-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (max-width: 560px) {
   .toast-stack { bottom: 10px; width: calc(100vw - 20px); }
-  .toast { gap: 8px; padding-left: 9px; }
-  .toast-controls { align-self: stretch; }
+  .toast { gap: 8px; padding-left: 9px; flex-wrap: wrap; }
+  .toast-message { flex: 1 1 100%; }
+  .toast-controls { align-self: stretch; width: 100%; }
 }
 
 /* Scrollbars (theme-aware) */

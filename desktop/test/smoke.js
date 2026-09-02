@@ -19,7 +19,6 @@
 
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
 const { spawnSync } = require('child_process');
 
 const DESKTOP = path.join(__dirname, '..');
@@ -43,11 +42,29 @@ if (!process.versions.electron) {
   const electron = require('electron'); // resolves to the executable path
   // Software rendering keeps this UI test deterministic on headless/restricted Windows
   // hosts where Chromium cannot start its GPU cache or D3D helper process.
-  const r = spawnSync(electron, ['--disable-gpu', __filename, useStage ? STAGE : SRC], {
-    stdio: 'inherit',
-    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' },
-  });
-  process.exit(r.status === null ? 1 : r.status);
+  const smokeRoot = fs.mkdtempSync(path.join(DESKTOP, 'build', 'smoke-electron-'));
+  let status = 1;
+  try {
+    const r = spawnSync(electron, ['--disable-gpu', __filename, useStage ? STAGE : SRC], {
+      stdio: 'inherit',
+      // Keep Chromium cache, spellcheck and preload data together. Restricted Windows
+      // runners may otherwise create garbled fallback directories in the repository cwd.
+      env: {
+        ...process.env,
+        ELECTRON_DISABLE_SECURITY_WARNINGS: '1',
+        GC_SMOKE_ROOT: smokeRoot,
+        APPDATA: smokeRoot,
+        LOCALAPPDATA: smokeRoot,
+        TEMP: smokeRoot,
+        TMP: smokeRoot,
+      },
+    });
+    status = r.status === null ? 1 : r.status;
+  } finally {
+    // The parent owns cleanup after every Electron child and file handle has exited.
+    try { fs.rmSync(smokeRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+  process.exit(status);
 }
 
 // ---------------------------------------------------------------------------
@@ -57,13 +74,25 @@ const { app, BrowserWindow } = require('electron');
 const RENDERER = process.argv[process.argv.length - 1];
 // Chromium's default cache lives under AppData and its GPU helper needs D3D. Neither is
 // guaranteed in a restricted Windows CI session, and neither is relevant to DOM behaviour.
-const SMOKE_USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-smoke-electron-'));
+// Keep the harness inside the workspace. Restricted Windows runners can launch Electron
+// while denying its child renderer access to the parent user's global %TEMP%; putting the
+// preload there makes a healthy build fail before app.js runs.
+const PARENT_SMOKE_ROOT = String(process.env.GC_SMOKE_ROOT || '');
+const SMOKE_ROOT = PARENT_SMOKE_ROOT || fs.mkdtempSync(path.join(DESKTOP, 'build', 'smoke-electron-'));
+const SMOKE_USER_DATA = path.join(SMOKE_ROOT, 'user-data');
+fs.mkdirSync(SMOKE_USER_DATA, { recursive: true });
 app.setPath('userData', SMOKE_USER_DATA);
+app.setPath('sessionData', path.join(SMOKE_ROOT, 'session-data'));
+app.setPath('logs', path.join(SMOKE_ROOT, 'logs'));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('disable-gpu-compositing');
 app.on('will-quit', () => {
-  try { fs.rmSync(SMOKE_USER_DATA, { recursive: true, force: true }); } catch { /* best effort */ }
+  // A direct `electron test/smoke.js` has no parent to clean it. Normal npm/ship runs do,
+  // and wait until the renderer and Chromium helpers have released every file first.
+  if (!PARENT_SMOKE_ROOT) {
+    try { fs.rmSync(SMOKE_ROOT, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
 });
 
 let PASS = 0;
@@ -96,6 +125,7 @@ const CANNED = {
   'git:readWorkingFile': { editable: true, text: 'public class Arena\\n{\\n  int speed = 10;\\n  void Tick()\\n  {\\n    DeathRoutine();\\n  }\\n  private void DeathRoutine()\\n  {\\n    int value = 42;\\n  }\\n}\\n', snapshot: 'sha256:before', size: 156, encoding: 'utf8', eol: '\\n', finalNewline: true, lines: 12 },
   'git:writeWorkingFile': { ok: true, written: true, snapshot: 'sha256:after', size: 43, encoding: 'utf8', eol: '\\n' },
   'git:findWorkingSymbol': { ok: true, matches: [{ file: 'Assets/_Project/Develop/Scripts/Core/Game/SanctumScene/ArenaChoiceCardView.cs', line: 8, column: 16, preview: 'private void DeathRoutine()' }], scanned: 1, limited: false },
+  'git:recoverIndexLock': { ok: true, removed: true, state: 'quarantined' },
   'git:stage': { ok: true, staged: 1, blocked: [] },
   'git:unstage': { ok: true },
   'git:push': { ok: true, mrUrl: '' },
@@ -173,6 +203,7 @@ let openExternalFailure = false;
 let workingFileReads = [];
 let workingFileWrites = [];
 let workingSymbolCalls = [];
+let indexLockRecoveryCalls = [];
 const eventListeners = new Map();
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -189,6 +220,9 @@ contextBridge.exposeInMainWorld('probe', {
   resetUnstageCalls: () => { unstageCalls = 0; },
   setStageResult: (result) => { CANNED['git:stage'] = result; },
   setUnstageResult: (result) => { CANNED['git:unstage'] = result; },
+  setIndexLockRecoveryResult: (result) => { CANNED['git:recoverIndexLock'] = result; },
+  indexLockRecoveryCalls: () => indexLockRecoveryCalls.slice(),
+  resetIndexLockRecovery: () => { indexLockRecoveryCalls = []; },
   setLocalOverview: (result) => { CANNED['repo:localOverview'] = result; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
   // window.api is an immutable contextBridge proxy, so a test cannot spy on it - the stub
@@ -231,6 +265,7 @@ contextBridge.exposeInMainWorld('api', {
     if (ch === 'git:readWorkingFile') { workingFileReads.push(payload); }
     if (ch === 'git:writeWorkingFile') { workingFileWrites.push(payload); }
     if (ch === 'git:findWorkingSymbol') { workingSymbolCalls.push(payload); }
+    if (ch === 'git:recoverIndexLock') { indexLockRecoveryCalls.push(payload); }
     if (ch === 'app:openExternal') {
       openExternalCalls.push(payload && payload.url);
       return Promise.resolve(openExternalFailure
@@ -267,8 +302,16 @@ const ERR_HOOK = `(() => {
  */
 const DRIVE_FOCUS = `(async () => {
   const frames = (n) => new Promise((r) => {
-    const step = () => (--n <= 0 ? r() : requestAnimationFrame(step));
-    requestAnimationFrame(step);
+    const next = (fn) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; fn(); } };
+      requestAnimationFrame(finish);
+      // Hidden/headless Electron windows may throttle rAF indefinitely. The timeout is a
+      // fallback, not a replacement: a real frame wins whenever Chromium supplies one.
+      setTimeout(finish, 20);
+    };
+    const step = () => (--n <= 0 ? r() : next(step));
+    next(step);
   });
   const seen = {};
   // Interface text size: one variable has to move every rule, since each font-size is
@@ -438,6 +481,7 @@ const DRIVE_FOCUS = `(async () => {
   window.probe.resetWorkingFileCalls();
   document.getElementById('diff-edit').click();
   await frames(6);
+  paintFileEditorHighlight();
   const editorText = document.getElementById('file-editor-text');
   const editorMirror = document.getElementById('file-editor-highlight');
   seen.editorOpened = !document.getElementById('file-editor').classList.contains('hidden') &&
@@ -453,21 +497,25 @@ const DRIVE_FOCUS = `(async () => {
   editorText.value = (('Call() + '.repeat(1500)) + '\\n').repeat(8);
   editorText.dispatchEvent(new Event('input', { bubbles: true }));
   await frames(5);
+  paintFileEditorHighlight();
   seen.editorDenseHighlightBounded = document.getElementById('file-editor-code').classList.contains('syntax-on') &&
     editorMirror.querySelectorAll('[class^="tk-"]').length <= 2500;
   editorText.value = editorOriginal;
   editorText.dispatchEvent(new Event('input', { bubbles: true }));
   await frames(4);
+  paintFileEditorHighlight();
   const readsBeforeTheme = window.probe.workingFileReads().length;
   const methodBeforeTheme = editorMirror.querySelector('.tk-fn');
   const methodColourBefore = methodBeforeTheme ? getComputedStyle(methodBeforeTheme).color : '';
   editorText.value = editorText.value.replace('speed = 10', 'speed = 25') + '// <img data-editor-injection="1">\\n';
   editorText.dispatchEvent(new Event('input', { bubbles: true }));
   await frames(4);
+  paintFileEditorHighlight();
   seen.editorDirtyShown = !document.getElementById('file-editor-dirty').classList.contains('hidden') &&
     !document.getElementById('file-editor-save').disabled;
   document.getElementById('ct-vs').click();
   await frames(4);
+  paintFileEditorHighlight();
   const methodAfterTheme = editorMirror.querySelector('.tk-fn');
   seen.editorThemeLive = !!methodAfterTheme && methodColourBefore !== getComputedStyle(methodAfterTheme).color &&
     window.probe.workingFileReads().length === readsBeforeTheme && editorText.value.includes('speed = 25') &&
@@ -489,6 +537,7 @@ const DRIVE_FOCUS = `(async () => {
     editorText.value.slice(0, editorText.selectionStart).split('\\n').length === 8 &&
     window.probe.workingSymbolCalls().length === symbolCallsBeforePlain + 1;
   seen.editorSymbolScope = (window.probe.workingSymbolCalls()[0] || {}).files || [];
+  seen.editorDirtySymbolPayload = window.probe.workingSymbolCalls()[0] || {};
 
   editorText.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
   await frames(12);
@@ -512,6 +561,11 @@ const DRIVE_FOCUS = `(async () => {
   seen.editorCrossFileNavigation = fileEditorState.open && fileEditorState.file === otherEditorPath &&
     editorText.value.slice(editorText.selectionStart, editorText.selectionEnd) === 'Tick' &&
     editorText.value.slice(0, editorText.selectionStart).split('\\n').length === 4;
+
+  {
+    const symbolCalls = window.probe.workingSymbolCalls();
+    seen.editorCleanSymbolPayload = symbolCalls[symbolCalls.length - 1] || {};
+  }
 
   // Moving the open file between Unstage and Stage updates its header/warning in place;
   // the working-copy textarea stays mounted and is never re-read.
@@ -639,6 +693,10 @@ const DRIVE_FOCUS = `(async () => {
   await frames(10);
   seen.branchAfterWindowFocus = document.activeElement ? document.activeElement.id : '';
   closeBranchDialog();
+  // Headless Chromium can leave focus on a control after its ancestor becomes hidden;
+  // a real window evicts it. Blur explicitly so this assertion tests only the thing it
+  // promises: a queued window-focus retry must not focus a dialog that is already closed.
+  bn.blur();
   window.dispatchEvent(new Event('focus'));
   await frames(6);
   seen.branchAfterClose = document.activeElement ? document.activeElement.id : '';
@@ -865,6 +923,7 @@ const DRIVE_FOCUS = `(async () => {
   var lockFailure = {
     ok: false, errorCode: 'GIT_INDEX_LOCKED', retryable: true,
     lockPath: 'D:/Projects/DemoGame/.git/index.lock', lockAgeMs: 10 * 60 * 1000,
+    cleanupEligible: true, lockToken: 'lock-token-1',
     stderr: "fatal: Unable to create 'D:/Projects/DemoGame/.git/index.lock': File exists.",
   };
   window.probe.setStageResult(lockFailure);
@@ -878,22 +937,97 @@ const DRIVE_FOCUS = `(async () => {
     picked.unstaged.has('Assets/Scripts/Boot.cs');
   seen.indexLockHumanizedRu = !!stageErrorCard &&
     /блокиров|индекс/i.test(stageErrorCard.textContent) &&
-    /git\.exe/i.test(stageErrorCard.textContent) &&
+    /index\.lock/i.test(stageErrorCard.textContent) &&
     !/fatal:/i.test(stageErrorCard.textContent);
-  seen.indexLockHasRetry = !!(stageErrorCard && stageErrorCard.querySelector('.toast-action') &&
-    !stageErrorCard.querySelector('.toast-action').classList.contains('hidden'));
-  // A five-minute card must follow a live language change, including its Retry action.
+  var lockActions = stageErrorCard ? [].slice.call(stageErrorCard.querySelectorAll('.toast-action')) : [];
+  seen.indexLockHasRetry = lockActions.length === 2 && lockActions[0].textContent === 'Повторить';
+  seen.indexLockHasCleanup = lockActions.length === 2 &&
+    lockActions[1].classList.contains('danger') && /Удалить зависший index\.lock/i.test(lockActions[1].textContent);
+  seen.indexLockActionsWrap = !!stageErrorCard &&
+    getComputedStyle(stageErrorCard.querySelector('.toast-controls')).flexWrap === 'wrap';
+  // A five-minute card must follow a live language change, including both actions.
   applyLanguage('en');
+  lockActions = stageErrorCard ? [].slice.call(stageErrorCard.querySelectorAll('.toast-action')) : [];
   seen.indexLockRepaintsLanguage = !!stageErrorCard && /index/i.test(stageErrorCard.textContent) &&
-    stageErrorCard.querySelector('.toast-action').textContent === 'Retry';
+    lockActions.length === 2 && lockActions[0].textContent === 'Retry' &&
+    /Remove stale index\.lock/i.test(lockActions[1].textContent);
   applyLanguage('ru');
+  lockActions = stageErrorCard ? [].slice.call(stageErrorCard.querySelectorAll('.toast-action')) : [];
+
+  // Cancelling the destructive confirmation keeps the useful five-minute card and both
+  // actions. The safe answer owns initial focus, so Enter can never delete a lock.
+  window.probe.resetIndexLockRecovery();
+  var stageCallsBeforeCleanup = window.probe.stageCalls();
+  lockActions[1].click();
+  await frames(4);
+  seen.indexLockCleanupConfirmSafe = dlgOpen() &&
+    document.activeElement === document.getElementById('confirm-no') &&
+    document.getElementById('confirm-yes').classList.contains('danger');
+  answer(false);
+  await frames(4);
+  lockActions = [].slice.call(stageErrorCard.querySelectorAll('.toast-action'));
+  seen.indexLockCleanupCancelKeepsCard = stageErrorCard.isConnected &&
+    window.probe.indexLockRecoveryCalls().length === 0 &&
+    window.probe.stageCalls() === stageCallsBeforeCleanup &&
+    lockActions.every(function (button) { return !button.disabled; });
+
+  // A main-process safety refusal is a normal outcome: do not retry, do not hide the
+  // original recovery route, and show a translated explanation beside it.
+  window.probe.setIndexLockRecoveryResult({
+    ok: false, errorCode: 'GIT_INDEX_LOCK_ACTIVE',
+    lockPath: 'D:/Projects/DemoGame/.git/index.lock',
+  });
+  lockActions[1].click();
+  await frames(3);
+  answer(true);
+  await frames(8);
+  var recoveryCallsAfterRefusal = window.probe.indexLockRecoveryCalls();
+  var activeLockCard = [].slice.call(document.querySelectorAll('#toast-stack .toast'))
+    .filter(function (card) { return card !== stageErrorCard && /всё ещё используется/i.test(card.textContent); })[0];
+  lockActions = [].slice.call(stageErrorCard.querySelectorAll('.toast-action'));
+  seen.indexLockCleanupRefusalKeepsCard = stageErrorCard.isConnected && !!activeLockCard &&
+    recoveryCallsAfterRefusal.length === 1 && window.probe.stageCalls() === stageCallsBeforeCleanup &&
+    lockActions.every(function (button) { return !button.disabled; });
+  if (activeLockCard) dismissToast(activeLockCard);
+
+  // Once main safely quarantines the exact token, the captured operation is retried once.
+  window.probe.setIndexLockRecoveryResult({ ok: true, removed: true, state: 'quarantined' });
+  window.probe.setStageResult({ ok: true, staged: 1, blocked: [] });
+  var recoveriesBeforeSuccess = window.probe.indexLockRecoveryCalls().length;
+  var stagesBeforeSuccess = window.probe.stageCalls();
+  lockActions[1].click();
+  await frames(3);
+  answer(true);
+  await frames(16);
+  var recoveryCallsAfterSuccess = window.probe.indexLockRecoveryCalls();
+  var successfulRecoveryPayload = recoveryCallsAfterSuccess[recoveryCallsAfterSuccess.length - 1] || {};
+  seen.indexLockCleanupRetriesOnce = recoveryCallsAfterSuccess.length === recoveriesBeforeSuccess + 1 &&
+    window.probe.stageCalls() === stagesBeforeSuccess + 1 &&
+    successfulRecoveryPayload.repo === state.repo && successfulRecoveryPayload.expectedToken === 'lock-token-1' &&
+    !stageErrorCard.isConnected;
+
+  // Eligibility is fail-closed in the renderer too: an age/token without the verified flag
+  // keeps the ordinary safe Retry action and never draws a destructive control.
+  showGitFailure({ ...lockFailure, cleanupEligible: false }, function () {}, { repo: state.repo });
+  var ineligibleLockCard = document.querySelector('#toast-stack .toast:last-child');
+  seen.indexLockIneligibleHasNoCleanup = !!ineligibleLockCard &&
+    ineligibleLockCard.querySelectorAll('.toast-action').length === 1 &&
+    !ineligibleLockCard.querySelector('.toast-action').classList.contains('danger');
+  if (ineligibleLockCard) dismissToast(ineligibleLockCard);
+
   // Retry remains bound to the repository that failed. Switching tabs must never stage
   // the old path list in whichever repository happens to be open five minutes later.
+  window.probe.setStageResult(lockFailure);
+  clearPicked();
+  picked.unstaged.add('Assets/Scripts/Boot.cs');
+  await runStageFiles(['Assets/Scripts/Boot.cs']);
+  stageErrorCard = document.querySelector('#toast-stack .toast:last-child');
   var repoBeforeRetryProbe = state.repo;
   var stageCallsBeforeWrongRepoRetry = window.probe.stageCalls();
   state.repo = 'C:/another/repository';
-  if (stageErrorCard && stageErrorCard.querySelector('.toast-action')) {
-    stageErrorCard.querySelector('.toast-action').click();
+  var safeRetryAction = stageErrorCard && stageErrorCard.querySelector('.toast-action:not(.danger)');
+  if (safeRetryAction) {
+    safeRetryAction.click();
     await Promise.resolve();
   }
   seen.indexLockRetryBoundToRepo = window.probe.stageCalls() === stageCallsBeforeWrongRepoRetry;
@@ -1967,7 +2101,7 @@ const DRIVE = `(() => {
 app.whenReady().then(async () => {
   console.log('\n[smoke: ' + (RENDERER.includes('stage') ? 'BUILT (obfuscated)' : 'source') + ' renderer]');
 
-  const preloadFile = path.join(os.tmpdir(), 'gc-smoke-preload.js');
+  const preloadFile = path.join(SMOKE_ROOT, 'preload.js');
   // RENDERER is <root>/src/renderer; the baked changelog sits beside it in src/main.
   const whatsNew = path.join(RENDERER, '..', 'main', 'whatsnew.json');
   fs.writeFileSync(preloadFile, PRELOAD.replace('__WHATSNEW__', JSON.stringify(whatsNew)));
@@ -1978,33 +2112,79 @@ app.whenReady().then(async () => {
   });
 
   const consoleErrors = [];
-  w.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) consoleErrors.push(msg); });
+  const rendererCalls = new Map();
+  let rendererCallId = 0;
+  w.webContents.on('console-message', (_e, level, msg) => {
+    if (level >= 2) consoleErrors.push(msg);
+    const prefix = '__GC_SMOKE_RPC__';
+    if (String(msg).startsWith(prefix)) {
+      let payload = null;
+      try { payload = JSON.parse(String(msg).slice(prefix.length)); } catch { payload = null; }
+      const pending = payload && rendererCalls.get(payload.id);
+      if (pending) {
+        rendererCalls.delete(payload.id);
+        clearTimeout(pending.timer);
+        if (payload.ok) pending.resolve(payload.value);
+        else pending.reject(new Error(payload.error || 'renderer script failed'));
+      }
+    }
+  });
   w.webContents.on('render-process-gone', (_e, d) => {
     console.log('  ✗ the renderer process crashed: ' + JSON.stringify(d));
     FAIL++;
   });
 
+  /**
+   * Electron 31 can leave executeJavaScript's result Promise pending on restricted Windows
+   * hosts even after the script has finished. Console IPC remains ordered and reliable, so
+   * the renderer returns only a bounded JSON result through that channel. The original
+   * Promise is still observed for an immediate script/load failure.
+   */
+  const executeRenderer = (code, timeoutMs = 60_000) => {
+    const id = ++rendererCallId;
+    // `code` is a test-owned IIFE, never external input. Embed it directly so the real
+    // renderer's strict `script-src 'self'` policy stays enforced (no unsafe-eval bypass).
+    const wrapped = `Promise.resolve().then(() => (${code}))\n` +
+      `.then((value) => console.log('__GC_SMOKE_RPC__' + JSON.stringify({id:${id},ok:true,value})),\n` +
+      `(error) => console.log('__GC_SMOKE_RPC__' + JSON.stringify({id:${id},ok:false,error:String(error && error.stack || error)})))`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        rendererCalls.delete(id);
+        reject(new Error('renderer smoke script timed out'));
+      }, timeoutMs);
+      rendererCalls.set(id, { resolve, reject, timer });
+      w.webContents.executeJavaScript(wrapped).catch((error) => {
+        const pending = rendererCalls.get(id);
+        if (!pending) return;
+        rendererCalls.delete(id);
+        clearTimeout(pending.timer);
+        pending.reject(error);
+      });
+    });
+  };
+
   await w.loadFile(path.join(RENDERER, 'index.html'));
   await new Promise((r) => setTimeout(r, 900));
-  await w.webContents.executeJavaScript(ERR_HOOK).catch(() => {});
+  await executeRenderer(ERR_HOOK).catch(() => {});
 
   let out;
   try {
-    out = await w.webContents.executeJavaScript(DRIVE);
+    out = await executeRenderer(DRIVE);
   } catch (e) {
     console.log('  ✗ the built renderer could not be driven at all: ' + e.message);
+    for (const msg of consoleErrors.slice(-10)) console.log('    renderer: ' + msg);
     console.log('\nSMOKE FAILED: 0 passed, 1 failed');
     w.destroy();
     app.exit(1);
     return;
   }
 
-  const focusSeen = await w.webContents.executeJavaScript(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
+  const focusSeen = await executeRenderer(DRIVE_FOCUS).catch((e) => ({ error: e.message }));
   // The sidebar becomes a horizontal section strip in a narrow window. Exercise the real
   // media query rather than merely checking that one exists in the stylesheet.
   w.setSize(720, 700);
   await new Promise((r) => setTimeout(r, 120));
-  const compactSettings = await w.webContents.executeJavaScript(`(() => {
+  const compactSettings = await executeRenderer(`(() => {
     applyLanguage('ru');
     openSettings();
     showSettingsPage('appearance');
@@ -2307,11 +2487,26 @@ app.whenReady().then(async () => {
   check('failed Stage and Unstage keep their selections and paint no success move',
     focusSeen.failedStageTruthful === true && focusSeen.failedUnstageTruthful === true,
     JSON.stringify({ stage: focusSeen.failedStageTruthful, unstage: focusSeen.failedUnstageTruthful }));
-  check('index.lock is explained in Russian with a one-click retry',
-    focusSeen.indexLockHumanizedRu === true && focusSeen.indexLockHasRetry === true,
-    JSON.stringify({ text: focusSeen.indexLockHumanizedRu, retry: focusSeen.indexLockHasRetry }));
-  check('an open index.lock card and its Retry action follow the selected language',
+  check('a verified stale index.lock gets Russian safe Retry and explicit danger recovery actions',
+    focusSeen.indexLockHumanizedRu === true && focusSeen.indexLockHasRetry === true &&
+      focusSeen.indexLockHasCleanup === true && focusSeen.indexLockActionsWrap === true,
+    JSON.stringify({ text: focusSeen.indexLockHumanizedRu, retry: focusSeen.indexLockHasRetry,
+      cleanup: focusSeen.indexLockHasCleanup, wrap: focusSeen.indexLockActionsWrap }));
+  check('an open index.lock card and both actions follow the selected language',
     focusSeen.indexLockRepaintsLanguage === true, JSON.stringify(focusSeen.indexLockRepaintsLanguage));
+  check('stale-lock confirmation defaults to Cancel and cancelling keeps the card actionable',
+    focusSeen.indexLockCleanupConfirmSafe === true && focusSeen.indexLockCleanupCancelKeepsCard === true,
+    JSON.stringify({ safe: focusSeen.indexLockCleanupConfirmSafe,
+      kept: focusSeen.indexLockCleanupCancelKeepsCard }));
+  check('an active-lock refusal neither retries nor consumes the original recovery card',
+    focusSeen.indexLockCleanupRefusalKeepsCard === true,
+    JSON.stringify(focusSeen.indexLockCleanupRefusalKeepsCard));
+  check('verified lock recovery sends only repo/token and retries the captured Stage once',
+    focusSeen.indexLockCleanupRetriesOnce === true,
+    JSON.stringify(focusSeen.indexLockCleanupRetriesOnce));
+  check('an unverified lock never gets the destructive recovery action',
+    focusSeen.indexLockIneligibleHasNoCleanup === true,
+    JSON.stringify(focusSeen.indexLockIneligibleHasNoCleanup));
   check('a five-minute Retry can never act on a newly opened repository',
     focusSeen.indexLockRetryBoundToRepo === true, JSON.stringify(focusSeen.indexLockRetryBoundToRepo));
   check('green Stage/Unstage feedback requires the fresh status to confirm the move',
@@ -2373,6 +2568,13 @@ app.whenReady().then(async () => {
     focusSeen.editorSymbolScope.length === 2 &&
     focusSeen.editorSymbolScope.every((file) => /\.cs$/i.test(file)),
     JSON.stringify(focusSeen && focusSeen.editorSymbolScope));
+  check('dirty navigation sends live text, while a clean editor reuses its exact snapshot index',
+    focusSeen && typeof focusSeen.editorDirtySymbolPayload.currentText === 'string' &&
+    !focusSeen.editorDirtySymbolPayload.expectedSnapshot &&
+    !Object.prototype.hasOwnProperty.call(focusSeen.editorCleanSymbolPayload, 'currentText') &&
+    focusSeen.editorCleanSymbolPayload.expectedSnapshot === 'sha256:after',
+    JSON.stringify({ dirty: focusSeen && focusSeen.editorDirtySymbolPayload,
+      clean: focusSeen && focusSeen.editorCleanSymbolPayload }));
   check('Ctrl+click can open a declaration in another changed script',
     focusSeen && focusSeen.editorCrossFileNavigation === true);
   check('typing marks the editor dirty and enables Save',

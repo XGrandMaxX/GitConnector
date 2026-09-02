@@ -29,7 +29,7 @@ async function invoke(channel, payload) {
   }
   return r.data;
 }
-const INDEX_LOCK_ERROR_RE = /index\.lock.*File exists|Unable to create.*index\.lock/i;
+const INDEX_LOCK_ERROR_RE = /index\.lock[^\r\n]*\bFile exists\b/i;
 
 function rawGitError(data) {
   return String((data && (data.stderr || data.error)) || '').trim();
@@ -42,8 +42,9 @@ function isIndexLockError(data) {
 /** A short, translated recovery path instead of Git's multi-line fatal paragraph. */
 function gitFailureNotice(data) {
   if (isIndexLockError(data)) {
-    const key = Number(data && data.lockAgeMs) >= 5 * 60 * 1000
-      ? 'git.indexLockStale' : 'git.indexLocked';
+    const canOfferCleanup = data && data.cleanupEligible === true &&
+      typeof data.lockToken === 'string' && !!data.lockToken;
+    const key = canOfferCleanup ? 'git.indexLockStale' : 'git.indexLocked';
     const params = { path: (data && data.lockPath) || '.git/index.lock' };
     return { key, params, text: t(key, params) };
   }
@@ -57,11 +58,87 @@ function gitFailureText(data) {
   return gitFailureNotice(data).text;
 }
 
-function showGitFailure(data, retry = null) {
+// An action may deliberately leave its notification open: cancelling a destructive
+// confirmation or refusing an unsafe recovery must not make the original error disappear.
+const KEEP_TOAST_OPEN = Symbol('keep-toast-open');
+
+function indexLockRecoveryNotice(result, original) {
+  const rawCode = String((result && (result.errorCode || result.code)) || '');
+  const code = rawCode.replace(/^GIT_INDEX_LOCK_/, '');
+  const key = ({
+    ACTIVE: 'git.indexLockStillActive',
+    FRESH: 'git.indexLockFresh',
+    CHANGED: 'git.indexLockChanged',
+    UNSAFE: 'git.indexLockUnsafe',
+    CHECK_FAILED: 'git.indexLockCheckFailed',
+    REMOVE_FAILED: 'git.indexLockRemoveFailed',
+    MANUAL_REQUIRED: 'git.indexLockManualRequired',
+  })[code] || 'git.indexLockRecoveryFailed';
+  const params = {
+    path: (result && result.lockPath) || (original && original.lockPath) || '.git/index.lock',
+  };
+  return { code, key, params, text: t(key, params) };
+}
+
+function showIndexLockRecoveryRefusal(result, original) {
+  const notice = indexLockRecoveryNotice(result, original);
+  const raw = rawGitError(result);
+  const critical = ['CHECK_FAILED', 'REMOVE_FAILED', 'MANUAL_REQUIRED'].includes(notice.code);
+  toast(notice.text, critical ? 'err' : 'warn', {
+    critical,
+    messageKey: notice.key,
+    messageParams: notice.params,
+    logMessage: raw && raw !== notice.text ? `${notice.text}\n\n${raw}` : notice.text,
+  }, { critical, problem: !critical });
+}
+
+async function recoverStaleIndexLock(data, repo, retry) {
+  if (!repo || state.repo !== repo) {
+    toast(t('git.retryRepositoryChanged'), 'warn');
+    return KEEP_TOAST_OPEN;
+  }
+  const path = (data && data.lockPath) || '.git/index.lock';
+  const confirmed = await confirmDialog(t('git.removeStaleLockConfirm', { path }), {
+    title: t('git.removeStaleLockTitle'),
+    danger: true,
+    ok: t('git.removeStaleLockConfirmAction'),
+  });
+  if (!confirmed) return KEEP_TOAST_OPEN;
+  // A five-minute notification can outlive its repository tab. Check again after the modal,
+  // before the main process is allowed to touch even the verified lock token.
+  if (state.repo !== repo) {
+    toast(t('git.retryRepositoryChanged'), 'warn');
+    return KEEP_TOAST_OPEN;
+  }
+  let result;
+  try {
+    result = await withBusy(() => invoke('git:recoverIndexLock', {
+      repo,
+      expectedToken: data.lockToken,
+    }));
+  } catch {
+    // invoke() already produced a durable error card. Keep this recovery route available.
+    return KEEP_TOAST_OPEN;
+  }
+  if (!result || result.ok === false) {
+    showIndexLockRecoveryRefusal(result, data);
+    return KEEP_TOAST_OPEN;
+  }
+  if (state.repo !== repo) {
+    toast(t('git.retryRepositoryChanged'), 'warn');
+    return KEEP_TOAST_OPEN;
+  }
+  await retry();
+  return null;
+}
+
+function showGitFailure(data, retry = null, { repo = null } = {}) {
   const notice = gitFailureNotice(data);
   const message = notice.text;
   const raw = rawGitError(data);
   const canRetry = typeof retry === 'function' && (isIndexLockError(data) || (data && data.retryable));
+  const canCleanup = canRetry && isIndexLockError(data) && !!repo &&
+    data && data.cleanupEligible === true && typeof data.lockToken === 'string' && !!data.lockToken;
   const action = {
     // Keep the exact diagnostic in the durable log while the visible card stays readable.
     logMessage: raw && raw !== message ? `${message}\n\n${raw}` : message,
@@ -70,9 +147,19 @@ function showGitFailure(data, retry = null) {
     messageParams: notice.params,
   };
   if (canRetry) {
-    action.label = t('common.retry');
-    action.labelKey = 'common.retry';
-    action.run = retry;
+    action.actions = [{
+      label: t('common.retry'),
+      labelKey: 'common.retry',
+      run: retry,
+    }];
+  }
+  if (canCleanup) {
+    action.actions.push({
+      label: t('git.removeStaleLockAndRetry'),
+      labelKey: 'git.removeStaleLockAndRetry',
+      danger: true,
+      run: () => recoverStaleIndexLock(data, repo, retry),
+    });
   }
   toast(message, 'err', action, { critical: true });
 }
@@ -80,7 +167,7 @@ function showGitFailure(data, retry = null) {
 async function gitMut(channel, payload, okMsg, { retry = null } = {}) {
   const data = await invoke(channel, payload);
   if (data && data.ok === false) {
-    showGitFailure(data, retry);
+    showGitFailure(data, retry, { repo: payload && payload.repo });
     return false;
   }
   if (okMsg) toast(okMsg, 'ok');
@@ -97,7 +184,18 @@ function dismissToast(box) {
   if (!box) return;
   clearTimeout(box._dismissTimer);
   clearTimeout(box._actionTimer);
+  for (const timer of box._actionTimers || []) clearTimeout(timer);
   box.remove();
+}
+
+function toastActionSpecs(action) {
+  const specs = [];
+  if (action && action.label && typeof action.run === 'function') specs.push(action);
+  for (const item of (action && Array.isArray(action.actions) ? action.actions : [])) {
+    if (item && item.label && typeof item.run === 'function') specs.push(item);
+  }
+  // Notifications are compact recovery cards, not toolbars. Bound internal mistakes too.
+  return specs.slice(0, 3);
 }
 
 /**
@@ -169,12 +267,66 @@ function toast(msg, type = '', action = null, options = {}) {
   message.textContent = msg;
   box.appendChild(message);
 
+  let visibleMs = critical
+    ? TOAST_ERROR_MS
+    : (type === 'ok' ? TOAST_SUCCESS_MS : TOAST_PROBLEM_MS);
   const controls = document.createElement('span');
   controls.className = 'toast-controls';
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'toast-action hidden';
-  controls.appendChild(button);
+  const actionSpecs = toastActionSpecs(action);
+  const actionButtons = [];
+  box._actionTimers = [];
+  // Retained for compatibility with older cards/tests; each button owns its actual key.
+  box._actionLabelKey = (actionSpecs[0] && actionSpecs[0].labelKey) || '';
+  for (const spec of actionSpecs) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'toast-action hidden';
+    if (spec.danger) button.classList.add('danger');
+    button.textContent = spec.label;
+    button._actionLabelKey = spec.labelKey || '';
+    button._actionExpired = false;
+    button.classList.remove('hidden');
+    actionButtons.push(button);
+    controls.appendChild(button);
+
+    const parsedExpiry = typeof spec.expiresAt === 'number'
+      ? spec.expiresAt : Date.parse(spec.expiresAt || '');
+    if (Number.isFinite(parsedExpiry)) {
+      const actionMs = Math.max(0, parsedExpiry - Date.now());
+      // Undo/Reload may be useful longer than a routine success card. Its own expiry does
+      // not shorten a five-minute error, and its button expires independently of the card.
+      visibleMs = Math.max(visibleMs, Math.min(TOAST_ERROR_MS, actionMs));
+      const timer = setTimeout(() => {
+        button._actionExpired = true;
+        button.disabled = true;
+        button.classList.add('hidden');
+      }, actionMs);
+      button._actionTimer = timer;
+      box._actionTimers.push(timer);
+      if (!box._actionTimer) box._actionTimer = timer;
+    } else {
+      visibleMs = Math.max(visibleMs, TOAST_PROBLEM_MS);
+    }
+
+    button.onclick = async () => {
+      if (button.disabled) return;
+      for (const peer of actionButtons) peer.disabled = true;
+      let keepOpen = false;
+      try {
+        keepOpen = (await spec.run()) === KEEP_TOAST_OPEN;
+      } finally {
+        if (keepOpen && box.isConnected) {
+          for (const peer of actionButtons) {
+            if (!peer._actionExpired && !peer.classList.contains('hidden')) peer.disabled = false;
+          }
+        } else {
+          // A completed action normally adds its own success/error card. Remove only this
+          // spent card; independent notifications in the stack are never touched.
+          dismissToast(box);
+        }
+      }
+    };
+  }
 
   const close = document.createElement('button');
   close.type = 'button';
@@ -185,41 +337,6 @@ function toast(msg, type = '', action = null, options = {}) {
   close.onclick = () => dismissToast(box);
   controls.appendChild(close);
   box.appendChild(controls);
-
-  let visibleMs = critical
-    ? TOAST_ERROR_MS
-    : (type === 'ok' ? TOAST_SUCCESS_MS : TOAST_PROBLEM_MS);
-  if (action && action.label && typeof action.run === 'function') {
-    button.textContent = action.label;
-    box._actionLabelKey = action.labelKey || '';
-    button.classList.remove('hidden');
-    const parsedExpiry = typeof action.expiresAt === 'number'
-      ? action.expiresAt : Date.parse(action.expiresAt || '');
-    if (Number.isFinite(parsedExpiry)) {
-      const actionMs = Math.max(0, parsedExpiry - Date.now());
-      // Undo/Reload may be useful longer than a routine success card. Its own expiry does
-      // not shorten a five-minute error, and its button expires independently of the card.
-      visibleMs = Math.max(visibleMs, Math.min(TOAST_ERROR_MS, actionMs));
-      box._actionTimer = setTimeout(() => {
-        button.disabled = true;
-        button.classList.add('hidden');
-      }, actionMs);
-    } else {
-      visibleMs = Math.max(visibleMs, TOAST_PROBLEM_MS);
-    }
-    button.onclick = async () => {
-      if (button.disabled) return;
-      button.disabled = true;
-      clearTimeout(box._actionTimer);
-      try {
-        await action.run();
-      } finally {
-        // action.run normally adds a success/error card. Remove only this spent card;
-        // independent notifications in the stack are never touched.
-        dismissToast(box);
-      }
-    };
-  }
   stack.appendChild(box);
   // Keep a bounded amount of DOM/timers. A routine success may evict an older routine
   // card, but it must never push a critical Git failure out of memory or out of sight.
@@ -263,9 +380,10 @@ function refreshToastLanguage() {
         box.dataset.toastKey = JSON.stringify([box.dataset.toastType || '', message.textContent]);
       }
     }
-    if (box._actionLabelKey) {
-      const button = box.querySelector('.toast-action');
-      if (button) button.textContent = t(box._actionLabelKey);
+    if (box._actionLabelKey || box.querySelector('.toast-action')) {
+      for (const button of box.querySelectorAll('.toast-action')) {
+        if (button._actionLabelKey) button.textContent = t(button._actionLabelKey);
+      }
     }
   }
 }
@@ -908,6 +1026,7 @@ function renderTabs() {
  */
 async function closeRepoTab(r) {
   if (state.repo === r.path && !(await mayLeaveFileEditor('', null))) return;
+  if (state.repo === r.path) cancelSymbolNavigation();
   dropRepoCaches(r.path);
   await invoke('repos:remove', { path: r.path });
   if (state.repo === r.path) resetToEmpty();
@@ -917,6 +1036,7 @@ async function closeRepoTab(r) {
 async function closeRepoTabs(list) {
   if (list.length > 1 && !(await confirmDialog(`Close ${list.length} projects?\n\nThis only removes the tabs. Nothing on disk changes.`))) return;
   if (list.some((r) => r.path === state.repo) && !(await mayLeaveFileEditor('', null))) return;
+  if (list.some((r) => r.path === state.repo)) cancelSymbolNavigation();
   for (const r of list) dropRepoCaches(r.path);
   for (const r of list) await invoke('repos:remove', { path: r.path });
   if (list.some((r) => r.path === state.repo)) resetToEmpty();
@@ -934,6 +1054,7 @@ async function reorderTabs(from, to) {
   await loadRepos();
 }
 function resetToEmpty() {
+  cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
   state.repo = null;
   window.api.setActiveRepo(null);
@@ -992,6 +1113,7 @@ function repositoryAccessDenied(overview = state.overview) {
 
 async function selectRepo(r) {
   if (!(await mayLeaveFileEditor('', r.path))) return;
+  cancelSymbolNavigation();
   // Last click wins. Clicking a second tab while the first is still loading used to
   // interleave two loads, and the slower one would overwrite the newer one's data -
   // which looked like "the tab did not respond".
@@ -3447,7 +3569,7 @@ async function runStageFiles(files, targetRepo = state.repo) {
     return false;
   }
   if (!res || res.ok === false) {
-    showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runStageFiles(files, repo))));
+    showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runStageFiles(files, repo))), { repo });
     return false;
   }
   if (state.repo !== repo) return Number(res.staged) > 0;
@@ -3491,7 +3613,7 @@ async function runUnstageFiles(files, targetRepo = state.repo) {
     return false;
   }
   if (!res || res.ok === false) {
-    showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runUnstageFiles(requested, repo))));
+    showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runUnstageFiles(requested, repo))), { repo });
     return false;
   }
   if (state.repo !== repo) return true;
@@ -3634,6 +3756,7 @@ function clearFilePreview() {
   // This helper is called by status refreshes, Discard Undo and conflict actions. None of
   // those owns a typed editor buffer, so they may never erase it as a side effect.
   if (fileEditorState.open && (fileEditorState.dirty || fileEditorState.saving)) return false;
+  cancelSymbolNavigation();
   state.selected = null;
   shownDiffSig = null;
   if (fileEditorState.open) closeFileEditorSurface();
@@ -3978,12 +4101,12 @@ function rebuildFileEditorLineStarts(source) {
   const starts = [0];
   let lineStart = 0;
   let maxLineChars = 0;
-  for (let i = 0; i < source.length; i++) {
-    if (source.charCodeAt(i) === 10) {
-      maxLineChars = Math.max(maxLineChars, i - lineStart);
-      starts.push(i + 1);
-      lineStart = i + 1;
-    }
+  let newline = source.indexOf('\n');
+  while (newline >= 0) {
+    maxLineChars = Math.max(maxLineChars, newline - lineStart);
+    starts.push(newline + 1);
+    lineStart = newline + 1;
+    newline = source.indexOf('\n', lineStart);
   }
   maxLineChars = Math.max(maxLineChars, source.length - lineStart);
   fileEditorHighlightState.source = source;
@@ -4019,19 +4142,16 @@ function resetFileEditorHighlight() {
 function boundedFileEditorCodeHtml(line, lang, budget) {
   const plain = () => esc(line == null ? '' : line);
   if (budget.exhausted) return plain();
-  const tokens = tokenize(String(line == null ? '' : line), lang);
-  let styled = 0;
-  for (const token of tokens) if (token.t) styled++;
-  if (budget.tokens + tokens.length > FILE_EDITOR_HIGHLIGHT_MAX_TOKENS ||
-      budget.styled + styled > FILE_EDITOR_HIGHLIGHT_MAX_STYLED_TOKENS) {
-    // Keep the source visible, but stop producing token elements for the rest of this
-    // viewport. Dense generated expressions can otherwise create hundreds of thousands of
-    // spans even though their byte/line limits look harmless.
-    budget.exhausted = true;
-    return plain();
-  }
-  budget.tokens += tokens.length;
-  budget.styled += styled;
+  const tokens = tokenize(String(line == null ? '' : line), lang, {
+    maxTokens: FILE_EDITOR_HIGHLIGHT_MAX_TOKENS - budget.tokens,
+    maxStyled: FILE_EDITOR_HIGHLIGHT_MAX_STYLED_TOKENS - budget.styled,
+  });
+  budget.tokens += tokens.classifiedCount;
+  budget.styled += tokens.styledCount;
+  // Keep the source visible, but stop classifying the plain remainder and later lines.
+  // This applies the DOM budget during tokenization rather than allocating an unbounded
+  // temporary token array and throwing it away afterwards.
+  if (tokens.truncated) budget.exhausted = true;
   return tokens
     .map((token) => (token.t
       ? `<span class="tk-${token.t}">${esc(token.s)}</span>`
@@ -4046,19 +4166,38 @@ function paintFileEditorHighlight() {
   const input = $('file-editor-text');
   if (!host || !layer || !input || !fileEditorState.open) return;
   const lang = langOf(fileEditorState.file);
+  const value = input.value;
   fileEditorHighlightState.lang = lang;
-  if (input.value.length > FILE_EDITOR_HIGHLIGHT_MAX_CHARS) {
+  if (!lang) {
+    // Unsupported formats stay a plain textarea and retain no duplicate line index.
+    fileEditorHighlightState.source = '';
+    fileEditorHighlightState.starts = [0];
+    fileEditorHighlightState.maxLineChars = 0;
+    fileEditorHighlightState.rebuild = false;
+    fileEditorHighlightState.paintedKey = '';
+    host.classList.remove('syntax-on');
+    layer.replaceChildren();
+    layer.style.transform = '';
+    return;
+  }
+  if (fileEditorHighlightState.composing) {
+    // IME can emit many intermediate input events. Rebuild once from the committed value.
+    host.classList.remove('syntax-on');
+    layer.replaceChildren();
+    layer.style.transform = '';
+    return;
+  }
+  if (value.length > FILE_EDITOR_HIGHLIGHT_MAX_CHARS) {
     // A generated/minified file must stay editable even when colouring it would not be.
     // Do not retain a second multi-megabyte string merely to decide that it is too large.
     fileEditorHighlightState.source = '';
     fileEditorHighlightState.starts = [0];
-    fileEditorHighlightState.maxLineChars = input.value.length;
+    fileEditorHighlightState.maxLineChars = value.length;
     fileEditorHighlightState.paintedKey = '';
-  } else if (fileEditorHighlightState.rebuild || fileEditorHighlightState.source !== input.value) {
-    rebuildFileEditorLineStarts(input.value);
+  } else if (fileEditorHighlightState.rebuild || fileEditorHighlightState.source !== value) {
+    rebuildFileEditorLineStarts(value);
   }
-  const enabled = !!lang && !fileEditorHighlightState.composing &&
-    input.value.length <= FILE_EDITOR_HIGHLIGHT_MAX_CHARS &&
+  const enabled = value.length <= FILE_EDITOR_HIGHLIGHT_MAX_CHARS &&
     fileEditorHighlightState.maxLineChars <= FILE_EDITOR_HIGHLIGHT_MAX_LINE_CHARS;
   host.classList.toggle('syntax-on', enabled);
   if (!enabled) {
@@ -4196,6 +4335,7 @@ function scheduleFileEditorStatus() {
 
 function closeFileEditorSurface() {
   fileEditorSeq++;
+  cancelSymbolNavigation();
   clearTimeout(fileEditorStatusTimer);
   fileEditorStatusTimer = 0;
   fileEditorState.open = false;
@@ -4686,7 +4826,7 @@ async function applySelectedDiffLines(saved = null) {
       reverse: staged,
     });
     if (res && res.ok === false) {
-      showGitFailure(res, () => retryInRepository(repo, () => applySelectedDiffLines(operation)));
+      showGitFailure(res, () => retryInRepository(repo, () => applySelectedDiffLines(operation)), { repo });
       return;
     }
     if (repo !== state.repo) return;
@@ -4760,7 +4900,7 @@ async function applyHunk(file, staged, idx, targetRepo = state.repo) {
     const res = await invoke('git:apply', { repo, patch, reverse: staged });
     // Staging one hunk of a file somebody else holds is still staging it.
     if (res && res.ok === false) {
-      showGitFailure(res, () => retryInRepository(repo, () => applyHunk(file, staged, idx, repo)));
+      showGitFailure(res, () => retryInRepository(repo, () => applyHunk(file, staged, idx, repo)), { repo });
       return;
     }
     if (repo !== state.repo) return;
@@ -4888,17 +5028,50 @@ function langOf(file) {
  * paint half a file the colour of a comment. Whatever it cannot classify stays plain, which
  * reads as ordinary code rather than as a mistake.
  */
-function tokenize(line, lang) {
+function tokenize(line, lang, limits = null) {
   const out = [];
-  if (!lang) return [{ t: '', s: line }];
+  let classified = 0;
+  let styled = 0;
+  let truncated = false;
+  const maxTokens = limits && Number.isFinite(limits.maxTokens) ? Math.max(0, limits.maxTokens) : Infinity;
+  const maxStyled = limits && Number.isFinite(limits.maxStyled) ? Math.max(0, limits.maxStyled) : Infinity;
+  const finish = () => {
+    out.classifiedCount = classified;
+    out.styledCount = styled;
+    out.truncated = truncated;
+    return out;
+  };
+  if (!lang) {
+    if (line) out.push({ t: '', s: line });
+    classified = line ? 1 : 0;
+    return finish();
+  }
   let i = 0;
-  const push = (t, s) => { if (s) out.push({ t, s }); };
+  const push = (t, start, end) => {
+    if (end <= start) return true;
+    if (classified >= maxTokens || (t && styled >= maxStyled)) {
+      out.push({ t: '', s: line.slice(start) });
+      truncated = true;
+      i = line.length;
+      return false;
+    }
+    out.push({ t, s: line.slice(start, end) });
+    classified++;
+    if (t) styled++;
+    return true;
+  };
+  const isWordStart = (c) => c === '_' ||
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+  const isWord = (c) => isWordStart(c) || (c >= '0' && c <= '9');
+  const isSpace = (c) => /\s/.test(c);
+  const number = /(?:0[xX][0-9a-fA-F_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][-+]?[0-9]+)?)[fFdDmMlLuU]*/y;
   while (i < line.length) {
     const c = line[i];
-    const rest = line.slice(i);
     // Comments run to the end of the line, so nothing after one needs looking at.
-    if (lang === 'c' && (rest.startsWith('//') || rest.startsWith('/*'))) { push('cm', rest); break; }
-    if (lang === 'data' && c === '#') { push('cm', rest); break; }
+    if (lang === 'c' && (line.startsWith('//', i) || line.startsWith('/*', i))) {
+      push('cm', i, line.length); break;
+    }
+    if (lang === 'data' && c === '#') { push('cm', i, line.length); break; }
     if (c === '"' || c === "'") {
       let j = i + 1;
       while (j < line.length) {
@@ -4906,45 +5079,69 @@ function tokenize(line, lang) {
         if (line[j] === c) { j++; break; }
         j++;
       }
-      push('st', line.slice(i, j));
+      if (!push('st', i, j)) break;
       i = j;
       continue;
     }
     // A verbatim or interpolated string keeps its prefix in the string's colour.
-    if (lang === 'c' && /^[@$]+"/.test(rest)) {
-      const pre = /^[@$]+/.exec(rest)[0];
-      let j = i + pre.length + 1;
-      while (j < line.length && line[j] !== '"') j++;
-      push('st', line.slice(i, Math.min(j + 1, line.length)));
-      i = j + 1;
-      continue;
+    if (lang === 'c' && (c === '@' || c === '$')) {
+      let prefixEnd = i;
+      while (line[prefixEnd] === '@' || line[prefixEnd] === '$') prefixEnd++;
+      if (line[prefixEnd] === '"') {
+        let j = prefixEnd + 1;
+        while (j < line.length && line[j] !== '"') j++;
+        j = Math.min(j + 1, line.length);
+        if (!push('st', i, j)) break;
+        i = j;
+        continue;
+      }
     }
-    if (/[0-9]/.test(c) && !/[A-Za-z0-9_]/.test(line[i - 1] || '')) {
-      const m = /^(0[xX][0-9a-fA-F_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][-+]?[0-9]+)?)[fFdDmMlLuU]*/.exec(rest);
-      if (m) { push('nu', m[0]); i += m[0].length; continue; }
+    if (c >= '0' && c <= '9' && !isWord(line[i - 1] || '')) {
+      number.lastIndex = i;
+      const match = number.exec(line);
+      if (match) {
+        const end = i + match[0].length;
+        if (!push('nu', i, end)) break;
+        i = end;
+        continue;
+      }
     }
-    if (/[A-Za-z_]/.test(c)) {
-      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
-      const w = m[0];
-      const after = rest.slice(w.length);
-      const callable = /^\s*(?:<[^>\r\n]+>\s*)?\(/.test(after);
+    if (isWordStart(c)) {
+      let end = i + 1;
+      while (end < line.length && isWord(line[end])) end++;
+      const w = line.slice(i, end);
+      let after = end;
+      while (after < line.length && isSpace(line[after])) after++;
+      if (line[after] === '<') {
+        const close = line.indexOf('>', after + 1);
+        if (close > after + 1) {
+          after = close + 1;
+          while (after < line.length && isSpace(line[after])) after++;
+        }
+      }
+      const callable = line[after] === '(';
       // A capital first letter is the only clue to a type there is without a compiler. It is
       // right often enough to help and wrong quietly enough not to hurt: the worst case is an
       // ordinary name wearing the type colour.
-      if (KEYWORDS.has(w)) push('kw', w);
-      else if (callable) push('fn', w);
-      else if (/^[A-Z]/.test(w)) push('ty', w);
-      else push('', w);
-      i += w.length;
+      const type = KEYWORDS.has(w) ? 'kw' : callable ? 'fn' : /^[A-Z]/.test(w) ? 'ty' : '';
+      if (!push(type, i, end)) break;
+      i = end;
       continue;
     }
-    const m = /^[^A-Za-z0-9_"'\s]+/.exec(rest);
-    if (m) { push('pn', m[0]); i += m[0].length; continue; }
-    const ws = /^\s+/.exec(rest);
-    push('', ws ? ws[0] : c);
-    i += ws ? ws[0].length : 1;
+    if (!isSpace(c)) {
+      let end = i + 1;
+      while (end < line.length && !isWord(line[end]) && line[end] !== '"' &&
+        line[end] !== "'" && !isSpace(line[end])) end++;
+      if (!push('pn', i, end)) break;
+      i = end;
+      continue;
+    }
+    let end = i + 1;
+    while (end < line.length && isSpace(line[end])) end++;
+    if (!push('', i, end)) break;
+    i = end;
   }
-  return out;
+  return finish();
 }
 
 /** The same colouring as HTML, for the places that build their markup as a string. */
@@ -4978,7 +5175,42 @@ function paintCode(el, line, lang) {
 const SYMBOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const SYMBOL_FILE_LIMIT = 200;
 const SYMBOL_CURRENT_TEXT_LIMIT = 768 * 1024;
+const SYMBOL_NAVIGATION_COALESCE_MS = 30;
 let symbolNavigationSeq = 0;
+let symbolNavigationDelayTimer = 0;
+let symbolNavigationDelayResolve = null;
+let symbolNavigationMainRequest = null;
+
+function waitForLatestSymbolNavigation() {
+  if (symbolNavigationDelayTimer) clearTimeout(symbolNavigationDelayTimer);
+  if (symbolNavigationDelayResolve) symbolNavigationDelayResolve(false);
+  return new Promise((resolve) => {
+    symbolNavigationDelayResolve = resolve;
+    symbolNavigationDelayTimer = setTimeout(() => {
+      symbolNavigationDelayTimer = 0;
+      symbolNavigationDelayResolve = null;
+      resolve(true);
+    }, SYMBOL_NAVIGATION_COALESCE_MS);
+  });
+}
+
+function cancelMainSymbolNavigation() {
+  const active = symbolNavigationMainRequest;
+  symbolNavigationMainRequest = null;
+  if (active && active.repo) {
+    window.api.invoke('git:cancelWorkingSymbol', { repo: active.repo }).catch(() => {});
+  }
+}
+
+function cancelSymbolNavigation() {
+  symbolNavigationSeq++;
+  if (symbolNavigationDelayTimer) clearTimeout(symbolNavigationDelayTimer);
+  symbolNavigationDelayTimer = 0;
+  if (symbolNavigationDelayResolve) symbolNavigationDelayResolve(false);
+  symbolNavigationDelayResolve = null;
+  cancelMainSymbolNavigation();
+  paintSymbolNavigationHint();
+}
 
 function identifierAtEditorCaret(input) {
   const text = input.value;
@@ -5108,13 +5340,21 @@ async function navigateChangedSymbol(symbol, {
   y = 12,
   sourceFile = '',
   currentText = null,
+  editorSource = false,
 } = {}) {
   if (!SYMBOL_NAME_RE.test(symbol) || KEYWORDS.has(symbol)) return false;
   const seq = ++symbolNavigationSeq;
   const repo = state.repo;
-  const fromEditor = typeof currentText === 'string';
+  cancelMainSymbolNavigation();
+  const fromEditor = editorSource || typeof currentText === 'string';
+  const sourceRevision = fileEditorBufferRevision;
   // Clear a previous in-flight label before any early return in this newer request.
   paintSymbolNavigationHint();
+  // A short trailing window collapses a double-click or rapid Ctrl+click burst before large
+  // dirty buffers are copied over IPC. One intentional click remains below a frame-and-a-half.
+  if (!(await waitForLatestSymbolNavigation()) || seq !== symbolNavigationSeq || repo !== state.repo) {
+    return false;
+  }
   const scope = changedCsharpFiles(sourceFile);
   const files = scope.files;
   if (!files.length) {
@@ -5124,30 +5364,43 @@ async function navigateChangedSymbol(symbol, {
   paintSymbolNavigationHint(symbol);
   try {
     const payload = { repo, symbol, files, scopeLimited: scope.limited };
-    if (typeof currentText === 'string' && sourceFile && files.includes(sourceFile)) {
+    if (fromEditor && sourceFile && files.includes(sourceFile)) {
       payload.currentFile = sourceFile;
+      // A clean buffer can use the fast disk index only while it still matches the snapshot
+      // on screen. Dirty buffers (including oversized ones) must never fall back to disk.
+      if (typeof currentText !== 'string' && typeof fileEditorState.snapshot === 'string') {
+        payload.expectedSnapshot = fileEditorState.snapshot;
+      }
       // Always identify the live buffer. If it is too large to send, main excludes the stale
       // disk copy and still searches the other changed scripts with a limited-result warning.
-      if (currentText.length <= SYMBOL_CURRENT_TEXT_LIMIT) payload.currentText = currentText;
+      if (typeof currentText === 'string' && currentText.length <= SYMBOL_CURRENT_TEXT_LIMIT) {
+        payload.currentText = currentText;
+      }
     }
+    const mainRequest = { repo, seq };
+    symbolNavigationMainRequest = mainRequest;
     const result = await invoke('git:findWorkingSymbol', payload);
     if (seq !== symbolNavigationSeq || repo !== state.repo) return false;
     if (sourceFile) {
       if (fromEditor) {
         if (!fileEditorState.open || fileEditorState.repo !== repo || fileEditorState.file !== sourceFile ||
-            $('file-editor-text').value !== currentText) return false;
+            fileEditorBufferRevision !== sourceRevision ||
+            (typeof currentText === 'string' && $('file-editor-text').value !== currentText)) return false;
       } else if (!state.selected || state.selected.file !== sourceFile) {
         return false;
       }
     }
     const matches = (result && result.matches) || [];
     const sourceContext = fromEditor
-      ? { file: sourceFile, revision: fileEditorBufferRevision }
+      ? { file: sourceFile, revision: sourceRevision }
       : null;
     if (chooseSymbolMatch(matches, symbol, x, y, repo, sourceContext)) return true;
     toast(t(result && result.limited ? 'editor.symbolSearchLimited' : 'editor.symbolNotFound', { symbol }), 'warn');
     return false;
   } finally {
+    if (symbolNavigationMainRequest && symbolNavigationMainRequest.seq === seq) {
+      symbolNavigationMainRequest = null;
+    }
     if (seq === symbolNavigationSeq) paintSymbolNavigationHint();
   }
 }
@@ -5162,7 +5415,10 @@ async function navigateEditorSymbol(event) {
     x: event.clientX,
     y: event.clientY,
     sourceFile: fileEditorState.file,
-    currentText: input.value,
+    // Clean text is already represented by the validated disk index. Sending it on every
+    // click bypasses that cache and synchronously reparses up to 768 KiB in the main process.
+    currentText: fileEditorState.dirty ? input.value : null,
+    editorSource: true,
   });
 }
 

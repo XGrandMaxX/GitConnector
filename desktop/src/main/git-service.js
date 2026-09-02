@@ -254,33 +254,327 @@ function runGit(repo, args, {
   });
 }
 
-const INDEX_LOCK_RE = /index\.lock.*File exists|Unable to create.*index\.lock/i;
+// Git's lockfile implementation retries only EEXIST. Keep the path and the operating-
+// system diagnosis on the same line so ACL/read-only failures are never mislabeled as a
+// stale lock merely because they also say "Unable to create ... index.lock".
+const INDEX_LOCK_RE = /index\.lock[^\r\n]*\bFile exists\b/i;
 const INDEX_LOCK_RETRY_DELAYS = [50, 100, 200, 400, 800, 1200, 1800];
+const INDEX_LOCK_STALE_MS = 5 * 60 * 1000;
+const INDEX_LOCK_QUIET_MS = 650;
+const INDEX_LOCK_QUARANTINE_PREFIX = 'index.lock.gitconnector-stale-';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function isIndexLockContention(stderr) {
+  return INDEX_LOCK_RE.test(String(stderr || ''));
+}
+
+function indexLockSnapshotFromStat(stat) {
+  const ns = (name, fallback) => stat[name] == null
+    ? String(Math.round(Number(stat[fallback] || 0) * 1000000))
+    : String(stat[name]);
+  const identity = [
+    stat.dev, stat.ino, stat.size, stat.mode,
+    ns('mtimeNs', 'mtimeMs'), ns('ctimeNs', 'ctimeMs'), ns('birthtimeNs', 'birthtimeMs'),
+  ].map(String).join(':');
+  const fileIdentity = [
+    stat.dev, stat.ino, stat.size, stat.mode,
+    ns('mtimeNs', 'mtimeMs'), ns('birthtimeNs', 'birthtimeMs'),
+  ].map(String).join(':');
+  const mtimeNs = stat.mtimeNs == null
+    ? BigInt(Math.round(Number(stat.mtimeMs || 0) * 1000000))
+    : BigInt(stat.mtimeNs);
+  return {
+    token: crypto.createHash('sha256').update(identity).digest('hex'),
+    fileId: crypto.createHash('sha256').update(fileIdentity).digest('hex'),
+    mtimeMs: Number(mtimeNs / 1000000n),
+    size: Number(stat.size),
+    regular: stat.isFile() && !stat.isSymbolicLink(),
+  };
+}
+
+function indexLockSnapshotSync(lockPath) {
+  try {
+    return indexLockSnapshotFromStat(fs.lstatSync(lockPath, { bigint: true }));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function indexLockSnapshot(lockPath) {
+  try {
+    return indexLockSnapshotFromStat(await fsp.lstat(lockPath, { bigint: true }));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
 
 /**
  * Turn Git's wall of text into structured recovery data without throwing the original
  * stderr away. The renderer can translate the explanation and still keep the exact Git
  * response in the durable event log.
  *
- * We never remove index.lock here. It may belong to a live Git process in Unity, an IDE,
- * another client, or a hook; deleting a live lock can corrupt the operation that owns it.
+ * The failure path never removes index.lock. It may belong to a live Git process in Unity,
+ * an IDE, another client, or a hook. A separate explicit recovery path performs stronger
+ * checks and quarantines only the exact stale file observed here.
  */
 function annotateIndexLockFailure(repo, result, attempts, waitedMs) {
   const stderr = String((result && result.stderr) || '');
-  if (!result || result.ok || !INDEX_LOCK_RE.test(stderr)) return result;
+  if (!result || result.ok || !isIndexLockContention(stderr)) return result;
   const match = /['"]([^'"\r\n]*[\\/]index\.lock)['"]/i.exec(stderr);
   const lockPath = match && match[1] ? match[1] : path.join(repo, '.git', 'index.lock');
   let lockAgeMs = null;
-  try { lockAgeMs = Math.max(0, Date.now() - fs.statSync(lockPath).mtimeMs); } catch { /* gone already */ }
+  let lockToken = null;
+  let cleanupEligible = false;
+  try {
+    const snapshot = indexLockSnapshotSync(lockPath);
+    if (snapshot) {
+      lockAgeMs = Math.max(0, Date.now() - snapshot.mtimeMs);
+      lockToken = snapshot.token;
+      // "Eligible" means the UI may offer a checked recovery attempt. The recovery path
+      // still derives the Git directory itself and revalidates age, identity and processes.
+      cleanupEligible = snapshot.regular && lockAgeMs >= INDEX_LOCK_STALE_MS;
+    }
+  } catch { /* unreadable locks remain retry-only */ }
   return {
     ...result,
     errorCode: 'GIT_INDEX_LOCKED',
     retryable: true,
     lockPath,
     lockAgeMs,
+    lockToken,
+    cleanupEligible,
     attempts,
     waitedMs,
+  };
+}
+
+/** Resolve the private Git directory of this checkout (linked worktrees own an index). */
+async function resolveIndexLockPath(repo) {
+  const resolved = await runGit(repo, ['-c', 'core.quotePath=false', 'rev-parse', '--absolute-git-dir'], {
+    readOnly: true,
+    timeoutMs: 10000,
+    maxBuffer: 1024 * 1024,
+  });
+  if (!resolved.ok || !String(resolved.stdout || '').trim()) {
+    return { ok: false, stderr: resolved.stderr || 'could not resolve the Git directory' };
+  }
+  const raw = String(resolved.stdout).trim();
+  const candidate = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(repo, raw);
+  let gitDir = candidate;
+  try { gitDir = await fsp.realpath(candidate); } catch { /* preserve Git's canonical answer */ }
+  return { ok: true, gitDir, lockPath: path.join(gitDir, 'index.lock') };
+}
+
+function runProcessList(command, args) {
+  return new Promise((resolve) => {
+    execFile(command, args, {
+      windowsHide: true,
+      timeout: 2500,
+      maxBuffer: 1024 * 1024,
+    }, (err, stdout, stderr) => {
+      if (err) {
+        return resolve({
+          ok: false,
+          active: null,
+          stderr: String(stderr || (err && err.message) || 'process inspection failed').trim(),
+        });
+      }
+      resolve({ ok: true, output: String(stdout || '') });
+    });
+  });
+}
+
+/**
+ * A deliberately conservative cross-process check. On Windows only a git.exe that was
+ * already alive when this lock was created can own it; short background Git reads started
+ * many minutes later must not make a genuine orphan impossible to recover. An unreadable
+ * process start time fails closed. Stable-file checks cover non-git/libgit clients.
+ */
+async function activeGitProcess(opts = {}, lockMtimeMs = 0) {
+  if (typeof opts.processProbe === 'function') {
+    try {
+      const value = await opts.processProbe(lockMtimeMs);
+      return typeof value === 'object' && value !== null
+        ? { ok: value.ok !== false, active: value.active === true }
+        : { ok: true, active: value === true };
+    } catch { return { ok: false, active: null }; }
+  }
+  if (process.platform === 'win32') {
+    const script = "$unknown=$false; Get-Process -Name 'git' -ErrorAction SilentlyContinue | " +
+      "ForEach-Object { $p=$_; try { ([DateTimeOffset]$p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } " +
+      "catch { try { if (-not $p.HasExited) { $unknown=$true } } catch { $unknown=$true } } }; " +
+      "if ($unknown) { 'UNKNOWN' }; exit 0";
+    const listed = await runProcessList('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script,
+    ]);
+    if (!listed.ok) return listed;
+    const lines = listed.output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.includes('UNKNOWN')) return { ok: false, active: null };
+    const ownerCutoff = Number(lockMtimeMs) + 2000;
+    const active = lines.some((line) => {
+      const startedMs = Number(line);
+      return Number.isFinite(startedMs) && startedMs <= ownerCutoff;
+    });
+    return { ok: true, active };
+  }
+  const listed = await runProcessList('ps', ['-A', '-o', 'comm=']);
+  if (!listed.ok) return listed;
+  const active = listed.output.split(/\r?\n/).some((line) => /^git(?:$|-)/i.test(path.basename(line.trim())));
+  return { ok: true, active };
+}
+
+function indexLockRecoveryFailure(errorCode, lockPath, extra = {}) {
+  return {
+    ok: false,
+    errorCode,
+    retryable: true,
+    lockPath,
+    ...extra,
+  };
+}
+
+/** Keep recovery evidence bounded: the current quarantine plus two recent predecessors. */
+async function pruneIndexLockQuarantines(gitDir, preservePath) {
+  try {
+    const entries = await fsp.readdir(gitDir, { withFileTypes: true });
+    const candidates = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.startsWith(INDEX_LOCK_QUARANTINE_PREFIX)) continue;
+      const candidate = path.join(gitDir, entry.name);
+      if (candidate === preservePath) continue;
+      try {
+        const stat = await fsp.lstat(candidate);
+        if (stat.isFile() && !stat.isSymbolicLink()) {
+          candidates.push({ path: candidate, mtimeMs: stat.mtimeMs });
+        }
+      } catch { /* it was already removed */ }
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const old of candidates.slice(2)) {
+      try { await fsp.unlink(old.path); } catch { /* antivirus/open handle: keep it */ }
+    }
+  } catch { /* pruning must never turn a successful recovery into a failure */ }
+}
+
+/**
+ * Explicit stale-lock recovery used by the error-card action.
+ *
+ * It never trusts a renderer-supplied path and never unlinks the canonical index.lock.
+ * The exact old file is moved atomically to a same-directory quarantine after two stable
+ * snapshots and two process checks. The caller then retries the original Git operation.
+ */
+async function recoverIndexLock(repo, expectedToken, opts = {}) {
+  const located = await resolveIndexLockPath(repo);
+  if (!located.ok) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHECK_FAILED', '', { stderr: located.stderr });
+  }
+  const { gitDir, lockPath } = located;
+  let first;
+  try { first = await indexLockSnapshot(lockPath); }
+  catch (err) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHECK_FAILED', lockPath, {
+      stderr: err && err.message ? err.message : String(err),
+    });
+  }
+  if (!first) return { ok: true, removed: false, state: 'already-cleared', lockPath };
+  const lockAgeMs = Date.now() - first.mtimeMs;
+  if (!first.regular) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_UNSAFE', lockPath, { lockAgeMs });
+  }
+  if (!expectedToken || first.token !== String(expectedToken)) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHANGED', lockPath, { lockAgeMs, phase: 'initial' });
+  }
+  const minAgeMs = Number.isFinite(opts.minAgeMs)
+    ? Math.max(0, Number(opts.minAgeMs)) : INDEX_LOCK_STALE_MS;
+  if (!Number.isFinite(lockAgeMs) || lockAgeMs < minAgeMs) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_FRESH', lockPath, { lockAgeMs });
+  }
+
+  const beforeProcesses = await activeGitProcess(opts, first.mtimeMs);
+  if (!beforeProcesses.ok) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHECK_FAILED', lockPath, {
+      lockAgeMs, stderr: beforeProcesses.stderr,
+    });
+  }
+  if (beforeProcesses.active) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_ACTIVE', lockPath, { lockAgeMs });
+  }
+
+  const quietMs = Number.isFinite(opts.quietMs)
+    ? Math.max(0, Math.min(5000, Number(opts.quietMs))) : INDEX_LOCK_QUIET_MS;
+  if (!(await cancellableSleep(quietMs, opts.signal))) {
+    return cancelledResult('abort', quietMs || 1);
+  }
+
+  let second;
+  try { second = await indexLockSnapshot(lockPath); }
+  catch (err) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHECK_FAILED', lockPath, {
+      lockAgeMs,
+      stderr: err && err.message ? err.message : String(err),
+    });
+  }
+  if (!second) return { ok: true, removed: false, state: 'already-cleared', lockPath };
+  if (!second.regular || second.token !== first.token) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHANGED', lockPath, { lockAgeMs, phase: 'quiet-window' });
+  }
+  const afterProcesses = await activeGitProcess(opts, first.mtimeMs);
+  if (!afterProcesses.ok) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHECK_FAILED', lockPath, {
+      lockAgeMs, stderr: afterProcesses.stderr,
+    });
+  }
+  if (afterProcesses.active) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_ACTIVE', lockPath, { lockAgeMs });
+  }
+
+  // One last identity read closes the process-probe window as tightly as JavaScript allows.
+  const finalSnapshot = await indexLockSnapshot(lockPath).catch(() => null);
+  if (!finalSnapshot || !finalSnapshot.regular || finalSnapshot.token !== first.token) {
+    return indexLockRecoveryFailure('GIT_INDEX_LOCK_CHANGED', lockPath, { lockAgeMs, phase: 'pre-quarantine' });
+  }
+  const quarantinePath = path.join(gitDir,
+    `${INDEX_LOCK_QUARANTINE_PREFIX}${Date.now()}-${process.pid}-${crypto.randomBytes(5).toString('hex')}`);
+  try {
+    await fsp.rename(lockPath, quarantinePath);
+  } catch (err) {
+    const code = err && err.code;
+    return indexLockRecoveryFailure(
+      code === 'ENOENT' ? 'GIT_INDEX_LOCK_CHANGED' : 'GIT_INDEX_LOCK_REMOVE_FAILED',
+      lockPath,
+      { lockAgeMs, stderr: err && err.message ? err.message : String(err) }
+    );
+  }
+
+  const quarantined = await indexLockSnapshot(quarantinePath).catch(() => null);
+  // Renaming changes ctime on Windows, so compare the stable file id/size/mtime identity
+  // here. The stricter token (which includes ctime) is used for every pre-rename check.
+  if (!quarantined || quarantined.fileId !== first.fileId) {
+    // Extremely narrow replacement race. Restore only into an empty canonical path and
+    // never overwrite a new Git operation's lock.
+    let restored = false;
+    try {
+      if (!(await indexLockSnapshot(lockPath))) {
+        await fsp.rename(quarantinePath, lockPath);
+        restored = true;
+      }
+    } catch { /* fail closed; report that manual inspection is required */ }
+    return indexLockRecoveryFailure(
+      restored ? 'GIT_INDEX_LOCK_CHANGED' : 'GIT_INDEX_LOCK_MANUAL_REQUIRED',
+      lockPath,
+      { lockAgeMs }
+    );
+  }
+  await pruneIndexLockQuarantines(gitDir, quarantinePath);
+  return {
+    ok: true,
+    removed: true,
+    state: 'quarantined',
+    lockPath,
+    lockAgeMs,
+    quarantinePath,
   };
 }
 
@@ -302,6 +596,13 @@ function cancellableSleep(ms, signal) {
   });
 }
 
+/** Desynchronise separate GitConnector/IDE processes without changing test backoffs. */
+function indexLockRetryDelay(delay, jitter) {
+  const base = Math.max(0, Number(delay) || 0);
+  if (!jitter || base === 0) return base;
+  return Math.max(0, Math.round(base * (0.75 + Math.random() * 0.5)));
+}
+
 /**
  * Run an index-MUTATING git command, retrying briefly if someone else holds
  * .git/index.lock.
@@ -314,19 +615,33 @@ function cancellableSleep(ms, signal) {
  */
 async function runGitMut(repo, args, opts = {}) {
   // Tests may shorten only the backoff, never bypass the same real Git execution.
-  const delays = Array.isArray(opts.indexLockRetryDelays)
+  const customDelays = Array.isArray(opts.indexLockRetryDelays);
+  const delays = customDelays
     ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
     : INDEX_LOCK_RETRY_DELAYS;
+  // The retry classifier consumes Git's EEXIST text, so keep mutator diagnostics stable
+  // even on a Windows installation whose UI locale is not English.
+  const gitOpts = {
+    ...opts,
+    env: { ...(opts.env || {}), LC_ALL: 'C', LANG: 'C' },
+  };
   let attempts = 1;
   let waitedMs = 0;
-  let r = await runGit(repo, args, opts);
-  for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr); i++) {
-    if (!(await cancellableSleep(delays[i], opts.signal))) {
+  let r = await runGit(repo, args, gitOpts);
+  if (!r.ok && isIndexLockContention(r.stderr)) {
+    const observed = annotateIndexLockFailure(repo, r, attempts, waitedMs);
+    // A minutes-old unchanged file will not disappear during a millisecond retry loop.
+    // Surface the checked recovery action immediately instead of wasting another 4.5s.
+    if (observed && observed.cleanupEligible) return observed;
+  }
+  for (let i = 0; i < delays.length && !r.ok && isIndexLockContention(r.stderr); i++) {
+    const waitMs = indexLockRetryDelay(delays[i], !customDelays);
+    if (!(await cancellableSleep(waitMs, opts.signal))) {
       return cancelledResult('abort', commandTimeout(args, opts));
     }
-    waitedMs += delays[i];
+    waitedMs += waitMs;
     attempts++;
-    r = await runGit(repo, args, opts);
+    r = await runGit(repo, args, gitOpts);
   }
   return annotateIndexLockFailure(repo, r, attempts, waitedMs);
 }
@@ -936,7 +1251,7 @@ function isInside(root, candidate) {
  * be a junction/symlink to somewhere else. We check both the lexical path (to reject `..`)
  * and the real path (to reject such an escape), and reject a symlink as the selected file.
  */
-async function resolveWorkingFile(repo, file) {
+async function resolveWorkingFile(repo, file, requestContext = null) {
   const repoInput = typeof repo === 'string' ? repo : '';
   const fileInput = typeof file === 'string' ? file : '';
   if (!repoInput || !fileInput || fileInput.includes('\0')) {
@@ -978,8 +1293,26 @@ async function resolveWorkingFile(repo, file) {
 
   let realRoot;
   try {
-    realRoot = await fsp.realpath(root);
-    const rootStat = await fsp.stat(realRoot);
+    let rootInfo;
+    if (requestContext) {
+      if (requestContext.root !== root) {
+        requestContext.root = root;
+        requestContext.rootInfo = null;
+        requestContext.components = new Map();
+      }
+      if (!requestContext.rootInfo) {
+        requestContext.rootInfo = (async () => {
+          const resolvedRoot = await fsp.realpath(root);
+          return { realRoot: resolvedRoot, rootStat: await fsp.stat(resolvedRoot) };
+        })();
+      }
+      rootInfo = await requestContext.rootInfo;
+    } else {
+      realRoot = await fsp.realpath(root);
+      rootInfo = { realRoot, rootStat: await fsp.stat(realRoot) };
+    }
+    realRoot = rootInfo.realRoot;
+    const rootStat = rootInfo.rootStat;
     if (!rootStat.isDirectory()) {
       return workingFileFailure(
         'invalid-repository', 'INVALID_REPOSITORY', 'The repository path is not a directory.'
@@ -1000,16 +1333,32 @@ async function resolveWorkingFile(repo, file) {
     // back inside this repository, editing through an alias makes status/coordination refer
     // to a different path than the bytes changed, so reject every reparse/symlink component.
     let cursor = root;
-    for (const part of path.relative(root, target).split(path.sep).filter(Boolean)) {
+    const components = path.relative(root, target).split(path.sep).filter(Boolean);
+    let targetLstat = null;
+    for (let index = 0; index < components.length; index++) {
+      const part = components[index];
       cursor = path.join(cursor, part);
-      const component = await fsp.lstat(cursor);
+      const isTarget = index === components.length - 1;
+      let component;
+      if (!isTarget && requestContext) {
+        const componentKey = process.platform === 'win32' ? cursor.toLowerCase() : cursor;
+        let pending = requestContext.components.get(componentKey);
+        if (!pending) {
+          pending = fsp.lstat(cursor);
+          requestContext.components.set(componentKey, pending);
+        }
+        component = await pending;
+      } else {
+        component = await fsp.lstat(cursor);
+      }
       if (component.isSymbolicLink()) {
         return workingFileFailure(
           'symlink', 'SYMLINK', 'Symbolic links and junctions cannot be edited in the built-in editor.'
         );
       }
+      if (isTarget) targetLstat = component;
     }
-    const lst = await fsp.lstat(target);
+    const lst = targetLstat || await fsp.lstat(target);
     if (lst.isSymbolicLink()) {
       return workingFileFailure(
         'symlink', 'SYMLINK', 'Symbolic links cannot be edited in the built-in editor.'
@@ -1198,9 +1547,155 @@ const WORKING_SYMBOL_MATCH_LIMIT = 12;
 const WORKING_SYMBOL_DEFINITIONS_PER_FILE = 512;
 const WORKING_SYMBOL_CACHE_LIMIT = 96;
 const WORKING_SYMBOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const WORKING_SYMBOL_ACTIVE_LIMIT = 2;
 const workingSymbolCache = new Map();
-const workingSymbolSearchEpochs = new Map();
-let workingSymbolSearchEpoch = 0;
+const workingSymbolCachePins = new Map();
+const workingSymbolSearchQueues = new Map();
+const workingSymbolGlobalWaiters = [];
+let workingSymbolActiveScans = 0;
+
+function cancelledWorkingSymbol(symbol, scanned = 0) {
+  return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
+}
+
+function workingSymbolToken() {
+  const listeners = new Set();
+  const controller = new AbortController();
+  return {
+    cancelled: false,
+    signal: controller.signal,
+    onCancel(listener) {
+      if (this.cancelled) listener();
+      else listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    cancel() {
+      if (this.cancelled) return;
+      this.cancelled = true;
+      controller.abort();
+      for (const listener of [...listeners]) listener();
+      listeners.clear();
+    },
+  };
+}
+
+function pumpWorkingSymbolScans() {
+  // Cancelled waiters are physically removed even while both slots are occupied. Leaving
+  // settled closures behind a busy head would turn repeated cancellation into a small but
+  // unbounded queue until a slow filesystem call finally returned.
+  for (let index = workingSymbolGlobalWaiters.length - 1; index >= 0; index--) {
+    const waiter = workingSymbolGlobalWaiters[index];
+    if (!waiter.settled && !waiter.token.cancelled) continue;
+    workingSymbolGlobalWaiters.splice(index, 1);
+    if (!waiter.settled) { waiter.settled = true; waiter.resolve(null); }
+  }
+  while (workingSymbolActiveScans < WORKING_SYMBOL_ACTIVE_LIMIT && workingSymbolGlobalWaiters.length) {
+    const waiter = workingSymbolGlobalWaiters.shift();
+    if (waiter.settled || waiter.token.cancelled) {
+      if (!waiter.settled) { waiter.settled = true; waiter.resolve(null); }
+      continue;
+    }
+    waiter.settled = true;
+    waiter.stopListening();
+    workingSymbolActiveScans++;
+    let released = false;
+    waiter.resolve(() => {
+      if (released) return;
+      released = true;
+      workingSymbolActiveScans--;
+      pumpWorkingSymbolScans();
+    });
+  }
+}
+
+function acquireWorkingSymbolScan(token) {
+  if (token.cancelled) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const waiter = { token, resolve, settled: false, stopListening: () => {} };
+    waiter.stopListening = token.onCancel(() => {
+      if (waiter.settled) return;
+      waiter.settled = true;
+      const index = workingSymbolGlobalWaiters.indexOf(waiter);
+      if (index >= 0) workingSymbolGlobalWaiters.splice(index, 1);
+      waiter.stopListening();
+      resolve(null);
+      pumpWorkingSymbolScans();
+    });
+    workingSymbolGlobalWaiters.push(waiter);
+    pumpWorkingSymbolScans();
+  });
+}
+
+/** One running search and only the newest pending request per repository. Superseded pending
+ * payloads resolve immediately, so a burst cannot retain many editor strings while waiting. */
+function scheduleWorkingSymbolSearch(repo, symbol, task) {
+  const key = workingSymbolCacheKey(repo);
+  let state = workingSymbolSearchQueues.get(key);
+  if (!state) {
+    state = { running: false, scheduled: false, activeToken: null, pending: null };
+    workingSymbolSearchQueues.set(key, state);
+  }
+  return new Promise((resolve, reject) => {
+    if (state.pending) {
+      const stale = state.pending;
+      state.pending = null;
+      stale.task = null;
+      stale.resolve(cancelledWorkingSymbol(stale.symbol));
+    }
+    if (state.activeToken) state.activeToken.cancel();
+    state.pending = { symbol, task, resolve, reject };
+    if (state.running || state.scheduled) return;
+    state.scheduled = true;
+    queueMicrotask(async () => {
+      state.scheduled = false;
+      if (state.running) return;
+      state.running = true;
+      try {
+        while (state.pending) {
+          const job = state.pending;
+          state.pending = null;
+          const token = workingSymbolToken();
+          state.activeToken = token;
+          try {
+            const release = await acquireWorkingSymbolScan(token);
+            if (!release) job.resolve(cancelledWorkingSymbol(job.symbol));
+            else {
+              try { job.resolve(await job.task(() => token.cancelled, token.signal)); }
+              finally { release(); }
+            }
+          } catch (err) {
+            job.reject(err);
+          } finally {
+            job.task = null;
+            if (state.activeToken === token) state.activeToken = null;
+          }
+        }
+      } finally {
+        state.running = false;
+        if (workingSymbolSearchQueues.get(key) === state) workingSymbolSearchQueues.delete(key);
+      }
+    });
+  });
+}
+
+function cancelWorkingSymbolSearch(repo) {
+  const key = workingSymbolCacheKey(repo);
+  const state = workingSymbolSearchQueues.get(key);
+  if (!state) return { ok: true, cancelled: false };
+  let cancelled = false;
+  if (state.pending) {
+    const stale = state.pending;
+    state.pending = null;
+    stale.task = null;
+    stale.resolve(cancelledWorkingSymbol(stale.symbol));
+    cancelled = true;
+  }
+  if (state.activeToken) {
+    state.activeToken.cancel();
+    cancelled = true;
+  }
+  return { ok: true, cancelled };
+}
 
 function workingDefinitionPrefix(prefix, symbol, file, knownTypes) {
   let value = String(prefix || '').trim();
@@ -1346,31 +1841,71 @@ function workingSymbolCacheKey(realPath) {
 function cachedWorkingDefinitions(resolved) {
   const key = workingSymbolCacheKey(resolved.realTarget);
   const entry = workingSymbolCache.get(key);
-  if (!entry || entry.size !== resolved.stat.size || entry.mtimeMs !== resolved.stat.mtimeMs ||
-      entry.ctimeMs !== resolved.stat.ctimeMs) return null;
+  if (!entry) return null;
+  if (entry.size !== resolved.stat.size || entry.mtimeMs !== resolved.stat.mtimeMs ||
+      entry.ctimeMs !== resolved.stat.ctimeMs) {
+    workingSymbolCache.delete(key);
+    return null;
+  }
   workingSymbolCache.delete(key);
   workingSymbolCache.set(key, entry);
+  entry.definitions.snapshot = entry.snapshot || '';
   return entry.definitions;
 }
 
-function rememberWorkingDefinitions(resolved, stat, definitions) {
+function pinWorkingSymbolCacheKey(budget, key) {
+  if (!budget || budget.pinnedCacheKeys.has(key)) return;
+  budget.pinnedCacheKeys.add(key);
+  workingSymbolCachePins.set(key, (workingSymbolCachePins.get(key) || 0) + 1);
+}
+
+function pinWorkingSymbolCandidates(repo, files, budget) {
+  const candidates = new Set(files.map((file) =>
+    workingSymbolCacheKey(path.resolve(repo, file))));
+  for (const [key, entry] of workingSymbolCache) {
+    if (candidates.has(entry.targetKey)) pinWorkingSymbolCacheKey(budget, key);
+  }
+}
+
+function releaseWorkingSymbolCachePins(budget) {
+  for (const key of budget.pinnedCacheKeys) {
+    const count = (workingSymbolCachePins.get(key) || 0) - 1;
+    if (count > 0) workingSymbolCachePins.set(key, count);
+    else workingSymbolCachePins.delete(key);
+  }
+  budget.pinnedCacheKeys.clear();
+}
+
+function rememberWorkingDefinitions(resolved, stat, definitions, budget) {
   const key = workingSymbolCacheKey(resolved.realTarget);
-  workingSymbolCache.delete(key);
+  const existed = workingSymbolCache.delete(key);
+  if (!existed && workingSymbolCache.size >= WORKING_SYMBOL_CACHE_LIMIT) {
+    let victim = '';
+    for (const candidate of workingSymbolCache.keys()) {
+      if (!workingSymbolCachePins.has(candidate)) { victim = candidate; break; }
+    }
+    // A bulk scan must not evict the useful entries it is about to revisit. The new index is
+    // still used for this answer; it simply is not admitted when every cache slot is pinned.
+    if (!victim) return;
+    workingSymbolCache.delete(victim);
+  }
   workingSymbolCache.set(key, {
     size: stat.size,
     mtimeMs: stat.mtimeMs,
     ctimeMs: stat.ctimeMs,
+    targetKey: workingSymbolCacheKey(resolved.target),
+    snapshot: definitions.snapshot || '',
     definitions,
   });
-  while (workingSymbolCache.size > WORKING_SYMBOL_CACHE_LIMIT) {
-    workingSymbolCache.delete(workingSymbolCache.keys().next().value);
-  }
+  pinWorkingSymbolCacheKey(budget, key);
 }
 
-async function definitionsForWorkingFile(repo, file, budget) {
-  const resolved = await resolveWorkingFile(repo, file);
+async function definitionsForWorkingFile(repo, file, budget, cancelled, resolveContext, signal) {
+  const resolved = await resolveWorkingFile(repo, file, resolveContext);
   if (!resolved.ok) return [];
+  if (cancelled()) return [];
   if (resolved.stat.size > WORKING_SYMBOL_FILE_BYTES) {
+    workingSymbolCache.delete(workingSymbolCacheKey(resolved.realTarget));
     budget.limited = true;
     return [];
   }
@@ -1387,11 +1922,13 @@ async function definitionsForWorkingFile(repo, file, budget) {
   let buf;
   let stat;
   try {
-    buf = await fsp.readFile(resolved.realTarget);
+    buf = await fsp.readFile(resolved.realTarget, { signal });
+    if (cancelled()) return [];
     stat = await fsp.stat(resolved.realTarget);
   } catch {
     return [];
   }
+  if (cancelled()) return [];
   if (buf.length > WORKING_SYMBOL_FILE_BYTES || buf.includes(0)) return [];
   const body = buf.length >= UTF8_BOM.length && buf.subarray(0, UTF8_BOM.length).equals(UTF8_BOM)
     ? buf.subarray(UTF8_BOM.length)
@@ -1402,7 +1939,9 @@ async function definitionsForWorkingFile(repo, file, budget) {
   } catch {
     return [];
   }
+  if (cancelled()) return [];
   const definitions = collectCsharpDefinitions(text, resolved.path);
+  definitions.snapshot = workingFileSnapshot(buf);
   if (definitions.truncated) budget.limited = true;
   // Cache only an index and only when the bytes still match the metadata we just observed.
   // A write racing this read still produces a usable one-shot answer but never a stale cache.
@@ -1410,13 +1949,13 @@ async function definitionsForWorkingFile(repo, file, budget) {
       stat.size === resolved.stat.size &&
       stat.mtimeMs === resolved.stat.mtimeMs &&
       stat.ctimeMs === resolved.stat.ctimeMs) {
-    rememberWorkingDefinitions(resolved, stat, definitions);
+    rememberWorkingDefinitions(resolved, stat, definitions, budget);
   }
   return definitions;
 }
 
 async function findWorkingSymbol(repo, symbol, files, {
-  currentFile = '', currentText, scopeLimited = false,
+  currentFile = '', currentText, expectedSnapshot = '', scopeLimited = false,
 } = {}) {
   if (!WORKING_SYMBOL_NAME_RE.test(String(symbol || ''))) {
     return { ok: false, code: 'INVALID_SYMBOL', matches: [], scanned: 0 };
@@ -1432,67 +1971,90 @@ async function findWorkingSymbol(repo, symbol, files, {
     unique.push(candidate);
     if (unique.length >= WORKING_SYMBOL_FILE_LIMIT) break;
   }
-  const searchKey = workingSymbolCacheKey(repo);
-  const searchEpoch = ++workingSymbolSearchEpoch;
-  workingSymbolSearchEpochs.delete(searchKey);
-  workingSymbolSearchEpochs.set(searchKey, searchEpoch);
-  while (workingSymbolSearchEpochs.size > 64) {
-    workingSymbolSearchEpochs.delete(workingSymbolSearchEpochs.keys().next().value);
-  }
-  const cancelled = () => workingSymbolSearchEpochs.get(searchKey) !== searchEpoch;
-  const matches = [];
-  const budget = { bytes: 0, limited: !!scopeLimited || input.length > unique.length };
-  let scanned = 0;
-  const currentKey = process.platform === 'win32'
-    ? String(currentFile || '').toLowerCase()
-    : String(currentFile || '');
-  const currentIndex = unique.findIndex((file) =>
-    (process.platform === 'win32' ? file.toLowerCase() : file) === currentKey);
-  if (currentIndex >= 0) {
-    const [safeCurrent] = unique.splice(currentIndex, 1);
-    const bytes = typeof currentText === 'string' ? Buffer.byteLength(currentText, 'utf8') : Infinity;
-    if (typeof currentText === 'string' && bytes <= WORKING_SYMBOL_FILE_BYTES && !currentText.includes('\0')) {
-      const resolved = await resolveWorkingFile(repo, safeCurrent);
-      if (resolved.ok) {
-        scanned++;
-        budget.bytes += bytes;
-        const currentDefinitions = collectCsharpDefinitions(currentText, resolved.path);
-        if (currentDefinitions.truncated) budget.limited = true;
-        for (const definition of currentDefinitions) {
-          if (definition.symbol === symbol) matches.push(definition);
-          if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+  return scheduleWorkingSymbolSearch(repo, symbol, async (cancelled, signal) => {
+    const matches = [];
+    const budget = {
+      bytes: 0,
+      limited: !!scopeLimited || input.length > unique.length,
+      pinnedCacheKeys: new Set(),
+    };
+    const resolveContext = {};
+    let scanned = 0;
+    pinWorkingSymbolCandidates(repo, unique, budget);
+    try {
+      if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+      const currentKey = process.platform === 'win32'
+        ? String(currentFile || '').toLowerCase()
+        : String(currentFile || '');
+      const currentIndex = unique.findIndex((file) =>
+        (process.platform === 'win32' ? file.toLowerCase() : file) === currentKey);
+      if (currentIndex >= 0) {
+        const [safeCurrent] = unique.splice(currentIndex, 1);
+        if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+        const bytes = typeof currentText === 'string' ? Buffer.byteLength(currentText, 'utf8') : Infinity;
+        if (typeof currentText === 'string' && bytes <= WORKING_SYMBOL_FILE_BYTES && !currentText.includes('\0')) {
+          const resolved = await resolveWorkingFile(repo, safeCurrent, resolveContext);
+          if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+          if (resolved.ok) {
+            scanned++;
+            budget.bytes += bytes;
+            const currentDefinitions = collectCsharpDefinitions(currentText, resolved.path);
+            if (currentDefinitions.truncated) budget.limited = true;
+            for (const definition of currentDefinitions) {
+              if (definition.symbol === symbol) matches.push(definition);
+              if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+            }
+          }
+        } else if (typeof currentText !== 'string' &&
+          /^sha256:[a-f0-9]{64}$/.test(String(expectedSnapshot || ''))) {
+          const currentDefinitions = await definitionsForWorkingFile(
+            repo, safeCurrent, budget, cancelled, resolveContext, signal).catch(() => []);
+          if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+          scanned++;
+          if (currentDefinitions.snapshot === expectedSnapshot) {
+            for (const definition of currentDefinitions) {
+              if (definition.symbol === symbol) matches.push(definition);
+              if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+            }
+          } else {
+            // The clean textarea belongs to the snapshot it opened. If Unity/Rider changed
+            // the disk file meanwhile, never apply new disk coordinates to the old buffer.
+            budget.limited = true;
+          }
+        } else {
+          budget.limited = true;
         }
       }
-    } else {
-      budget.limited = true;
-    }
-  }
-  if (cancelled()) return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
-  const concurrency = 6;
-  for (let offset = 0; offset < unique.length && matches.length < WORKING_SYMBOL_MATCH_LIMIT; offset += concurrency) {
-    if (cancelled()) return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
-    const batch = unique.slice(offset, offset + concurrency);
-    const definitions = await Promise.all(batch.map((file) =>
-      definitionsForWorkingFile(repo, file, budget).catch(() => [])));
-    if (cancelled()) return { ok: true, symbol, matches: [], scanned, limited: true, cancelled: true };
-    scanned += batch.length;
-    for (const list of definitions) {
-      for (const definition of list) {
-        if (definition.symbol === symbol) matches.push(definition);
-        if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+      if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+      const concurrency = 6;
+      for (let offset = 0; offset < unique.length && matches.length < WORKING_SYMBOL_MATCH_LIMIT; offset += concurrency) {
+        if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+        const batch = unique.slice(offset, offset + concurrency);
+        const definitions = await Promise.all(batch.map((file) =>
+          definitionsForWorkingFile(repo, file, budget, cancelled, resolveContext, signal).catch(() => [])));
+        if (cancelled()) return cancelledWorkingSymbol(symbol, scanned);
+        scanned += batch.length;
+        for (const list of definitions) {
+          for (const definition of list) {
+            if (definition.symbol === symbol) matches.push(definition);
+            if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+          }
+          if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+        }
+        // Give Electron's main loop a turn between disk batches so window events stay prompt.
+        if (offset + concurrency < unique.length) await new Promise((resolve) => setImmediate(resolve));
       }
-      if (matches.length >= WORKING_SYMBOL_MATCH_LIMIT) break;
+      return {
+        ok: true,
+        symbol,
+        matches,
+        scanned,
+        limited: budget.limited || matches.length >= WORKING_SYMBOL_MATCH_LIMIT,
+      };
+    } finally {
+      releaseWorkingSymbolCachePins(budget);
     }
-    // Give Electron's main loop a turn between disk batches so window events stay prompt.
-    if (offset + concurrency < unique.length) await new Promise((resolve) => setImmediate(resolve));
-  }
-  return {
-    ok: true,
-    symbol,
-    matches,
-    scanned,
-    limited: budget.limited || matches.length >= WORKING_SYMBOL_MATCH_LIMIT,
-  };
+  });
 }
 
 function encodeWorkingFile(text, eol, bom) {
@@ -2044,20 +2606,22 @@ async function conflictInfo(repo, file) {
  * conflicted state that looks resolved on screen, and the next commit refuses with a message
  * nobody connects to the button they just pressed.
  */
-async function resolveConflict(repo, file, side) {
+const CONFLICT_SIDE_MISSING_RE = /\bdoes not have (?:our|their) version\b/i;
+
+async function resolveConflict(repo, file, side, opts = {}) {
   if (!file || (side !== 'mine' && side !== 'server')) return { ok: false, error: 'bad request' };
   const flag = sideFlag(repo, side);
-  let r = await runGit(repo, ['checkout', flag, '--', file]);
-  if (r.code !== 0) {
+  const r = await runGitMut(repo, ['checkout', flag, '--', file], opts);
+  if (!r.ok) {
+    // An index.lock, ACL failure or ordinary checkout error is not evidence that this side
+    // deleted the path. Falling through to `git rm` for any of those can erase a live file.
+    if (!CONFLICT_SIDE_MISSING_RE.test(String(r.stderr || ''))) return r;
     // Deleted on the side being taken: there is no content to check out, so the resolution is
     // the deletion itself.
-    const rm = await runGit(repo, ['rm', '-f', '--', file]);
-    if (rm.code !== 0) return { ok: false, error: (r.stderr || rm.stderr || '').trim() };
-    return { ok: true, deleted: true };
+    const rm = await runGitMut(repo, ['rm', '-f', '--', file], opts);
+    return rm.ok ? { ...rm, deleted: true } : rm;
   }
-  const add = await runGit(repo, ['add', '--', file]);
-  if (add.code !== 0) return { ok: false, error: (add.stderr || '').trim() };
-  return { ok: true };
+  return runGitMut(repo, ['add', '--', file], opts);
 }
 
 async function deleteRemoteBranch(repo, remote, branch) {
@@ -3069,17 +3633,23 @@ async function unstageSelectedLines(repo, diffText, selections, opts = {}) {
  * The patch is fed on stdin and is always bounded/cancellable like every other git job.
  */
 async function applyPatch(repo, patch, opts = {}) {
-  const delays = Array.isArray(opts.indexLockRetryDelays)
+  const customDelays = Array.isArray(opts.indexLockRetryDelays);
+  const delays = customDelays
     ? opts.indexLockRetryDelays.filter((n) => Number.isFinite(n) && n >= 0).slice(0, 20)
     : INDEX_LOCK_RETRY_DELAYS;
   let attempts = 1;
   let waitedMs = 0;
   let r = await applyPatchOnce(repo, patch, opts);
-  for (let i = 0; i < delays.length && !r.ok && INDEX_LOCK_RE.test(r.stderr || ''); i++) {
-    if (!(await cancellableSleep(delays[i], opts.signal))) {
+  if (!r.ok && isIndexLockContention(r.stderr)) {
+    const observed = annotateIndexLockFailure(repo, r, attempts, waitedMs);
+    if (observed && observed.cleanupEligible) return observed;
+  }
+  for (let i = 0; i < delays.length && !r.ok && isIndexLockContention(r.stderr); i++) {
+    const waitMs = indexLockRetryDelay(delays[i], !customDelays);
+    if (!(await cancellableSleep(waitMs, opts.signal))) {
       return cancelledResult('abort', opts.timeoutMs || GIT_TIMEOUTS.patch);
     }
-    waitedMs += delays[i];
+    waitedMs += waitMs;
     attempts++;
     r = await applyPatchOnce(repo, patch, opts);
   }
@@ -3099,7 +3669,7 @@ function applyPatchOnce(repo, patch, {
       cwd: repo,
       windowsHide: true,
       detached: process.platform !== 'win32',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' },
     });
     const control = controlProcess(ch, { timeoutMs: deadline, signal });
     let err = '';
@@ -3165,6 +3735,7 @@ module.exports = {
   fullFile,
   readWorkingFile,
   findWorkingSymbol,
+  cancelWorkingSymbolSearch,
   writeWorkingFile,
   WORKING_FILE_MAX_BYTES,
   WORKING_FILE_MAX_LINES,
@@ -3178,6 +3749,9 @@ module.exports = {
   blobBase64,
   stage,
   unstage,
+  recoverIndexLock,
+  INDEX_LOCK_STALE_MS,
+  isIndexLockContention,
   commit,
   fetch,
   pull,
