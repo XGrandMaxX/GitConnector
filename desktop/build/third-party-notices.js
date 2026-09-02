@@ -21,27 +21,42 @@ const path = require('path');
 const DESKTOP = path.join(__dirname, '..');
 const LICENSE_NAMES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENCE.md', 'license', 'license.md'];
 
+/** Resolve exactly as Node would, but never escape the desktop dependency tree. */
+function resolveDependency(dir, name, root = DESKTOP) {
+  const boundary = path.resolve(root);
+  let current = path.resolve(dir);
+  for (;;) {
+    // Node skips appending a second node_modules component while walking upwards.
+    if (path.basename(current) !== 'node_modules') {
+      const candidate = path.join(current, 'node_modules', name);
+      if (fs.existsSync(path.join(candidate, 'package.json'))) return fs.realpathSync(candidate);
+    }
+    if (current === boundary) break;
+    const parent = path.dirname(current);
+    const rel = path.relative(boundary, parent);
+    if (parent === current || rel === '..' || rel.startsWith('..' + path.sep)) break;
+    current = parent;
+  }
+  return null;
+}
+
 /** Production dependencies, transitively - the set that electron-builder packs. */
-function productionTree() {
+function productionTree(root = DESKTOP) {
   const seen = new Map();
   const visit = (dir) => {
     let pkg;
     try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { return; }
     for (const name of Object.keys(pkg.dependencies || {})) {
-      if (seen.has(name)) continue;
-      // npm hoists, so a package may sit at the top level rather than beside its parent.
-      const candidates = [
-        path.join(dir, 'node_modules', name),
-        path.join(DESKTOP, 'node_modules', name),
-      ];
-      const found = candidates.find((p) => fs.existsSync(path.join(p, 'package.json')));
+      const found = resolveDependency(dir, name, root);
       if (!found) continue;
-      seen.set(name, found);
+      // Key by physical package, not package name: two runtime versions carry two notices.
+      if (seen.has(found)) continue;
+      seen.set(found, { name, dir: found });
       visit(found);
     }
   };
-  visit(DESKTOP);
-  return seen;
+  visit(root);
+  return [...seen.values()];
 }
 
 function noticeFor(name, dir) {
@@ -58,11 +73,10 @@ function noticeFor(name, dir) {
   return { name, version: pkg.version || '', licenseName, text, homepage: pkg.homepage || '' };
 }
 
-function build() {
-  const tree = productionTree();
-  const entries = [...tree.entries()]
-    .map(([name, dir]) => noticeFor(name, dir))
-    .sort((a, b) => a.name.localeCompare(b.name));
+function build(root = DESKTOP) {
+  const entries = productionTree(root)
+    .map(({ name, dir }) => noticeFor(name, dir))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 
   const missing = entries.filter((e) => !e.text);
   const out = [
@@ -89,7 +103,7 @@ function build() {
   return { text: out.join('\n'), entries, missing };
 }
 
-module.exports = { build, productionTree };
+module.exports = { build, productionTree, resolveDependency };
 
 if (require.main === module) {
   const { text, entries, missing } = build();
@@ -97,6 +111,7 @@ if (require.main === module) {
   fs.writeFileSync(dest, text);
   console.log(`third-party notices: ${entries.length} package(s) -> ${path.relative(DESKTOP, dest)}`);
   if (missing.length) {
-    console.log('  no licence text found for: ' + missing.map((m) => m.name).join(', '));
+    console.error('  no licence text found for: ' + missing.map((m) => `${m.name}@${m.version}`).join(', '));
+    process.exitCode = 1;
   }
 }

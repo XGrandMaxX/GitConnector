@@ -207,6 +207,21 @@ function feedIdentity(urlValue) {
   };
 }
 
+/** Refuse to distribute a proprietary build whose legal owner is still a template. */
+function assertReleaseLicense(root = ROOT) {
+  const file = path.join(root, 'LICENSE');
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch { throw new Error('LICENSE is missing; refusing to publish a build without its terms'); }
+  if (/<COPYRIGHT HOLDER>/i.test(text) || !/^Copyright \(c\) \d{4} .+\. All rights reserved\.$/m.test(text)) {
+    throw new Error(
+      'LICENSE does not name the copyright holder. Replace <COPYRIGHT HOLDER> with the exact ' +
+      'person or legal entity before publishing.'
+    );
+  }
+  return text;
+}
+
 /** Bind a channel document to the installer and source facts already verified locally. */
 function assertFeedBinding(textValue, expected) {
   const text = String(textValue || '');
@@ -554,6 +569,7 @@ async function main() {
   if (!version) die('usage: npm run ship -- <version>    e.g. npm run ship -- 0.12.0');
 
   step(1, 'Preflight');
+  assertReleaseLicense();
   const token = process.env.GITLAB_DIST_TOKEN;
   const readToken = process.env.GITLAB_DIST_READ_TOKEN;
   // Check the SHAPE before spending a network call on it: the most common failure is
@@ -980,7 +996,7 @@ if (require.main === module) main().catch((err) => {
 module.exports = {
   statusPath, sourceIdentity, feedIdentity, assertFeedBinding, assertGeneratedAssets,
   sanitizedChildEnv, verifyRetainedArtifacts, assertReleaseOrigin, assertReleaseBaseline,
-  assertVersionOnlyMetadata,
+  assertVersionOnlyMetadata, assertReleaseLicense,
   prepareSourceProvenance, publishSourceBranch, publishSourceTag, publishSourceProvenance,
   acquireReleaseLease, assertReleaseLease, releaseReleaseLease, assertRemoteReleaseHead,
   RELEASE_COMMIT_PATHS, RELEASE_BRANCH, RELEASE_SOURCE_ID, RELEASE_FEED, RELEASE_LEASE_REF,
