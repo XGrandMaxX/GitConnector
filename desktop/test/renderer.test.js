@@ -36,6 +36,7 @@ const MAIN = fs.readFileSync(path.join(R, '..', 'main', 'main.js'), 'utf8');
 const GIT_SERVICE = fs.readFileSync(path.join(R, '..', 'main', 'git-service.js'), 'utf8');
 const IPC = fs.readFileSync(path.join(R, '..', 'main', 'ipc.js'), 'utf8');
 const I18N = fs.readFileSync(path.join(R, 'i18n.js'), 'utf8');
+const SUBJECT_SEARCH = fs.readFileSync(path.join(R, 'subject-search.js'), 'utf8');
 const SHIP = fs.readFileSync(path.join(R, '..', '..', 'build', 'ship.js'), 'utf8');
 // Comments are stripped first: a note like `/* darker than --red: 4.5:1 */` otherwise
 // parses as a declaration and swallows the real one that follows it.
@@ -85,6 +86,22 @@ check('filesystem saves use the local overview fast path',
 check('history loads are deduplicated by source refs',
   /historyLoadedSig\.has\(repo\)[\s\S]{0,180}?historyLoadedSig\.get\(repo\) === refsSig/.test(APP) &&
   /historyJobs\.get\(repo\)/.test(APP));
+check('commit-name suggestions and history use one bounded semantic search module',
+  HTML.indexOf('src="subject-search.js"') >= 0 &&
+  HTML.indexOf('src="subject-search.js"') < HTML.indexOf('src="app.js"') &&
+  /SubjectSearch\.analyze/.test(APP) && /SubjectSearch\.suggest/.test(APP) &&
+  /SubjectSearch\.match/.test(APP) && /fuzzyCandidates:\s*64/.test(SUBJECT_SEARCH));
+check('commit-name history cache is bounded, shares in-flight work and rejects stale paints',
+  /MAX_SUBJECT_REPOS\s*=\s*8/.test(APP) && /subjectJobs\.has\(repo\)/.test(APP) &&
+  /seq !== subjectHintSeq \|\| state\.repo !== forRepo \|\| input\.value !== typed/.test(APP));
+check('commit-name combobox exposes its list and live verdict accessibly',
+  /id="commit-subject"[^>]+role="combobox"[^>]+aria-controls="subject-sugg"/.test(HTML) &&
+  /id="subject-sugg"[^>]+role="listbox"/.test(HTML) &&
+  /id="subject-hint"[^>]+role="status"[^>]+aria-live="polite"/.test(HTML) &&
+  /aria-activedescendant/.test(APP));
+check('opening commit search deepens the local window without slowing ordinary history',
+  /wantedLimit = commitSearch\.open \? 2000 : 300/.test(APP) &&
+  /loadHistoryInner\(wantedLimit\)/.test(APP));
 check('Stage / Unstage move feedback survives the list refresh',
   /runStageFiles[\s\S]{0,1800}?refreshActive[\s\S]{0,1000}?queueStageMoveHighlight\(true,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
   /runUnstageFiles[\s\S]{0,1500}?refreshActive[\s\S]{0,900}?queueStageMoveHighlight\(false,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&

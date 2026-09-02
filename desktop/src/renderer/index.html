@@ -170,14 +170,14 @@
                        A good name says so with a tick and no words; the row below appears only
                        when there is something to act on. -->
                   <div class="subject-wrap">
-                    <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" />
-                    <span id="subject-badge" class="subject-badge hidden"></span>
+                    <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" role="combobox" aria-autocomplete="list" aria-controls="subject-sugg" aria-expanded="false" data-i18n-aria-label="commit.name" />
+                    <span id="subject-badge" class="subject-badge hidden" aria-hidden="true"></span>
                     <!-- Recent commit names that match what is being typed. Naming a commit is
                          mostly recalling how the last one was named, and the answer is already
                          in the history - so it is offered instead of remembered. -->
-                    <div id="subject-sugg" class="subject-sugg hidden"></div>
+                    <div id="subject-sugg" class="subject-sugg hidden" role="listbox" data-i18n-aria-label="commit.suggestionsLabel"></div>
                   </div>
-                  <div id="subject-hint" class="subject-hint hidden"></div>
+                  <div id="subject-hint" class="subject-hint hidden" role="status" aria-live="polite"></div>
                   <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>
                   <div class="commit-actions">
                     <label class="amend"><input type="checkbox" id="amend" /> <span data-i18n="ui.amend">Amend</span></label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled." data-i18n-title="tip.amend">!</span>
@@ -243,16 +243,16 @@
             <!-- Ctrl+F: search the whole history at once. Floats over the list so it costs no
                  layout, and highlights matches in place rather than filtering rows away. -->
             <div id="commit-search" class="csearch hidden">
-              <span class="csearch-ico">⌕</span>
+              <span class="csearch-ico" aria-hidden="true">⌕</span>
               <input id="csearch-input" type="text" spellcheck="false" autocomplete="off"
-                     data-i18n-placeholder="search.commitsPh" placeholder="Search commits…" />
-              <span id="csearch-count" class="csearch-count"></span>
+                     data-i18n-placeholder="search.commitsPh" data-i18n-aria-label="search.commitsLabel" placeholder="Search commits…" />
+              <span id="csearch-count" class="csearch-count" role="status" aria-live="polite" aria-atomic="true"></span>
               <label class="csearch-fuzzy" title="Also show near matches" data-i18n-title="search.similarTip">
-                <input type="checkbox" id="csearch-fuzzy" checked /> <span>~</span>
+                <input type="checkbox" id="csearch-fuzzy" checked data-i18n-aria-label="search.similarLabel" /> <span aria-hidden="true">~</span>
               </label>
-              <button id="csearch-prev" class="csearch-btn" title="Previous (Shift+Enter)" data-i18n-title="search.prev">↑</button>
-              <button id="csearch-next" class="csearch-btn" title="Next (Enter)" data-i18n-title="search.next">↓</button>
-              <button id="csearch-close" class="csearch-btn" title="Close (Esc)" data-i18n-title="search.close">✕</button>
+              <button id="csearch-prev" class="csearch-btn" title="Previous (Shift+Enter)" data-i18n-title="search.prev" data-i18n-aria-label="search.prev">↑</button>
+              <button id="csearch-next" class="csearch-btn" title="Next (Enter)" data-i18n-title="search.next" data-i18n-aria-label="search.next">↓</button>
+              <button id="csearch-close" class="csearch-btn" title="Close (Esc)" data-i18n-title="search.close" data-i18n-aria-label="search.close">✕</button>
             </div>
             <div class="history-top" id="history-top">
               <table class="commit-table">
@@ -1029,8 +1029,9 @@
         </div>
       </div>
     </div>
-    <!-- Before app.js: t() is used while the renderer is defining its own helpers. -->
+    <!-- Before app.js: t() and SubjectSearch are used while the renderer defines helpers. -->
     <script src="i18n.js"></script>
+    <script src="subject-search.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

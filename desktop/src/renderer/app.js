@@ -623,6 +623,11 @@ function applyLanguage(lang) {
   if (fileEditorState.open) scheduleFileEditorStatus();
   if (state.view === 'radar') renderTeamRadar();
   if (state.view === 'coord') renderConflictForecast();
+  // This panel is renderer-owned, including its explanation of related/implicit series.
+  // Repaint it as part of the same language switch so it never stays half translated.
+  if (state.repo && $('commit-subject') && $('commit-subject').value) {
+    renderSubjectHint().catch(() => {});
+  }
   if (!$('whatsnew-modal').classList.contains('hidden')) openWhatsNew();
 }
 
@@ -1104,7 +1109,9 @@ function dropRepoCaches(repo) {
   forecastCache.delete(repo);
   forecastJobs.delete(repo);
   if (typeof historyLoadedSig !== 'undefined') historyLoadedSig.delete(repo);
+  if (typeof historyLoadedLimit !== 'undefined') historyLoadedLimit.delete(repo);
   if (typeof historyJobs !== 'undefined') historyJobs.delete(repo);
+  if (typeof historyJobLimits !== 'undefined') historyJobLimits.delete(repo);
 }
 
 function repositoryAccessDenied(overview = state.overview) {
@@ -1340,7 +1347,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
     renderSidebarBranches().catch(() => {});
     // A pull or a teammate's push can bring in the very name being typed, so the list the
     // hint checks against is re-read whenever the refs move.
-    subjectCache.delete(state.repo);
+    invalidateSubjects(state.repo);
   }
   // Cached refs do not move when repository access is revoked or restored, so refsSig
   // alone cannot repaint this transition. Redraw from the existing model immediately.
@@ -2816,8 +2823,13 @@ function wireCommitTabs() {
     // rare input stack that reports no code.
     const isF = e.code === 'KeyF' || (!e.code && (e.key === 'f' || e.key === 'F'));
     if ((e.ctrlKey || e.metaKey) && isF && !e.shiftKey && !e.altKey) {
+      if (state.view !== 'history') return;
       if (!$('setup-gate').classList.contains('hidden')) return;
       if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      const tag = (e.target && e.target.tagName || '').toLowerCase();
+      const editing = tag === 'input' || tag === 'textarea' ||
+        (e.target && e.target.isContentEditable);
+      if (editing && e.target !== $('csearch-input')) return;
       e.preventDefault();
       openCommitSearch();
       return;
@@ -5556,8 +5568,11 @@ async function doCommit() {
       $('amend').checked = false;
       saveDraft(); // the draft is spent - it is a commit now
       $('subject-hint').classList.add('hidden');
+      $('subject-badge').classList.add('hidden');
+      subjectHintSeq++;
+      closeSuggestions();
       // The name just used is now taken; the next one must be checked against it.
-      subjectCache.delete(state.repo);
+      invalidateSubjects(state.repo);
       await refreshActive();
     }
   });
@@ -5787,22 +5802,35 @@ async function loadHistory(showLoad) {
   if (!state.repo) return;
   const repo = state.repo;
   const refsSig = (state.overview && state.overview.refsSig) || '';
+  const wantedLimit = commitSearch.open ? 2000 : 300;
   // The poll and setView used to launch the same four Git reads back-to-back. Reuse a
   // completed result while source refs are unchanged, and let concurrent callers share one
   // in-flight Promise. Coordination heartbeats are filtered out of refsSig in main.
-  if (historyStateRepo === repo && historyLoadedSig.has(repo) && historyLoadedSig.get(repo) === refsSig) {
+  if (historyStateRepo === repo && historyLoadedSig.has(repo) && historyLoadedSig.get(repo) === refsSig &&
+      (historyLoadedLimit.get(repo) || 0) >= wantedLimit) {
     return;
   }
   let job = historyJobs.get(repo);
+  // If opening search races the ordinary 300-row history load, let that single Git process
+  // finish and then deepen it. Starting 300 and 2000 simultaneously costs more and lets the
+  // smaller response win the screen by timing alone.
+  if (job && (historyJobLimits.get(repo) || 0) < wantedLimit) {
+    try { await job; } catch { /* the retry below reports its own error */ }
+    return loadHistory(showLoad);
+  }
   const ownsJob = !job;
   if (!job) {
-    job = loadHistoryInner().then((applied) => {
-      if (applied) rememberHistorySignature(repo, refsSig);
+    job = loadHistoryInner(wantedLimit).then((applied) => {
+      if (applied) rememberHistorySignature(repo, refsSig, wantedLimit);
       return applied;
     }).finally(() => {
-      if (historyJobs.get(repo) === job) historyJobs.delete(repo);
+      if (historyJobs.get(repo) === job) {
+        historyJobs.delete(repo);
+        historyJobLimits.delete(repo);
+      }
     });
     historyJobs.set(repo, job);
+    historyJobLimits.set(repo, wantedLimit);
   }
   if (showLoad && ownsJob) showLoading(true, 'Loading history…');
   try {
@@ -5831,14 +5859,20 @@ async function loadHistory(showLoad) {
 let historySeq = 0;
 let historyStateRepo = null;
 const historyLoadedSig = new Map();
+const historyLoadedLimit = new Map();
 const historyJobs = new Map();
+const historyJobLimits = new Map();
 const MAX_HISTORY_REPOS = 24;
 
-function rememberHistorySignature(repo, sig) {
+function rememberHistorySignature(repo, sig, limit = 300) {
   historyLoadedSig.delete(repo);
   historyLoadedSig.set(repo, sig);
+  historyLoadedLimit.delete(repo);
+  historyLoadedLimit.set(repo, limit);
   while (historyLoadedSig.size > MAX_HISTORY_REPOS) {
-    historyLoadedSig.delete(historyLoadedSig.keys().next().value);
+    const oldest = historyLoadedSig.keys().next().value;
+    historyLoadedSig.delete(oldest);
+    historyLoadedLimit.delete(oldest);
   }
 }
 /**
@@ -5886,6 +5920,12 @@ function editDistance(a, b, limit) {
  * @returns {{state:'empty'|'free'|'taken', suggestion:?string, near:number[], num:?number}}
  */
 function commitNameCheck(subject, subjects) {
+  // One parser powers the field, its dropdown and Ctrl+F. Keeping the old implementation
+  // below as a defensive fallback means a damaged/partial installation still renders, while
+  // every normal build uses the indexed semantic matcher loaded before app.js.
+  if (window.SubjectSearch) {
+    return window.SubjectSearch.analyze(subject, window.SubjectSearch.buildIndex(subjects || []));
+  }
   const raw = String(subject || '').trim().replace(/\s+/g, ' ');
   if (!raw) return { state: 'empty', suggestion: null, near: [], num: null, like: null };
   const all = Array.isArray(subjects) ? subjects : [];
@@ -5983,16 +6023,54 @@ function commitNameCheck(subject, subjects) {
 // repo -> the subjects already in this repository's history. Loaded once and refreshed when
 // the refs move, so typing costs nothing.
 const subjectCache = new Map();
+const subjectJobs = new Map();
+const MAX_SUBJECT_REPOS = 8;
+let subjectEpoch = 0;
+
+function invalidateSubjects(repo) {
+  subjectEpoch++;
+  if (!repo) return;
+  subjectCache.delete(repo);
+  // IPC cannot be cancelled, but dropping the shared pointer lets the refreshed hint start
+  // an authoritative read. Its old Promise is epoch-guarded and cannot refill the cache.
+  subjectJobs.delete(repo);
+  if (repo === state.repo) {
+    subjectHintSeq++;
+    const input = $('commit-subject');
+    if (input && input.value.trim()) renderSubjectHint().catch(() => {});
+  }
+}
+
+function rememberSubjects(repo, subjects) {
+  subjectCache.delete(repo);
+  subjectCache.set(repo, subjects);
+  while (subjectCache.size > MAX_SUBJECT_REPOS) {
+    subjectCache.delete(subjectCache.keys().next().value);
+  }
+  return subjects;
+}
 
 async function loadSubjects(force) {
   const repo = state.repo;
   if (!repo) return [];
   const hit = subjectCache.get(repo);
-  if (hit && !force) return hit;
-  const list = await invoke('git:subjects', { repo, limit: 2000 }).catch(() => null);
-  const arr = Array.isArray(list) ? list : [];
-  subjectCache.set(repo, arr);
-  return arr;
+  if (hit && !force) return rememberSubjects(repo, hit);
+  if (!force && subjectJobs.has(repo)) return subjectJobs.get(repo);
+  const startedAt = subjectEpoch;
+  const job = invoke('git:subjects', { repo, limit: 2000 })
+    .then((list) => {
+      // `null` is deliberately different from an empty repository. A failed Git read must
+      // not paint a green "free" badge and then remain cached as if it were authoritative.
+      if (!Array.isArray(list)) return null;
+      if (startedAt === subjectEpoch) rememberSubjects(repo, list);
+      return list;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (subjectJobs.get(repo) === job) subjectJobs.delete(repo);
+    });
+  subjectJobs.set(repo, job);
+  return job;
 }
 
 /**
@@ -6007,6 +6085,9 @@ async function loadSubjects(force) {
  * means the beginning of a name, not a fragment buried in one.
  */
 function subjectSuggestions(typed, subjects, limit = 4) {
+  if (window.SubjectSearch) {
+    return window.SubjectSearch.suggest(typed, window.SubjectSearch.buildIndex(subjects || []), limit);
+  }
   const q = String(typed || '').trim().replace(/\s+/g, ' ').toLowerCase();
   if (q.length < 2) return [];
   const key = (s) => s.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
@@ -6040,32 +6121,60 @@ function renderSubjectSuggestions(typed, subjects) {
   if (!host) return;
   const found = subjectSuggestions(typed, subjects);
   // Once the field already holds one of them exactly, the list has nothing left to offer.
-  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  const nameKey = (value) => window.SubjectSearch
+    ? window.SubjectSearch.normalized(value)
+    : String(value).trim().toLowerCase();
+  const same = (a, b) => nameKey(a) === nameKey(b);
   // Deduplicated by what would be COMMITTED, not by where it came from. A whole series maps
   // onto one free number - #1, #2 and #3 all point at #4 - and offering that number three
   // times over is three rows saying one thing. Measured on the real history: typing "Build 1."
   // produced the identical suggestion three times.
   const byUse = new Set();
   sugg.items = [];
-  for (const text of found) {
-    const next = commitNameCheck(text, subjects).suggestion;
-    const use = next || text;
-    if (same(use, typed) || byUse.has(use.toLowerCase())) continue;
-    byUse.add(use.toLowerCase());
+  for (const candidate of found) {
+    // SubjectSearch returns an actionable row. Keep the legacy string branch solely for a
+    // partially updated installation, where app.js may be newer than subject-search.js.
+    let use; let from; let taken; let reason;
+    if (candidate && typeof candidate === 'object') {
+      use = String(candidate.use || candidate.subject || '').trim();
+      from = String(candidate.from || '').trim();
+      taken = !!candidate.taken;
+      reason = candidate.reason || '';
+    } else {
+      const text = String(candidate || '').trim();
+      const next = commitNameCheck(text, subjects).suggestion;
+      use = next || text;
+      from = next ? text : '';
+      taken = !next;
+      reason = next ? 'series' : '';
+    }
+    const useKey = nameKey(use);
+    if (!use || same(use, typed) || byUse.has(useKey)) continue;
+    byUse.add(useKey);
     // No numbering to advance means the offer IS an existing name; saying so keeps it useful
     // for recall without pretending it is free.
-    sugg.items.push({ use, from: next ? text : '', taken: !next });
+    sugg.items.push({ use, from, taken, reason });
   }
   sugg.cur = -1;
-  if (!sugg.items.length) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+  $('commit-subject').removeAttribute('aria-activedescendant');
+  if (!sugg.items.length) {
+    host.classList.add('hidden'); host.innerHTML = '';
+    $('commit-subject').setAttribute('aria-expanded', 'false');
+    $('commit-subject').removeAttribute('aria-activedescendant');
+    return;
+  }
 
-  host.innerHTML = sugg.items.map((it, i) =>
-    '<div class="ss-row" data-i="' + i + '">' +
+  host.innerHTML = sugg.items.map((it, i) => {
+    const sourceKey = it.reason === 'unnumbered-first' ? 'commit.afterUnnumbered'
+      : it.reason === 'series' ? 'commit.afterSeries' : 'commit.after';
+    return '<div class="ss-row" id="subject-sugg-' + i + '" role="option" aria-selected="false" tabindex="-1" data-i="' + i + '">' +
       '<span class="ss-use">' + esc(it.use) + '</span>' +
-      (it.from ? '<span class="ss-from">' + esc(t('commit.after', { name: it.from })) + '</span>'
+      (it.from ? '<span class="ss-from' + (it.reason ? ' related' : '') + '">' + esc(t(sourceKey, { name: it.from })) + '</span>'
         : it.taken ? '<span class="ss-from taken">' + esc(t('commit.alreadyThere')) + '</span>' : '') +
-    '</div>').join('');
+    '</div>';
+  }).join('');
   host.classList.remove('hidden');
+  $('commit-subject').setAttribute('aria-expanded', 'true');
   for (const row of host.querySelectorAll('.ss-row')) {
     // mousedown, not click: the field loses focus first otherwise and the list is gone by the
     // time the click lands.
@@ -6077,8 +6186,13 @@ function highlightSuggestion(i) {
   const host = $('subject-sugg');
   sugg.cur = i;
   for (const row of host.querySelectorAll('.ss-row')) {
-    row.classList.toggle('on', +row.dataset.i === i);
+    const on = +row.dataset.i === i;
+    row.classList.toggle('on', on);
+    row.setAttribute('aria-selected', on ? 'true' : 'false');
   }
+  const input = $('commit-subject');
+  if (i >= 0) input.setAttribute('aria-activedescendant', 'subject-sugg-' + i);
+  else input.removeAttribute('aria-activedescendant');
 }
 
 function acceptSuggestion(i) {
@@ -6095,7 +6209,14 @@ function closeSuggestions() {
   sugg.items = []; sugg.cur = -1;
   const host = $('subject-sugg');
   if (host) { host.classList.add('hidden'); host.innerHTML = ''; }
+  const input = $('commit-subject');
+  if (input) {
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
 }
+
+let subjectHintSeq = 0;
 
 /** Say whether the name being typed has been used, and offer the next free number if it has. */
 async function renderSubjectHint() {
@@ -6103,7 +6224,26 @@ async function renderSubjectHint() {
   const input = $('commit-subject');
   if (!el || !input) return;
   const typed = input.value;
+  const forRepo = state.repo;
+  const seq = ++subjectHintSeq;
+  if (!typed.trim()) {
+    closeSuggestions();
+    el.classList.add('hidden');
+    const emptyBadge = $('subject-badge');
+    if (emptyBadge) emptyBadge.classList.add('hidden');
+    return;
+  }
   const subjects = await loadSubjects(false);
+  // A repository switch or another keystroke can land while Git is reading 2000 subjects.
+  // An older response must never overwrite the newer query's hint or dropdown.
+  if (seq !== subjectHintSeq || state.repo !== forRepo || input.value !== typed) return;
+  if (!Array.isArray(subjects)) {
+    closeSuggestions();
+    el.classList.add('hidden');
+    const failedBadge = $('subject-badge');
+    if (failedBadge) failedBadge.classList.add('hidden');
+    return;
+  }
   const r = commitNameCheck(typed, subjects);
   const badge = $('subject-badge');
   renderSubjectSuggestions(typed, subjects);
@@ -6112,25 +6252,39 @@ async function renderSubjectHint() {
   // the cases that need a decision. Nothing on screen has to be read when nothing is wrong.
   if (badge) {
     badge.className = 'subject-badge ' + r.state;
-    badge.textContent = r.state === 'free' ? '✓' : r.state === 'empty' ? '' : '!';
+    badge.textContent = r.state === 'free' ? '✓' : r.state === 'related' ? '~' : r.state === 'empty' ? '' : '!';
     badge.title = r.state === 'free' ? t('commit.nameFree')
       : r.state === 'similar' ? t('commit.nameSimilar', { name: r.like })
+      : r.state === 'related' ? t(r.reason === 'unnumbered-first'
+        ? 'commit.nameUnnumberedFirst' : 'commit.nameRelated',
+      { name: r.reason === 'unnumbered-first' ? (r.like || r.series) : (r.series || r.like) })
       : r.state === 'taken' ? t('commit.nameTaken') : '';
     badge.classList.toggle('hidden', r.state === 'empty');
   }
-  if (r.state === 'empty' || r.state === 'free') { el.classList.add('hidden'); return; }
+  if (r.state === 'empty') { el.className = 'subject-hint hidden'; el.textContent = ''; return; }
+  if (r.state === 'free') {
+    // The visible tick is intentionally quiet; this live, visually-hidden equivalent keeps
+    // the same answer available to screen-reader users.
+    el.className = 'subject-hint sr-only';
+    el.textContent = t('commit.nameFree');
+    return;
+  }
   el.classList.remove('hidden');
   el.className = 'subject-hint ' + r.state;
   // The neighbours matter as much as the verdict: seeing "already: 1, 2, 3" is what tells you
   // the numbering is a real series rather than a coincidence.
-  const near = r.near && r.near.length
-    ? ' · ' + t('commit.nameNear', { list: r.near.slice(-6).join(', ') })
+  const nearValues = (r.near || []).filter((n) => !(r.inferredFirst && n === 1));
+  const near = nearValues.length
+    ? ' · ' + t('commit.nameNear', { list: nearValues.slice(-6).join(', ') })
     : '';
   // A near-miss is worth more warning than a duplicate, not less: an exact repeat is at least
   // findable afterwards, while "Arena updatea #3" hides from every search for the real name.
-  el.innerHTML = '<b>' +
-    esc(r.state === 'similar' ? t('commit.nameSimilar', { name: r.like })
-      : t('commit.nameTakenAs', { name: r.like || typed })) +
+  const verdict = r.state === 'similar' ? t('commit.nameSimilar', { name: r.like })
+    : r.state === 'related' ? t(r.reason === 'unnumbered-first'
+      ? 'commit.nameUnnumberedFirst' : 'commit.nameRelated',
+    { name: r.reason === 'unnumbered-first' ? (r.like || r.series) : (r.series || r.like) })
+    : t('commit.nameTakenAs', { name: r.like || typed });
+  el.innerHTML = '<b>' + esc(verdict) +
     '</b>' + esc(near);
 
   // Naming the commit is not enough on its own - it has to be checkable. This jumps to All
@@ -6166,10 +6320,10 @@ async function renderSubjectHint() {
   }
 }
 
-async function loadHistoryInner() {
+async function loadHistoryInner(limit = 300) {
   const seq = ++historySeq;
   const forRepo = state.repo;
-  const commits = await invoke('git:log', { repo: forRepo, limit: 300 });
+  const commits = await invoke('git:log', { repo: forRepo, limit });
   // Two loads can interleave (setView does not await). Whoever started last owns the
   // table - and a load started before a repo switch must never paint into the new one.
   if (seq !== historySeq || state.repo !== forRepo) return false;
@@ -6213,9 +6367,9 @@ function syncDot(c) {
  * Highlight in place, never filter: a filtered list loses the graph and the sense of when a
  * commit sits relative to its neighbours, which is half of why you open the history at all.
  * So matches are marked, non-matches dimmed, and you step between them. "Similar" is the
- * near-miss layer - a subsequence of the subject, or a word one or two typos away - shown
- * more faintly and toggleable, because "find that commit whose message I half-remember" is
- * the actual task as often as an exact substring is.
+ * bounded near-miss layer: ordered related phrases and a word one or two typos away. It is
+ * shown more faintly and stays toggleable, because "find that message I half-remember" is
+ * the actual task as often as an exact spelling is.
  */
 const commitSearch = { open: false, q: '', tokens: [], fuzzy: true, hits: [], cur: -1, byIndex: new Map() };
 
@@ -6224,9 +6378,14 @@ function csEsc(s) { return esc(s); }
 function csRanges(text, token) {
   const out = [];
   if (!text || !token) return out;
-  const low = text.toLowerCase();
+  // `ё` and `е` share a search key. They are both one UTF-16 code unit, so normalising just
+  // this pair preserves the raw offsets used to wrap <mark>.
+  const low = text.toLowerCase().replace(/ё/g, 'е');
+  const wanted = String(token).toLowerCase().replace(/ё/g, 'е');
   let from = 0; let k;
-  while ((k = low.indexOf(token, from)) !== -1) { out.push([k, k + token.length]); from = k + token.length; }
+  while ((k = low.indexOf(wanted, from)) !== -1) {
+    out.push([k, k + wanted.length]); from = k + wanted.length;
+  }
   return out;
 }
 function csRangesAll(text, tokens) {
@@ -6280,40 +6439,65 @@ function csWords(s) { return (s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).fi
 function computeSearch() {
   commitSearch.byIndex = new Map();
   commitSearch.hits = [];
-  const q = (commitSearch.q || '').trim();
-  commitSearch.tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const q = (commitSearch.q || '').trim().slice(0, 256);
+  commitSearch.tokens = window.SubjectSearch
+    ? window.SubjectSearch.normalized(q).split(/\s+/).filter(Boolean)
+    : q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!q) { commitSearch.cur = -1; return; }
   const toks = commitSearch.tokens;
   const flat = q.toLowerCase().replace(/\s+/g, '');
   const commits = state.commits || [];
+  const ranked = [];
   for (let i = 0; i < commits.length; i++) {
     const c = commits[i];
     const subj = c.subject || ''; const auth = c.author || ''; const em = c.email || '';
     const sha = (c.sha || '').toLowerCase(); const sh = c.short || '';
-    // Exact: every token turns up somewhere on the row (subject, author, email, or sha).
-    const hay = (subj + '\0' + auth + '\0' + em + '\0' + sha + '\0' + sh).toLowerCase();
-    let type = toks.every((t) => hay.includes(t)) ? 'exact' : null;
-    if (!type && commitSearch.fuzzy) {
-      // AND, not OR: EVERY token has to be accounted for, each either present outright or a
-      // typo away from a word on the row. An OR here made one exactly-matching word ("number"
-      // in every subject) mark the whole history as "similar". A short token must be present
-      // literally - fuzzing two characters matches far too much to be a near miss.
-      const words = csWords(subj).concat(csWords(auth));
-      const covered = toks.every((t) =>
-        hay.includes(t) || (t.length >= 3 && words.some((w) => csClose(t, w, t.length >= 6 ? 2 : 1))));
-      // ...or the whole query, run together, is a subsequence of the row - "half-remembered".
-      const asSubseq = flat.length >= 4 && csSubseq(flat, (subj + ' ' + auth).toLowerCase().replace(/\s+/g, ''));
-      if (covered || asSubseq) type = 'similar';
+    let type = null;
+    let score = 0;
+    let markTokens = toks;
+    if (window.SubjectSearch) {
+      const semantic = window.SubjectSearch.match(q, subj);
+      if (semantic && semantic.matched && (commitSearch.fuzzy || semantic.type !== 'similar')) {
+        // A related clause/series is a real semantic hit, not a typo. It keeps the solid hit
+        // treatment; only bounded edit-distance results obey the "similar" toggle.
+        type = semantic.type === 'similar' ? 'similar' : 'exact';
+        score = Number(semantic.score) || (type === 'exact' ? 700 : 400);
+        if (Array.isArray(semantic.tokens) && semantic.tokens.length) markTokens = semantic.tokens;
+      }
+      // Authors and hashes are not commit subjects. Preserve their literal search without
+      // weakening the ordered-clause rules used for messages.
+      const metadata = (auth + '\0' + em + '\0' + sha + '\0' + sh).toLowerCase();
+      if (toks.length && toks.every((token) => metadata.includes(token)) && score < 920) {
+        type = 'exact'; score = 920;
+      }
+    } else {
+      // Defensive fallback for a partial update where subject-search.js is unavailable.
+      const hay = (subj + '\0' + auth + '\0' + em + '\0' + sha + '\0' + sh).toLowerCase();
+      type = toks.every((token) => hay.includes(token)) ? 'exact' : null;
+      score = type ? 900 : 0;
+      if (!type && commitSearch.fuzzy) {
+        const words = csWords(subj).concat(csWords(auth));
+        const covered = toks.every((token) => hay.includes(token) ||
+          (token.length >= 3 && words.some((word) => csClose(token, word, token.length >= 6 ? 2 : 1))));
+        const asSubseq = flat.length >= 4 && csSubseq(flat,
+          (subj + ' ' + auth).toLowerCase().replace(/\s+/g, ''));
+        if (covered || asSubseq) { type = 'similar'; score = 400; }
+      }
     }
     if (!type) continue;
     commitSearch.byIndex.set(i, {
       type,
-      subj: csRangesAll(subj, toks),
-      auth: csRangesAll(auth, toks),
-      sha: csRangesAll(sh, toks),
+      score,
+      subj: csRangesAll(subj, markTokens),
+      auth: csRangesAll(auth, markTokens),
+      sha: csRangesAll(sh, markTokens),
     });
-    commitSearch.hits.push(i);
+    ranked.push({ i, score });
   }
+  // The graph stays chronological; only Enter/Shift+Enter navigation starts at the strongest
+  // result. Exact subject > related clause > bounded typo, with recency as the tie-breaker.
+  ranked.sort((a, b) => b.score - a.score || a.i - b.i);
+  commitSearch.hits = ranked.map((row) => row.i);
   commitSearch.cur = commitSearch.hits.length ? 0 : -1;
 }
 
@@ -6344,8 +6528,9 @@ function stepCommitSearch(dir) {
 }
 function openCommitSearch() {
   if (!state.repo) return;
-  if (state.view !== 'history') setView('history');
   commitSearch.open = true;
+  if (state.view !== 'history') setView('history');
+  else loadHistory(false).catch(() => {});
   $('commit-search').classList.remove('hidden');
   const inp = $('csearch-input');
   inp.focus(); inp.select();
@@ -9233,7 +9418,8 @@ function wire() {
       const n = sugg.items.length;
       highlightSuggestion(((sugg.cur < 0 ? (step > 0 ? -1 : 0) : sugg.cur) + step + n) % n);
     } else if ((e.key === 'Enter' || e.key === 'Tab') && sugg.cur >= 0) {
-      e.preventDefault();
+      // Enter stays in the field; Tab accepts and then continues normal focus traversal.
+      if (e.key === 'Enter') e.preventDefault();
       acceptSuggestion(sugg.cur);
     } else if (e.key === 'Escape') {
       closeSuggestions();

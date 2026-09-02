@@ -1614,22 +1614,25 @@ const DRIVE = `(() => {
     // A warning that cannot be checked is one people stop believing, so the matched commit is
     // named in its ORIGINAL spelling even when the typed form differs in case or punctuation.
     // Suggestions: recall, not memory. History is newest-first, so recency needs no sorting.
-    // Newest first, as git log gives them. 'Build 1.360 Fix #4' is a TRUE duplicate of the
-    // first (case only); '#3' is a different name and must stay.
+    // Newest first, as git log gives them. Case duplicates and members of one numbered series
+    // collapse to the same actionable next name; a different, merely containing title stays.
     var recent = ['Build 1.360 fix #4','Build 1.360 Fix #4','Threadweaver sprite update','build 1.360 fix #3','Old build 1.2 thing'];
-    var sg = subjectSuggestions('Build 1.', recent);
+    var offerSource = function (row) { return typeof row === 'string' ? row : row.subject; };
+    var offerUse = function (row) { return typeof row === 'string' ? row : row.use; };
+    var offerSources = function (rows) { return rows.map(offerSource); };
+    var offerUses = function (rows) { return rows.map(offerUse); };
+    var sg = offerSources(subjectSuggestions('Build 1.', recent));
     out.sgFirst = sg[0];                 // newest match leads
     out.sgLast = sg[sg.length - 1];      // a mere fragment ranks last
     out.sgPrefix = sg.join(' | ');
-    out.sgCaseBlind = subjectSuggestions('build 1.', recent).join(' | ');
-    out.sgUpper = subjectSuggestions('BUILD 1.', recent).join(' | ');
+    out.sgCaseBlind = offerSources(subjectSuggestions('build 1.', recent)).join(' | ');
+    out.sgUpper = offerSources(subjectSuggestions('BUILD 1.', recent)).join(' | ');
     // A fragment buried in a name still matches, but never ahead of a name that starts with it.
-    out.sgOrder = subjectSuggestions('build 1.2', recent).join(' | ');
+    out.sgOrder = offerSources(subjectSuggestions('build 1.2', recent)).join(' | ');
     out.sgTooShort = subjectSuggestions('B', recent).length;
     out.sgNone = subjectSuggestions('zzzz', recent).length;
-    // Near-duplicates differing only in case/punctuation are one entry, not two.
-    // The true duplicate collapses; '#3' survives as its own name.
-    out.sgDedup = subjectSuggestions('build 1.360 f', recent).join(' | ');
+    // Case/punctuation duplicates and older numbered members become one actionable result.
+    out.sgDedup = offerUses(subjectSuggestions('build 1.360 f', recent)).join(' | ');
     // A whole series maps onto ONE free number, so it must be offered once - on the real
     // history 'Build 1.' produced the same suggestion three times, from #1, #2 and #3.
     var series = ['Build 1.360 fix #3','Build 1.360 fix #2','Build 1.360 fix #1','Hotfix'];
@@ -1678,7 +1681,7 @@ const DRIVE = `(() => {
     //   this shape ("release 0.21.0" read as a typo of "release 0.20.4").
     out.fpDigits = commitNameCheck('update 0.45.0', ['update 0.41.0', 'update 0.11.0']).state;
     //   ...and the letters around identical digits are still checked.
-    out.typoWithDigits = commitNameCheck('updat 0.45.0', ['update 0.45.1']).state;
+    out.typoWithDigits = commitNameCheck('updat 0.45.1', ['update 0.45.1']).state;
   })();
 
   // ---- the setup gate offers every agent, not just Claude ----
@@ -2791,8 +2794,8 @@ app.whenReady().then(async () => {
     JSON.stringify({ frag: out.sgOrder, last: out.sgLast }));
   check('...one or two letters are not enough to offer anything', out.sgTooShort === 0);
   check('...and nothing matching offers nothing', out.sgNone === 0);
-  check('...a name repeated in different capitals is one offer, while a different number stays',
-    out.sgDedup === 'Build 1.360 fix #4 | build 1.360 fix #3', out.sgDedup);
+  check('...case variants and numbered members collapse to one actionable next name',
+    out.sgDedup === 'Build 1.360 fix #5', out.sgDedup);
   check('a whole series is offered as ONE next number, not once per member',
     out.sgRows === 1 && out.sgRowText === 'Build 1.360 fix #4',
     JSON.stringify({ rows: out.sgRows, text: out.sgRowText }));
