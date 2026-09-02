@@ -90,9 +90,9 @@ check('commit-name suggestions and history use one bounded semantic search modul
   HTML.indexOf('src="subject-search.js"') >= 0 &&
   HTML.indexOf('src="subject-search.js"') < HTML.indexOf('src="app.js"') &&
   /SubjectSearch\.analyze/.test(APP) && /SubjectSearch\.suggest/.test(APP) &&
-  /SubjectSearch\.match/.test(APP) && /fuzzyCandidates:\s*64/.test(SUBJECT_SEARCH));
+  /SubjectSearch\.search/.test(APP) && /fuzzyCandidates:\s*64/.test(SUBJECT_SEARCH));
 check('commit-name history cache is bounded, shares in-flight work and rejects stale paints',
-  /MAX_SUBJECT_REPOS\s*=\s*8/.test(APP) && /subjectJobs\.has\(repo\)/.test(APP) &&
+  /MAX_SUBJECT_REPOS\s*=\s*2/.test(APP) && /subjectJobs\.has\(repo\)/.test(APP) &&
   /seq !== subjectHintSeq \|\| state\.repo !== forRepo \|\| input\.value !== typed/.test(APP));
 check('commit-name combobox exposes its list and live verdict accessibly',
   /id="commit-subject"[^>]+role="combobox"[^>]+aria-controls="subject-sugg"/.test(HTML) &&

@@ -6024,7 +6024,9 @@ function commitNameCheck(subject, subjects) {
 // the refs move, so typing costs nothing.
 const subjectCache = new Map();
 const subjectJobs = new Map();
-const MAX_SUBJECT_REPOS = 8;
+// Two repositories cover the common quick-switch case without retaining several full
+// 2,000-subject semantic indexes for the lifetime of the renderer.
+const MAX_SUBJECT_REPOS = 2;
 let subjectEpoch = 0;
 
 function invalidateSubjects(repo) {
@@ -6448,6 +6450,12 @@ function computeSearch() {
   const flat = q.toLowerCase().replace(/\s+/g, '');
   const commits = state.commits || [];
   const ranked = [];
+  // Parse the query once and reuse the immutable metadata already built for every commit.
+  // Calling match(query, subject) here used to rebuild both sides 2,000 times per keypress.
+  const semanticByRank = window.SubjectSearch
+    ? new Map(window.SubjectSearch.search(q, commits, commitSearch.fuzzy)
+      .map((row) => [row.rank, row.match]))
+    : null;
   for (let i = 0; i < commits.length; i++) {
     const c = commits[i];
     const subj = c.subject || ''; const auth = c.author || ''; const em = c.email || '';
@@ -6456,8 +6464,8 @@ function computeSearch() {
     let score = 0;
     let markTokens = toks;
     if (window.SubjectSearch) {
-      const semantic = window.SubjectSearch.match(q, subj);
-      if (semantic && semantic.matched && (commitSearch.fuzzy || semantic.type !== 'similar')) {
+      const semantic = semanticByRank.get(i);
+      if (semantic && semantic.matched) {
         // A related clause/series is a real semantic hit, not a typo. It keeps the solid hit
         // treatment; only bounded edit-distance results obey the "similar" toggle.
         type = semantic.type === 'similar' ? 'similar' : 'exact';

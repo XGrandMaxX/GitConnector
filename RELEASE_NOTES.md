@@ -26,6 +26,57 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.4
+
+<!-- short
+- **Commit search now understands numbered series, aliases and implicit first entries.**
+- **Composite suggestions preserve new text and never rewrite issue references.**
+- **Indexed search over 2,000 commits is faster and uses substantially less memory.**
+-->
+
+<!-- short-ru
+- **Поиск коммитов понимает серии, варианты номера и неявную первую запись.**
+- **Составные подсказки сохраняют новый текст и не меняют номера задач.**
+- **Индексированный поиск по 2 000 коммитам стал быстрее и экономнее по памяти.**
+-->
+
+<!-- ru
+- ⚡ **Поиск и подсказки названий коммитов теперь понимают историю проекта.** Варианты
+  `#1`, `№1`, `No. 1` и завершающий номер считаются одной серией, регистр и пунктуация не
+  мешают совпадению, а старая запись без номера распознаётся как вероятная первая. Поэтому
+  после `Tempter fix` корректно предлагается `Tempter fix #2`, а опечатка всё равно находит
+  подходящее название даже глубоко в истории.
+
+- **Составные названия изменяются без потери нового текста.** Для
+  `Tempter fix & Test clouds` номер добавляется только к найденной части, а `& Test clouds`
+  остаётся на месте и при показе, и после принятия подсказки. Число внутри фразы, например
+  `Fix #122 login`, считается ссылкой на задачу и никогда не увеличивается как номер серии.
+
+- ⚡ **Поиск до 2 000 последних коммитов переведён на переиспользуемый ограниченный индекс.**
+  Запрос разбирается один раз, дорогое исправление опечаток выполняется только для короткого
+  списка кандидатов и имеет общий лимит даже для сложных составных фраз. Кэш сокращён до двух
+  репозиториев, удерживаемая индексами память в стресс-тесте снижена примерно на 67%, а после
+  освобождения ссылок полностью возвращается сборщику мусора.
+-->
+
+- ⚡ **Commit search and naming suggestions now understand the project's own history.**
+  `#1`, `№1`, `No. 1` and a trailing bare number share one series, case and punctuation do
+  not hide a match, and an older unnumbered entry is recognised as a likely first item.
+  `Tempter fix` can therefore lead to `Tempter fix #2`, while a typo still finds the relevant
+  name deep in history.
+
+- **Composite names are changed without losing newly typed text.** For
+  `Tempter fix & Test clouds`, numbering is applied only to the recognised clause and
+  `& Test clouds` survives both the displayed suggestion and accepting it. A number inside
+  a phrase such as `Fix #122 login` is treated as an issue reference and is never incremented
+  as a series ordinal.
+
+- ⚡ **Search across the latest 2,000 commits now uses one reusable bounded index.** The query
+  is parsed once, expensive typo correction runs only on a small shortlist, and a global work
+  budget also protects complex composite phrases. The cache now retains two repositories;
+  retained index memory fell by roughly 67% in stress testing and is fully reclaimed after
+  its references are released.
+
 ## 0.36.3
 
 <!-- short

@@ -20,6 +20,7 @@
     clauses: 6,
     results: 6,
     fuzzyCandidates: 64,
+    fuzzyDistanceCalls: 256,
     queryCache: 32,
   });
 
@@ -78,12 +79,16 @@
       (span.token.length >= 2 || /^\d+$/.test(span.token)));
   }
 
-  function gramSet(value) {
+  // Bigram lists exist only on the current query. Indexed subjects keep their normalized text,
+  // and native string lookup computes exact overlap while shortlisting. That avoids a Set per
+  // subject/clause without letting a compact hash collision hide an older typo match.
+  function gramList(value) {
     const raw = String(value || '');
-    const out = new Set();
-    if (raw.length < 2) { if (raw) out.add(raw); return out; }
-    for (let i = 0; i < raw.length - 1; i++) out.add(raw.slice(i, i + 2));
-    return out;
+    if (!raw) return [];
+    if (raw.length < 2) return [raw];
+    const unique = new Set();
+    for (let i = 0; i < raw.length - 1; i++) unique.add(raw.slice(i, i + 2));
+    return [...unique];
   }
 
   /* Only visibly separate intents. Requiring whitespace around symbolic separators keeps
@@ -115,10 +120,11 @@
     if (!clause || !clause.raw) return null;
     const raw = clause.raw;
     let found = null;
-    // Explicit markers may occur before a suffix; the family is the meaningful prefix.
-    const marked = /(?:#|№|\bno\.?)\s*(\d+)\b/giu;
-    let match;
-    while ((match = marked.exec(raw))) found = match;
+    // A marked number is an ordinal only at the end of this intent. In the middle it is
+    // overwhelmingly an issue/task reference (`Fix #122 login`) and must never be rewritten.
+    const marked = /(?:#|№|\bno\.?)\s*(\d+)\s*$/iu;
+    const match = marked.exec(raw);
+    if (match) found = match;
     // A plain terminal integer is also conventional, but decimal/semver tails and bare years
     // are not. An explicit #2026 remains explicit; only an unmarked likely year is excluded.
     if (!found) {
@@ -157,8 +163,6 @@
     const clauses = clauseSpans(original);
     for (const clause of clauses) {
       clause.series = seriesInClause(clause);
-      clause.grams = gramSet(clause.key);
-      clause.familyGrams = clause.series ? gramSet(clause.series.family) : null;
     }
     const tokenList = meaningful(words(original));
     return {
@@ -166,9 +170,7 @@
       key: normalized(original),
       low: original.toLowerCase(),
       tokens: tokenList,
-      tokenSet: new Set(tokenList),
       clauses,
-      grams: gramSet(normalized(original)),
       rank,
       source: value,
     };
@@ -218,7 +220,7 @@
       const first = meaningful(key.split(' '))[0];
       if (first) addMapList(familyByFirst, first, key);
     }
-    const familyCandidates = [...allFamilyKeys].map((key) => ({ key, grams: gramSet(key) }));
+    const familyCandidates = [...allFamilyKeys].map((key) => ({ key }));
     const index = {
       items, exact, families, bare, familyByFirst, familyCandidates,
       analyzeCache: new Map(), suggestCache: new Map(),
@@ -231,7 +233,12 @@
   function distance(a, b, limit, stats) {
     if (a === b) return 0;
     if (Math.abs(a.length - b.length) > limit) return -1;
-    if (stats) stats.distanceCalls++;
+    if (stats) {
+      // The shortlist bounds rows, while this budget also bounds pathological
+      // clause×clause×token combinations inside those rows.
+      if (Number.isFinite(stats.distanceBudget) && stats.distanceCalls >= stats.distanceBudget) return -1;
+      stats.distanceCalls++;
+    }
     let prev2 = null;
     let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
     for (let i = 1; i <= a.length; i++) {
@@ -330,14 +337,12 @@
     return near ? { at: near.from, quality: near.quality, fuzzy: true } : null;
   }
 
-  function cheapKeyScore(queryKey, candidateKey, queryGrams, candidateGrams) {
+  function cheapKeyScore(queryKey, candidateKey, queryGrams) {
     if (!queryKey || !candidateKey || digits(queryKey) !== digits(candidateKey)) return -1;
     const delta = Math.abs(queryKey.length - candidateKey.length);
     if (delta > typoLimit(queryKey.length >= candidateKey.length ? queryKey : candidateKey)) return -1;
     let overlap = 0;
-    const small = queryGrams.size <= candidateGrams.size ? queryGrams : candidateGrams;
-    const large = small === queryGrams ? candidateGrams : queryGrams;
-    for (const gram of small) if (large.has(gram)) overlap++;
+    for (const gram of queryGrams) if (candidateKey.includes(gram)) overlap++;
     return overlap * 8 - delta * 3 +
       (queryKey[0] === candidateKey[0] ? 5 : 0) +
       (queryKey[queryKey.length - 1] === candidateKey[candidateKey.length - 1] ? 3 : 0);
@@ -354,13 +359,13 @@
   }
 
   function familyShortlist(index, familyKey) {
-    const queryGrams = gramSet(familyKey);
+    const queryGrams = gramList(familyKey);
     const rows = [];
     for (let rank = 0; rank < index.familyCandidates.length; rank++) {
       const candidate = index.familyCandidates[rank];
       candidate.rank = rank;
       pushShortlist(rows, candidate,
-        cheapKeyScore(familyKey, candidate.key, queryGrams, candidate.grams));
+        cheapKeyScore(familyKey, candidate.key, queryGrams));
     }
     return rows;
   }
@@ -451,8 +456,9 @@
   function fullTypo(meta, index) {
     if (meta.key.length < 5) return null;
     const rows = [];
+    const queryGrams = gramList(meta.key);
     for (const item of index.items) {
-      pushShortlist(rows, item, cheapKeyScore(meta.key, item.key, meta.grams, item.grams));
+      pushShortlist(rows, item, cheapKeyScore(meta.key, item.key, queryGrams));
     }
     for (const row of rows) if (close(row.value.key, meta.key, index.stats)) return row.value;
     return null;
@@ -466,6 +472,7 @@
     const empty = { state: 'empty', suggestion: null, near: [], num: null, like: null, reason: null, series: null };
     if (!raw) return remember(index.analyzeCache, cacheKey, empty);
     index.stats.distanceCalls = 0;
+    index.stats.distanceBudget = LIMITS.fuzzyDistanceCalls;
     const meta = makeMeta(raw, 0);
     const takenAs = index.exact.get(meta.key) || null;
     const querySeries = meta.clauses.map((x) => x.series).find(Boolean) || null;
@@ -569,16 +576,70 @@
     return 0;
   }
 
+  function cheapWindowScore(queryClause, candidateClause) {
+    const queryTokens = queryClause && queryClause.tokens || [];
+    const candidateTokens = candidateClause && candidateClause.tokens || [];
+    if (!queryTokens.length || queryTokens.length > candidateTokens.length) return -1;
+    const queryKey = queryClause.fuzzyTokenKey || (queryClause.fuzzyTokenKey = queryTokens.join(' '));
+    const queryGrams = queryClause.fuzzyTokenGrams ||
+      (queryClause.fuzzyTokenGrams = gramList(queryKey));
+    let best = -1;
+    for (let from = 0; from <= candidateTokens.length - queryTokens.length; from++) {
+      const candidateKey = candidateTokens.slice(from, from + queryTokens.length).join(' ');
+      best = Math.max(best, cheapKeyScore(queryKey, candidateKey, queryGrams));
+    }
+    return best;
+  }
+
+  function bestFuzzyClauseRelation(queryClause, candidateClauses, stats) {
+    const queryGrams = queryClause.fuzzyGrams ||
+      (queryClause.fuzzyGrams = gramList(queryClause.key));
+    const rows = [];
+    const seen = new Set();
+    for (let rank = 0; rank < candidateClauses.length; rank++) {
+      const clause = candidateClauses[rank];
+      // Repeated clauses carry no extra evidence and used to multiply edit-distance work.
+      if (!clause.key || seen.has(clause.key)) continue;
+      seen.add(clause.key);
+      let score = cheapKeyScore(queryClause.key, clause.key, queryGrams);
+      if (score < 0) score = cheapWindowScore(queryClause, clause);
+      pushShortlist(rows, { clause, rank }, score, 2);
+    }
+    let best = null;
+    for (const row of rows) {
+      const relation = clauseRelation(queryClause, row.value.clause, true, stats);
+      if (relation && (!best || relation.quality > best.quality)) best = relation;
+      // An exact-quality fuzzy relation cannot be improved by the fallback clause.
+      if (best && best.quality >= queryClause.tokens.length * 3) break;
+    }
+    return best;
+  }
+
   function cheapMetaScore(query, item) {
-    let best = cheapKeyScore(query.key, item.key, query.grams, item.grams);
-    for (const queryClause of query.clauses) {
-      const qGrams = queryClause.grams;
+    const queryGrams = query.fuzzyGrams || (query.fuzzyGrams = gramList(query.key));
+    let best = cheapKeyScore(query.key, item.key, queryGrams);
+    // Similar whole subjects need no clause cross-product. This is the overwhelmingly common
+    // case and keeps six-part queries proportional to 2,000 rows rather than 36 comparisons
+    // per row. Embedded/partial queries fall through to equal-length token windows below.
+    if (best >= 0) return best;
+    // A full fuzzy match requires every query clause. The longest clause is the strongest
+    // and cheapest safe anchor for choosing rows; exact/partial matches were already handled
+    // before this shortlist. Scanning every query clause here caused a 6×6×2000 worst case.
+    const anchor = query.clauses.reduce((bestClause, clause) =>
+      !bestClause || clause.key.length > bestClause.key.length ? clause : bestClause, null);
+    for (const queryClause of anchor ? [anchor] : []) {
+      const clauseGrams = queryClause.fuzzyGrams ||
+        (queryClause.fuzzyGrams = gramList(queryClause.key));
       for (const candidateClause of item.clauses) {
-        best = Math.max(best, cheapKeyScore(queryClause.key, candidateClause.key,
-          qGrams, candidateClause.grams));
+        let clauseScore = cheapKeyScore(queryClause.key, candidateClause.key, clauseGrams);
+        // A remembered phrase can sit inside a longer subject. Compare equal-length token
+        // windows so `numbir 42` still shortlists `commit subject number 42` for the bounded
+        // typo pass, without retaining another per-row index.
+        if (clauseScore < 0) clauseScore = cheapWindowScore(queryClause, candidateClause);
+        best = Math.max(best, clauseScore);
         if (candidateClause.series) {
           best = Math.max(best, cheapKeyScore(queryClause.key, candidateClause.series.family,
-            qGrams, candidateClause.familyGrams));
+            clauseGrams));
         }
       }
     }
@@ -589,11 +650,7 @@
     let matched = 0;
     let quality = 0;
     for (const queryClause of query.clauses) {
-      let best = null;
-      for (const candidateClause of item.clauses) {
-        const relation = clauseRelation(queryClause, candidateClause, true, stats);
-        if (relation && (!best || relation.quality > best.quality)) best = relation;
-      }
+      const best = bestFuzzyClauseRelation(queryClause, item.clauses, stats);
       if (best) { matched++; quality += best.quality; }
     }
     if (matched === query.clauses.length && matched) return 440 + quality;
@@ -655,8 +712,29 @@
     if (query.key.length < 2) return [];
     const offers = [];
     const fuzzy = [];
+    // The verdict edits the text the person is typing, so it preserves every new clause.
+    // Historical rows cannot do that safely: accepting "Tempter fix #1 & Old note" for a
+    // new "Tempter fix & Test clouds" would silently restore the old suffix. Make the
+    // query-aware action primary, and for composite input make it the only replacement.
+    const verdict = analyze(raw, index);
+    if (verdict && verdict.suggestion && normalized(verdict.suggestion) !== query.key) {
+      const primary = {
+        use: verdict.suggestion,
+        from: verdict.like || verdict.series || '',
+        taken: false,
+        reason: verdict.reason || 'series',
+        subject: verdict.like || '',
+      };
+      pushOffer(offers, primary, 1000000, -1);
+      if (query.clauses.length > 1) {
+        const out = [primary].slice(0, cap);
+        remember(index.suggestCache, cacheKey, copyOffers(out));
+        return copyOffers(out);
+      }
+    }
     index.stats.candidatesScored = 0;
     index.stats.distanceCalls = 0;
+    index.stats.distanceBudget = LIMITS.fuzzyDistanceCalls;
     for (const item of index.items) {
       index.stats.candidatesScored++;
       const score = scoreSuggestionExact(query, item);
@@ -673,9 +751,7 @@
     return copyOffers(out);
   }
 
-  function match(queryValue, candidateValue) {
-    const query = makeMeta(text(queryValue, LIMITS.queryChars), 0);
-    const candidate = makeMeta(candidateValue, 0);
+  function matchMeta(query, candidate, allowFuzzy = true, stats = null) {
     if (!query.key || !candidate.key) return { matched: false, type: null, score: 0, tokens: [] };
     if (query.key === candidate.key) {
       return { matched: true, type: 'exact', score: 1000, tokens: query.tokens };
@@ -686,6 +762,10 @@
     for (const queryClause of query.clauses) {
       let best = null;
       for (const candidateClause of candidate.clauses) {
+        // An exact ordered relation cannot exist without its first meaningful token. This
+        // cheap guard avoids walking every token window for 6×6 unrelated clauses.
+        if (queryClause.tokens.length &&
+            !candidateClause.tokens.includes(queryClause.tokens[0])) continue;
         const relation = clauseRelation(queryClause, candidateClause, false, null);
         if (relation && (!best || relation.quality > best.quality)) best = relation;
       }
@@ -707,14 +787,12 @@
     if (exactClauses) {
       return { matched: true, type: 'related', score: 680 + exactQuality, tokens: bestTokens };
     }
+    if (!allowFuzzy) return { matched: false, type: null, score: 0, tokens: [] };
     let fuzzyClauses = 0;
     let fuzzyQuality = 0;
     for (const queryClause of query.clauses) {
-      let best = null;
-      for (const candidateClause of candidate.clauses) {
-        const relation = clauseRelation(queryClause, candidateClause, true, null);
-        if (relation && relation.fuzzy && (!best || relation.quality > best.quality)) best = relation;
-      }
+      const relation = bestFuzzyClauseRelation(queryClause, candidate.clauses, stats);
+      const best = relation && relation.fuzzy ? relation : null;
       if (best) { fuzzyClauses++; fuzzyQuality += best.quality; }
     }
     if (fuzzyClauses === query.clauses.length && fuzzyClauses) {
@@ -723,5 +801,51 @@
     return { matched: false, type: null, score: 0, tokens: [] };
   }
 
-  return { LIMITS, buildIndex, analyze, suggest, match, normalized, clauseSpans };
+  function match(queryValue, candidateValue) {
+    const query = makeMeta(text(queryValue, LIMITS.queryChars), 0);
+    const candidate = makeMeta(candidateValue, 0);
+    return matchMeta(query, candidate, true);
+  }
+
+  /** Match one query against an already-indexed history without rebuilding every row. */
+  function search(queryValue, source, fuzzy = true) {
+    const index = source && source.items ? source : buildIndex(source);
+    const query = makeMeta(text(queryValue, LIMITS.queryChars), 0);
+    if (!query.key) return [];
+    const rows = [];
+    const fuzzyCandidates = [];
+    index.stats.candidatesScored = 0;
+    index.stats.distanceCalls = 0;
+    index.stats.distanceBudget = LIMITS.fuzzyDistanceCalls;
+    for (const item of index.items) {
+      index.stats.candidatesScored++;
+      const semantic = matchMeta(query, item, false, index.stats);
+      if (semantic.matched) {
+        rows.push({ rank: item.rank, source: item.source, subject: item.text, match: semantic });
+      } else if (fuzzy) {
+        pushShortlist(fuzzyCandidates, item, cheapMetaScore(query, item));
+      }
+    }
+    // Edit distance only runs for a bounded shortlist; exact/related matches above remain
+    // complete across all 2,000 subjects.
+    if (fuzzy) {
+      for (const row of fuzzyCandidates) {
+        const semantic = matchMeta(query, row.value, true, index.stats);
+        if (semantic.matched && semantic.type === 'similar') {
+          rows.push({
+            rank: row.value.rank,
+            source: row.value.source,
+            subject: row.value.text,
+            match: semantic,
+          });
+        }
+      }
+    }
+    // API consumers get the best interpretation first; `rank` still carries the immutable
+    // history position so the renderer can paint rows chronologically.
+    rows.sort((a, b) => b.match.score - a.match.score || a.rank - b.rank);
+    return rows;
+  }
+
+  return { LIMITS, buildIndex, analyze, suggest, match, search, normalized, clauseSpans };
 });

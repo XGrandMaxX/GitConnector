@@ -5,7 +5,7 @@ const assert = require('assert');
 const { performance } = require('perf_hooks');
 const subjectSearch = require('../src/renderer/subject-search');
 
-const { buildIndex, analyze, suggest, match, LIMITS } = subjectSearch;
+const { buildIndex, analyze, suggest, match, search, LIMITS } = subjectSearch;
 
 let passed = 0;
 const failures = [];
@@ -106,11 +106,40 @@ const sixth = analyze(
 check('a numbered historical clause advances from #6 to #7 inside a composite',
   suggestionText(sixth) === 'Tempter fix #7 & Test clouds', describe(sixth));
 
+// The dropdown is actionable: accepting its first row replaces the whole input. It must
+// therefore preserve the new intent around the matched family, rather than copying an old
+// subject and silently throwing away "& Test clouds" (or bringing an old suffix back).
+for (const [history, expected] of [
+  [['Tempter fix'], 'Tempter fix #2 & Test clouds'],
+  [['Tempter fix #6'], 'Tempter fix #7 & Test clouds'],
+  [['Tempter fix #1 & Old note'], 'Tempter fix #2 & Test clouds'],
+]) {
+  const rows = suggest('Tempter fix & Test clouds', buildIndex(history), 6);
+  check(`the first actionable composite suggestion preserves the typed suffix: ${history[0]}`,
+    rows.length > 0 && resultText(rows[0]) === expected, describe(rows));
+}
+
 const bareOrdinal = analyze('Tempter fix #1', buildIndex(['Tempter fix 1']));
 check('a bare ordinal occupies the equivalent hash-numbered subject',
   bareOrdinal && bareOrdinal.state === 'taken', describe(bareOrdinal));
 check('an occupied bare ordinal offers the next free number',
   suggestionText(bareOrdinal) === 'Tempter fix #2', describe(bareOrdinal));
+
+// A #number in the middle of a clause is normally an issue/task reference, not a series
+// ordinal. Repeating the exact subject is still a duplicate, but the app must never suggest
+// changing the referenced issue just to manufacture a new commit name.
+const issueReferenceIndex = buildIndex(['Fix #122 login']);
+const sameIssueSubject = analyze('Fix #122 login', issueReferenceIndex);
+check('an issue reference in the middle of a subject is not parsed as a numbered series',
+  sameIssueSubject && sameIssueSubject.series == null && sameIssueSubject.reason === 'duplicate',
+  describe(sameIssueSubject));
+check('an exact subject containing an issue reference remains taken without rewriting the issue',
+  sameIssueSubject && sameIssueSubject.state === 'taken' && !suggestionText(sameIssueSubject),
+  describe(sameIssueSubject));
+const otherIssueWork = analyze('Fix #122 auth', issueReferenceIndex);
+check('different work for the same issue is not rejected as an occupied series number',
+  otherIssueWork && otherIssueWork.state === 'free' && !suggestionText(otherIssueWork),
+  describe(otherIssueWork));
 
 const reverseComposite = analyze('Tempter fix #1', buildIndex(['Tempter fix & Test clouds']));
 check('an unnumbered clause inside an old composite is only a likely #1, not an exact duplicate',
@@ -207,6 +236,87 @@ const oldTypoHistory = Array.from({ length: 100 }, (_, i) => `Unrelated cleanup 
 const oldTypo = analyze('Temtper fix #1', buildIndex(oldTypoHistory));
 check('the fuzzy shortlist finds a relevant older family beyond the first 64 subjects',
   oldTypo.state === 'similar' && suggestionText(oldTypo) === 'Tempter fix #2', describe(oldTypo));
+
+// Deep history search must reuse the immutable metadata index rather than rebuilding query and
+// candidate Sets for every one of 2,000 rows on every keystroke. Its rows expose the original
+// history rank together with the semantic match used by the renderer for type/score/highlights.
+check('subject-search exposes an indexed history search API', typeof search === 'function');
+const searchHistory = [
+  'Renderer cleanup',
+  'Temtper fix #4 & Test clouds',
+  'Tempter fix #4 & Test clouds',
+  'Tempter fix #3 & Old note',
+];
+const searchIndex = buildIndex(searchHistory);
+const indexedSearch = typeof search === 'function'
+  ? search('Tempter fix & Test clouds', searchIndex, false)
+  : [];
+const arraySearch = typeof search === 'function'
+  ? search('Tempter fix & Test clouds', searchHistory, false)
+  : [];
+check('indexed history search returns the strongest semantic subject with its original rank',
+  indexedSearch.length > 0 && indexedSearch[0].rank === 2 &&
+  sourceText(indexedSearch[0]) === searchHistory[2], describe(indexedSearch));
+check('history search rows preserve the semantic match result used for ranking',
+  indexedSearch.length > 0 && indexedSearch[0].match &&
+  indexedSearch[0].match.matched === true && indexedSearch[0].match.type === 'exact' &&
+  Number.isFinite(indexedSearch[0].match.score), describe(indexedSearch));
+check('history search accepts either a prebuilt index or its source array without changing ranks',
+  arraySearch.length > 0 && indexedSearch.length > 0 &&
+  arraySearch[0].rank === indexedSearch[0].rank &&
+  sourceText(arraySearch[0]) === sourceText(indexedSearch[0]),
+  describe({ indexedSearch, arraySearch }));
+const fuzzySearch = typeof search === 'function'
+  ? search('Temtper fix & Test clouds', searchIndex, true)
+  : [];
+check('indexed history search can include a bounded semantic typo match',
+  fuzzySearch.some((row) => row.rank === 2 && row.match && row.match.matched === true),
+  describe(fuzzySearch));
+const embeddedTypoHistory = Array.from({ length: 120 }, (_, i) => ({
+  subject: `commit subject number ${i}`,
+}));
+const embeddedTypo = typeof search === 'function'
+  ? search('numbir 42', embeddedTypoHistory, true)
+  : [];
+check('a typo in an embedded phrase survives the bounded history shortlist',
+  embeddedTypo.some((row) => row.rank === 42 && row.match && row.match.type === 'similar'),
+  describe(embeddedTypo));
+check('turning fuzzy history search off removes that typo result',
+  typeof search === 'function' && search('numbir 42', embeddedTypoHistory, false).length === 0);
+
+// Long, similarly shaped subjects saturated the old 32-bit gram mask. After 64 newer rows
+// tied on that mask, a valid old typo was never checked. Keep the target deliberately deep
+// and avoid digits, which would make the cheap digits guard hide the collision pressure.
+const alphaName = (value) => {
+  let n = value;
+  let out = '';
+  for (let i = 0; i < 5; i++) { out = String.fromCharCode(97 + (n % 26)) + out; n = Math.floor(n / 26); }
+  return out;
+};
+const deepTypoHistory = Array.from({ length: 2000 }, (_, i) =>
+  `Renderer pipeline cleanup module ${alphaName(i)} validation cache safety`);
+deepTypoHistory[1777] = 'Renderer pipeline cleanup module zzzzz validation cache safety';
+const deepTypoIndex = buildIndex(deepTypoHistory);
+const deepTypoRows = typeof search === 'function'
+  ? search('Renederer pipeline cleanup module zzzzz validation cache safety', deepTypoIndex, true)
+  : [];
+check('an old typo is not hidden by 64 newer similarly shaped subjects',
+  deepTypoRows.some((row) => row.rank === 1777 && row.match && row.match.type === 'similar'),
+  describe(deepTypoRows.slice(0, 5)));
+check('deep fuzzy history search still bounds expensive edit-distance work',
+  deepTypoIndex.stats.distanceCalls <= LIMITS.fuzzyDistanceCalls,
+  describe(deepTypoIndex.stats));
+const crowdedClause = (name) =>
+  `Renderer pipeline cleanup module ${name} validation cache safety`;
+const crowdedSubjects = Array.from({ length: 100 }, (_, i) =>
+  Array.from({ length: LIMITS.clauses }, () => crowdedClause(alphaName(i))).join(' & '));
+const crowdedIndex = buildIndex(crowdedSubjects);
+const crowdedQuery = Array.from({ length: LIMITS.clauses }, () =>
+  crowdedClause('zzzzz').replace('Renderer', 'Renederer')).join(' & ');
+if (typeof search === 'function') search(crowdedQuery, crowdedIndex, true);
+check('many clauses share one global edit-distance budget',
+  crowdedIndex.stats.distanceCalls <= LIMITS.fuzzyDistanceCalls,
+  describe(crowdedIndex.stats));
 
 const configuredResultLimit = Number(
   LIMITS.RESULTS || LIMITS.MAX_RESULTS || LIMITS.SUGGESTIONS || LIMITS.maxResults || 6,

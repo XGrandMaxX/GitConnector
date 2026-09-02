@@ -1642,6 +1642,14 @@ const DRIVE = `(() => {
     out.sgRows = srows.length;
     out.sgRowText = srows[0] && srows[0].querySelector('.ss-use').textContent;
     out.sgRowFrom = srows[0] && srows[0].querySelector('.ss-from').textContent;
+    // The row replaces the whole field when accepted, so a new composite suffix must survive
+    // both rendering and the actual click/keyboard action.
+    document.getElementById('commit-subject').value = 'Tempter fix & Test clouds';
+    renderSubjectSuggestions('Tempter fix & Test clouds', ['Tempter fix #6']);
+    var compositeRow = document.querySelector('#subject-sugg .ss-use');
+    out.sgCompositeRow = compositeRow && compositeRow.textContent;
+    acceptSuggestion(0);
+    out.sgCompositeAccepted = document.getElementById('commit-subject').value;
     // A name with no number to advance is offered for recall, marked as already existing.
     renderSubjectSuggestions('Hotfi', series);
     var hrow = document.querySelector('#subject-sugg .ss-row .ss-from');
@@ -2800,6 +2808,10 @@ app.whenReady().then(async () => {
     out.sgRows === 1 && out.sgRowText === 'Build 1.360 fix #4',
     JSON.stringify({ rows: out.sgRows, text: out.sgRowText }));
   check('...naming which commit it follows', /Build 1.360 fix #3/.test(out.sgRowFrom || ''), out.sgRowFrom);
+  check('a composite smart suggestion preserves the new suffix when accepted',
+    out.sgCompositeRow === 'Tempter fix #7 & Test clouds' &&
+    out.sgCompositeAccepted === 'Tempter fix #7 & Test clouds',
+    JSON.stringify({ row: out.sgCompositeRow, accepted: out.sgCompositeAccepted }));
   check('...and a name with no number is marked as already existing', out.sgTakenLabel === true);
   check('a taken name is reported WITH the commit it matched',
     out.takenNames === 'Arena Update #2' && out.takenNamesExact === 'Arena Update #1',
