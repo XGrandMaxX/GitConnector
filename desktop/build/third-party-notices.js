@@ -70,6 +70,15 @@ function noticeFor(name, dir) {
     const p = path.join(dir, f);
     if (fs.existsSync(p)) { text = fs.readFileSync(p, 'utf8').trim(); break; }
   }
+  // This exact published package declares MIT but omits a licence file, including
+  // at its upstream gitHead. The reviewed notice explains its SPDX provenance;
+  // it is NOT represented as a copied upstream licence. Do not generalise this
+  // to arbitrary packages or future versions with a missing licence.
+  if (!text && name === 'lazy-val' && pkg.name === name && pkg.version === '1.0.5' &&
+      pkg.license === 'MIT' && pkg.author === 'Vladimir Krivosheev' &&
+      pkg.repository === 'develar/lazy-val') {
+    text = fs.readFileSync(path.join(__dirname, 'licenses', 'lazy-val-1.0.5.txt'), 'utf8').trim();
+  }
   return { name, version: pkg.version || '', licenseName, text, homepage: pkg.homepage || '' };
 }
 

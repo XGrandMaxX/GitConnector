@@ -143,6 +143,13 @@ must not be invented merely to make older entries visible again.
 Once an annotated tag exists, that version is immutable: an interrupted tagged release is
 recovered with a higher version, never by rebuilding the same number.
 
+**Third-party notices.** Missing licence text blocks the release. The one reviewed
+supplement for `lazy-val@1.0.5` lives in `desktop/build/licenses/`: upstream declares
+MIT but omits a licence file. The supplement records that provenance, reproduces
+the standard SPDX MIT terms, and attributes the author without inventing a copyright
+year. It is accepted only for the reviewed package/version/licence/author/repository;
+new versions and other missing notices still require review.
+
 **"Cannot create symbolic link" from electron-builder.** That error is misleading — it
 means the winCodeSign cache is half-downloaded, not that your machine is unsupported.
 `build/fix-wincodesign.js` detects and deletes a broken cache automatically, and runs as

@@ -54,6 +54,32 @@ check('generated notices contain both runtime versions',
 check('missing licence text is reported as a release blocker',
   result.missing.length === 1 && result.missing[0].name === 'missing');
 
+const reviewedRoot = path.join(root, 'reviewed');
+pkg(reviewedRoot, { name: 'reviewed-fixture', version: '1.0.0', dependencies: { 'lazy-val': '1.0.5' } });
+const reviewedDir = path.join(reviewedRoot, 'node_modules', 'lazy-val');
+const reviewedPackage = {
+  name: 'lazy-val', version: '1.0.5', license: 'MIT',
+  author: 'Vladimir Krivosheev', repository: 'develar/lazy-val',
+};
+pkg(reviewedDir, reviewedPackage, null);
+const reviewed = build(reviewedRoot);
+check('the reviewed exact-version MIT declaration has complete attributed terms',
+  reviewed.missing.length === 0 && reviewed.text.includes('Author: Vladimir Krivosheev') &&
+  reviewed.text.includes('https://spdx.org/licenses/MIT.html') &&
+  reviewed.text.includes('b69ad4119f1b19bdab13c61ee2fcc88d46b89071') &&
+  reviewed.text.includes('Permission is hereby granted') && reviewed.text.includes('THE SOFTWARE IS PROVIDED'));
+for (const [field, value] of [
+  ['version', '1.0.6'], ['license', 'GPL-3.0-only'],
+  ['author', 'another author'], ['repository', 'another/repository'], ['name', 'another-package'],
+]) {
+  pkg(reviewedDir, { ...reviewedPackage, [field]: value }, null);
+  check(`reviewed notice does not mask a changed ${field}`, build(reviewedRoot).missing.length === 1);
+}
+pkg(reviewedDir, reviewedPackage, 'Actual upstream licence takes priority');
+const withLicence = build(reviewedRoot);
+check('an upstream licence file takes precedence over the reviewed notice',
+  withLicence.entries[0].text === 'Actual upstream licence takes priority');
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`\nTHIRD-PARTY NOTICES: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
