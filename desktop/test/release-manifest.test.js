@@ -3,14 +3,14 @@
 
 const { sha512 } = require('../src/main/update-integrity');
 const {
-  previousBuilds, assembleManifest, verifyPublishedManifest,
+  previousBuilds, legacyManifestArchive, assembleManifest, verifyPublishedManifest,
 } = require('../build/release-manifest');
 const { listBuilds } = require('../build/prune-packages');
 const {
   prepareSourceProvenance, publishSourceProvenance, acquireReleaseLease, releaseReleaseLease,
   assertVersionOnlyMetadata, assertReleaseOrigin, sourceIdentity, feedIdentity,
   assertFeedBinding, assertGeneratedAssets, sanitizedChildEnv, verifyRetainedArtifacts,
-  assertReleaseLicense,
+  assertReleaseLicense, archiveLegacyManifest,
 } = require('../build/ship');
 const { trackedInputPaths, copyTrackedSources } = require('../build/stage');
 const fs = require('fs');
@@ -143,10 +143,46 @@ async function main() {
   check('404 is the only empty previous-manifest case', previousBuilds({ status: 404 }).length === 0);
   await rejects('a failed previous-manifest read aborts', () => previousBuilds({ status: 500, body: '' }));
   await rejects('invalid previous JSON aborts', () => previousBuilds({ status: 200, body: '{' }));
+  await rejects('an absent previous response is not mistaken for a first release', () => previousBuilds(null));
+  const legacy = { status: 200, body: JSON.stringify({ builds: [{
+    version: '0.36.4', file: 'GitConnector-Setup-0.36.4.exe', channel: 'stable', size: 79376682,
+  }] }, null, 2) };
+  const archive = legacyManifestArchive(legacy, '0.36.5');
+  check('legacy inventory is archived byte-for-byte without inventing integrity metadata',
+    archive.file === 'versions-before-0.36.5.json' && archive.body === legacy.body &&
+    archive.omittedBuilds === 1 && previousBuilds(legacy).length === 0);
+  await rejects('archive filenames cannot escape the release package', () =>
+    legacyManifestArchive(legacy, '../other'));
+  await rejects('incomplete schema 2 history aborts instead of silently losing rollback entries', () =>
+    previousBuilds({ status: 200, body: JSON.stringify({ schemaVersion: 2, builds: JSON.parse(legacy.body).builds }) }));
+  await rejects('future manifest schemas are not treated as legacy', () =>
+    previousBuilds({ status: 200, body: JSON.stringify({ schemaVersion: 3, builds: [] }) }));
+  let archiveBody = null;
+  const archiveOptions = {
+    response: legacy, version: '0.36.5', baseUrl: 'https://gitlab.com/packages/',
+    token: 'writer', readToken: 'reader',
+    readMetadata: async () => archiveBody == null ? { status: 404 } : { status: 200, body: archiveBody },
+    writeMetadata: async (_url, body) => { archiveBody = body; return { status: 201 }; },
+  };
+  check('legacy archive is uploaded and read back before live history can be replaced',
+    (await archiveLegacyManifest(archiveOptions)).file === archive.file && archiveBody === legacy.body);
+  check('a retry accepts the identical existing history archive',
+    (await archiveLegacyManifest(archiveOptions)).body === legacy.body);
+  await rejects('a mismatched versioned archive is never overwritten', () => archiveLegacyManifest({
+    ...archiveOptions, readMetadata: async () => ({ status: 200, body: 'different history' }),
+    writeMetadata: async () => { throw new Error('must not write'); },
+  }));
+  await rejects('an archive upload failure aborts migration', () => archiveLegacyManifest({
+    ...archiveOptions, readMetadata: async () => ({ status: 404 }),
+    writeMetadata: async () => ({ status: 403 }),
+  }));
 
   const old = entry('1.0.0');
   const current = entry('2.0.0');
   const previous = previousBuilds({ status: 200, body: JSON.stringify({ builds: [old] }) });
+  check('verified history needs no legacy archive', !legacyManifestArchive({
+    status: 200, body: JSON.stringify({ schemaVersion: 2, builds: [old] }),
+  }, '2.0.0'));
   const manifest = assembleManifest({
     previous,
     registry: [

@@ -98,6 +98,61 @@ console.log('\n[what gets deleted]');
 }
 
 {
+  // The last legacy release published filenames/sizes but no hashes or source metadata.
+  // Its entries must not become executable verified rollbacks merely to retain the files.
+  const { previousBuilds, assembleManifest } = require('../build/release-manifest');
+  const { sha512 } = require('../src/main/update-integrity');
+  const legacy = ['0.36.3', '0.36.4', '0.36.0-beta.1'].map((version) => ({
+    version,
+    channel: version.includes('-') ? 'beta' : 'stable',
+    file: `GitConnector-Setup-${version}.exe`,
+    size: 79000000,
+  }));
+  const current = {
+    version: '0.36.5', channel: 'stable', file: 'GitConnector-Setup-0.36.5.exe',
+    size: 79000000, sha512: sha512(Buffer.from('current installer')),
+    sourceCommit: 'a'.repeat(40), sourceTag: 'v0.36.5',
+  };
+  const previous = previousBuilds({ status: 200, body: JSON.stringify({ builds: legacy }) });
+  const manifest = assembleManifest({ previous, registry: legacy, current });
+  const files = [...legacy, current].flatMap((entry, i) => [exe(entry.version, i), map(entry.version, 100 + i)]);
+  const p = plan(files, 10, manifest.builds.map((entry) => entry.file), { preserveRecent: true });
+  check('legacy migration does not invent verified rollback metadata',
+    previous.length === 0 && manifest.builds.length === 1 && manifest.builds[0].version === '0.36.5');
+  check('the first verified release preserves recent legacy installers and their blockmaps',
+    p.remove.length === 0 && p.keep.length === 4, JSON.stringify(names(p.remove)));
+  const exact = plan(files, 10, manifest.builds.map((entry) => entry.file));
+  check('legacy retention is opt-in; exact manifest cleanup remains unchanged',
+    exact.keep.length === 1 && exact.remove.length === legacy.length * 2,
+    JSON.stringify(names(exact.remove)));
+}
+
+{
+  // Ordinary retention remains bounded per channel. An explicitly verified old rollback
+  // is protected on top of that limit even if newer unverified artifacts fill every slot.
+  const files = [];
+  for (let i = 1; i <= 12; i++) {
+    files.push(exe(`0.36.${i}`, i), map(`0.36.${i}`, 100 + i));
+    files.push(exe(`0.37.0-beta.${i}`, 200 + i), map(`0.37.0-beta.${i}`, 300 + i));
+  }
+  const verified = ['GitConnector-Setup-0.36.1.exe', 'GitConnector-Setup-0.36.12.exe'];
+  const p = plan(files, 10, verified, { preserveRecent: true });
+  const removed = names(p.remove);
+  check('migration keeps ordinary top-ten history independently for stable and beta',
+    p.byChannel.stable.keeping === 11 && p.byChannel.beta.keeping === 10,
+    JSON.stringify(p.byChannel));
+  check('newer unverified builds never evict an advertised verified rollback or its blockmap',
+    verified.every((name) => p.keep.some((entry) => entry.file_name === name)) &&
+    !removed.includes('GitConnector-Setup-0.36.1.exe.blockmap'), JSON.stringify(removed));
+  check('migration still removes legacy artifacts beyond retention together with their blockmaps',
+    JSON.stringify(removed) === JSON.stringify(names([
+      exe('0.36.2'), map('0.36.2'),
+      exe('0.37.0-beta.1'), map('0.37.0-beta.1'),
+      exe('0.37.0-beta.2'), map('0.37.0-beta.2'),
+    ])), JSON.stringify(removed));
+}
+
+{
   // The feed files are the channel itself - deleting one takes it offline.
   const files = [file('latest.yml', 900), file('beta.yml', 901)];
   for (let i = 1; i <= 15; i++) files.push(exe(`0.4.${i}`, i));

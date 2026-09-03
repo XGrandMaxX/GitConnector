@@ -99,7 +99,9 @@ What it does, aborting on any failure:
 9. Acquires a remote compare-and-swap release lease, then proves `HEAD` and the working tree
    still match the frozen SHA and pushes that exact `master` commit without force.
 10. Reads the previous `versions.json` and a complete registry listing. Any incomplete read
-    aborts rather than replacing rollback history with a partial list.
+    aborts rather than replacing rollback history with a partial list. Before migrating
+    legacy entries without integrity metadata, archives the original inventory as
+    `versions-before-<version>.json` and verifies its bytes through the client token.
 11. Uploads the `.exe` and optional `.blockmap`, then downloads the installer through the
     app's read token and compares its full byte count and SHA-512.
 12. Creates and pushes the immutable **annotated** source tag only after artifact readback.
@@ -107,8 +109,9 @@ What it does, aborting on any failure:
     `versions.json`, then reads the complete ordered list back through the client token.
 14. Freezes the channel manifest in memory, uploads `beta.yml` and then `latest.yml`
     **last**, then reads each back byte-for-byte.
-15. Trims only the pinned generic package and only installers absent from the verified final
-    manifest; cleanup failure cannot unpublish a build. The lease is then released.
+15. Trims only the pinned generic package. Every installer in the verified final manifest
+    is protected, as are the newest ten installers per channel, including legacy builds.
+    Cleanup failure cannot unpublish a build. The lease is then released.
 16. Copies the installer to `SEND-TO-DEVS` for first-time installs.
 
 Clients pick it up within 4 hours, or immediately via tray → **Check for updates**.
@@ -133,6 +136,10 @@ mid-stream is what produces the "not signed by the application owner" update fai
 **Rollback.** The client sets `allowDowngrade = false`. Publish the last good code as a
 newer version; re-publishing an older number is intentionally ignored. Historical-build
 installation is available only for entries carrying release-generated SHA-512 metadata.
+Legacy installers without complete integrity/source metadata remain in the registry under
+the normal retention policy, but are not offered in the new in-app historical-build picker.
+Their original inventory is archived during the migration; hashes or source provenance
+must not be invented merely to make older entries visible again.
 Once an annotated tag exists, that version is immutable: an interrupted tagged release is
 recovered with a higher version, never by rebuilding the same number.
 

@@ -2202,7 +2202,10 @@ async function main() {
   // for https://gitlab.com" on push and on creating a merge request - the one moment when
   // asking is right, because the person is sitting in front of the window that would open.
   console.log('\n[interactive git]');
-  const gsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8');
+  // Git checks out CRLF on Windows. Source-shape assertions must see the same lines
+  // as on Linux; otherwise the closing-brace search below truncates fetch() to 2 bytes.
+  const gsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8')
+    .replace(/\r\n/g, '\n');
   check('push may ask for credentials', /function push\([\s\S]{0,200}?interactive: true/.test(gsSrc));
   // Every git in fetch(), not one particular line of it: the function grew a fallback and
   // a retry, and an assertion pinned to the old shape passed for the wrong reason once and

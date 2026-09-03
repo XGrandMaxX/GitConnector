@@ -54,9 +54,12 @@ function compareVersions(a, b) {
  *
  * @param {Array<{id:number,file_name:string,created_at:string}>} files  every file in the package
  * @param {number} keep  how many installers to keep per channel
+ * @param {Array<string>|null} keepInstallers  verified installers that must remain available
+ * @param {object} options
+ * @param {boolean} options.preserveRecent  also retain ordinary top-N history during migration
  * @returns {{keep:Array, remove:Array, byChannel:Object}}
  */
-function plan(files, keep = 10, keepInstallers = null) {
+function plan(files, keep = 10, keepInstallers = null, { preserveRecent = false } = {}) {
   const installers = [];
   for (const f of files) {
     const v = parseVersion(f.file_name);
@@ -80,12 +83,17 @@ function plan(files, keep = 10, keepInstallers = null) {
     const list = [...newestByName.values()]
       .filter((f) => f.channel === channel)
       .sort((a, b) => compareVersions(a.v, b.v));
-    // After versions.json has been read back, it is the deletion authority. Counting an
-    // orphan/unverified installer inside a numeric top-N can otherwise delete a verified
-    // rollback that the manifest still advertises.
-    const keepThese = exactKeep ? list.filter((f) => exactKeep.has(f.file_name)) : list.slice(-keep);
-    const dropThese = exactKeep ? list.filter((f) => !exactKeep.has(f.file_name))
-      : list.slice(0, Math.max(0, list.length - keep));
+    // The verified manifest is always a retention floor: newer unverified installers
+    // cannot evict a rollback that clients are still offered. A schema migration can
+    // additionally preserve ordinary top-N history, without pretending those legacy
+    // artifacts have integrity/provenance metadata. Otherwise the first verified
+    // manifest would contain only the current build and delete every older release.
+    const recentNames = new Set(list.slice(-keep).map((f) => f.file_name));
+    const shouldKeep = (f) => exactKeep
+      ? exactKeep.has(f.file_name) || (preserveRecent && recentNames.has(f.file_name))
+      : recentNames.has(f.file_name);
+    const keepThese = list.filter(shouldKeep);
+    const dropThese = list.filter((f) => !shouldKeep(f));
     byChannel[channel] = { total: list.length, keeping: keepThese.length, dropping: dropThese.length };
     kept.push(...keepThese);
     dropped.push(...dropThese);
@@ -209,10 +217,11 @@ function releasePackage(packages, packageName, packageVersion) {
  * @param {string} o.token      needs api scope
  * @param {number} [o.keep]     installers per channel
  * @param {boolean} [o.dryRun]  list what would go, delete nothing
+ * @param {boolean} [o.preserveRecent]  retain top-N legacy history in addition to verified builds
  */
 async function prune({
   projectId, token, packageName, packageVersion, keep = 10, dryRun = false,
-  keepInstallers = null, log = console.log, request = api,
+  keepInstallers = null, preserveRecent = false, log = console.log, request = api,
 }) {
   const packages = await allPackages(projectId, token, request);
   const pkg = releasePackage(packages, packageName, packageVersion);
@@ -223,7 +232,7 @@ async function prune({
   let removed = 0;
   let freed = 0;
   const files = await allFiles(projectId, pkg.id, token, request);
-  const p = plan(files, keep, keepInstallers);
+  const p = plan(files, keep, keepInstallers, { preserveRecent });
   for (const ch of ['stable', 'beta']) {
     const c = p.byChannel[ch];
     if (c && c.total) log(`  ${ch}: ${c.total} found, keeping ${c.keeping}, removing ${c.dropping}`);

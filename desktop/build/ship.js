@@ -564,6 +564,35 @@ function assertRemoteReleaseHead(provenance, lease, root = ROOT) {
   }
 }
 
+/** Archive legacy history before a schema migration can replace the live build index. */
+async function archiveLegacyManifest({
+  response, version, baseUrl, token, readToken,
+  readMetadata = getText, writeMetadata = putText,
+}) {
+  const archive = require('./release-manifest').legacyManifestArchive(response, version);
+  if (!archive) return null;
+  const url = baseUrl.replace(/\/?$/, '/') + encodeURIComponent(archive.file);
+  const existing = await readMetadata(url, readToken);
+  if (!existing || (existing.status !== 200 && existing.status !== 404)) {
+    throw new Error('could not inspect the legacy history archive; update feed was not changed');
+  }
+  if (existing.status === 200 && existing.body !== archive.body) {
+    throw new Error('the versioned legacy history archive already contains different bytes');
+  }
+  if (existing.status === 404) {
+    const written = await writeMetadata(url, archive.body, token);
+    if (!written || ![200, 201].includes(written.status)) {
+      throw new Error('could not archive legacy release history; update feed was not changed');
+    }
+  }
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const back = await readMetadata(url, readToken);
+    if (back && back.status === 200 && back.body === archive.body) return archive;
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+  }
+  throw new Error('legacy history archive failed client-path readback; update feed was not changed');
+}
+
 async function main() {
   const version = process.argv[2];
   if (!version) die('usage: npm run ship -- <version>    e.g. npm run ship -- 0.12.0');
@@ -858,6 +887,13 @@ async function main() {
     const versionManifest = assembleManifest({
       previous, registry: registryBuilds, current, keepPerChannel: 10,
     });
+    const legacyArchive = await archiveLegacyManifest({
+      response: previousResponse, version, baseUrl: base, token, readToken,
+    });
+    if (legacyArchive) {
+      console.log(`  legacy inventory archived: ${legacyArchive.file} (${legacyArchive.omittedBuilds} entries)`);
+      console.log('  legacy installers remain under normal retention; unverified entries are not offered as rollbacks');
+    }
 
     step(12, 'Upload and read back immutable artifact bytes');
     const blockmap = exePath + '.blockmap';
@@ -958,6 +994,7 @@ async function main() {
       token,
       keep: 10,
       keepInstallers: versionManifest.builds.map((build) => build.file),
+      preserveRecent: true,
     })
       .catch((e) => console.log('  cleanup failed (the release is published): ' + e.message));
   } finally {
@@ -999,5 +1036,6 @@ module.exports = {
   assertVersionOnlyMetadata, assertReleaseLicense,
   prepareSourceProvenance, publishSourceBranch, publishSourceTag, publishSourceProvenance,
   acquireReleaseLease, assertReleaseLease, releaseReleaseLease, assertRemoteReleaseHead,
+  archiveLegacyManifest,
   RELEASE_COMMIT_PATHS, RELEASE_BRANCH, RELEASE_SOURCE_ID, RELEASE_FEED, RELEASE_LEASE_REF,
 };

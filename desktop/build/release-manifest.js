@@ -3,10 +3,10 @@
 const { normalizeBuildEntry, verifiedBuilds } = require('../src/main/update-integrity');
 
 /** Parse the previous rollback manifest. Only 404 means there genuinely is no predecessor. */
-function previousBuilds(response) {
-  if (!response || response.status === 404) return [];
-  if (response.status !== 200) {
-    throw new Error(`could not read the existing versions.json (HTTP ${response.status || 0})`);
+function previousDocument(response) {
+  if (response && response.status === 404) return null;
+  if (!response || response.status !== 200) {
+    throw new Error(`could not read the existing versions.json (HTTP ${response && response.status || 0})`);
   }
   let parsed;
   try { parsed = JSON.parse(response.body); }
@@ -14,7 +14,30 @@ function previousBuilds(response) {
   if (!parsed || !Array.isArray(parsed.builds)) {
     throw new Error('existing versions.json has no builds array');
   }
-  return verifiedBuilds(parsed.builds);
+  if (parsed.schemaVersion != null && ![1, 2].includes(parsed.schemaVersion)) {
+    throw new Error('existing versions.json uses an unsupported schema');
+  }
+  if (parsed.schemaVersion === 2 && !canonicalManifest(parsed)) {
+    throw new Error('existing verified versions.json contains incomplete or duplicate metadata');
+  }
+  return parsed;
+}
+
+function previousBuilds(response) {
+  const parsed = previousDocument(response);
+  return parsed ? verifiedBuilds(parsed.builds) : [];
+}
+
+/** Keep the original legacy inventory without pretending it proves executable integrity. */
+function legacyManifestArchive(response, version) {
+  const parsed = previousDocument(response);
+  if (!parsed) return null;
+  const omittedBuilds = parsed.builds.length - verifiedBuilds(parsed.builds).length;
+  if (!omittedBuilds) return null;
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(String(version))) {
+    throw new Error('invalid release version for the legacy manifest archive');
+  }
+  return { file: `versions-before-${version}.json`, body: response.body, omittedBuilds };
 }
 
 /**
@@ -90,4 +113,6 @@ function verifyPublishedManifest(response, expectedManifest) {
   return actual;
 }
 
-module.exports = { previousBuilds, assembleManifest, verifyPublishedManifest, canonicalManifest };
+module.exports = {
+  previousBuilds, legacyManifestArchive, assembleManifest, verifyPublishedManifest, canonicalManifest,
+};

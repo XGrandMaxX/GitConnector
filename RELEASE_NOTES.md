@@ -61,6 +61,9 @@ why you would restart now", not "this mentions performance".
 - **Публикация обновлений проверяет весь путь от исходников до установщика.** Релиз фиксирует
   точный commit, повторно скачивает и сверяет SHA-512 загруженного файла, защищает историю
   откатов и публикует канал обновлений только после успешной проверки всех артефактов.
+  Старые установщики сохраняются в реестре по обычным правилам хранения, а прежний список
+  архивируется. Версии без полных данных проверки больше не предлагаются для установки
+  из списка предыдущих сборок.
 -->
 
 - ⚡ **Concurrent work no longer grants the same file to two owners.** Claims are acquired
@@ -83,6 +86,9 @@ why you would restart now", not "this mentions performance".
 - **Update publication now verifies the complete source-to-installer path.** A release freezes
   the exact commit, downloads the uploaded installer and checks its SHA-512, preserves verified
   rollback history, and publishes the update channel only after every artifact passes readback.
+  Legacy installers remain in the registry under normal retention and their original inventory
+  is archived. Versions without complete verification metadata are no longer offered for
+  installation from the historical-build picker.
 
 ## 0.36.4
 
