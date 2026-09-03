@@ -33,6 +33,72 @@ const fs = require('fs');
  */
 const NO_PROMPT = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
 
+/**
+ * Synchronous git is used by the coordination worker because its registry model is
+ * intentionally synchronous.  A process without a deadline can therefore pin that
+ * worker forever (and, before the worker split, the whole application with it).
+ *
+ * Normal CLI calls keep their historical behaviour.  The desktop read worker opts into
+ * this guard with configureGitExecution(), then gives every request one shared deadline
+ * with withGitDeadline().  The per-process ceiling catches one wedged git.exe; the shared
+ * deadline also catches a sequence of individually-slow commands before LockService's
+ * outer 30-second watchdog has to kill the worker.
+ */
+const gitExecution = {
+  defaultTimeoutMs: 0,
+  throwOnTimeout: false,
+  deadlineAt: 0,
+};
+
+function configureGitExecution(options = {}) {
+  const previous = { ...gitExecution };
+  if (Object.prototype.hasOwnProperty.call(options, 'defaultTimeoutMs')) {
+    const n = Number(options.defaultTimeoutMs);
+    gitExecution.defaultTimeoutMs = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+  if (Object.prototype.hasOwnProperty.call(options, 'throwOnTimeout')) {
+    gitExecution.throwOnTimeout = options.throwOnTimeout === true;
+  }
+  return () => Object.assign(gitExecution, previous);
+}
+
+function withGitDeadline(timeoutMs, fn) {
+  const previous = gitExecution.deadlineAt;
+  const n = Number(timeoutMs);
+  const requested = Number.isFinite(n) && n > 0 ? Date.now() + Math.floor(n) : 0;
+  gitExecution.deadlineAt = previous && requested ? Math.min(previous, requested) : (previous || requested);
+  try {
+    return fn();
+  } finally {
+    gitExecution.deadlineAt = previous;
+  }
+}
+
+function processTimeout(args, requested) {
+  const explicit = Number(requested);
+  let timeoutMs = Number.isFinite(explicit) && explicit > 0
+    ? Math.floor(explicit)
+    : gitExecution.defaultTimeoutMs;
+  if (gitExecution.deadlineAt) {
+    const remaining = Math.floor(gitExecution.deadlineAt - Date.now());
+    if (remaining <= 0) {
+      const err = new Error(`git ${args.join(' ')} was not started: coordination read deadline expired`);
+      err.code = 'GIT_DEADLINE_EXPIRED';
+      throw err;
+    }
+    timeoutMs = timeoutMs > 0 ? Math.min(timeoutMs, remaining) : remaining;
+  }
+  return timeoutMs > 0 ? Math.max(1, timeoutMs) : 0;
+}
+
+function throwTimedOut(args, out, timeoutMs) {
+  if (!out.timedOut || !gitExecution.throwOnTimeout) return;
+  const err = new Error(`git ${args.join(' ')} timed out after ${timeoutMs} ms`);
+  err.code = 'GIT_PROCESS_TIMEOUT';
+  err.gitResult = out;
+  throw err;
+}
+
 function runGit(args, opts = {}) {
   const {
     cwd = process.cwd(),
@@ -42,13 +108,14 @@ function runGit(args, opts = {}) {
     mustSucceed = false,
   } = opts;
 
+  const processTimeoutMs = processTimeout(args, timeoutMs);
   const res = spawnSync('git', args, {
     cwd,
     input,
     env: { ...process.env, ...NO_PROMPT, ...(env || {}) },
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    timeout: timeoutMs > 0 ? timeoutMs : undefined,
+    timeout: processTimeoutMs > 0 ? processTimeoutMs : undefined,
     windowsHide: true,
   });
 
@@ -60,6 +127,8 @@ function runGit(args, opts = {}) {
     timedOut: !!res.error && res.error.code === 'ETIMEDOUT',
     error: res.error || null,
   };
+
+  throwTimedOut(args, out, processTimeoutMs);
 
   if (mustSucceed && !out.ok) {
     const err = new Error(
@@ -78,15 +147,23 @@ function runGit(args, opts = {}) {
  */
 function runGitBuffer(args, opts = {}) {
   const { cwd = process.cwd(), input = undefined, env = undefined, timeoutMs = 0 } = opts;
+  const processTimeoutMs = processTimeout(args, timeoutMs);
   const res = spawnSync('git', args, {
     cwd,
     input,
     env: { ...process.env, ...NO_PROMPT, ...(env || {}) },
     maxBuffer: 64 * 1024 * 1024,
-    timeout: timeoutMs > 0 ? timeoutMs : undefined,
+    timeout: processTimeoutMs > 0 ? processTimeoutMs : undefined,
     windowsHide: true,
   });
-  return { ok: res.status === 0, stdout: res.stdout || Buffer.alloc(0) };
+  const out = {
+    ok: res.status === 0,
+    stdout: res.stdout || Buffer.alloc(0),
+    timedOut: !!res.error && res.error.code === 'ETIMEDOUT',
+    error: res.error || null,
+  };
+  throwTimedOut(args, out, processTimeoutMs);
+  return out;
 }
 
 /** Convenience: return trimmed stdout of a git command, or null on failure. */
@@ -264,6 +341,8 @@ function touchStamp(stampFile) {
 
 module.exports = {
   NO_PROMPT,
+  configureGitExecution,
+  withGitDeadline,
   runGit,
   runGitBuffer,
   gitOut,

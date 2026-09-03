@@ -24,7 +24,7 @@ const INVOKE_CHANNELS = new Set([
   'git:remoteHasRegistry', 'git:remoteInfo', 'git:remotes', 'git:renameBranch',
   'git:resolveConflict', 'git:run', 'git:setRemoteUrl', 'git:stage', 'git:stashConflicts',
   'git:stashDrop', 'git:stashList', 'git:stashPush', 'git:stashRestore', 'git:stashes',
-  'git:status', 'git:subjects', 'git:tags', 'git:testRemote', 'git:treeFiles',
+  'git:status', 'git:statusAndBranch', 'git:subjects', 'git:tags', 'git:testRemote', 'git:treeFiles',
   'git:undoDiscard', 'git:unstage', 'git:wipRead', 'git:writeWorkingFile',
   'hidden:hide', 'hidden:ignore', 'hidden:info', 'hidden:list', 'hidden:read',
   'hidden:remove', 'hidden:unhide',

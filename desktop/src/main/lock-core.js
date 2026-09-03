@@ -16,15 +16,13 @@ const {
   REMOTE_MOVE_STORE_PATH, sharedOwner, sharedRemoteMove, urlProblem,
   redactRemoteCredentials,
 } = eng.config;
-const { execFileSync } = require('child_process');
 
 /** The current fetch URL of a remote, or '' - read straight from git, not from a cache. */
 function currentRemoteUrl(repo, remote) {
-  try {
-    return execFileSync('git', ['remote', 'get-url', remote || 'origin'], {
-      cwd: repo, encoding: 'utf8', windowsHide: true,
-    }).trim();
-  } catch { return ''; }
+  // Keep this on the shared git runner: the read worker's per-process and aggregate
+  // deadlines must cover every git.exe reachable from coordination code.  Direct
+  // execFileSync here used to be the sole unbounded escape hatch.
+  return eng.util.gitOut(['remote', 'get-url', remote || 'origin'], { cwd: repo }) || '';
 }
 
 /** A registry owner string ("name@machine#id") shown to a person as just the name. */
@@ -1110,8 +1108,12 @@ const core = {
   },
 
   enqueue(repo, files, note, opts) {
-    if (!isInitialized(repo)) core.init(repo);
-    const { cfg, store } = ctx(repo);
+    const publish = !opts || opts.push !== false;
+    if (!isInitialized(repo)) {
+      if (!publish) return { ok: false, error: 'not initialised', queued: [] };
+      core.init(repo);
+    }
+    const { cfg, store } = ctx(repo, publish);
     const changes = [];
     const queued = [];
     for (const rel of files) {
@@ -1129,7 +1131,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: queue ${queued.length} file(s) by ${cfg.owner}`);
-      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
+      if (publish) store.push(cfg.hookNetTimeoutMs);
       // Position has to be read back AFTER the write - before it, our own entry is
       // still only a pending change and we would report null for a brand-new waiter.
       for (const q of queued) q.position = queue.positionOf(store, cfg, q.path, cfg.owner);
@@ -1140,7 +1142,8 @@ const core = {
   /** Leave the line (also declines a hand-off addressed to us). */
   dequeue(repo, files, opts) {
     if (!isInitialized(repo)) return { ok: true, left: [] };
-    const { cfg, store } = ctx(repo);
+    const publish = !opts || opts.push !== false;
+    const { cfg, store } = ctx(repo, publish);
     const changes = [];
     const left = [];
     for (const rel of files) {
@@ -1152,7 +1155,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: unqueue by ${cfg.owner}`);
-      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
+      if (publish) store.push(cfg.hookNetTimeoutMs);
     }
     return { ok: true, left };
   },
@@ -1278,7 +1281,7 @@ const core = {
   /** Transfers addressed to us that have not been taken yet. */
   incoming(repo) {
     if (!isInitialized(repo)) return [];
-    const { cfg, store } = ctx(repo);
+    const { cfg, store } = ctx(repo, false);
     const out = [];
     for (const rec of locks.allLocks(store)) {
       if (rec.handoffTo !== cfg.owner || !rec.transferBlob) continue;
@@ -1399,7 +1402,8 @@ const core = {
   /** Undo a receive and retire the claim that receive created. */
   undoReceive(repo, undoToken, opts = {}) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
-    const { cfg, store } = ctx(repo);
+    const publish = opts.push !== false;
+    const { cfg, store } = ctx(repo, publish);
     const result = transfer.undo(repo, undoToken, { force: opts.force === true });
     if (!result.ok || result.already || !result.path) return result;
     const changes = [];
@@ -1410,7 +1414,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: undo received handover ${result.path}`);
-      if (opts.push !== false) store.push(interactiveNetTimeout(cfg));
+      if (publish) store.push(interactiveNetTimeout(cfg));
     }
     return { ...result, releasedClaim: changes.length > 0 };
   },
@@ -1418,7 +1422,8 @@ const core = {
   handoff(repo, files, toOwner, note, opts) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     if (!toOwner) return { ok: false, error: 'no recipient' };
-    const { cfg, store } = ctx(repo);
+    const publish = !opts || opts.push !== false;
+    const { cfg, store } = ctx(repo, publish);
     const changes = [];
     const offered = [];
     for (const rel of files) {
@@ -1442,7 +1447,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: handoff to ${toOwner} by ${cfg.owner}`);
-      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
+      if (publish) store.push(cfg.hookNetTimeoutMs);
       // Don't let our own auto-claimer immediately re-lock what we just gave away.
       const given = offered.filter((o) => o.ok && o.immediate).map((o) => o.path);
       if (given.length) writeExceptions(repo, given);
@@ -1549,7 +1554,8 @@ const core = {
 
   release(repo, files, opts) {
     if (!isInitialized(repo)) return { ok: true, released: [] };
-    const { cfg, store } = ctx(repo);
+    const publish = !opts || opts.push !== false;
+    const { cfg, store } = ctx(repo, publish);
     // No pre-fetch: releasing our own known locks. push() reconciles on conflict,
     // so we save a network round-trip and the button feels ~2x faster.
     const changes = [];
@@ -1566,7 +1572,7 @@ const core = {
     }
     if (changes.length) {
       store.write(changes, `connector: release by ${cfg.owner}`);
-      if (!opts || opts.push !== false) store.push(cfg.hookNetTimeoutMs);
+      if (publish) store.push(cfg.hookNetTimeoutMs);
       deferred.remove(repo, released);
     }
     // Remember the manual unlock so auto-claim doesn't immediately re-lock these files.
@@ -1802,7 +1808,7 @@ const core = {
   /** Local read only - never blocks on the network. */
   rulesGet(repo) {
     if (!isInitialized(repo)) return '';
-    const { store } = ctx(repo);
+    const { store } = ctx(repo, false);
     return store.read(engine.RULES_STORE_PATH) || '';
   },
 
@@ -1983,7 +1989,9 @@ const core = {
     if (key === 'integrationBranch') {
       return { ok: false, error: 'use setIntegrationBranch: this setting is shared with the team' };
     }
-    if (!isInitialized(repo)) core.init(repo);
+    // This operation lives on the local read lane.  Initialisation may fetch and push,
+    // so it must remain an explicit network-lane operation instead of hiding here.
+    if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     const cfg = loadConfig(repo);
     cfg[key] = value;
     saveConfig(repo, cfg);

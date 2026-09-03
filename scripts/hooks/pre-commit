@@ -54,7 +54,7 @@ esac
 # -z, because Unity paths have spaces in them ("Assets/Scenes/Main Menu.unity"). Splitting
 # on whitespace left exactly those files unprotected while matching unrelated claims on the
 # fragments - the two failure modes pointing in opposite directions, both silent.
-CONFLICTS=$(git diff --cached --name-status -z | tr '\0' '\n' | awk '
+STAGED=$(git diff --cached --name-status -z 2>/dev/null | tr '\0' '\n' | awk '
     # -z prints the status and each path as separate records, strictly alternating:
     #   R100 / old path / new path,  D / path,  M / path
     # Which record is a status is decided by POSITION, not by what it looks like - a path
@@ -63,12 +63,30 @@ CONFLICTS=$(git diff --cached --name-status -z | tr '\0' '\n' | awk '
     # from whoever claimed it.
     want == 0 { c = substr($0, 1, 1); want = (c == "R" || c == "C") ? 2 : 1; next }
     { print; want-- }
-  ' | while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  printf '%s\n' "$TSV" | awk -F'\t' -v p="$f" -v me="$ME" -v now="$NOW" \
-    '$1 == p && $3 == "file" && $2 != me && ($6 == "" || $6 + 0 == 0 || $6 + 0 > now) \
-     { print $1 "\t" $2 "\t" $4; exit }'
-done)
+  ')
+[ -n "$STAGED" ] || exit 0
+
+# Match the complete staged set against the registry in ONE awk process. The previous loop
+# launched awk once per path; on Git for Windows, 300 staged Unity assets meant 300 shells and
+# process startups before Commit could even begin. The form-feed record separates the two
+# in-memory sets without a temporary file, so an interrupted hook leaves nothing behind.
+CONFLICTS=$(
+  {
+    printf '%s\n' "$STAGED"
+    printf '\034\n'
+    printf '%s\n' "$TSV"
+  } | awk -F'\t' -v me="$ME" -v now="$NOW" '
+    $0 == "\034" { registry = 1; next }
+    !registry { if (length($0)) staged[$0] = 1; next }
+    { sub(/\r$/, "") } # tolerate a registry blob authored with Windows CRLF
+    $1 !~ /^#/ && staged[$1] &&
+      $3 == "file" && $2 != me && ($6 == "" || $6 + 0 == 0 || $6 + 0 > now) {
+        # One path can legitimately have several owner/mode rows. Dedupe only AFTER a
+        # real conflict matched; a preceding lite/self/expired row must not hide it.
+        if (!seen[$1]++) print $1 "\t" $2 "\t" $4
+      }
+  '
+)
 
 [ -n "$CONFLICTS" ] || exit 0
 

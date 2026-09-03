@@ -48,7 +48,7 @@ function rejectLane(lane, err, worker = null) {
 
 function ensureWorker(lane) {
   if (LANES[lane]) return LANES[lane];
-  const w = new Worker(path.join(__dirname, 'lock-worker.js'));
+  const w = new Worker(path.join(__dirname, 'lock-worker.js'), { workerData: { lane } });
   w.on('message', (m) => {
     finishPending(m.id, (p) => {
       if (m.ok) p.resolve(m.data);
@@ -124,7 +124,11 @@ async function netThenInvalidate(op, repo, ...args) {
  */
 function localThenPush(op, repo, ...args) {
   const p = call('read', op, repo, ...args, { push: false });
-  p.then(() => net('pushNow', repo).catch(() => {})).catch(() => {});
+  // A rejected/no-op local mutation must not start a network worker.  Apart from being
+  // needless, that used to turn a harmless "not initialised" result into a fetch/push.
+  p.then((result) => {
+    if (!result || result.ok !== false) net('pushNow', repo).catch(() => {});
+  }).catch(() => {});
   return p;
 }
 
@@ -152,7 +156,9 @@ const LockService = {
   // the background, like Unlock, so the button never waits on the remote.
   undoReceive: (repo, token, opts = {}) => {
     const p = read('undoReceive', repo, token, { ...opts, push: false });
-    p.then(() => net('pushNow', repo).catch(() => {})).catch(() => {});
+    p.then((result) => {
+      if (!result || result.ok !== false) net('pushNow', repo).catch(() => {});
+    }).catch(() => {});
     return p;
   },
 

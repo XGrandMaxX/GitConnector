@@ -45,8 +45,10 @@ async function testPreloadAllowlist() {
 
   await api.invoke('git:status', { repo: '/saved' });
   assert.strictEqual(calls[0].channel, 'git:status');
+  await api.invoke('git:statusAndBranch', { repo: '/saved' });
+  assert.strictEqual(calls[1].channel, 'git:statusAndBranch');
   await assert.rejects(api.invoke('electron:arbitrary', {}), /not available/);
-  assert.strictEqual(calls.length, 1, 'denied invoke reached ipcRenderer');
+  assert.strictEqual(calls.length, 2, 'denied invoke reached ipcRenderer');
   const unsubscribe = api.on('not:an:event', () => {});
   assert.strictEqual(typeof unsubscribe, 'function');
   assert.strictEqual(listeners.length, 0, 'denied subscription reached ipcRenderer');

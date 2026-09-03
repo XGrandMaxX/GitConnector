@@ -244,6 +244,106 @@ async function testIndexWriterPreemptsReads(repo) {
   assert.strictEqual(readAfterWriter.aborted, false, JSON.stringify(readAfterWriter));
 }
 
+async function assertTransientModelRead(promise, label) {
+  const started = Date.now();
+  await assert.rejects(promise, (error) => {
+    assert.strictEqual(error && error.name, 'GitModelReadError', `${label}: ${error && error.stack}`);
+    assert.strictEqual(error && error.code, 'GIT_MODEL_READ_TRANSIENT', `${label}: ${error && error.stack}`);
+    assert.strictEqual(error && error.transient, true, `${label}: ${error && error.stack}`);
+    assert.strictEqual(error && error.aborted, true, `${label}: ${error && error.stack}`);
+    assert.strictEqual(error && error.timedOut, false, `${label}: ${error && error.stack}`);
+    return true;
+  });
+  assert(Date.now() - started < 1000, `${label}: model read waited behind its own writer`);
+}
+
+async function testModelReadsNeverPublishCancelledEmpties(repo, tempRoot) {
+  git(repo, ['reset', '--hard', '-q', 'HEAD']);
+  // Reproduce the on-disk shape from the report: maintenance packed every branch/ref just
+  // after Commit, so the loose ref directories are empty even though the refs are healthy.
+  git(repo, ['remote', 'add', 'origin', 'https://example.invalid/team/repo.git']);
+  git(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  git(repo, ['branch', '--set-upstream-to=origin/main', 'main']);
+  git(repo, ['pack-refs', '--all', '--prune']);
+  assert.strictEqual(fs.existsSync(path.join(repo, '.git', 'refs', 'heads', 'main')), false);
+  assert.strictEqual(fs.existsSync(path.join(repo, '.git', 'refs', 'remotes', 'origin', 'main')), false);
+
+  const before = await gitService.branches(repo);
+  assert(before.local.some((branch) => branch.name === 'main' && branch.current));
+  assert(before.remote.some((branch) => branch.name === 'origin/main'));
+  assert((await gitService.refsSignature(repo)).includes('refs/heads/main '));
+  assert.deepStrictEqual(await gitService.remotes(repo), ['origin']);
+  assert.deepStrictEqual(await gitService.remoteBranches(repo, 'origin'), ['main']);
+
+  const relative = 'model-race.txt';
+  write(path.join(repo, relative), 'the writer owns this window\n');
+  const gitDir = String(git(repo, ['rev-parse', '--absolute-git-dir'])).trim();
+  const lockPath = path.join(gitDir, 'index.lock');
+  fs.writeFileSync(lockPath, '');
+  try {
+    // stage() marks the barrier before its first await. The fake external lock keeps that
+    // writer alive while every critical read below arrives, without a timing/sleep race.
+    const waitingWriter = gitService.stage(repo, [relative], {
+      indexLockRetryDelays: [250],
+    });
+    await assertTransientModelRead(gitService.status(repo), 'status');
+    await assertTransientModelRead(gitService.statusAndBranch(repo), 'statusAndBranch');
+    await assertTransientModelRead(gitService.branchInfo(repo), 'branchInfo');
+    await assertTransientModelRead(gitService.refsSignature(repo), 'refsSignature');
+    await assertTransientModelRead(gitService.branches(repo), 'branches');
+    await assertTransientModelRead(gitService.remotes(repo), 'remotes');
+    await assertTransientModelRead(gitService.remoteInfo(repo), 'remoteInfo');
+    await assertTransientModelRead(gitService.remoteBranches(repo, 'origin'), 'remoteBranches');
+    assert.strictEqual(gitService.cancelRepoReads(repo), 0, 'fail-fast model reads spawned git.exe');
+
+    fs.rmSync(lockPath, { force: true });
+    const written = await waitingWriter;
+    assert.strictEqual(written.ok, true, written.stderr);
+  } finally {
+    fs.rmSync(lockPath, { force: true });
+  }
+
+  // Once the writer leaves, packed refs remain visible instead of a fabricated empty model.
+  const after = await gitService.branches(repo);
+  assert(after.local.some((branch) => branch.name === 'main' && branch.current));
+  assert(after.remote.some((branch) => branch.name === 'origin/main'));
+  const overview = await gitService.statusAndBranch(repo);
+  assert.strictEqual(overview.branch.branch, 'main');
+  assert(overview.status.staged.some((entry) => entry.path === relative));
+
+  // Empty stdout is still a valid result when Git actually returned it. An unborn repo has
+  // no refs or remotes; it must not be confused with the structured cancellation above.
+  const empty = path.join(tempRoot, 'genuinely-empty');
+  git(tempRoot, ['init', '-q', '-b', 'main', empty]);
+  git(empty, ['config', 'user.email', 'test@example.invalid']);
+  git(empty, ['config', 'user.name', 'GitConnector Test']);
+  const emptyOverview = await gitService.statusAndBranch(empty);
+  assert.strictEqual(emptyOverview.branch.branch, 'main');
+  assert.strictEqual((await gitService.branchInfo(empty)).branch, 'main');
+  assert.deepStrictEqual(emptyOverview.status, {
+    staged: [], unstaged: [], untracked: [], conflicted: [],
+  });
+  assert.deepStrictEqual(await gitService.branches(empty), {
+    local: [], remote: [], remoteUrls: {},
+  });
+  assert.strictEqual(await gitService.refsSignature(empty), '');
+  assert.deepStrictEqual(await gitService.remotes(empty), []);
+  assert.deepStrictEqual(await gitService.remoteInfo(empty), []);
+  assert.deepStrictEqual(await gitService.remoteBranches(empty, 'origin'), []);
+
+  const detached = path.join(tempRoot, 'genuinely-detached');
+  git(tempRoot, ['init', '-q', '-b', 'main', detached]);
+  git(detached, ['config', 'user.email', 'test@example.invalid']);
+  git(detached, ['config', 'user.name', 'GitConnector Test']);
+  write(path.join(detached, 'base.txt'), 'detached branch fixture\n');
+  git(detached, ['add', '--', 'base.txt']);
+  git(detached, ['commit', '-qm', 'detached fixture']);
+  git(detached, ['checkout', '-q', '--detach', 'HEAD']);
+  assert.deepStrictEqual(await gitService.branchInfo(detached), {
+    branch: '(detached)', ahead: 0, behind: 0, upstream: null,
+  });
+}
+
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitconnector-git-service-'));
   const repo = path.join(tmp, 'repo');
@@ -258,6 +358,7 @@ async function main() {
     await testLargeDiffIsCappedBeforeIpc(repo);
     await testDeadlinesAndCancellation(repo);
     await testIndexWriterPreemptsReads(repo);
+    await testModelReadsNeverPublishCancelledEmpties(repo, tmp);
     console.log('git-service advanced: ok');
   } finally {
     const resolved = path.resolve(tmp);

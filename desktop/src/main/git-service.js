@@ -748,13 +748,79 @@ async function out(repo, args, opts) {
   return r.ok ? r.stdout : null;
 }
 
+/**
+ * Read data that is about to become part of the repository model shown in the UI.
+ *
+ * `out()` deliberately turns cancellation into `null`: that is useful for disposable
+ * previews, because a diff killed by Stage/Pull should simply stop painting. It is not
+ * safe for authoritative model reads. `null` used to mean both "Git really returned no
+ * rows" and "the write barrier cancelled this command"; callers then converted it into a
+ * detached `HEAD`, an empty status, and empty branch/remote lists. A commit followed by
+ * an ordinary `pack-refs` was therefore able to make a healthy repository look erased.
+ *
+ * Keep model reads fail-fast behind a writer (waiting here can deadlock with the mutation
+ * whose renderer continuation requested the refresh), but preserve the distinction as a
+ * structured rejection. IPC already propagates the rejection, so the renderer keeps its
+ * last good model and the normal post-write/poll refresh retries it later.
+ */
+function modelReadError(args, result) {
+  const transient = !!(result && (result.aborted || result.timedOut));
+  const reason = result && result.aborted
+    ? 'cancelled'
+    : result && result.timedOut
+      ? 'timed out'
+      : 'failed';
+  const detail = String((result && result.stderr) || '').trim();
+  const err = new Error(
+    `Git repository model read ${reason}: git ${(args || []).join(' ')}` +
+    (detail ? ` (${detail})` : '')
+  );
+  err.name = 'GitModelReadError';
+  err.code = transient ? 'GIT_MODEL_READ_TRANSIENT' : 'GIT_MODEL_READ_FAILED';
+  err.transient = transient;
+  err.aborted = !!(result && result.aborted);
+  err.timedOut = !!(result && result.timedOut);
+  return err;
+}
+
+async function modelOut(repo, args, { allowFailure = false, ...opts } = {}) {
+  const result = await runGit(repo, args, { readOnly: true, ...opts });
+  if (result.ok) return result.stdout;
+  // Some secondary probes have a normal non-zero answer: an unborn/missing upstream,
+  // for example. Cancellation and timeout are never such an answer; accepting either
+  // would publish a partially fabricated model.
+  if (allowFailure && !result.aborted && !result.timedOut) return null;
+  throw modelReadError(args, result);
+}
+
 async function branchInfo(repo) {
-  const head = (await out(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])) || 'HEAD';
+  // rev-parse has a normal non-zero answer before the first commit even though symbolic
+  // HEAD already names the unborn branch. Keep that case useful without accepting an
+  // aborted read as the old synthetic `(detached)` fallback.
+  let head = await modelOut(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFailure: true });
+  if (head === null) {
+    head = await modelOut(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], {
+      allowFailure: true,
+    });
+  }
+  if (head === null) {
+    // Both probes failing is not a legitimate branch state. Repeat the authoritative
+    // probe without allowFailure so a corrupt/non-repository path is surfaced to IPC.
+    head = await modelOut(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  }
   const info = { branch: head === 'HEAD' ? '(detached)' : head, ahead: 0, behind: 0, upstream: null };
-  const tracking = await out(repo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+  const tracking = await modelOut(
+    repo,
+    ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+    { allowFailure: true }
+  );
   if (tracking) {
     info.upstream = tracking;
-    const counts = await out(repo, ['rev-list', '--left-right', '--count', `${tracking}...HEAD`]);
+    const counts = await modelOut(
+      repo,
+      ['rev-list', '--left-right', '--count', `${tracking}...HEAD`],
+      { allowFailure: true }
+    );
     if (counts) {
       const [behind, ahead] = counts.split(/\s+/).map((n) => parseInt(n, 10) || 0);
       info.behind = behind;
@@ -766,9 +832,11 @@ async function branchInfo(repo) {
     // ref finds what has not reached the server anywhere, without naming a remote.
     // Gated on a remote existing at all: in a repo with none, every commit ever made is
     // technically unpushed and the badge would just show the length of history.
-    const remotes = await out(repo, ['remote']);
+    const remotes = await modelOut(repo, ['remote']);
     if (remotes) {
-      const n = await out(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes']);
+      const n = await modelOut(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes'], {
+        allowFailure: true,
+      });
       info.ahead = parseInt(n, 10) || 0;
     }
   }
@@ -856,7 +924,7 @@ function parseStatusParts(parts) {
 }
 
 async function status(repo) {
-  const raw = await out(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  const raw = await modelOut(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   return raw ? parseStatusParts(raw.split(NUL)) : emptyStatus();
 }
 
@@ -869,8 +937,7 @@ async function status(repo) {
  * status() already parses, prefixed by one NUL-terminated `##` record.
  */
 async function statusAndBranch(repo) {
-  const raw = await out(repo, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all']);
-  if (raw === null) return { branch: { branch: 'HEAD', ahead: 0, behind: 0, upstream: null }, status: emptyStatus() };
+  const raw = await modelOut(repo, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all']);
   const parts = raw ? raw.split(NUL) : [];
   let header = parts.shift() || '## HEAD (no branch)';
   header = header.replace(/^##\s*/, '')
@@ -894,9 +961,11 @@ async function statusAndBranch(repo) {
   // Match branchInfo's useful no-upstream badge. This is the uncommon path; repositories
   // with an upstream finish after the single status process above.
   if (!info.upstream && info.branch !== '(detached)') {
-    const remotes = await out(repo, ['remote']);
+    const remotes = await modelOut(repo, ['remote']);
     if (remotes) {
-      const n = await out(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes']);
+      const n = await modelOut(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes'], {
+        allowFailure: true,
+      });
       info.ahead = parseInt(n, 10) || 0;
     }
   }
@@ -1020,7 +1089,7 @@ async function log(repo, limit = 200) {
 
 /** A cheap fingerprint of every branch ref and its tip - one git call, no per-branch work. */
 async function refsSignature(repo) {
-  const raw = (await out(repo, [
+  const raw = (await modelOut(repo, [
     'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes',
   ])) || '';
   // The coordination registry advances for presence heartbeats even when no source ref
@@ -1040,16 +1109,16 @@ async function branches(repo) {
       .split('\n')
       .filter(Boolean)
       .map((l) => l.split('\t'));
-  const localRaw = await out(repo, [
+  const localRaw = await modelOut(repo, [
     'for-each-ref',
     '--format=%(refname:short)\t%(objectname:short)\t%(HEAD)\t%(upstream:short)',
     'refs/heads',
   ]);
   const [remoteRaw, remoteVerbose] = await Promise.all([
-    out(repo, ['for-each-ref', '--format=%(refname:short)\t%(objectname:short)', 'refs/remotes']),
+    modelOut(repo, ['for-each-ref', '--format=%(refname:short)\t%(objectname:short)', 'refs/remotes']),
     // The fetch URL of each remote, so the sidebar can say which repository a remote points
     // at on hover - and after a migration, tell origin from origin-old at a glance.
-    out(repo, ['remote', '-v']),
+    modelOut(repo, ['remote', '-v']),
   ]);
   const remoteUrls = {};
   for (const line of (remoteVerbose || '').split('\n').filter(Boolean)) {
@@ -1062,7 +1131,11 @@ async function branches(repo) {
       let ahead = 0;
       let behind = 0;
       if (upstream) {
-        const counts = await out(repo, ['rev-list', '--left-right', '--count', `${upstream}...${name}`]);
+        const counts = await modelOut(
+          repo,
+          ['rev-list', '--left-right', '--count', `${upstream}...${name}`],
+          { allowFailure: true }
+        );
         if (counts) {
           const [b, a] = counts.split(/\s+/).map((n) => parseInt(n, 10) || 0);
           behind = b;
@@ -2881,12 +2954,12 @@ async function push(repo, opts = {}) {
   return Object.keys(extra).length ? { ...r, ...extra } : r;
 }
 async function remotes(repo) {
-  const raw = await out(repo, ['remote']);
+  const raw = await modelOut(repo, ['remote']);
   return raw ? raw.split('\n').filter(Boolean) : [];
 }
 /** Remote names with their fetch URL, for a dropdown that shows where you are pushing. */
 async function remoteInfo(repo) {
-  const raw = await out(repo, ['remote', '-v']);
+  const raw = await modelOut(repo, ['remote', '-v']);
   const seen = new Map();
   for (const line of (raw || '').split('\n').filter(Boolean)) {
     const [name, rest] = line.split('\t');
@@ -2897,7 +2970,10 @@ async function remoteInfo(repo) {
 }
 /** Branch names that exist on a given remote, e.g. remoteBranches(r,'origin') -> ['main','dev']. */
 async function remoteBranches(repo, remote) {
-  const raw = await out(repo, ['for-each-ref', '--format=%(refname:short)', `refs/remotes/${remote}`]);
+  const raw = await modelOut(
+    repo,
+    ['for-each-ref', '--format=%(refname:short)', `refs/remotes/${remote}`]
+  );
   const prefix = `${remote}/`;
   return (raw || '')
     .split('\n')

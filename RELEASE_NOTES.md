@@ -26,6 +26,62 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.6
+
+<!-- short
+- **Commit no longer makes a busy repository look empty.**
+- **Push counts refresh immediately without waiting for coordination.**
+- **Large-repository Git work and update shutdown are faster and bounded.**
+-->
+
+<!-- short-ru
+- **Commit больше не превращает занятый репозиторий в пустой.**
+- **Счётчик Push обновляется сразу, не ожидая координацию.**
+- **Git в больших проектах и завершение обновления стали быстрее и ограничены по времени.**
+-->
+
+<!-- ru
+- ⚡ **Commit больше не скрывает ветки и Remotes в занятом репозитории.** Отменённое
+  фоновое чтение теперь повторяется после завершения записи вместо подмены результата
+  пустым `HEAD`. Последнее подтверждённое дерево веток остаётся на экране, поэтому упаковка
+  объектов и packed refs в большом проекте больше не выглядят как потеря репозитория.
+
+- ⚡ **Результат Commit и новый Push появляются сразу.** Статус и расхождение с upstream
+  обновляются быстрым путём, не ожидая координацию, а проверка staged-файлов выполняется
+  одним пакетным проходом вместо запуска отдельного процесса для каждого пути. Большие
+  коммиты быстрее возвращают управление интерфейсу.
+
+- **Фоновая координация больше не удерживает локальные Git-операции.** Чтение входящих
+  передач не выполняет скрытый `fetch`, а синхронные проверки Git получили жёсткие таймауты
+  и безопасные ошибки. Недоступная сеть или зависший worker больше не задерживают Commit,
+  Stage и обновление счётчиков.
+
+- ⚡ **Обновление полностью завершает старое поколение приложения.** Перед принудительным
+  выходом завершаются только renderer-процессы текущего экземпляра, поэтому зависший старый
+  интерфейс не остаётся после установки, не расходует ядро процессора и не накапливает память.
+  Установщик при этом не попадает под принудительное завершение.
+-->
+
+- ⚡ **Commit no longer hides Branches and Remotes in a busy repository.** A cancelled
+  background read is retried after the write completes instead of being converted into an
+  empty `HEAD` result. The last confirmed branch tree stays visible, so object packing and
+  packed refs in a large project no longer look like repository loss.
+
+- ⚡ **Commit results and the new Push count appear immediately.** Status and upstream
+  divergence use a fast refresh path that does not wait for coordination, while staged-path
+  validation runs in one batched pass instead of starting a process for every file. Large
+  commits return control to the interface sooner.
+
+- **Background coordination no longer holds up local Git operations.** Incoming-transfer
+  reads perform no hidden `fetch`, and synchronous Git probes now have hard timeouts and safe
+  failures. An unavailable network or a stuck worker no longer delays Commit, Stage, or count
+  refreshes.
+
+- ⚡ **Updates now finish the previous app generation completely.** Before a forced exit,
+  only renderer processes recorded for the current instance are terminated, so a stuck old
+  interface cannot survive installation, consume a CPU core, or retain memory. The installer
+  itself is deliberately excluded from that cleanup.
+
 ## 0.36.5
 
 <!-- short

@@ -80,6 +80,12 @@ async function statusFiltered(repo) {
   return filterStatus(st, gone);
 }
 
+/** One Git status walk supplies both file rows and branch/ahead counters. */
+async function statusAndBranchFiltered(repo) {
+  const [model, gone] = await Promise.all([gitSvc.statusAndBranch(repo), hiddenSet(repo)]);
+  return { ...model, status: filterStatus(model.status, gone) };
+}
+
 function filterStatus(st, gone) {
   if (!gone.size) return st;
   const keep = (e) => !gone.has(typeof e === 'string' ? e : e.path);
@@ -121,7 +127,18 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
         }
         return { ok: true, data: await fn(payload) };
       } catch (err) {
-        return { ok: false, error: err && err.message ? err.message : String(err) };
+        const failure = { ok: false, error: err && err.message ? err.message : String(err) };
+        // Authoritative Git model reads distinguish cancellation/timeout from an actual
+        // repository failure. Preserve only this small, renderer-safe diagnostic surface:
+        // the window can retain its last model and retry without showing a five-minute
+        // critical toast for an expected write-barrier cancellation.
+        if (err && (err.code === 'GIT_MODEL_READ_TRANSIENT' || err.code === 'GIT_MODEL_READ_FAILED')) {
+          failure.errorCode = err.code;
+          failure.transient = err.transient === true;
+          failure.aborted = err.aborted === true;
+          failure.timedOut = err.timedOut === true;
+        }
+        return failure;
       }
     });
   };
@@ -175,6 +192,21 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   };
   const handleMut = (channel, fn) => {
     handle(channel, (payload) => enqueueMutation(payload, fn));
+  };
+
+  /**
+   * Bootstrap coordination only from an explicitly network-capable IPC mutation.
+   *
+   * The read worker must never hide a fetch inside setConfig/enqueue, but those actions
+   * historically doubled as first-run setup. Keeping the orchestration here preserves that
+   * behaviour without weakening the worker-lane boundary.
+   */
+  const ensureCoordinationInitialized = async (repo, opts = {}) => {
+    if (await LockService.isInitialized(repo)) return;
+    const initialized = await LockService.init(repo, opts);
+    if (!initialized || initialized.ok === false) {
+      throw new Error((initialized && initialized.error) || 'coordination could not be initialised');
+    }
   };
 
   // The preload deliberately exposes one generic invoke bridge, so a renderer channel must
@@ -386,6 +418,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
 
   // ---- git reads ---------------------------------------------------------
   handle('git:branchInfo', ({ repo }) => gitSvc.branchInfo(repo));
+  handle('git:statusAndBranch', ({ repo }) => statusAndBranchFiltered(repo));
   handle('git:aheadBehind', ({ repo, ref }) => gitSvc.aheadBehind(repo, ref));
   /**
    * The file list, minus anything hidden.
@@ -685,7 +718,10 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   handleMut('lock:claim', ({ repo, files, note, full }) => LockService.claim(repo, files, note, { full: full === true }));
   handleMut('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
   handleMut('lock:release', ({ repo, files }) => LockService.release(repo, files));
-  handleMut('lock:enqueue', ({ repo, files, note }) => LockService.enqueue(repo, files, note));
+  handleMut('lock:enqueue', async ({ repo, files, note }) => {
+    await ensureCoordinationInitialized(repo);
+    return LockService.enqueue(repo, files, note);
+  });
   handleMut('lock:dequeue', ({ repo, files }) => LockService.dequeue(repo, files));
   handleMut('lock:handoff', ({ repo, files, toOwner, note }) => LockService.handoff(repo, files, toOwner, note));
   handleMut('lock:handoffSend', ({ repo, files, toOwner, note }) => LockService.handoffSend(repo, files, toOwner, note));
@@ -708,11 +744,23 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   handleMut('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
   handleMut('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
   // Bounded: an unreachable remote must not wedge the coordination worker forever.
-  handleMut('lock:sync', ({ repo }) => LockService.sync(repo, 20000));
+  handleMut('lock:sync', async ({ repo }) => {
+    // The Coordination panel promises that the first explicit Sync starts setup. Do that
+    // on the network worker, then run the ordinary bounded sync.
+    await ensureCoordinationInitialized(repo);
+    return LockService.sync(repo, 20000);
+  });
   handle('lock:rulesGet', ({ repo }) => LockService.rulesGet(repo));
   handleMut('lock:rulesSet', ({ repo, text }) => LockService.rulesSet(repo, text));
   handle('lock:getConfig', ({ repo }) => LockService.getConfig(repo));
-  handleMut('lock:setConfig', ({ repo, key, value }) => LockService.setConfig(repo, key, value));
+  handleMut('lock:setConfig', async ({ repo, key, value }) => {
+    await ensureCoordinationInitialized(repo, key === 'owner' ? { owner: value } : {});
+    const saved = await LockService.setConfig(repo, key, value);
+    if (!saved || saved.ok === false) {
+      throw new Error((saved && saved.error) || 'coordination setting was not saved');
+    }
+    return saved;
+  });
   handleMut('lock:setIntegrationBranch', ({ repo, value }) => LockService.setIntegrationBranch(repo, value));
   handleMut('lock:announceRemoteMove', ({ repo, url }) => LockService.announceRemoteMove(repo, url));
   handleMut('lock:clearRemoteMove', ({ repo }) => LockService.clearRemoteMove(repo));

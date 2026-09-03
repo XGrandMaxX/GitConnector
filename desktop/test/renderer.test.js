@@ -84,6 +84,45 @@ check('usage painting is guarded against stale async results',
 check('filesystem saves use the local overview fast path',
   /repo:changed[\s\S]{0,180}?localOnly[\s\S]{0,180}?refreshActive\(\{ localOnly: !!localOnly \}\)/.test(APP) &&
   /useLocal \? 'repo:localOverview' : 'repo:overview'/.test(APP));
+check('overview responses which crossed a repository write cannot repaint stale HEAD',
+  /const freshness = overviewFreshness;[\s\S]{0,1200}?freshness !== overviewFreshness[\s\S]{0,120}?transientOverview/.test(APP) &&
+  /overviewFreshness\+\+;[\s\S]{0,300}?gitMut\('git:commit'[\s\S]{0,260}?finally[\s\S]{0,120}?overviewFreshness\+\+/.test(APP) &&
+  /catch \(err\) \{[\s\S]{0,100}?err && err\.transient[\s\S]{0,80}?return cachedOverview/.test(APP));
+check('Commit refreshes status and ahead directly without waiting for coordination',
+  /async function refreshGitAfterCommit[\s\S]{0,900}?git:statusAndBranch/.test(APP) &&
+  /handle\('git:statusAndBranch'[\s\S]{0,100}?statusAndBranchFiltered/.test(IPC) &&
+  /POST_COMMIT_READ_ATTEMPTS\s*=\s*3/.test(APP) &&
+  /refreshGitAfterCommit\(repo\)[\s\S]{0,180}?toast\('Committed', 'ok'\)[\s\S]{0,220}?refreshActive\(\{ claim: false \}\)/.test(APP));
+check('transient Git model errors are silent, structured and retried',
+  /quietBarrierAbort[\s\S]{0,160}?r\.aborted[\s\S]{0,80}?!r\.timedOut/.test(APP) &&
+  /if \(!quietBarrierAbort\) toast/.test(APP) &&
+  /err\.transient = !!\(r && r\.transient\)/.test(APP) &&
+  /catch \(err\) \{[\s\S]{0,100}?if \(!\(err && err\.transient\)\) throw err/.test(APP) &&
+  /errorCode = err\.code[\s\S]{0,160}?failure\.transient/.test(IPC));
+{
+  const fast = APP.slice(APP.indexOf('async function refreshGitAfterCommit'), APP.indexOf('async function doCommit'));
+  const commit = APP.slice(APP.indexOf('async function doCommit'), APP.indexOf('// ---- History'));
+  check('post-Commit Push count is painted before the coordination follow-up',
+    fast.indexOf('state.overview = overview') < fast.indexOf('renderStatus(overview)') &&
+      fast.indexOf('renderStatus(overview)') < fast.indexOf('renderSidebarBranches()') &&
+      commit.indexOf('await refreshGitAfterCommit(repo)') < commit.indexOf("toast('Committed', 'ok')") &&
+      commit.indexOf("toast('Committed', 'ok')") < commit.indexOf('refreshActive({ claim: false })'));
+  const branchFetch = APP.slice(APP.indexOf('async function renderSidebarBranches()'),
+    APP.indexOf('/** Draw the branch/remote sidebar'));
+  const branchPaint = APP.slice(APP.indexOf('function renderSidebarBranchesFrom'),
+    APP.indexOf('function renderTree', APP.indexOf('function renderSidebarBranchesFrom')));
+  check('transient empty branch reads preserve the last cached sidebar model',
+    /function branchModelCanReplace[\s\S]*next\.transient === true[\s\S]*Array\.isArray\(next\.local\)/.test(branchFetch) &&
+      branchFetch.indexOf('branchModelCanReplace(b)') < branchFetch.indexOf('cacheModel(forRepo') &&
+      branchPaint.indexOf('branchModelCanReplace(b)') < branchPaint.indexOf('state.branches = b'));
+}
+check('a repository switch can only fall back to that repository\'s cached overview',
+  /state\.repo = r\.path;[\s\S]{0,180}?const cached = repoModels\.get\(r\.path\);[\s\S]{0,180}?state\.overview = \(cached && cached\.overview\) \|\| null/.test(APP) &&
+  /const cachedOverview = \(repoModels\.get\(forRepo\) \|\| \{\}\)\.overview \|\| null/.test(APP));
+check('first-run identity is established before project privacy settings are saved',
+  /const changed = await applyIdentity\(\);[\s\S]{0,120}?await saveProjectPrivacy/.test(APP) &&
+  /handleMut\('lock:setConfig'[\s\S]{0,420}?ensureCoordinationInitialized/.test(IPC) &&
+  /key === 'owner' \? \{ owner: value \} : \{\}/.test(IPC));
 check('history loads are deduplicated by source refs',
   /historyLoadedSig\.has\(repo\)[\s\S]{0,180}?historyLoadedSig\.get\(repo\) === refsSig/.test(APP) &&
   /historyJobs\.get\(repo\)/.test(APP));

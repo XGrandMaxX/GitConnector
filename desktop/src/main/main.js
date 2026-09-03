@@ -20,6 +20,7 @@ const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
+const { trackRenderer, forceRendererShutdown } = require('./renderer-lifecycle');
 const {
   APP_FILE_READ_MAX_BYTES,
   readRegisteredFile,
@@ -205,6 +206,7 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  trackRenderer(win.webContents);
   // The app has no embedded browser. Links are opened through the validated http(s)-only
   // IPC handler below; popups, webviews and renderer navigation have no legitimate use.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -804,6 +806,11 @@ function shutdown() {
     try { tray.destroy(); } catch { /* ignore */ }
     tray = null;
   }
+  // `will-quit` runs only after the editor's beforeunload choice is settled. Reap the
+  // recorded renderer now, while the main process still exists to do it; waiting until
+  // app.exit() would miss the normal-exit path that created the orphan in the first place.
+  // This targets only renderer PIDs from this app generation, never the NSIS child.
+  forceRendererShutdown(BrowserWindow);
   // ...and then leave, whatever the workers are doing.
   //
   // terminate() cannot interrupt a worker that is inside a SYNCHRONOUS call, and every git

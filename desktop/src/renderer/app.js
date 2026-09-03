@@ -24,8 +24,18 @@ const state = {
 async function invoke(channel, payload) {
   const r = await window.api.invoke(channel, payload);
   if (!r || !r.ok) {
-    toast((r && r.error) || 'Operation failed', 'err', null, { critical: true });
-    throw new Error((r && r.error) || 'error');
+    const message = (r && r.error) || 'Operation failed';
+    // A read cancelled by the repository write barrier carries no user-actionable failure.
+    // A timeout is different: preserve the model, but keep its diagnosis visible instead
+    // of silently serving stale data forever. Identical toast text is deduplicated.
+    const quietBarrierAbort = !!(r && r.transient && r.aborted && !r.timedOut);
+    if (!quietBarrierAbort) toast(message, 'err', null, { critical: true });
+    const err = new Error(message);
+    err.code = r && r.errorCode;
+    err.transient = !!(r && r.transient);
+    err.aborted = !!(r && r.aborted);
+    err.timedOut = !!(r && r.timedOut);
+    throw err;
   }
   return r.data;
 }
@@ -807,11 +817,14 @@ async function saveSettings() {
   try {
     appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, textScale, language, updateChannel });
     if (!stageMoveHighlight) clearStageMoveHighlights();
+    // Identity is also first-run coordination bootstrap. It must happen before the
+    // project-local privacy writes, otherwise a fresh repository can reject all five
+    // settings while the dialog still appears to save successfully.
+    const changed = await applyIdentity();
     if (state.repo) await saveProjectPrivacy({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
     applyLanguage(language);
-    const changed = await applyIdentity();
     closeSettings();
     // Windows can decline to register a login item - a policy on a managed machine, a
     // locked-down Startup folder, an antivirus guarding that key. Said out loud, because a
@@ -1132,10 +1145,17 @@ async function selectRepo(r) {
   // which looked like "the tab did not respond".
   const seq = ++switchSeq;
   state.repo = r.path;
+  const cached = repoModels.get(r.path);
+  // Never let a transient first read for repo B reuse repo A's overview. The per-repo
+  // model is the only valid fallback; an uncached repository starts genuinely empty.
+  state.overview = (cached && cached.overview) || null;
   lastRefsSig = null; // a different repo's refs are always "changed"
   state.repoName = r.name;
   state.selected = null;
   state.selectedCommit = null;
+  // Branch fallback is repository-local. Never let the previous tab's model participate in
+  // validation or duplicate-name checks while the next repository is loading.
+  state.branches = null;
   // The detail panel is not repainted until something is selected, so without this the
   // previous repository's commit stayed on screen under the new repo's name.
   state.tree = null;
@@ -1156,7 +1176,6 @@ async function selectRepo(r) {
 
   // If this repo has been open before, show its last known state at once - no spinner,
   // no wait. The refresh below then quietly brings it up to date.
-  const cached = repoModels.get(r.path);
   if (cached && cached.overview) {
     state.overview = cached.overview;
     setStale((cached.overview || {}).stale);
@@ -1306,19 +1325,41 @@ async function refreshActive(opts = {}) {
 }
 
 let lastRefsSig = null;
+// A write can overtake an overview that was already in flight. Git read processes aborted by
+// the write barrier historically looked like a perfectly valid empty repository (HEAD, no
+// files, no refs), so that older response could erase the sidebar after a successful commit.
+// Bump this generation on both sides of the mutation: reads started before OR during it are
+// then incapable of painting over the post-mutation snapshot.
+let overviewFreshness = 0;
+
+function transientOverview(fresh) {
+  if (!fresh || fresh.ok === false || fresh.aborted === true || fresh.transient === true) return true;
+  return false;
+}
+
 async function refreshActiveInner({ claim = true, localOnly = false, statusOnly = false } = {}) {
   if (!state.repo) return;
   const forRepo = state.repo;
-  const cachedOverview = forRepo === state.repo
-    ? state.overview
-    : ((repoModels.get(forRepo) || {}).overview || null);
+  const freshness = overviewFreshness;
+  const cachedOverview = (repoModels.get(forRepo) || {}).overview || null;
   // A watcher event can arrive during the very first load. With no full model to merge
   // into, fall back to the full route once; every later save uses the two-read fast path.
   const useLocal = localOnly && !!cachedOverview;
-  const fresh = await invoke(useLocal ? 'repo:localOverview' : 'repo:overview', {
-    repo: forRepo,
-    statusOnly: useLocal && statusOnly,
-  });
+  let fresh;
+  try {
+    fresh = await invoke(useLocal ? 'repo:localOverview' : 'repo:overview', {
+      repo: forRepo,
+      statusOnly: useLocal && statusOnly,
+    });
+  } catch (err) {
+    if (err && err.transient) return cachedOverview;
+    throw err;
+  }
+  // The caller which performed the write owns the follow-up refresh. An older or explicitly
+  // aborted model is evidence of no state at all, not evidence that the repository is empty.
+  if (freshness !== overviewFreshness || transientOverview(fresh)) {
+    return cachedOverview;
+  }
   const overview = useLocal ? { ...cachedOverview, ...fresh } : fresh;
   // A switch may have landed while this was in flight: keep the fresh data in that repo's
   // cache, but do not paint it over the repo now on screen.
@@ -1635,14 +1676,23 @@ async function renderSidebarBranches() {
   const forRepo = state.repo;
   const b = await invoke('git:branches', { repo: forRepo });
   if (forRepo !== state.repo) return; // a switch landed while this was in flight
+  if (!branchModelCanReplace(b)) return;
   cacheModel(forRepo, { branches: b });
   renderSidebarBranchesFrom(b);
   renderSidebarExtras().catch(() => {});
 }
 
+/** Failed/aborted reads are not permission to throw away the last known branch model. */
+function branchModelCanReplace(next) {
+  if (!next || next.ok === false || next.aborted === true || next.transient === true) return false;
+  // Empty arrays are a legitimate model (unborn/detached repositories, or refs just
+  // deleted). Only an explicit failed/transient result is prevented from replacing cache.
+  return Array.isArray(next.local) && Array.isArray(next.remote);
+}
+
 /** Draw the branch/remote sidebar from an already-fetched model - no git call. */
 function renderSidebarBranchesFrom(b) {
-  if (!b) return;
+  if (!branchModelCanReplace(b)) return;
   state.branches = b; // reused by the new-branch dialog to reject duplicate names
   const bl = $('side-branches');
   const br = $('side-remotes');
@@ -5559,6 +5609,72 @@ function renderDiff(container, text, hunkAction, claim) {
 }
 
 // ---- Commit --------------------------------------------------------------
+const POST_COMMIT_READ_ATTEMPTS = 3;
+let postCommitRefreshSeq = 0;
+
+function statusSnapshotValid(status) {
+  return !!status && ['staged', 'unstaged', 'untracked', 'conflicted']
+    .every((key) => Array.isArray(status[key]));
+}
+
+function postCommitSnapshotValid(status, branch) {
+  if (!statusSnapshotValid(status) || !branch || typeof branch.branch !== 'string') return false;
+  if (branch.aborted === true || branch.transient === true || branch.ok === false) return false;
+  return true;
+}
+
+/**
+ * Refresh the two facts Commit changes without entering the coordination overview queue.
+ * A slow/offline lock worker must never delay `Push 1` or leave committed paths in Stage.
+ */
+async function refreshGitAfterCommit(repo) {
+  const seq = ++postCommitRefreshSeq;
+  const priorModel = repo === state.repo
+    ? state.overview
+    : ((repoModels.get(repo) || {}).overview || null);
+  let snapshot = null;
+  for (let attempt = 0; attempt < POST_COMMIT_READ_ATTEMPTS; attempt++) {
+    let combined = null;
+    try {
+      combined = await invoke('git:statusAndBranch', { repo });
+    } catch (err) {
+      if (!(err && err.transient)) throw err;
+    }
+    if (seq !== postCommitRefreshSeq) return null;
+    const status = combined && combined.status;
+    const branch = combined && combined.branch;
+    if (postCommitSnapshotValid(status, branch)) {
+      snapshot = { status, branch };
+      break;
+    }
+    // A just-finished Windows git.exe can take a moment to release inherited handles. This
+    // is bounded (three reads, 120 ms total) and does not retain timers after completion.
+    if (attempt + 1 < POST_COMMIT_READ_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+  if (!snapshot || seq !== postCommitRefreshSeq) return null;
+
+  const current = repo === state.repo
+    ? state.overview
+    : ((repoModels.get(repo) || {}).overview || priorModel);
+  const overview = { ...(current || priorModel || {}), ...snapshot };
+  cacheModel(repo, { overview });
+  if (repo !== state.repo) return overview;
+
+  state.overview = overview;
+  const status = overview.status;
+  const changeCount = status.staged.length + status.unstaged.length +
+    status.untracked.length + status.conflicted.length;
+  setPill('n-changes', changeCount, false);
+  renderStatus(overview);
+  if (state.view === 'changes') paintChangesOnRefresh();
+  // Branch tracking rows are also pure Git reads. Do not await them: the Push badge above
+  // is already correct, while the larger sidebar can arrive independently a moment later.
+  renderSidebarBranches().catch(() => {});
+  return overview;
+}
+
 async function doCommit() {
   // Git convention: short subject, blank line, then the free-form description.
   const subject = $('commit-subject').value.trim();
@@ -5566,8 +5682,17 @@ async function doCommit() {
   if (!subject) return toast('Enter a commit subject', 'warn');
   const msg = body ? `${subject}\n\n${body}` : subject;
   const amend = $('amend').checked;
+  const repo = state.repo;
   await withBusy(async () => {
-    if (await gitMut('git:commit', { repo: state.repo, message: msg, amend }, 'Committed')) {
+    overviewFreshness++;
+    let committed = false;
+    try {
+      committed = await gitMut('git:commit', { repo, message: msg, amend }, null);
+    } finally {
+      // Invalidates reads which began after the first bump but before git released the repo.
+      overviewFreshness++;
+    }
+    if (committed) {
       $('commit-subject').value = '';
       $('commit-msg').value = '';
       $('amend').checked = false;
@@ -5577,8 +5702,14 @@ async function doCommit() {
       subjectHintSeq++;
       closeSuggestions();
       // The name just used is now taken; the next one must be checked against it.
-      invalidateSubjects(state.repo);
-      await refreshActive();
+      invalidateSubjects(repo);
+      let refreshed = null;
+      try { refreshed = await refreshGitAfterCommit(repo); } catch { /* invoke() reported it */ }
+      toast('Committed', 'ok');
+      // Coordination and access state still converge, but never sit on Commit's critical
+      // path. If the direct read failed, this also supplies a later full recovery.
+      if (state.repo === repo) refreshActive({ claim: false }).catch(() => {});
+      return refreshed;
     }
   });
 }

@@ -33,9 +33,15 @@ const originals = {
   unstage: gitSvc.unstage,
   recoverIndexLock: gitSvc.recoverIndexLock,
   runUserGit: gitSvc.runUserGit,
+  statusAndBranch: gitSvc.statusAndBranch,
   hiddenList: hidden.list,
   lockMap: LockService.lockMap,
   lockReceive: LockService.receive,
+  lockIsInitialized: LockService.isInitialized,
+  lockInit: LockService.init,
+  lockSync: LockService.sync,
+  lockEnqueue: LockService.enqueue,
+  lockSetConfig: LockService.setConfig,
 };
 
 (async () => {
@@ -43,6 +49,62 @@ const originals = {
   try {
     hidden.list = async () => [];
     LockService.lockMap = async () => ({});
+
+    const modelReadError = new Error('write barrier cancelled repository model read');
+    modelReadError.code = 'GIT_MODEL_READ_TRANSIENT';
+    modelReadError.transient = true;
+    modelReadError.aborted = true;
+    modelReadError.timedOut = false;
+    gitSvc.statusAndBranch = async () => { throw modelReadError; };
+    const transientRead = await invoke('git:statusAndBranch', { repo: 'D:/repo' });
+    check('transient Git model errors keep their safe retry metadata through IPC',
+      transientRead.ok === false && transientRead.errorCode === 'GIT_MODEL_READ_TRANSIENT' &&
+        transientRead.transient === true && transientRead.aborted === true && transientRead.timedOut === false,
+      JSON.stringify(transientRead));
+    gitSvc.statusAndBranch = originals.statusAndBranch;
+
+    // First-use setup belongs on the network lane, never as a hidden fetch in the read
+    // worker. Prove every public action that historically bootstrapped still does so.
+    let coordinationReady = false;
+    const coordinationCalls = [];
+    LockService.isInitialized = async () => coordinationReady;
+    LockService.init = async (_repo, opts) => {
+      coordinationCalls.push(['init', opts || {}]);
+      coordinationReady = true;
+      return { ok: true };
+    };
+    LockService.sync = async () => { coordinationCalls.push(['sync']); return { ok: true }; };
+    LockService.enqueue = async () => { coordinationCalls.push(['enqueue']); return { ok: true }; };
+    LockService.setConfig = async (_repo, key, value) => {
+      coordinationCalls.push(['setConfig', key, value]);
+      return { ok: true };
+    };
+    const firstSync = await invoke('lock:sync', { repo: 'D:/repo' });
+    check('first Sync explicitly initialises coordination before syncing',
+      firstSync.ok === true && coordinationCalls[0][0] === 'init' && coordinationCalls[1][0] === 'sync',
+      JSON.stringify(coordinationCalls));
+    coordinationReady = false;
+    coordinationCalls.length = 0;
+    const firstOwner = await invoke('lock:setConfig', {
+      repo: 'D:/repo', key: 'owner', value: 'Maxim#install',
+    });
+    check('first owner save initialises with the desired identity before the local write',
+      firstOwner.ok === true && coordinationCalls[0][0] === 'init' &&
+        coordinationCalls[0][1].owner === 'Maxim#install' && coordinationCalls[1][0] === 'setConfig',
+      JSON.stringify(coordinationCalls));
+    coordinationReady = false;
+    coordinationCalls.length = 0;
+    const firstEnqueue = await invoke('lock:enqueue', {
+      repo: 'D:/repo', files: ['Assets/Queued.prefab'], note: '',
+    });
+    check('first queue action retains its historical explicit bootstrap',
+      firstEnqueue.ok === true && coordinationCalls.map((item) => item[0]).join(',') === 'init,enqueue',
+      JSON.stringify(coordinationCalls));
+    LockService.isInitialized = originals.lockIsInitialized;
+    LockService.init = originals.lockInit;
+    LockService.sync = originals.lockSync;
+    LockService.enqueue = originals.lockEnqueue;
+    LockService.setConfig = originals.lockSetConfig;
 
     const fatal = {
       ok: false,
@@ -261,9 +323,15 @@ const originals = {
     gitSvc.unstage = originals.unstage;
     gitSvc.recoverIndexLock = originals.recoverIndexLock;
     gitSvc.runUserGit = originals.runUserGit;
+    gitSvc.statusAndBranch = originals.statusAndBranch;
     hidden.list = originals.hiddenList;
     LockService.lockMap = originals.lockMap;
     LockService.receive = originals.lockReceive;
+    LockService.isInitialized = originals.lockIsInitialized;
+    LockService.init = originals.lockInit;
+    LockService.sync = originals.lockSync;
+    LockService.enqueue = originals.lockEnqueue;
+    LockService.setConfig = originals.lockSetConfig;
     try { lockModule.dispose(); } catch { /* no worker may have been started */ }
   }
 
