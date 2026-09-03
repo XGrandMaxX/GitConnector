@@ -51,7 +51,8 @@ check('duplicates and unverified entries are removed',
 // again after staging, immediately before spawning a process that will quit the app.
 const fs = require('fs');
 const path = require('path');
-const updaterSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'updater.js'), 'utf8');
+const updaterSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'updater.js'), 'utf8')
+  .replace(/\r\n/g, '\n');
 const installBody = updaterSource.slice(
   updaterSource.indexOf('async function installBuild'),
   updaterSource.indexOf('\nfunction send', updaterSource.indexOf('async function installBuild'))

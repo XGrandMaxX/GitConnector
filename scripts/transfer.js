@@ -59,8 +59,9 @@ function targetFor(root, relPath, { allowMissing = true } = {}) {
   if (!rel || rel.includes('\0') || path.posix.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
     return { ok: false, error: 'unsafe transfer path' };
   }
-  const abs = path.resolve(root, ...rel.split('/'));
-  const back = path.relative(path.resolve(root), abs);
+  const rootAbs = path.resolve(root);
+  const abs = path.resolve(rootAbs, ...rel.split('/'));
+  const back = path.relative(rootAbs, abs);
   if (isOutsideRepo(back) || back.split(path.sep).join('/') !== rel) {
     return { ok: false, error: 'transfer path leaves the repository' };
   }
@@ -71,13 +72,17 @@ function targetFor(root, relPath, { allowMissing = true } = {}) {
   // Refuse a symlink at the destination or in any existing parent. Writing through one
   // could modify a file outside the checkout even though the lexical path above is safe.
   let cursor = abs;
-  while (cursor !== path.resolve(root)) {
+  while (cursor !== rootAbs) {
     try {
       if (fs.lstatSync(cursor).isSymbolicLink()) return { ok: false, error: 'symlink transfer targets are not supported' };
     } catch {
       if (!allowMissing && cursor === abs) return { ok: false, error: 'no such file here' };
     }
-    cursor = path.dirname(cursor);
+    const parent = path.dirname(cursor);
+    // Fail closed even if a malformed path or an unexpected platform path rule
+    // evaded the lexical check. dirname(root) === root must never spin forever.
+    if (parent === cursor) return { ok: false, error: 'transfer path leaves the repository' };
+    cursor = parent;
   }
   return { ok: true, rel, abs };
 }

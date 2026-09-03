@@ -28,7 +28,8 @@ function check(name, cond, detail) {
 }
 
 const R = path.join(__dirname, '..', 'src', 'renderer');
-const APP = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
+// Source-boundary checks must behave identically in LF and Windows CRLF checkouts.
+const APP = fs.readFileSync(path.join(R, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
 const HTML = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
 const APP_SETTINGS = fs.readFileSync(path.join(R, '..', 'main', 'app-settings.js'), 'utf8');
 const UPDATER = fs.readFileSync(path.join(R, '..', 'main', 'updater.js'), 'utf8');

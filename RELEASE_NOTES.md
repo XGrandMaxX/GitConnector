@@ -64,6 +64,10 @@ why you would restart now", not "this mentions performance".
   Старые установщики сохраняются в реестре по обычным правилам хранения, а прежний список
   архивируется. Версии без полных данных проверки больше не предлагаются для установки
   из списка предыдущих сборок.
+
+- **Передача файлов не зависает на некорректных Windows-путях.** Попытки выйти за пределы
+  репозитория отклоняются независимо от вида разделителя пути, а проверка родителей
+  гарантированно заканчивается на корне диска. Обычная передача и Undo сохраняются.
 -->
 
 - ⚡ **Concurrent work no longer grants the same file to two owners.** Claims are acquired
@@ -89,6 +93,10 @@ why you would restart now", not "this mentions performance".
   Legacy installers remain in the registry under normal retention and their original inventory
   is archived. Versions without complete verification metadata are no longer offered for
   installation from the historical-build picker.
+
+- **Hand-off no longer hangs on malformed Windows paths.** Paths escaping the repository
+  are rejected with either slash style, and parent traversal always stops at the filesystem
+  root. Normal transfers and Undo remain available.
 
 ## 0.36.4
 

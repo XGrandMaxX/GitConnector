@@ -310,8 +310,14 @@ function main() {
       tool_input: { command:
         `*** Begin Patch\n*** Update File: src/lines.js\n@@\n-${oldLine}\n+${newLine}\n*** End Patch` },
     });
-    const bobLines = fs.readFileSync(path.join(bob, 'src', 'lines.js'), 'utf8')
-      .replace('line 40\n', 'line 40 by Bob\n');
+    // Clones may use CRLF on Windows. Change the line's contents, not its terminator:
+    // an LF-only needle silently left Bob's file clean and made a missing lock look
+    // like an enforcement failure. Keep the checkout's real endings for hook coverage.
+    const bobLinesBefore = fs.readFileSync(path.join(bob, 'src', 'lines.js'), 'utf8');
+    const bobLines = bobLinesBefore.replace(/^line 40(?=\r?\n)/m, 'line 40 by Bob');
+    check('Bob line-conflict fixture really edits line 40 with the original line endings',
+      bobLines !== bobLinesBefore && bobLines.split(/\r?\n/)[39] === 'line 40 by Bob' &&
+      JSON.stringify(bobLines.match(/\r?\n/g)) === JSON.stringify(bobLinesBefore.match(/\r?\n/g)));
     write(path.join(bob, 'src', 'lines.js'), bobLines);
     const bobPost = codexUpdate(bob, 'line 40', 'line 40 by Bob');
     bobPost.hook_event_name = 'PostToolUse';
@@ -326,8 +332,11 @@ function main() {
       '*** Begin Patch\n*** Update File: src/top.js\n@@\n+Bob\n first\n*** End Patch';
     hook(POST, bob, bobTop);
 
-    const bobMarker = fs.readFileSync(path.join(bob, 'src', 'marker-lines.js'), 'utf8')
-      .replace('line 40\n', 'line 40 by Bob\n');
+    const bobMarkerBefore = fs.readFileSync(path.join(bob, 'src', 'marker-lines.js'), 'utf8');
+    const bobMarker = bobMarkerBefore.replace(/^line 40(?=\r?\n)/m, 'line 40 by Bob');
+    check('Bob marker-conflict fixture really edits line 40 with the original line endings',
+      bobMarker !== bobMarkerBefore && bobMarker.split(/\r?\n/)[39] === 'line 40 by Bob' &&
+      JSON.stringify(bobMarker.match(/\r?\n/g)) === JSON.stringify(bobMarkerBefore.match(/\r?\n/g)));
     write(path.join(bob, 'src', 'marker-lines.js'), bobMarker);
     const bobMarkerPost = codexUpdate(bob, 'line 40', 'line 40 by Bob');
     bobMarkerPost.hook_event_name = 'PostToolUse';
@@ -495,11 +504,12 @@ function main() {
         environmentDenied.json.hookSpecificOutput.permissionDecisionReason || ''),
       environmentDenied.result.stdout);
 
+    const firstFreeBefore = fs.readFileSync(path.join(alice, 'src', 'free.js'));
     const multi = hook(PRE, alice, fixture('apply-patch-multi.json', alice));
     check('PreToolUse denies a real-shape multi-file patch before a busy target is changed',
       decision(multi) === 'deny', decision(multi) || multi.result.stdout);
     check('the denied patch did not change its first free file',
-      fs.readFileSync(path.join(alice, 'src', 'free.js'), 'utf8') === 'export const free = 1;\n');
+      fs.readFileSync(path.join(alice, 'src', 'free.js')).equals(firstFreeBefore));
 
     const safeParent = { ...nestedPayload, tool_input: { command:
       '*** Begin Patch\n*** Update File: ../Fixture/Deep.asset\n@@\n-deep: 1\n+deep: Alice\n*** End Patch' } };
@@ -693,6 +703,8 @@ function main() {
         '*** Update File: Assets/PartialSecond.asset\n@@\n-not the current bytes\n+second: changed\n' +
         '*** End Patch' },
     };
+    const partialFirstBefore = fs.readFileSync(path.join(alice, 'Assets', 'PartialFirst.asset'));
+    const partialSecondBefore = fs.readFileSync(path.join(alice, 'Assets', 'PartialSecond.asset'));
     const partialPre = hook(PRE, alice, partialPayload);
     check('a multi-file patch writes its pre-image journal before the tool runs',
       decision(partialPre) !== 'deny', partialPre.result.stdout);
@@ -704,10 +716,12 @@ function main() {
       write(path.join(alice, 'Assets', 'PartialFirst.asset'), 'first: changed\n');
       partialApply = { status: 1 };
     }
+    const partialFirstAfter = fs.readFileSync(path.join(alice, 'Assets', 'PartialFirst.asset'));
     check('the patch fixture really fails after changing its first target',
       partialApply.status !== 0 &&
-      fs.readFileSync(path.join(alice, 'Assets', 'PartialFirst.asset'), 'utf8') === 'first: changed\n' &&
-      fs.readFileSync(path.join(alice, 'Assets', 'PartialSecond.asset'), 'utf8') === 'second: 1\n',
+      !partialFirstAfter.equals(partialFirstBefore) &&
+      partialFirstAfter.toString('utf8').replace(/\r\n/g, '\n') === 'first: changed\n' &&
+      fs.readFileSync(path.join(alice, 'Assets', 'PartialSecond.asset')).equals(partialSecondBefore),
       String(partialApply.stderr || partialApply.stdout || partialApply.status));
     // Deliberately emit NO PostToolUse event: this is the current Codex failure path.
     hook(STOP, alice, {

@@ -118,7 +118,13 @@ function randomId(bytes = 5) {
  * than a "../" path, so check for absolute/drive-prefixed forms too.
  */
 function isOutsideRepo(rel) {
-  return !rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+  if (typeof rel !== 'string' || !rel || rel.includes('\0')) return true;
+  // path.relative() emits backslashes on Windows. Check the same portable form
+  // everywhere, including when this helper receives an untrusted journal path.
+  const portable = rel.replace(/\\/g, '/');
+  const normalized = path.posix.normalize(portable);
+  return normalized === '..' || normalized.startsWith('../') ||
+    path.posix.isAbsolute(portable) || /^[A-Za-z]:/.test(portable);
 }
 
 /** Deterministic, filesystem-safe key for a repo-relative path. */

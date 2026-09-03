@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const transfer = require('../../scripts/transfer');
+const { isOutsideRepo } = require('../../scripts/util');
 const { core } = require('../src/main/lock-core');
 const eng = require('../src/main/engine');
 
@@ -95,8 +96,52 @@ function write(file, content) {
   check('the newly-created bytes survive the refused receive',
     fs.readFileSync(path.join(receiver, raceRel), 'utf8') === 'created while the dialog was open\n');
 
-  const unsafe = transfer.inspect(receiver, '../outside.txt', sent.blob);
-  check('a forged traversal path is rejected before any write', unsafe.unsafe === true && unsafe.wouldOverwrite === true);
+  for (const rel of ['../outside.txt', '..\\outside.txt', 'Assets/../../outside.txt', 'Assets\\..\\..\\outside.txt']) {
+    const unsafe = transfer.inspect(receiver, rel, sent.blob);
+    check(`a forged traversal path is rejected before any write (${rel})`,
+      unsafe.unsafe === true && unsafe.wouldOverwrite === true);
+  }
+  check('outside-path checks reject Windows and POSIX traversal without throwing on invalid input',
+    [null, undefined, 42, {}, '', '\0', '..', '../outside', '..\\outside', 'a/../../outside',
+      '/outside', '\\outside', '\\\\server\\share', 'D:\\outside', 'D:outside'].every(isOutsideRepo));
+  check('outside-path checks preserve legitimate file paths on both platforms',
+    ['Assets/Hero.prefab', 'Assets\\Hero.prefab', '..hero', 'src/a..b.cs'].every((rel) => !isOutsideRepo(rel)));
+
+  const originalDirname = path.dirname;
+  let parentProbes = 0;
+  let rootGuard;
+  try {
+    // Simulate an unexpected parent chain after the lexical check: reaching the
+    // filesystem root must refuse the path rather than loop on dirname(root).
+    path.dirname = (value) => {
+      if (++parentProbes > 3) throw new Error('transfer parent traversal did not terminate');
+      return path.parse(value).root;
+    };
+    rootGuard = transfer.inspect(receiver, 'Assets/Missing.prefab', sent.blob);
+  } finally {
+    path.dirname = originalDirname;
+  }
+  check('transfer parent traversal stops safely at the filesystem root',
+    rootGuard.unsafe === true && parentProbes === 2);
+
+  const outsideDir = path.join(tmp, 'outside');
+  fs.mkdirSync(outsideDir);
+  write(path.join(outsideDir, 'Protected.prefab'), 'outside bytes\n');
+  const linkedDir = path.join(receiver, 'LinkedAssets');
+  let linkCreated = false;
+  try {
+    fs.symlinkSync(outsideDir, linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+    linkCreated = true;
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+    console.log('  - symlink/junction check skipped (OS privilege unavailable)');
+  }
+  if (linkCreated) {
+    const linked = transfer.inspect(receiver, 'LinkedAssets/Protected.prefab', sent.blob);
+    check('a symlink or Windows junction parent cannot redirect a transfer outside the repo', linked.unsafe === true);
+    check('refusing a linked transfer preserves the outside file',
+      fs.readFileSync(path.join(outsideDir, 'Protected.prefab'), 'utf8') === 'outside bytes\n');
+  }
 
   write(path.join(sender, rel), 'newer unsent edit\n');
   const kept = transfer.clearAfterSend(sender, rel, sent.blob);
