@@ -26,6 +26,97 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.7
+
+<!-- short
+- **Faster repository loading and large file lists.**
+- **Stronger protection for Git commands, files and updates.**
+- **Bounded caches, downloads and log scans reduce memory pressure.**
+-->
+
+<!-- short-ru
+- **Быстрее загрузка репозиториев и больших списков файлов.**
+- **Усилена защита Git-команд, файлов и обновлений.**
+- **Ограничены кэши, загрузки и сканирование логов для снижения расхода памяти.**
+-->
+
+<!-- ru
+- ⚡ **Быстрее открываются ветки, история и координация.** Повторяющиеся чтения статуса
+  объединяются, независимые запросы выполняются параллельно, а общие настройки читаются
+  из одного согласованного снимка. Отменённый запрос больше не сохраняется как пустая
+  история и не создаёт впечатление пропавшего репозитория. Проверки и согласование
+  записей Sync используют пакетное чтение вместо отдельных Git-процессов на запись.
+  Крупные пакеты замков записываются быстрее с ограничением количества служебных pack-файлов.
+
+- ⚡ **Большие списки файлов отзывчивее при Stage и Unstage.** Неизменившиеся строки
+  интерфейса переиспользуются. Для чрезмерно сложных одиночных строк кода включается
+  облегчённое отображение без потери текста; обычная подсветка и переходы сохраняются.
+  Запоздавший diff больше не подменяет актуальные строки для Stage.
+
+- ⚡ **Меньше лишней работы перед открытием главного окна.** В релизной сборке убрано
+  ненужное декодирование строк, а загрузка компонента обновлений больше не выполняется
+  на пути первого открытия окна. Его зависимости собраны в один файл; повторные
+  синхронные проверки Node убраны из обновления интерфейса. Защита приложения и
+  проверка IPC остаются включены.
+
+- **Усилена защита локальных файлов и Git-команд.** Проверяются границы открытого
+  репозитория, опасные пути Windows, символические ссылки и аргументы Git. Данные из
+  репозитория безопаснее выводятся в интерфейсе; редактор повторно проверяет внешние
+  изменения перед сохранением. Release-токены не передаются запускаемым Git-процессам.
+
+- **Безопаснее обновления и сетевые изображения.** Добавлены ограничения размера,
+  времени и параллельных загрузок, защищённая обработка перенаправлений и потоковая
+  проверка исторических установщиков. Обновлён Electron и устранены известные проблемы
+  зависимостей; Windows-сборки получили дополнительную защиту загрузки приложения.
+
+- **Undo проверяется до отмены изменений.** Если резервная запись для возврата
+  слишком велика, Discard предлагает выбрать меньше файлов и ничего не удаляет.
+  Поддержан прежний формат записей Undo, а большие резервные файлы Hand off
+  восстанавливаются частями без загрузки целого файла в память.
+
+- ⚡ **Меньше лишнего расхода памяти при длительной работе.** Ограничены кэши и порции
+  чтения журналов, корректно обрабатываются незавершённые записи и смена репозитория.
+  При выходе проверяется принадлежность renderer-процесса, включая повторное
+  использование Windows его идентификатора.
+-->
+
+- ⚡ **Branches, history and coordination load faster.** Concurrent status reads are
+  coalesced, independent requests run in parallel, and shared settings use one
+  consistent snapshot. Canceled reads no longer become cached empty history or make
+  a busy repository appear to disappear. Sync record validation and reconciliation
+  use batch reads instead of a separate Git process per record.
+  Large lock batches use faster writes with a budget for additional pack files.
+
+- ⚡ **Large file lists respond faster to Stage and Unstage.** Unchanged interface
+  rows are reused. Pathologically complex single code lines use a lightweight view
+  without losing text; ordinary highlighting and navigation remain available.
+  Delayed diff responses no longer replace the current lines selected for Stage.
+
+- ⚡ **Less unnecessary work before the main window opens.** Release builds no longer
+  decode strings unnecessarily, and loading the updater component is off the initial
+  window-opening path. Its dependencies are bundled into one file, and repeated
+  synchronous Node checks are removed from interface refreshes. Application protections
+  and IPC validation remain enabled.
+
+- **Stronger local-file and Git-command protection.** Registered repository boundaries,
+  Windows path aliases, symbolic links and Git arguments are validated. Repository
+  metadata is rendered more safely, and the editor rechecks external changes before
+  saving. Release credentials are not inherited by Git processes.
+
+- **Safer updates and remote images.** Downloads have size, time and concurrency limits,
+  protected redirect handling and streamed historical-installer verification. Electron
+  and vulnerable dependencies are updated; Windows packages have additional application
+  loading protections.
+
+- **Undo is checked before changes are discarded.** If the recovery manifest would
+  be too large, Discard asks for a smaller selection without deleting anything.
+  The previous Undo fingerprint format remains supported, and large Hand off backups are restored
+  in chunks without loading the entire file into memory.
+
+- ⚡ **Less unnecessary memory pressure during long sessions.** Caches and log-reading
+  batches are bounded, incomplete records and repository switches are handled safely.
+  Shutdown verifies renderer ownership, including Windows process-ID reuse.
+
 ## 0.36.6
 
 <!-- short

@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const APP_FILE_READ_MAX_BYTES = 24 * 1024 * 1024;
 
@@ -78,7 +79,13 @@ function normalizeRepoRelative(value) {
   if (segments.some((part) => !part || part === '.' || part === '..')) {
     throw invalidPath('path traversal is not allowed');
   }
-  if (segments[0].toLowerCase() === '.git') {
+  // Apply Windows spelling rules on every platform: a teammate can send these names
+  // from Linux. ADS, DOS devices and trailing-dot aliases must never name another file.
+  if (segments.some((part) => /[\x00-\x1f:]/.test(part) || /[. ]$/.test(part) ||
+      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+    throw invalidPath('non-portable Windows file paths are not allowed');
+  }
+  if (segments.some((part) => /^\.git$/i.test(part) || /^git~[1-9]$/i.test(part))) {
     throw invalidPath('Git administrative files are not working-tree files', 'REPOSITORY_INTERNAL');
   }
   if (segments[0].startsWith(':')) throw invalidPath('git pathspec magic is not allowed');
@@ -184,17 +191,78 @@ function readRegisteredFile(repoManager, value, {
   const limit = Number.isFinite(requestedMax)
     ? Math.max(0, Math.min(APP_FILE_READ_MAX_BYTES, Math.floor(requestedMax)))
     : APP_FILE_READ_MAX_BYTES;
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  const fd = fs.openSync(safe.path, flags);
+  const result = readRepoFile(safe.repo, safe.relative, { max: limit, statOnly });
+  const base = { ok: true, size: result.stat.size, mtimeMs: result.stat.mtimeMs };
+  if (statOnly) return base;
+  if (result.tooBig) return { ok: false, tooBig: true, size: result.stat.size };
+  return { ...base, base64: result.buffer.toString('base64') };
+}
+
+/** Bounded reads remain bounded if another process grows/truncates the open file. */
+function readRepoFile(repo, relative, { max = APP_FILE_READ_MAX_BYTES, statOnly = false, truncate = false } = {}) {
+  const target = resolveRepoRelative(repo, relative, { mustExist: true, regularFile: true });
+  const before = fs.lstatSync(target);
+  const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) throw invalidPath('path is not a regular file', 'NOT_FILE');
-    const base = { ok: true, size: st.size, mtimeMs: st.mtimeMs };
-    if (statOnly) return base;
-    if (st.size > limit) return { ok: false, tooBig: true, size: st.size };
-    return { ...base, base64: fs.readFileSync(fd).toString('base64') };
+    const checked = resolveRepoRelative(repo, relative, { mustExist: true, regularFile: true });
+    const after = fs.lstatSync(checked);
+    if (checked !== target || before.dev !== st.dev || before.ino !== st.ino ||
+        after.dev !== st.dev || after.ino !== st.ino) {
+      throw invalidPath('file changed while opening it', 'FILE_CHANGED');
+    }
+    if (statOnly) return { stat: st };
+    const limit = Math.max(0, Math.min(APP_FILE_READ_MAX_BYTES, Number(max) || 0));
+    if (!truncate && st.size > limit) return { stat: st, tooBig: true };
+    const buffer = Buffer.alloc(Math.min(st.size, limit) + 1);
+    let bytesRead = 0;
+    while (bytesRead < buffer.length) {
+      const n = fs.readSync(fd, buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+      if (!n) break;
+      bytesRead += n;
+    }
+    const finished = fs.fstatSync(fd);
+    if (finished.size !== st.size || finished.mtimeMs !== st.mtimeMs) {
+      if (!truncate && finished.size > limit) return { stat: finished, tooBig: true };
+      throw invalidPath('file changed while reading it', 'FILE_CHANGED');
+    }
+    const tooBig = bytesRead > limit || st.size > limit;
+    return {
+      stat: st, tooBig,
+      buffer: buffer.subarray(0, Math.min(bytesRead, limit)),
+      truncated: tooBig,
+    };
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/** Replace one validated file; never truncate an existing symlink or hardlink target. */
+function writeRepoFileAtomic(repo, relative, content) {
+  const target = resolveRepoRelative(repo, relative, { regularFile: true });
+  const rel = normalizeRepoRelative(relative);
+  const temporaryRel = [...rel.split('/').slice(0, -1), `.gitconnector-write-${crypto.randomUUID()}.tmp`].join('/');
+  const temporary = resolveRepoRelative(repo, temporaryRel);
+  let created = false;
+  try {
+    const fd = fs.openSync(temporary, 'wx', 0o600);
+    created = true;
+    try { fs.writeFileSync(fd, content); }
+    finally { fs.closeSync(fd); }
+    if (resolveRepoRelative(repo, relative, { regularFile: true }) !== target ||
+        resolveRepoRelative(repo, temporaryRel, { mustExist: true, regularFile: true }) !== temporary) {
+      throw invalidPath('file changed while saving it', 'FILE_CHANGED');
+    }
+    fs.renameSync(temporary, target);
+    created = false;
+  } finally {
+    if (created) {
+      try {
+        const checked = resolveRepoRelative(repo, temporaryRel, { regularFile: true });
+        if (checked === temporary) fs.unlinkSync(checked);
+      } catch { /* never follow a replaced parent during cleanup */ }
+    }
   }
 }
 
@@ -227,6 +295,43 @@ const SAFE_USER_GIT_COMMANDS = new Set([
 ]);
 const DANGEROUS_GIT_GLOBAL = /^(?:-c|--config-env(?:=|$)|--exec-path(?:=|$)|-C|--git-dir(?:=|$)|--work-tree(?:=|$)|--namespace(?:=|$)|--bare$|--help$|--(?:man|html|info)-path$)/;
 const DANGEROUS_GIT_ARGUMENT = /^(?:--(?:upload-pack|receive-pack|exec|ext-diff|textconv|output|open-files-in-pager|pathspec-from-file)(?:=|$)|--unsafe-paths$|--no-index$|--edit-description$)/;
+const EXECUTING_OR_WRITING_OPTIONS = [
+  'upload-pack', 'receive-pack', 'exec', 'ext-diff', 'textconv', 'filters', 'output',
+  'open-files-in-pager', 'pathspec-from-file', 'build-fake-ancestor', 'unsafe-paths',
+  'no-index', 'edit-description',
+];
+
+const IPC_GIT_REF_FIELDS = {
+  'git:aheadBehind': ['ref'], 'git:commitFiles': ['sha'], 'git:commitDetail': ['sha'],
+  'git:treeFiles': ['sha'], 'git:fileAtCommit': ['sha'], 'git:blobBase64': ['rev'],
+  'git:commitFileDiff': ['sha'], 'git:stashConflicts': ['sha'], 'git:stashRestore': ['sha'],
+  'git:stashDrop': ['sha'], 'git:fetch': ['remote'], 'git:pull': ['remote', 'branch'],
+  'git:push': ['remote', 'branch', 'remoteBranch'], 'git:addRemote': ['name'],
+  'git:setRemoteUrl': ['name'], 'git:deleteRemoteBranch': ['remote', 'branch'],
+  'git:remoteBranches': ['remote'], 'git:checkout': ['branch'], 'git:checkoutRemote': ['remoteRef'],
+  'git:createBranch': ['name', 'from'], 'git:deleteBranch': ['name'], 'git:renameBranch': ['from', 'to'],
+};
+
+/** Dedicated UI routes must not bypass the console's Git argument boundary. */
+function validateGitPayload(channel, payload) {
+  for (const field of IPC_GIT_REF_FIELDS[channel] || []) {
+    const value = payload[field];
+    if (value == null || value === '') continue; // optional values retain service defaults
+    if (typeof value !== 'string' || value.length > 8192 || /^-/.test(value) || /[\x00-\x1f]/.test(value)) {
+      throw invalidPath(`invalid Git ${field}`, 'UNSAFE_GIT_ARGUMENT');
+    }
+  }
+  if (['git:addRemote', 'git:setRemoteUrl', 'git:remoteHasRegistry', 'git:testRemote',
+    'lock:announceRemoteMove'].includes(channel)) {
+    const value = payload.url;
+    const scheme = typeof value === 'string' ? /^([a-z][a-z0-9+.-]*):\/\//i.exec(value) : null;
+    if (typeof value !== 'string' || !value.trim() || value.length > 8192 || /^\s*-/.test(value) ||
+        /[\x00-\x1f]/.test(value) || /^[a-z][a-z0-9+.-]*::/i.test(value) ||
+        (scheme && !['http', 'https', 'ssh', 'git', 'file'].includes(scheme[1].toLowerCase()))) {
+      throw invalidPath('invalid or unsafe repository URL', 'UNSAFE_GIT_ARGUMENT');
+    }
+  }
+}
 
 function validateUserGitArgv(argv) {
   if (!Array.isArray(argv) || !argv.length || argv.length > 256) {
@@ -245,6 +350,14 @@ function validateUserGitArgv(argv) {
       continue;
     }
     if (!command) command = arg.toLowerCase();
+    // Git accepts unambiguous long-option abbreviations and combined short options.
+    // Checking only `--exec` still allowed `rebase --ex=...` and `rebase -ix...`.
+    const longOption = /^--([^=]+)/.exec(arg);
+    if ((longOption && EXECUTING_OR_WRITING_OPTIONS.some((option) => option.startsWith(longOption[1]))) ||
+        (command === 'rebase' && /^-[^-]*x/.test(arg)) ||
+        (command === 'grep' && /^-[^-]*O/.test(arg))) {
+      return { ok: false, error: `git execution or output option is not allowed: ${arg}` };
+    }
     const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(arg);
     if (DANGEROUS_GIT_ARGUMENT.test(arg) || /^[a-z][a-z0-9+.-]*::/i.test(arg) ||
         (scheme && !['http', 'https', 'ssh', 'git'].includes(scheme[1].toLowerCase())) ||
@@ -264,9 +377,12 @@ module.exports = {
   isInside,
   normalizeRepoRelative,
   readRegisteredFile,
+  readRepoFile,
   registeredRepo,
   resolveRepoRelative,
   resolveRegisteredTarget,
   trustedRendererEvent,
   validateUserGitArgv,
+  validateGitPayload,
+  writeRepoFileAtomic,
 };

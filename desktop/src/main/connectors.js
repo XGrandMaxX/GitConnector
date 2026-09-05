@@ -79,7 +79,12 @@ function usageAll(repoPath, opts) {
     // in Settings look like it did nothing. Nothing is deleted or forgotten either - the
     // counts are read from those same logs again the moment it is reconnected.
     let connected = false;
-    try { connected = !!setup.statusOf(c.id).installed; } catch { connected = false; }
+    try {
+      // Incomplete/disconnected hooks cannot be installed, regardless of Node health.
+      // Even the worker need not start an external process for unused connectors.
+      if (!setup.configuredStatusOf(c.id).complete) continue;
+      connected = !!setup.statusOf(c.id).installed;
+    } catch { connected = false; }
     if (!connected) continue;
     let u = null;
     try { u = c.read(repoPath, opts); } catch { u = null; }

@@ -28,6 +28,7 @@ function write(file, content) {
 
 (() => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-handoff-safety-'));
+  try {
   const remote = path.join(tmp, 'remote.git');
   const sender = path.join(tmp, 'sender');
   const receiver = path.join(tmp, 'receiver');
@@ -75,6 +76,65 @@ function write(file, content) {
   check('undo refuses to erase edits made after receiving', guardedUndo.conflict === true);
   check('post-receive edits remain on disk', fs.readFileSync(path.join(receiver, rel), 'utf8') === 'edited after receive\n');
 
+  const largeRel = 'Assets/Large.asset';
+  const largeFile = path.join(receiver, largeRel);
+  write(path.join(sender, largeRel), 'small incoming replacement\n');
+  const largeSent = transfer.send(sender, cfg, largeRel, { message: 'large Undo safety' });
+  const largeFd = fs.openSync(largeFile, 'wx');
+  const largeSize = 65 * 1024 * 1024 + 17;
+  try {
+    fs.ftruncateSync(largeFd, largeSize);
+    fs.writeSync(largeFd, Buffer.from('large asset ends here'), 0, 21, largeSize - 21);
+  } finally { fs.closeSync(largeFd); }
+  const largeHash = git(receiver, ['hash-object', '--', largeFile]);
+  const largeApplied = transfer.receive(receiver, cfg, largeRel, largeSent.blob, { force: true });
+  check('a small hand-off can safely replace a local asset larger than 64MiB',
+    largeApplied.ok && !!largeApplied.undoToken, JSON.stringify(largeApplied));
+  const originalRead = fs.readSync;
+  const originalAlloc = Buffer.alloc;
+  let biggestRead = 0;
+  let biggestAllocation = 0;
+  let largeUndo;
+  try {
+    fs.readSync = (fd, buffer, offset, length, position) => {
+      biggestRead = Math.max(biggestRead, length || 0);
+      return originalRead(fd, buffer, offset, length, position);
+    };
+    Buffer.alloc = (size, ...args) => {
+      biggestAllocation = Math.max(biggestAllocation, size);
+      return originalAlloc(size, ...args);
+    };
+    largeUndo = transfer.undo(receiver, largeApplied.undoToken);
+  } finally { fs.readSync = originalRead; Buffer.alloc = originalAlloc; }
+  check('Undo restores the entire large asset byte-for-byte',
+    largeUndo.ok && fs.statSync(largeFile).size === largeSize &&
+    git(receiver, ['hash-object', '--', largeFile]) === largeHash, JSON.stringify(largeUndo));
+  check('large Undo uses bounded 64KiB reads and allocations',
+    biggestRead <= 64 * 1024 && biggestAllocation <= 64 * 1024,
+    JSON.stringify({ biggestRead, biggestAllocation }));
+
+  const changingApplied = transfer.receive(receiver, cfg, largeRel, largeSent.blob, { force: true });
+  const changingBackup = path.join(receiver, transfer.UNDO_ROOT, changingApplied.undoToken, 'content.bin');
+  let changedDuringRead = false;
+  let changingUndo;
+  try {
+    fs.readSync = (fd, buffer, offset, length, position) => {
+      const n = originalRead(fd, buffer, offset, length, position);
+      if (!changedDuringRead && fs.fstatSync(fd).size === largeSize) {
+        changedDuringRead = true;
+        fs.appendFileSync(changingBackup, 'changed');
+      }
+      return n;
+    };
+    changingUndo = transfer.undo(receiver, changingApplied.undoToken);
+  } finally { fs.readSync = originalRead; }
+  check('a backup changed during streaming is refused before destination replacement',
+    changedDuringRead && !changingUndo.ok &&
+    fs.readFileSync(largeFile, 'utf8') === 'small incoming replacement\n');
+  check('a failed streamed Undo retains the backup and removes temporary work files',
+    fs.existsSync(changingBackup) && !fs.readdirSync(path.dirname(largeFile))
+      .some((name) => /^\.gitconnector-receive-/.test(name)));
+
   // `null` is the optimistic-concurrency token for a path that did not exist during the
   // preview. It must not be collapsed to "no token": an editor may create that file while
   // the confirmation UI is still open, and even a forced receive must then stop.
@@ -96,7 +156,9 @@ function write(file, content) {
   check('the newly-created bytes survive the refused receive',
     fs.readFileSync(path.join(receiver, raceRel), 'utf8') === 'created while the dialog was open\n');
 
-  for (const rel of ['../outside.txt', '..\\outside.txt', 'Assets/../../outside.txt', 'Assets\\..\\..\\outside.txt']) {
+  for (const rel of ['../outside.txt', '..\\outside.txt', 'Assets/../../outside.txt', 'Assets\\..\\..\\outside.txt',
+    '.GIT/config', '.git./config', 'Assets/.git/config', 'git~1/config', '.ClAuDe-CoNnEcToR/config.json',
+    'Assets/New.prefab:secret', 'Assets/NUL.txt', 'Assets/name\nother']) {
     const unsafe = transfer.inspect(receiver, rel, sent.blob);
     check(`a forged traversal path is rejected before any write (${rel})`,
       unsafe.unsafe === true && unsafe.wouldOverwrite === true);
@@ -141,6 +203,31 @@ function write(file, content) {
     check('a symlink or Windows junction parent cannot redirect a transfer outside the repo', linked.unsafe === true);
     check('refusing a linked transfer preserves the outside file',
       fs.readFileSync(path.join(outsideDir, 'Protected.prefab'), 'utf8') === 'outside bytes\n');
+  }
+
+  const undoBase = path.join(receiver, transfer.UNDO_ROOT);
+  const movedUndo = undoBase + '-original';
+  const outsideUndo = path.join(tmp, 'outside-undo');
+  fs.mkdirSync(outsideUndo);
+  fs.cpSync(path.join(undoBase, appliedAgain.undoToken), path.join(outsideUndo, appliedAgain.undoToken), { recursive: true });
+  fs.renameSync(undoBase, movedUndo);
+  let linkedUndo = false;
+  try {
+    fs.symlinkSync(outsideUndo, undoBase, process.platform === 'win32' ? 'junction' : 'dir');
+    linkedUndo = true;
+    const undoRefused = transfer.undo(receiver, appliedAgain.undoToken, { force: true });
+    check('handoff Undo refuses a private backup directory replaced with a junction', undoRefused.ok === false);
+    check('rejected handoff Undo preserves the working file',
+      fs.readFileSync(path.join(receiver, rel), 'utf8') === 'edited after receive\n');
+    const privateReceive = transfer.receive(receiver, cfg, rel, sent.blob, { force: true });
+    check('handoff receive refuses to create backups outside the repository', privateReceive.ok === false);
+    check('outside backup directory remains unchanged', fs.readdirSync(outsideUndo).length === 1);
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+    console.log('  - private undo junction check skipped (OS privilege unavailable)');
+  } finally {
+    if (linkedUndo) fs.unlinkSync(undoBase);
+    fs.renameSync(movedUndo, undoBase);
   }
 
   write(path.join(sender, rel), 'newer unsent edit\n');
@@ -200,4 +287,5 @@ function write(file, content) {
     JSON.stringify(pruned));
 
   console.log(`\nALL PASS: ${pass} passed`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })()

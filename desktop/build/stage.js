@@ -51,7 +51,12 @@ const OPTIONS = {
   debugProtection: false,
   identifierNamesGenerator: 'hexadecimal',
   stringArray: true,
-  stringArrayEncoding: ['base64'],
+  // Encoding/rotating thousands of literal strings adds work to every startup/worker.
+  // The translation bundle alone spent ~148 ms decoding versus ~3 ms with direct indexed
+  // literals. Identifier/string-array obfuscation stays; encoded strings never formed an
+  // access-control boundary (IPC validation, sandboxing and ASAR integrity checks do that).
+  stringArrayEncoding: [],
+  stringArrayRotate: false,
   stringArrayThreshold: 0.75,
   splitStrings: false,
   numbersToExpressions: false,
@@ -277,6 +282,10 @@ function main() {
     // The coordination engine ships as extraResources and must be obfuscated too.
     copyTree(path.join(DESKTOP, '..', 'scripts'), path.join(STAGE, 'scripts'), { obfuscate: OBFUSCATE });
   }
+  // Bundle third-party updater modules from the frozen staged entry, not live source.
+  // A single CommonJS file avoids hundreds of expensive ASAR module-resolution probes.
+  const updaterBundle = require('./bundle-updater').bundleUpdater(path.join(STAGE, 'src', 'main'));
+  console.log(`  updater bundle: ${updaterBundle.modules} modules, ${updaterBundle.bytes} bytes`);
   writeUpdateConfig();
   writeWhatsNew();
   writeThirdPartyNotices();
@@ -292,4 +301,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { trackedInputPaths, copyTrackedSources };
+module.exports = { trackedInputPaths, copyTrackedSources, OBFUSCATION_OPTIONS: OPTIONS };

@@ -19,8 +19,10 @@ const lifecycle = require(modulePath);
 
 const contents = new EventEmitter();
 let pid = 41001;
+let created = 1000;
+const readMetrics = () => [{ pid, type: 'Tab', creationTime: created }];
 contents.getOSProcessId = () => pid;
-lifecycle.trackRenderer(contents);
+lifecycle.trackRenderer(contents, readMetrics);
 
 const order = [];
 const BrowserWindow = {
@@ -31,7 +33,7 @@ const BrowserWindow = {
 };
 const killed = lifecycle.forceRendererShutdown(BrowserWindow, (value) => {
   order.push(`kill-${value}`);
-});
+}, readMetrics);
 check('hard shutdown destroys windows before terminating a lingering renderer',
   killed === 1 && order.join(',') === 'destroy-window,kill-41001');
 
@@ -40,7 +42,7 @@ pid = 41002;
 contents.emit('did-start-loading');
 contents.emit('render-process-gone');
 const cleanExitKills = [];
-lifecycle.forceRendererShutdown({ getAllWindows: () => [] }, (value) => cleanExitKills.push(value));
+lifecycle.forceRendererShutdown({ getAllWindows: () => [] }, (value) => cleanExitKills.push(value), readMetrics);
 check('a renderer that reported process-gone is not killed a second time',
   cleanExitKills.length === 0);
 
@@ -50,6 +52,18 @@ lifecycle.trackRenderer(invalid);
 const ownPidKills = [];
 lifecycle.forceRendererShutdown({ getAllWindows: () => [] }, (value) => ownPidKills.push(value));
 check('the lifecycle tracker can never target the main process', ownPidKills.length === 0);
+
+pid = 41003;
+contents.emit('did-start-loading');
+created++;
+const recycledPidKills = [];
+lifecycle.forceRendererShutdown({ getAllWindows: () => [] }, (value) => recycledPidKills.push(value), readMetrics);
+check('a PID reused by another process cannot be killed with the old renderer identity', recycledPidKills.length === 0);
+
+contents.emit('did-start-loading');
+const unknownKills = [];
+lifecycle.forceRendererShutdown({ getAllWindows: () => [] }, (value) => unknownKills.push(value), () => []);
+check('shutdown fails closed if current renderer ownership cannot be verified', unknownKills.length === 0);
 
 const mainSource = fs.readFileSync(
   path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');

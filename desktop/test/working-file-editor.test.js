@@ -73,6 +73,21 @@ function check(name, condition, detail = '') {
       unchanged.snapshot === saved.snapshot && unchanged.text === saved.text,
       JSON.stringify(unchanged));
 
+    const guardRaceFile = path.join(assets, 'GuardRace.cs');
+    fs.writeFileSync(guardRaceFile, 'original\n');
+    const guardRaceOpen = await svc.readWorkingFile(tmp, 'Assets/GuardRace.cs');
+    const guardRaceSave = await svc.writeWorkingFile(tmp, 'Assets/GuardRace.cs', {
+      text: 'my save\n', expectedSnapshot: guardRaceOpen.snapshot,
+      editGuard: async () => {
+        fs.writeFileSync(guardRaceFile, 'saved by Unity during lock verification\n');
+        return { conflict: false };
+      },
+    });
+    check('an external save during asynchronous lock verification is a stale conflict',
+      guardRaceSave.ok === false && guardRaceSave.stale === true, JSON.stringify(guardRaceSave));
+    check('the final save check preserves the external bytes after lock verification',
+      fs.readFileSync(guardRaceFile, 'utf8') === 'saved by Unity during lock verification\n');
+
     const caller = path.join(assets, 'Caller.cs');
     const player = path.join(assets, 'Player.cs');
     const hiddenDefinition = path.join(assets, 'Hidden.cs');
@@ -230,45 +245,38 @@ function check(name, condition, detail = '') {
       burstFiles.push(relative);
       fs.writeFileSync(path.join(tmp, relative), `class Burst${i} { void Only${i}() {} }\n`);
     }
-    const realReadFile = fs.promises.readFile;
+    const realOpen = fs.promises.open;
     let burstReads = 0;
-    fs.promises.readFile = async (...args) => {
+    fs.promises.open = async (...args) => {
       if (/[/\\]Burst\d+\.cs$/i.test(String(args[0]))) burstReads++;
-      return realReadFile(...args);
+      return realOpen(...args);
     };
     let burstResults;
     try {
       burstResults = await Promise.all(Array.from({ length: 24 }, (_, index) =>
         svc.findWorkingSymbol(tmp, `MissingBurst${index}`, burstFiles)));
     } finally {
-      fs.promises.readFile = realReadFile;
+      fs.promises.open = realOpen;
     }
     check('a rapid Ctrl-click burst runs only the latest pending repository scan',
       burstResults.filter((result) => result.cancelled).length === 23 &&
       burstResults[23].cancelled !== true && burstResults[23].scanned === burstFiles.length,
       JSON.stringify(burstResults.map((result) => ({ cancelled: result.cancelled, scanned: result.scanned }))));
     check('superseded method searches are cancelled before they read their first disk batch',
-      burstReads === burstFiles.length, `readFile calls=${burstReads}`);
+      burstReads === burstFiles.length, `file opens=${burstReads}`);
 
     const cancelRelative = 'Assets/CancelRunning.cs';
     const cancelPath = path.join(tmp, cancelRelative);
     fs.writeFileSync(cancelPath, 'class CancelRunning { void ResumeAfterCancel() {} }\n');
     let markCancelReadStarted;
     const cancelReadStarted = new Promise((resolve) => { markCancelReadStarted = resolve; });
-    fs.promises.readFile = async (...args) => {
-      if (path.resolve(String(args[0])) !== path.resolve(cancelPath)) return realReadFile(...args);
+    fs.promises.open = async (...args) => {
+      const handle = await realOpen(...args);
+      if (path.resolve(String(args[0])) !== path.resolve(cancelPath)) return handle;
       markCancelReadStarted();
-      const signal = args[1] && args[1].signal;
-      await new Promise((resolve, reject) => {
-        if (signal && signal.aborted) {
-          const error = new Error('cancelled'); error.name = 'AbortError'; reject(error); return;
-        }
-        if (signal) signal.addEventListener('abort', () => {
-          const error = new Error('cancelled'); error.name = 'AbortError'; reject(error);
-        }, { once: true });
-        else resolve();
-      });
-      return realReadFile(...args);
+      // Cancel while an open is completing; the resulting handle must still be closed.
+      await new Promise((resolve) => setImmediate(resolve));
+      return handle;
     };
     let cancelledRunning;
     let cancelAnswer;
@@ -278,7 +286,7 @@ function check(name, condition, detail = '') {
       cancelAnswer = svc.cancelWorkingSymbolSearch(tmp);
       cancelledRunning = await running;
     } finally {
-      fs.promises.readFile = realReadFile;
+      fs.promises.open = realOpen;
     }
     const resumedAfterCancel = await svc.findWorkingSymbol(tmp, 'ResumeAfterCancel', [cancelRelative]);
     check('explicit navigation cancellation aborts an active file read and releases its slot',
@@ -296,9 +304,9 @@ function check(name, condition, detail = '') {
     let scanReads = 0;
     let rootResolves = 0;
     const realRealpath = fs.promises.realpath;
-    fs.promises.readFile = async (...args) => {
+    fs.promises.open = async (...args) => {
       if (/[/\\]CacheScan\d+\.cs$/i.test(String(args[0]))) scanReads++;
-      return realReadFile(...args);
+      return realOpen(...args);
     };
     fs.promises.realpath = async (...args) => {
       if (path.resolve(String(args[0])) === path.resolve(tmp)) rootResolves++;
@@ -310,11 +318,11 @@ function check(name, condition, detail = '') {
       rootResolves = 0;
       await svc.findWorkingSymbol(tmp, 'NeverInCacheScan', scanFiles);
     } finally {
-      fs.promises.readFile = realReadFile;
+      fs.promises.open = realOpen;
       fs.promises.realpath = realRealpath;
     }
     check('a scan just beyond cache capacity keeps its hot entries instead of thrashing all files',
-      scanReads <= 4, `warm readFile calls=${scanReads}`);
+      scanReads <= 4, `warm file opens=${scanReads}`);
     check('one symbol search resolves the repository root once, not once per candidate file',
       rootResolves === 1, `root realpath calls=${rootResolves}`);
 
@@ -439,6 +447,29 @@ function check(name, condition, detail = '') {
     const internal = await svc.readWorkingFile(tmp, '.git/config');
     check('Git administrative files cannot be edited',
       internal.editable === false && internal.code === 'REPOSITORY_INTERNAL', JSON.stringify(internal));
+    for (const rel of ['.git./config', '.git /config', 'git~1/config', 'Assets/.GIT/config', 'Assets/Player.prefab:secret']) {
+      const result = await svc.readWorkingFile(tmp, rel);
+      check(`editor rejects alternate administrative/stream paths (${rel})`, result.ok === false);
+    }
+
+    const growthPath = path.join(assets, 'Growing.txt');
+    fs.writeFileSync(growthPath, 'small');
+    let growthReads = 0;
+    let growthCloses = 0;
+    fs.promises.open = async (...args) => {
+      if (path.resolve(String(args[0])) === growthPath) fs.writeFileSync(growthPath, Buffer.alloc(svc.WORKING_FILE_MAX_BYTES + 1, 0x61));
+      const handle = await realOpen(...args);
+      const originalRead = handle.read.bind(handle);
+      const originalClose = handle.close.bind(handle);
+      handle.read = (...values) => { growthReads++; return originalRead(...values); };
+      handle.close = (...values) => { growthCloses++; return originalClose(...values); };
+      return handle;
+    };
+    let grew;
+    try { grew = await svc.readWorkingFile(tmp, 'Assets/Growing.txt'); }
+    finally { fs.promises.open = realOpen; }
+    check('a file grown after validation is refused before allocating or reading its bytes', grew.ok === false && growthReads === 0);
+    check('the refused editor read always closes its file descriptor', growthCloses === 1);
 
     // The generic preload bridge must not turn the scoped editor into an arbitrary writer:
     // IPC accepts only a repository already present in RepoManager.

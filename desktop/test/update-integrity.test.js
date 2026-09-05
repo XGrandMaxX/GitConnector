@@ -33,6 +33,9 @@ check('the exact artifact matches its SHA-512', verifyBuffer(artifact, digest));
 check('changed bytes fail closed', !verifyBuffer(Buffer.from('changed installer bytes'), digest));
 check('a missing digest is rejected', !normalizeBuildEntry({ ...valid, sha512: '' }));
 check('a malformed digest is rejected', !normalizeBuildEntry({ ...valid, sha512: 'abc' }));
+check('manifest sizes cannot bypass the installer disk bound',
+  !normalizeBuildEntry({ ...valid, size: 1024 * 1024 * 1024 + 1 }) &&
+  !normalizeBuildEntry({ ...valid, size: 0 }) && !normalizeBuildEntry({ ...valid, size: undefined }));
 check('a filename not derived from the version is rejected',
   !normalizeBuildEntry({ ...valid, file: '../payload.exe' }));
 check('channel and prerelease status must agree',
@@ -58,11 +61,11 @@ const installBody = updaterSource.slice(
   updaterSource.indexOf('\nfunction send', updaterSource.indexOf('async function installBuild'))
 );
 const firstBusy = installBody.indexOf('isBusy()');
-const download = installBody.indexOf('await fetchUrl');
-const stagedVerify = installBody.indexOf('verifyBuffer', download);
+const download = installBody.indexOf('await transfer');
+const stagedVerify = installBody.indexOf('verifyFile', download);
 const reservation = installBody.indexOf("acquireInstallReservation('historical')");
 const finalManifest = installBody.indexOf('await fetchBuildList', reservation);
-const finalVerify = installBody.indexOf('verifyBuffer', finalManifest);
+const finalVerify = installBody.indexOf('verifyFile', finalManifest);
 const beginCloseFirst = installBody.indexOf('beginHistoricalInstall(dest, dir, reservation)');
 check('historical install reserves shutdown and revalidates metadata after staging',
   firstBusy >= 0 && firstBusy < download && download < stagedVerify &&

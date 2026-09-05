@@ -25,7 +25,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, execFile } = require('child_process');
 
 const MARKER = 'gitconnector-engine'; // identifies our hook entries in an agent's config
 
@@ -121,7 +121,8 @@ function readConfig(t) {
   }
 }
 
-function statusOf(id) {
+/** Configuration checks never need to execute Node (startup refresh/cache signatures). */
+function configuredStatusOf(id) {
   const t = targetOf(id);
   if (!t) return { id, installed: false, detected: false };
   const cfg = (() => { try { return readConfig(t); } catch { return {}; } })();
@@ -132,33 +133,118 @@ function statusOf(id) {
   }
   const required = ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'];
   const complete = required.every((ev) => healthyEvent(hooks, ev));
-  const node = nodeRuntimeStatus();
-  const installed = complete && node.ok;
   return {
     id: t.id,
     label: t.label,
-    installed,
     configured,
     complete,
-    node,
     detected: fs.existsSync(t.home()),
     configPath: t.config(),
     engineDir: engineDir(),
   };
 }
 
-function nodeRuntimeStatus() {
-  const result = spawnSync('node', ['--version'], {
-    encoding: 'utf8', windowsHide: true, timeout: 3000,
-  });
+const NODE_HEALTH_TTL_MS = 60 * 1000;
+const NODE_FAILURE_TTL_MS = 10 * 1000;
+const NODE_PROBE_OPTIONS = { encoding: 'utf8', windowsHide: true, timeout: 3000, maxBuffer: 4096 };
+const NODE_ENV_KEYS = new Set(['path', 'pathext', 'node_options', 'node_path', 'systemroot', 'windir',
+  'comspec', 'electron_run_as_node', 'home', 'userprofile']);
+let nodeHealth = null; // one bounded entry, invalidated by runtime lookup/environment changes
+let nodeProbe = null;
+let nodeProbeGeneration = 0;
+
+function nodeProbeOptions() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+  }
+  return { ...NODE_PROBE_OPTIONS, env };
+}
+
+function nodeEnvironmentKey() {
+  return JSON.stringify([process.cwd(), Object.entries(process.env)
+    .filter(([key]) => NODE_ENV_KEYS.has(key.toLowerCase()))
+    .map(([key, value]) => [key.toLowerCase(), value]).sort((a, b) => a[0].localeCompare(b[0]))]);
+}
+
+function cachedNodeRuntimeStatus() {
+  if (!nodeHealth || nodeHealth.key !== nodeEnvironmentKey()) return null;
+  const age = Date.now() - nodeHealth.at;
+  const ttl = nodeHealth.value.ok ? NODE_HEALTH_TTL_MS : NODE_FAILURE_TTL_MS;
+  return age >= 0 && age < ttl ? { ...nodeHealth.value } : null;
+}
+
+function parsedNodeStatus(result) {
   const version = String(result.stdout || '').trim();
   const major = Number((/^v(\d+)/.exec(version) || [])[1]);
   return { ok: result.status === 0 && major >= 18, version, major: major || null };
 }
 
+function nodeRuntimeStatus({ force = false } = {}) {
+  const cached = !force && cachedNodeRuntimeStatus();
+  if (cached) return cached;
+  const key = nodeEnvironmentKey();
+  nodeProbeGeneration++;
+  let result;
+  try { result = spawnSync('node', ['--version'], nodeProbeOptions()); }
+  catch { result = { status: 1 }; }
+  const value = parsedNodeStatus(result);
+  nodeHealth = { key, at: Date.now(), value };
+  return { ...value };
+}
+
+/** UI status shares one bounded asynchronous probe, never a main-thread spawnSync. */
+function nodeRuntimeStatusAsync() {
+  const cached = cachedNodeRuntimeStatus();
+  if (cached) return Promise.resolve(cached);
+  const key = nodeEnvironmentKey();
+  if (nodeProbe) {
+    return nodeProbe.key === key ? nodeProbe.promise : nodeProbe.promise.then(() => nodeRuntimeStatusAsync());
+  }
+  const generation = ++nodeProbeGeneration;
+  const pending = { key, promise: null };
+  pending.promise = new Promise((resolve) => {
+    const done = (error, stdout) => {
+      const value = parsedNodeStatus({ status: error ? 1 : 0, stdout });
+      // A forced install check may have completed since this background probe started.
+      if (generation === nodeProbeGeneration) nodeHealth = { key, at: Date.now(), value };
+      resolve(cachedNodeRuntimeStatus() || value);
+    };
+    try { execFile('node', ['--version'], nodeProbeOptions(), done); }
+    catch (error) { done(error, ''); }
+  }).finally(() => { if (nodeProbe === pending) nodeProbe = null; });
+  nodeProbe = pending;
+  return pending.promise;
+}
+
+function withRuntime(status, node) {
+  return { ...status, installed: status.complete === true && node.ok === true, node: { ...node } };
+}
+
+function statusOf(id) {
+  const status = configuredStatusOf(id);
+  return targetOf(id) ? withRuntime(status, nodeRuntimeStatus()) : status;
+}
+
+function configuredStatusAll() {
+  return TARGETS.map((target) => configuredStatusOf(target.id));
+}
+
 /** Every known agent, whether or not it is present - the picker needs both answers. */
 function statusAll() {
-  return TARGETS.map((t) => statusOf(t.id));
+  const node = nodeRuntimeStatus();
+  return configuredStatusAll().map((status) => withRuntime(status, node));
+}
+
+async function statusOfAsync(id) {
+  if (!targetOf(id)) return configuredStatusOf(id);
+  const node = await nodeRuntimeStatusAsync();
+  return withRuntime(configuredStatusOf(id), node);
+}
+
+async function statusAllAsync() {
+  const node = await nodeRuntimeStatusAsync();
+  return configuredStatusAll().map((status) => withRuntime(status, node));
 }
 
 function appVersion() {
@@ -188,7 +274,7 @@ function copyEngine() {
  */
 function refreshEngine() {
   try {
-    if (!statusAll().some((s) => s.configured)) return { refreshed: false, reason: 'not installed' };
+    if (!configuredStatusAll().some((s) => s.configured)) return { refreshed: false, reason: 'not installed' };
     let have = '';
     try { have = fs.readFileSync(path.join(engineDir(), 'VERSION'), 'utf8').trim(); } catch { /* never stamped */ }
     if (have === appVersion()) return { refreshed: false, reason: 'current' };
@@ -212,7 +298,7 @@ function installFor(id) {
   const t = targetOf(id);
   if (!t) return { ok: false, error: `unknown agent: ${id}` };
   try {
-    const node = nodeRuntimeStatus();
+    const node = nodeRuntimeStatus({ force: true });
     if (!node.ok) {
       return { ok: false, error: 'Node.js 18 or newer must be available as "node" on PATH before agent hooks can be enabled.' };
     }
@@ -247,13 +333,15 @@ function uninstallFor(id) {
     }
     // The engine is shared, so it goes only when the last agent has let go of it. Removing it
     // while another agent still points at it would break that agent's hooks on the next run.
-    if (!statusAll().some((s) => s.configured)) {
+    if (!configuredStatusAll().some((s) => s.configured)) {
       try { fs.rmSync(engineDir(), { recursive: true, force: true }); } catch { /* ignore */ }
     }
-    return { ok: true, ...statusOf(id) };
+    return { ok: true, ...withRuntime(configuredStatusOf(id),
+      cachedNodeRuntimeStatus() || { ok: false, version: '', major: null, pending: true }) };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
 }
 
-module.exports = { statusOf, statusAll, installFor, uninstallFor, refreshEngine, TARGETS };
+module.exports = { statusOf, statusAll, statusOfAsync, statusAllAsync, configuredStatusOf,
+  configuredStatusAll, cachedNodeRuntimeStatus, installFor, uninstallFor, refreshEngine, TARGETS };

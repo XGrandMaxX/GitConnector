@@ -8,29 +8,37 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/usage-service.test.js && node test/services.test.js && node test/ipc-mutations.test.js && node test/security-boundaries.test.js && node test/index-lock-recovery.test.js && node test/git-service-advanced.test.js && node test/working-file-editor.test.js && node test/discard-undo.test.js && node test/conflict-forecast.test.js && node test/handoff-safety.test.js && node test/privacy-hardening.test.js && node test/subject-search.test.js && node test/renderer.test.js && node test/update-integrity.test.js && node test/updater-reservation.test.js && node test/renderer-lifecycle.test.js && node test/release-manifest.test.js && node test/third-party-notices.test.js && node test/worker-cache.test.js",
+    "test": "node test/run-suite.js",
+    "test:main-smoke": "node test/main-smoke.test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "icon": "node build/make-icon.js",
     "stage": "node build/stage.js",
     "installer": "node build/make-icon.js && node build/fix-wincodesign.js && node build/stage.js && electron-builder --win nsis --publish never",
     "ship": "node build/ship.js",
-    "portable": "node build/make-icon.js && node build/stage.js && electron-packager . \"GitConnector Desktop\" --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --extra-resource=../scripts --ignore=\"node_modules|/release|/build|(^/test)\"",
+    "portable": "node build/make-icon.js && node build/fix-wincodesign.js && node build/stage.js && electron-builder --win --x64 --dir --publish never",
     "bump": "node build/bump.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12.0"
   },
   "devDependencies": {
-    "@electron/packager": "^18.3.6",
-    "electron": "^31.0.0",
-    "electron-builder": "^24.13.3",
+    "electron": "44.2.0",
+    "electron-builder": "26.15.3",
+    "esbuild": "0.28.2",
     "javascript-obfuscator": "^4.1.1"
   },
   "license": "UNLICENSED",
   "build": {
     "appId": "com.gitconnector.desktop",
     "productName": "GitConnector Desktop",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "directories": {
       "output": "release"
     },

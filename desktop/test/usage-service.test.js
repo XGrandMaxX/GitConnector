@@ -261,6 +261,97 @@ function countReads(fn) {
   return reads;
 }
 
+function boundedLiveJsonlRecords() {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitconnector-usage-records-'));
+  const previousUserProfile = process.env.USERPROFILE;
+  const previousHome = process.env.HOME;
+  process.env.USERPROFILE = temp;
+  process.env.HOME = temp;
+  const now = Date.now();
+  const repo = path.join(temp, 'repo');
+  const from = now - 36 * 3600e3;
+  const reset = { resetDow: new Date(from).getDay(), resetMin: 0 };
+  const modules = ['../src/main/claude-usage', '../src/main/codex-usage'];
+  try {
+    for (const [index, name] of modules.entries()) {
+      delete require.cache[require.resolve(name)];
+      const usage = require(name);
+      const dir = index ? path.join(temp, '.codex', 'sessions', '2026', '09', '05') :
+        path.join(temp, '.claude', 'projects', usage.slugFor(repo));
+      fs.mkdirSync(dir, { recursive: true });
+      const meta = index ? JSON.stringify({ type: 'session_meta', payload: { cwd: repo } }) + '\n' : '';
+      const event = (id, tokens, bytes = 0) => {
+        const data = index ? { timestamp: new Date(now).toISOString(), type: 'event_msg',
+          payload: { type: 'token_count', info: { last_token_usage: { input_tokens: tokens } } }, padding: '' } :
+          { timestamp: new Date(now).toISOString(), cwd: repo,
+            message: { id, usage: { input_tokens: tokens } }, padding: '' };
+        if (bytes) data.padding = 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(data)));
+        return JSON.stringify(data);
+      };
+      const scan = () => index ? usage.forRepo(repo, from, now) : usage.forRepo(repo, reset);
+      const finish = () => {
+        let result;
+        for (let pass = 0; pass < 20; pass++) {
+          result = scan();
+          if (!result.partial) return result;
+        }
+        assert.fail(name + ' did not finish its bounded scan');
+      };
+      const file = path.join(dir, 'live.jsonl');
+      const pending = event('pending', 20);
+      fs.writeFileSync(file, meta + event('first', 10) + '\n' + pending.slice(0, 73));
+      assert.strictEqual(finish().week.fresh, 10, name + ' must ignore an initially partial EOF');
+      fs.appendFileSync(file, pending.slice(73) + '\n');
+      assert.strictEqual(finish().week.fresh, 30, name + ' must recover the completed initial EOF');
+      fs.writeFileSync(path.join(dir, 'no-newline.jsonl'), meta + event('complete', 40));
+      assert.strictEqual(finish().week.fresh, 70, name + ' must retain complete JSON without a final newline');
+      fs.appendFileSync(path.join(dir, 'no-newline.jsonl'), '\n');
+      assert.strictEqual(finish().week.fresh, 70, name + ' must not recount that final record');
+
+      const hugeFile = path.join(dir, 'huge.jsonl');
+      fs.writeFileSync(hugeFile, meta + event('before', 100) + '\n' +
+        event('oversized', 999, 12 * 1024 * 1024) + '\n' +
+        event('at-limit', 50, 8 * 1024 * 1024) + '\n' + event('after', 200) + '\n');
+      assert.strictEqual(scan().partial, true, name + ' must mark a byte-budget-limited answer partial');
+      assert.strictEqual(finish().week.fresh, 420,
+        name + ' must skip only the oversized record and count adjacent/exactly-8MiB records once');
+      assert.strictEqual(finish().week.fresh, 420, name + ' completed repeated scan must remain stable');
+
+      // Inspect the shared scanner's retained frontier directly: an arbitrarily long line
+      // must make progress with <=8 MiB carry, including across several budget resumptions.
+      if (!index) {
+        const { primeLines } = require('../src/main/usage-file-read');
+        const record = { backAtEof: true };
+        const fd = fs.openSync(hugeFile, 'r');
+        let end = fs.fstatSync(fd).size, calls = 0;
+        const accepted = [];
+        try {
+          while (end) {
+            const previousEnd = end;
+            end = primeLines(fd, record, end, { cutoff: 0, accept: (text) => {
+              accepted.push(JSON.parse(text).message.id); return Infinity;
+            } });
+            assert.ok(end < previousEnd && ++calls < 10, 'oversized backward line must make bounded progress');
+            assert.ok((record.backCarry?.length || 0) <= 8 * 1024 * 1024, 'reverse carry must stay bounded');
+          }
+        } finally { fs.closeSync(fd); }
+        assert.deepStrictEqual(accepted.sort(), ['after', 'at-limit', 'before']);
+      }
+      fs.appendFileSync(hugeFile, event('append-oversized', 999, 12 * 1024 * 1024) + '\n' + event('appended', 300) + '\n');
+      assert.strictEqual(scan().partial, true, name + ' must mark budget-limited forward appends partial too');
+      assert.strictEqual(finish().week.fresh, 720,
+        name + ' must resume after an oversized appended line and keep the following valid turn');
+    }
+  } finally {
+    for (const name of modules) delete require.cache[require.resolve(name)];
+    if (previousUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = previousUserProfile;
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 function promptTailMtimeCache() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'gitconnector-usage-cache-'));
   try {
@@ -310,6 +401,7 @@ function promptTailMtimeCache() {
   promptTailMtimeCache();
   codexDeadlineResumesBoundaryRecord();
   resetWindowExpansion();
+  boundedLiveJsonlRecords();
   console.log('usage-service tests: ok');
 })().catch((err) => {
   console.error(err);

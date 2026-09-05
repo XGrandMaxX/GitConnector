@@ -156,5 +156,11 @@ means the winCodeSign cache is half-downloaded, not that your machine is unsuppo
 part of every build. If it recurs, enable Windows Developer Mode or run the build once
 as administrator.
 
-**Portable build.** `npm run portable` still exists as an escape hatch. It produces the
-old folder-style build, which does not auto-update.
+**Portable build.** `npm run portable` creates the folder-style build in
+`desktop/release/win-unpacked` without publishing anything. It uses the same staged sources,
+dependencies, ASAR integrity and Electron fuses as the installer. Distribute the whole
+folder; the regular NSIS installer remains the supported auto-update installation path.
+
+**Build runtime and cache.** Use Node.js 24 LTS (minimum 22.12); CI uses Node 24 too.
+Set `ELECTRON_BUILDER_CACHE` to an absolute directory on D: to keep builder downloads and
+legacy winCodeSign cache checks there instead of the default cache under LocalAppData.

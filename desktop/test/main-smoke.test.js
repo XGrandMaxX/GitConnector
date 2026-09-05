@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+'use strict';
+
+// Integration smoke: real Electron main, sandboxed preload, renderer, IPC and Git.
+// Only operating-system account integrations and external network are isolated.
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const assert = require('assert');
+const scratch = path.resolve(__dirname, '../../.cache');
+
+if (!process.versions.electron) {
+  fs.mkdirSync(scratch, { recursive: true });
+  const temporary = fs.mkdtempSync(path.join(scratch, 'main-smoke-'));
+  const env = { ...process.env, GC_MAIN_SMOKE_ROOT: temporary,
+    USERPROFILE: path.join(temporary, 'home'), APPDATA: path.join(temporary, 'app-data'),
+    LOCALAPPDATA: path.join(temporary, 'app-data'), TEMP: temporary, TMP: temporary,
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temporary, 'empty-gitconfig'),
+    GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never', GIT_CEILING_DIRECTORIES: temporary };
+  const packageAt = process.argv.indexOf('--packaged-dir');
+  if (packageAt >= 0) {
+    assert(process.argv[packageAt + 1], '--packaged-dir needs an unpacked build directory');
+    env.GC_MAIN_SMOKE_PACKAGE = path.resolve(process.argv[packageAt + 1]);
+    assert(fs.statSync(path.join(env.GC_MAIN_SMOKE_PACKAGE, 'resources', 'app.asar')).isFile());
+  } else delete env.GC_MAIN_SMOKE_PACKAGE;
+  env.GC_MAIN_SMOKE_PROFILE = process.argv.includes('--profile') ? '1' : '';
+  delete env.ELECTRON_RUN_AS_NODE;
+  for (const key of Object.keys(env)) if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+  for (const dir of [env.USERPROFILE, env.APPDATA]) fs.mkdirSync(dir, { recursive: true });
+  let status = 1;
+  try {
+    const result = cp.spawnSync(require('electron'), ['--disable-gpu', __filename, '--autostart'], {
+      cwd: path.resolve(__dirname, '..'), env, windowsHide: true,
+      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 60000,
+    });
+    // Chromium diagnostics can be noisy on CI. Retain the meaningful smoke report and
+    // only a short diagnostic tail on failure, never an unbounded renderer console.
+    const lines = String(result.stdout || '').split(/\r?\n/).filter((line) => line.startsWith('main smoke:'));
+    for (const line of lines) console.log(line);
+    status = result.status == null ? 1 : result.status;
+    if (status) console.error(String(result.stdout || '').slice(-2500) + '\n' + String(result.stderr || result.error || '').slice(-5000));
+  } finally {
+    const resolved = path.resolve(temporary);
+    assert(resolved.startsWith(scratch + path.sep));
+    fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+  }
+  process.exit(status);
+}
+
+const { app, BrowserWindow, session } = require('electron');
+const os = require('os');
+const temporary = process.env.GC_MAIN_SMOKE_ROOT;
+assert(temporary && path.resolve(temporary).startsWith(scratch + path.sep));
+const userData = path.join(temporary, 'user-data');
+const repo = path.join(temporary, 'repo');
+for (const dir of [userData, repo, path.join(temporary, 'session-data'), path.join(temporary, 'logs')]) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+os.homedir = () => path.join(temporary, 'home');
+app.setPath('userData', userData);
+app.setPath('sessionData', path.join(temporary, 'session-data'));
+app.setPath('logs', path.join(temporary, 'logs'));
+app.setPath('temp', temporary);
+app.setName('GitConnector isolated main smoke');
+app.setLoginItemSettings = () => { throw new Error('OS startup settings are isolated in main smoke'); };
+app.disableHardwareAcceleration();
+fs.writeFileSync(path.join(userData, 'app-settings.json'), JSON.stringify({
+  autoStart: false, avatarsEnabled: false, notifications: false, hookOptOut: [repo], pollSeconds: 120,
+}));
+fs.writeFileSync(path.join(userData, 'repos.json'), JSON.stringify({ repos: [] }));
+function git(args) {
+  if (process.env.GC_MAIN_SMOKE_PROFILE) console.log(`main smoke: fixture git ${args[0]}`);
+  const result = cp.spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 15000 });
+  assert.strictEqual(result.status, 0, `fixture git ${args[0]} failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+git(['init', '-q', '-b', 'main']);
+git(['config', 'user.name', 'Main Smoke']);
+git(['config', 'user.email', 'main-smoke@example.invalid']);
+fs.writeFileSync(path.join(repo, 'script.cs'), 'class Fixture {}\n');
+git(['add', '--', 'script.cs']);
+git(['commit', '-qm', 'fixture base']);
+fs.writeFileSync(path.join(repo, 'script.cs'), 'class Fixture { int value = 1; }\n');
+for (const transport of ['http', 'https']) {
+  const module = require(transport);
+  module.get = module.request = () => { throw new Error('External HTTP is disabled in main smoke'); };
+}
+global.fetch = () => Promise.reject(new Error('External fetch is disabled in main smoke'));
+app.whenReady().then(() => {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] },
+    (_details, callback) => callback({ cancel: true }));
+});
+let passed = 0;
+const check = (condition, message) => { assert(condition, message); passed++; };
+const started = performance.now();
+const moduleTimings = new Map();
+const Module = require('module');
+const originalLoad = Module._load;
+if (process.env.GC_MAIN_SMOKE_PROFILE) {
+  Module._load = function (request, parent, isMain) {
+    const start = performance.now();
+    try { return originalLoad.apply(this, arguments); }
+    finally { moduleTimings.set(request, (moduleTimings.get(request) || 0) + performance.now() - start); }
+  };
+}
+let windowCreatedMs = 0;
+const windowReady = new Promise((resolve, reject) => {
+  app.once('browser-window-created', (_event, window) => {
+    windowCreatedMs = Math.round(performance.now() - started);
+    if (process.env.GC_MAIN_SMOKE_PROFILE) console.log(`main smoke: window-created ${windowCreatedMs} ms`);
+    window.webContents.once('did-fail-load', (_event, code, reason) => reject(new Error(`Renderer load failed ${code}: ${reason}`)));
+    window.webContents.once('render-process-gone', (_event, details) => reject(new Error(`Renderer stopped: ${details.reason}`)));
+    window.webContents.once('did-finish-load', () => resolve(window));
+  });
+});
+// Load the actual obfuscated ASAR with real preload/IPC when requested. Only
+// machine integrations remain isolated; no test entry point is shipped in the app.
+let mainFile = path.resolve(__dirname, '../src/main/main.js');
+if (process.env.GC_MAIN_SMOKE_PACKAGE) {
+  const resources = path.join(process.env.GC_MAIN_SMOKE_PACKAGE, 'resources');
+  const archive = path.join(resources, 'app.asar');
+  Object.defineProperty(process, 'resourcesPath', { value: resources });
+  Object.defineProperty(app, 'isPackaged', { value: true });
+  app.getAppPath = () => archive;
+  mainFile = path.join(archive, 'src', 'main', 'main.js');
+}
+if (process.env.GC_MAIN_SMOKE_PROFILE) console.log('main smoke: requiring main');
+require(mainFile);
+const mainLoadedMs = Math.round(performance.now() - started);
+if (process.env.GC_MAIN_SMOKE_PROFILE) console.log(`main smoke: main-required ${mainLoadedMs} ms`);
+Module._load = originalLoad;
+
+(async () => {
+  const window = await windowReady;
+  const firstPaintMs = Math.round(performance.now() - started);
+  if (process.env.GC_MAIN_SMOKE_PROFILE) {
+    console.log(`main smoke: profile main modules ${mainLoadedMs} ms; window created ${windowCreatedMs} ms; loaded ${firstPaintMs} ms`);
+    for (const [name, ms] of [...moduleTimings].sort((a, b) => b[1] - a[1]).slice(0, 10)) {
+      console.log(`main smoke: module ${name} inclusive ${ms.toFixed(1)} ms`);
+    }
+    if (process.env.GC_MAIN_SMOKE_PACKAGE) {
+      const updateStart = performance.now();
+      const bundled = path.join(path.dirname(mainFile), 'updater-runtime.cjs');
+      const runtime = require(fs.existsSync(bundled) ? bundled : require.resolve('electron-updater', { paths: [path.dirname(mainFile)] }));
+      assert(runtime.autoUpdater && typeof runtime.autoUpdater.checkForUpdates === 'function');
+      console.log(`main smoke: first deferred updater import+instance ${Math.round(performance.now() - updateStart)} ms (not included in first paint)`);
+    }
+  }
+  const evaluate = (code) => window.webContents.executeJavaScript(code, true);
+  const invoke = (channel, payload) => evaluate(`window.api.invoke(${JSON.stringify(channel)}, ${JSON.stringify(payload)})`);
+  check(await evaluate('typeof window.api.invoke === "function" && typeof require === "undefined" && typeof process === "undefined"'),
+    'sandboxed real preload must expose the API without Node access');
+  const added = await invoke('repos:add', { path: repo, name: 'Main smoke fixture' });
+  check(added.ok && added.data.ok, 'real repo registration failed');
+  const localStarted = performance.now();
+  const [status, branches] = await Promise.all([
+    invoke('git:statusAndBranch', { repo }), invoke('git:branches', { repo }),
+  ]);
+  const localLoadMs = Math.round(performance.now() - localStarted);
+  check(status.ok && status.data.branch.branch === 'main' && status.data.status.unstaged[0].path === 'script.cs',
+    'real Git status must survive sender validation, preload serialization and sandbox');
+  check(branches.ok && branches.data.local.some((entry) => entry.name === 'main' && entry.current),
+    'real branches must be visible through IPC');
+  const staged = await invoke('git:stage', { repo, files: ['script.cs'] });
+  check(staged.ok && staged.data.ok && staged.data.staged === 1, 'real IPC Stage failed');
+  check(git(['diff', '--cached', '--name-only']) === 'script.cs', 'Stage did not modify the real fixture index');
+  const unstaged = await invoke('git:unstage', { repo, files: ['script.cs'] });
+  check(unstaged.ok && unstaged.data.ok, 'real IPC Unstage failed');
+  check(git(['diff', '--cached', '--name-only']) === '', 'Unstage did not empty the real fixture index');
+  check(fs.readFileSync(path.join(repo, 'script.cs'), 'utf8').includes('value = 1'), 'Unstage changed the working file');
+  check(!(await invoke('git:statusAndBranch', {})).ok, 'omitted repository gained workspace access');
+  check(!(await invoke('git:statusAndBranch', { repo: temporary })).ok, 'unregistered repository gained access');
+  const unsafe = await invoke('git:run', { repo, argv: ['-c', 'alias.bad=!echo unsafe', 'bad'] });
+  check(unsafe.ok && unsafe.data.ok === false && unsafe.data.code === 'UNSAFE_GIT_COMMAND',
+    'console configuration injection was not rejected');
+  const traversed = await invoke('git:readWorkingFile', { repo, file: '../outside.txt' });
+  check(!traversed.ok || (traversed.data && traversed.data.ok === false && traversed.data.editable === false),
+    'editor path traversal was not rejected');
+  check(await evaluate('window.api.invoke("not:allowed", {}).then(() => false, () => true)'),
+    'preload forwarded a channel outside the capability list');
+  check(await evaluate('navigator.permissions.query({name:"geolocation"}).then(result => result.state === "denied")'),
+    'session permission check handler did not deny geolocation');
+  check(await evaluate('new Promise(resolve => navigator.geolocation.getCurrentPosition(() => resolve(false), error => resolve(error.code === 1), {timeout:1000}))'),
+    'session permission request handler did not deny geolocation');
+  const preferences = window.webContents.getLastWebPreferences();
+  check(preferences.sandbox === true && preferences.contextIsolation === true && preferences.nodeIntegration === false,
+    'main window security settings are not active at runtime');
+  check(BrowserWindow.getAllWindows().length === 1, 'unexpected popup was created');
+  const [agents, claude] = await Promise.all([invoke('agents:status', {}), invoke('claude:status', {})]);
+  check(agents.ok && Array.isArray(agents.data) && agents.data.every((entry) => entry.node && entry.node.ok),
+    'async agent health did not pass through real IPC');
+  check(claude.ok && claude.data.id === 'claude' && claude.data.node.ok && !claude.data.installed,
+    'legacy Claude status IPC did not preserve the disconnected fixture state');
+  console.log(`main smoke: ${passed} checks passed; ${process.env.GC_MAIN_SMOKE_PACKAGE ? 'packaged ASAR' : 'source'}; Electron ${process.versions.electron}; real main/preload startup ${firstPaintMs} ms; local status+branches ${localLoadMs} ms`);
+  app.quit();
+})().catch((error) => {
+  console.error(error.stack || error);
+  for (const window of BrowserWindow.getAllWindows()) window.destroy();
+  app.exit(1);
+});

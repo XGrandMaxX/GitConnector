@@ -43,10 +43,18 @@ function resetsKey(opts) {
 function connectionSignature() {
   const { CONNECTORS } = require('./connectors');
   const setup = require('./agent-setup');
+  // Health checks belong to the async setup UI (or the usage worker), never to the
+  // synchronous cache-key path that runs on every repository/status refresh.
+  const node = setup.cachedNodeRuntimeStatus();
+  const health = node ? (node.ok ? 'ready:' : 'unavailable:') + node.version : 'unchecked';
   return CONNECTORS.map((connector) => {
-    let installed = false;
-    try { installed = !!setup.statusOf(connector.id).installed; } catch { installed = false; }
-    return connector.id + ':' + (installed ? '1' : '0');
+    let configured = false, complete = false;
+    try {
+      const status = setup.configuredStatusOf(connector.id);
+      configured = status.configured === true;
+      complete = status.complete === true;
+    } catch { /* unreadable hooks are not a connection */ }
+    return connector.id + ':' + (configured ? '1' : '0') + ':' + (complete ? '1' : '0') + ':' + health;
   }).join('|');
 }
 

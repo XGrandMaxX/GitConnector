@@ -33,6 +33,19 @@ const fs = require('fs');
  */
 const NO_PROMPT = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
 
+function gitEnvironment(overrides) {
+  const env = { ...process.env, ...NO_PROMPT, ...(overrides || {}) };
+  // Release publication secrets are unrelated to repository authentication. Never
+  // hand them to Git hooks/helpers when a CLI or worker inherited the build shell.
+  for (const key of Object.keys(env)) {
+    if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+    if (/^GIT_ALLOW_PROTOCOL$/i.test(key)) {
+      env[key] = String(env[key]).split(':').filter((item) => item.toLowerCase() !== 'ext').join(':');
+    }
+  }
+  return env;
+}
+
 /**
  * Synchronous git is used by the coordination worker because its registry model is
  * intentionally synchronous.  A process without a deadline can therefore pin that
@@ -106,15 +119,17 @@ function runGit(args, opts = {}) {
     env = undefined,
     timeoutMs = 0,
     mustSucceed = false,
+    maxBuffer = 64 * 1024 * 1024,
   } = opts;
 
   const processTimeoutMs = processTimeout(args, timeoutMs);
-  const res = spawnSync('git', args, {
+  const res = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], {
     cwd,
     input,
-    env: { ...process.env, ...NO_PROMPT, ...(env || {}) },
+    env: gitEnvironment(env),
     encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: Number.isSafeInteger(maxBuffer) && maxBuffer > 0
+      ? Math.min(maxBuffer, 64 * 1024 * 1024) : 64 * 1024 * 1024,
     timeout: processTimeoutMs > 0 ? processTimeoutMs : undefined,
     windowsHide: true,
   });
@@ -146,13 +161,15 @@ function runGit(args, opts = {}) {
  * a record contains a non-ASCII character (e.g. a Cyrillic path).
  */
 function runGitBuffer(args, opts = {}) {
-  const { cwd = process.cwd(), input = undefined, env = undefined, timeoutMs = 0 } = opts;
+  const { cwd = process.cwd(), input = undefined, env = undefined, timeoutMs = 0,
+    maxBuffer = 64 * 1024 * 1024 } = opts;
   const processTimeoutMs = processTimeout(args, timeoutMs);
-  const res = spawnSync('git', args, {
+  const res = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], {
     cwd,
     input,
-    env: { ...process.env, ...NO_PROMPT, ...(env || {}) },
-    maxBuffer: 64 * 1024 * 1024,
+    env: gitEnvironment(env),
+    maxBuffer: Number.isSafeInteger(maxBuffer) && maxBuffer > 0
+      ? Math.min(maxBuffer, 64 * 1024 * 1024) : 64 * 1024 * 1024,
     timeout: processTimeoutMs > 0 ? processTimeoutMs : undefined,
     windowsHide: true,
   });

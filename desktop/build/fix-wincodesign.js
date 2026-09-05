@@ -19,12 +19,16 @@
 const fs = require('fs');
 const path = require('path');
 
-const CACHE_ROOT = path.join(
-  process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'),
-  'electron-builder',
-  'Cache',
-  'winCodeSign'
-);
+function cacheRoot(env = process.env) {
+  // Match electron-builder's absolute-only override. In particular a D: build must
+  // not inspect or remove the unrelated default cache on C: when this is configured.
+  const configured = String(env.ELECTRON_BUILDER_CACHE || '').trim();
+  const base = configured && path.isAbsolute(configured)
+    ? path.resolve(configured)
+    : path.join(env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'),
+      'electron-builder', 'Cache');
+  return path.join(base, 'winCodeSign');
+}
 
 // Probe for real FILES with real content rather than counting entries: a broken cache
 // typically still has the directory tree, with zero-byte husks where files should be.
@@ -33,12 +37,12 @@ const PROBES = [
   { rel: path.join('darwin', '10.12', 'lib', 'libcrypto.1.0.0.dylib'), minBytes: 100 * 1024 },
 ];
 
-function versionDirs() {
+function versionDirs(root = cacheRoot()) {
   try {
     return fs
-      .readdirSync(CACHE_ROOT, { withFileTypes: true })
+      .readdirSync(root, { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name.startsWith('winCodeSign-'))
-      .map((e) => path.join(CACHE_ROOT, e.name));
+      .map((e) => path.join(root, e.name));
   } catch {
     return [];
   }
@@ -59,8 +63,23 @@ function inspect(dir) {
   return bad;
 }
 
+function validateRemoval(dir, root) {
+  const target = path.resolve(dir);
+  const parent = path.resolve(root);
+  if (path.dirname(target) !== parent || !/^winCodeSign-[^/\\]+$/.test(path.basename(target))) {
+    throw new Error('refusing a cache cleanup outside the configured winCodeSign directory');
+  }
+  const info = fs.lstatSync(target);
+  if (!info.isDirectory() || info.isSymbolicLink() ||
+      path.dirname(fs.realpathSync(target)) !== fs.realpathSync(parent)) {
+    throw new Error('refusing a redirected cache cleanup');
+  }
+  return target;
+}
+
 function main() {
-  const dirs = versionDirs();
+  const root = cacheRoot();
+  const dirs = versionDirs(root);
   if (!dirs.length) {
     console.log('winCodeSign: no cache yet - electron-builder will download it on first build.');
     return;
@@ -74,7 +93,7 @@ function main() {
     }
     console.log(`winCodeSign: cache looks broken (${path.basename(dir)}): ${bad.join(', ')}`);
     try {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(validateRemoval(dir, root), { recursive: true, force: true });
       console.log('winCodeSign: removed the broken cache - it will be re-downloaded.');
       repaired++;
     } catch (err) {
@@ -94,4 +113,6 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { cacheRoot, versionDirs, inspect, validateRemoval };

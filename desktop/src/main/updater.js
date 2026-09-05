@@ -20,14 +20,48 @@
 const path = require('path');
 const fs = require('fs');
 const { app, dialog, shell } = require('electron');
-const https = require('https');
-const { verifiedBuilds, verifyBuffer } = require('./update-integrity');
+const { verifiedBuilds, verifyFile } = require('./update-integrity');
+const { transfer } = require('./bounded-http');
 
 let autoUpdater = null;
-try {
-  ({ autoUpdater } = require('electron-updater'));
-} catch {
-  autoUpdater = null; // not installed (e.g. a stripped dev checkout)
+let runtimeConfigured = false;
+let configuredToken = '';
+let configuredChannel = 'latest';
+
+// Loading electron-updater and its dependency tree is expensive in a packaged ASAR.
+// Do not put it on the first-window critical path: startup checks run after load/paint,
+// while an explicit Check request can initialize it immediately when actually needed.
+function ensureUpdater() {
+  if (runtimeConfigured) return true;
+  if (!state.enabled) return false;
+  try {
+    if (app.isPackaged || fs.existsSync(path.join(__dirname, 'updater-runtime.cjs'))) {
+      // The generated bundle registers redirect protection before loading its updater.
+      // A missing/corrupt packaged bundle fails closed rather than silently reverting
+      // to the slow dependency tree or an unprotected transport.
+      ({ autoUpdater } = require('./updater-runtime.cjs'));
+    } else {
+      // Source/development fallback. Register against the exact dependency instance
+      // BEFORE loading the updater or issuing any request.
+      const runtime = require(require.resolve('builder-util-runtime/out/httpExecutor', {
+        paths: [path.dirname(require.resolve('electron-updater'))],
+      }));
+      if (typeof runtime.addSensitiveRedirectHeader !== 'function') {
+        throw new Error('Updater transport is missing safe credential redirects');
+      }
+      runtime.addSensitiveRedirectHeader('DEPLOY-TOKEN');
+      ({ autoUpdater } = require('electron-updater'));
+    }
+    if (!autoUpdater) throw new Error('Updater component is unavailable');
+    configureUpdater();
+    return true;
+  } catch {
+    autoUpdater = null;
+    state.enabled = false;
+    state.lastError = 'electron-updater is not available in this build';
+    log('updater disabled: ' + state.lastError);
+    return false;
+  }
 }
 
 // First check is driven by the window, not by a timer from app start: the result is a
@@ -299,70 +333,27 @@ function feedBase() {
   for (const p of candidates) {
     try {
       const m = /^url:\s*(.+)$/m.exec(fs.readFileSync(p, 'utf8'));
-      if (m) return m[1].trim().replace(/\/?$/, '/');
+      if (m) return approvedFeed(m[1]);
     } catch { /* try the next one */ }
   }
   try {
     const pkg = require(path.join(__dirname, '..', '..', 'package.json'));
     const u = pkg.build && pkg.build.publish && pkg.build.publish.url;
-    if (u) return u.replace(/\/?$/, '/');
+    if (u) return approvedFeed(u);
   } catch { /* nothing to fall back to */ }
   return '';
 }
 
-/** One GET with the app token, following the registry's redirect to storage. */
-function fetchUrl(urlStr, token, depth = 0, options = {}) {
-  return new Promise((resolve, reject) => {
-    if (depth > 5) return reject(new Error('too many redirects'));
-    const u = new URL(urlStr);
-    // Only the FIRST request carries our token. The redirect goes to object storage with
-    // its own signature in the URL, and forwarding a credential there would hand it to a
-    // host that never needed it.
-    const headers = depth === 0 ? { 'DEPLOY-TOKEN': token } : {};
-    const req = https.get({ hostname: u.hostname, path: u.pathname + u.search, headers }, (r) => {
-      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location) {
-        r.resume();
-        return resolve(fetchUrl(
-          new URL(r.headers.location, urlStr).toString(), token, depth + 1, options
-        ));
-      }
-      if (r.statusCode !== 200) {
-        // Read a little of the body before giving up: a refusal that is about WHERE the
-        // request came from says so in the page it returns, and "HTTP 403" on its own
-        // sends the reader looking for a broken token that is perfectly fine.
-        const head = [];
-        let seen = 0;
-        r.on('data', (c) => { if (seen < 4096) { head.push(c); seen += c.length; } });
-        r.on('end', () => {
-          const body = Buffer.concat(head).toString('utf8');
-          reject(new Error('HTTP ' + r.statusCode +
-            (/blocked IP address or country/i.test(body) ? ' - blocked IP address or country' : '')));
-        });
-        r.on('error', () => reject(new Error('HTTP ' + r.statusCode)));
-        return;
-      }
-      const chunks = [];
-      let size = 0;
-      let oversized = false;
-      const maxBytes = Number.isSafeInteger(options.maxBytes) ? options.maxBytes : 1024 * 1024 * 1024;
-      r.on('data', (c) => {
-        if (oversized) return;
-        size += c.length;
-        if (size > maxBytes) {
-          oversized = true;
-          r.destroy(new Error(`download exceeded ${maxBytes} bytes`));
-          return;
-        }
-        chunks.push(c);
-      });
-      r.on('end', () => { if (!oversized) resolve(Buffer.concat(chunks)); });
-      r.on('error', reject);
-    });
-    req.setTimeout(Number(options.timeoutMs) || 30000, () => {
-      req.destroy(new Error('update download timed out while idle'));
-    });
-    req.on('error', reject);
-  });
+function approvedFeed(value) {
+  // The embedded deploy credential is scoped to this release package only.
+  const approved = 'https://gitlab.com/api/v4/projects/84583184/packages/generic/gitconnector/latest/';
+  return String(value).trim().replace(/\/?$/, '/') === approved ? approved : '';
+}
+
+async function fetchUrl(urlStr, token, _depth = 0, options = {}) {
+  const result = await transfer(urlStr, { ...options,
+    headers: { 'DEPLOY-TOKEN': token }, totalTimeoutMs: 45000 });
+  return result.buffer;
 }
 
 /**
@@ -436,22 +427,20 @@ async function installBuild(file) {
   let dir = null;
   let reservation = null;
   try {
-    const buf = await fetchUrl(base + encodeURIComponent(entry.file), token, 0, {
-      maxBytes: 1024 * 1024 * 1024,
-      timeoutMs: 30000,
-    });
-    if (!verifyBuffer(buf, entry.sha512)) {
-      log('installBuild: SHA-512 mismatch for ' + entry.file);
-      return { ok: false, error: 'downloaded installer failed SHA-512 verification' };
-    }
-    dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'gitconnector-update-'));
+    dir = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'gitconnector-update-'));
     const dest = path.join(dir, entry.file);
-    fs.writeFileSync(dest, buf, { mode: 0o600 });
-    // Verify what was written as well as what was received. This catches disk corruption
-    // and makes the exact executable handed to Windows the one the manifest described.
-    if (!verifyBuffer(fs.readFileSync(dest), entry.sha512)) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      return { ok: false, error: 'installer changed while being staged' };
+    await transfer(base + encodeURIComponent(entry.file), {
+      destination: dest,
+      headers: { 'DEPLOY-TOKEN': token },
+      maxBytes: entry.size || 1024 * 1024 * 1024,
+      expectedSize: entry.size,
+      timeoutMs: 30000,
+      totalTimeoutMs: 15 * 60 * 1000,
+    });
+    if (!await verifyFile(dest, entry.sha512, entry.size)) {
+      log('installBuild: SHA-512 mismatch for ' + entry.file);
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      return { ok: false, error: 'downloaded installer failed SHA-512 verification' };
     }
     // The download can take minutes. Atomically reserve shutdown: this both checks that
     // no mutation is active and prevents a new one from entering before app.quit().
@@ -460,7 +449,7 @@ async function installBuild(file) {
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: 'a git operation started during the download - try again when it finishes' };
     }
-    // A release can be withdrawn while those bytes are downloading. Re-read the signed
+    // A release can be withdrawn while those bytes are downloading. Re-read the verified
     // metadata *after* reservation and require the exact same entry before executing it.
     let finalEntry;
     try {
@@ -478,7 +467,7 @@ async function installBuild(file) {
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: false, error: 'build metadata changed or was withdrawn during download' };
     }
-    if (!verifyBuffer(fs.readFileSync(dest), finalEntry.sha512)) {
+    if (!await verifyFile(dest, finalEntry.sha512, finalEntry.size)) {
       releaseInstallReservation(reservation);
       reservation = null;
       fs.rmSync(dir, { recursive: true, force: true });
@@ -528,10 +517,14 @@ function send(channel, payload) {
  * subscribe; the periodic 4-hourly check carries on independently.
  */
 let startupChecked = false;
+let startupTimer = null;
 function checkOnStartup(delayMs = 4000) {
   if (startupChecked) return; // a reopened window must not re-announce on every open
   startupChecked = true;
-  setTimeout(() => { check({ silent: true }).catch(() => {}); }, delayMs);
+  startupTimer = setTimeout(() => {
+    startupTimer = null;
+    check({ silent: true }).catch(() => {});
+  }, delayMs);
 }
 
 /** Point the updater at the current window - closing to the tray destroys the old one. */
@@ -556,30 +549,41 @@ function init(opts = {}) {
   if (typeof opts.releaseQuit === 'function') releaseQuit = opts.releaseQuit;
   if (typeof opts.language === 'function') getLanguage = opts.language;
 
-  if (!autoUpdater) {
-    state.lastError = 'electron-updater is not available in this build';
-    return state;
-  }
   const token = readToken();
   if (!token) {
     // A build made without the update token can never update itself. Saying so plainly
     // matters: the alternative is a Check button that does nothing at all.
     state.lastError = 'this build was made without an update token';
+    state.enabled = false;
     log('updater disabled: ' + state.lastError);
     return state;
   }
+  configuredToken = token;
+  configuredChannel = opts.channel === 'beta' ? 'beta' : 'latest';
+  state.enabled = true;
+  // Reinitialization may update callbacks/window/channel, but must not duplicate the
+  // runtime event listeners or its periodic timer. The usual first init imports nothing.
+  if (runtimeConfigured) configureUpdater();
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(function tick() {
+    check({ silent: true }).catch(() => {});
+    timer = setTimeout(tick, CHECK_EVERY_MS);
+  }, CHECK_DELAY_MS);
+  return state;
+}
 
+function configureUpdater() {
   // GitLab uses a DIFFERENT header per token type, and the wrong one is a bare 401.
   // The embedded read token is required to be a deploy token (gldt-), because that is the
   // only kind that can be scoped to read_package_registry alone. It always goes out as
   // DEPLOY-TOKEN; account/project tokens are rejected by staging and again by readToken().
-  autoUpdater.requestHeaders = { 'DEPLOY-TOKEN': token };
+  autoUpdater.requestHeaders = { 'DEPLOY-TOKEN': configuredToken };
   autoUpdater.autoDownload = false;
 
   // Which feed to read: latest.yml or beta.yml. A stable release is published to both,
   // so choosing beta means "sooner", never "older" - the beta channel always points at
   // the newest build of either kind.
-  const channel = opts.channel === 'beta' ? 'beta' : 'latest';
+  const channel = configuredChannel;
   autoUpdater.channel = channel;
   // Without this, electron-updater refuses a version carrying a prerelease tag no matter
   // which feed it came from - so the beta channel would offer nothing at all.
@@ -624,6 +628,7 @@ function init(opts = {}) {
     debug: () => {},
   };
 
+  if (runtimeConfigured) return;
   autoUpdater.on('checking-for-update', () => {
     state.checking = true;
     send('update:state', publicState());
@@ -670,13 +675,7 @@ function init(opts = {}) {
     send('update:state', publicState());
   });
 
-  state.enabled = true;
-  timer = setTimeout(function tick() {
-    check({ silent: true });
-    timer = setTimeout(tick, CHECK_EVERY_MS);
-  }, CHECK_DELAY_MS);
-
-  return state;
+  runtimeConfigured = true;
 }
 
 function publicState() {
@@ -731,7 +730,7 @@ function noteError(err) {
 }
 
 async function check({ silent = true } = {}) {
-  if (!state.enabled) {
+  if (!state.enabled || !ensureUpdater()) {
     log(`check skipped: updater disabled (${state.lastError || 'no reason recorded'})`);
     return publicState();
   }
@@ -847,6 +846,8 @@ function reserveForQuit() {
 function stop() {
   if (timer) clearTimeout(timer);
   timer = null;
+  if (startupTimer) clearTimeout(startupTimer);
+  startupTimer = null;
 }
 
 /** Fallback for builds with no working feed: send the user somewhere useful. */

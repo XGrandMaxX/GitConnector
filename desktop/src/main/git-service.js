@@ -15,6 +15,20 @@ const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security')
 
 const fsp = fs.promises;
 
+function gitEnvironment(overrides = {}) {
+  const env = { ...process.env, ...overrides };
+  // A development launch may inherit the publisher's environment. Repository hooks
+  // and Git helpers never need distribution credentials; keep normal SSH/GCM auth.
+  for (const key of Object.keys(env)) {
+    if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+    // Git's environment whitelist takes precedence over protocol.*.allow settings.
+    if (/^GIT_ALLOW_PROTOCOL$/i.test(key)) {
+      env[key] = String(env[key]).split(':').filter((item) => item.toLowerCase() !== 'ext').join(':');
+    }
+  }
+  return env;
+}
+
 const NUL = String.fromCharCode(0); // separator in git -z OUTPUT
 const SEP = String.fromCharCode(31); // unit separator between log fields (US)
 const REC = String.fromCharCode(30); // record separator between commits (RS)
@@ -146,6 +160,9 @@ const activeRepoReads = new Map();
 // writer from the same app. Writers mark the repository before cancelling existing reads;
 // reads arriving in that window fail fast and the renderer refreshes them after the mutation.
 const activeRepoWrites = new Map();
+// Coalesce overlapping status walks (overview, radar and save notifications) without
+// retaining a settled result. A disk save must always be visible to the next request.
+const pendingStatusReads = new Map();
 function repoReadKey(repo) {
   let key;
   try { key = path.resolve(String(repo || '')); }
@@ -178,6 +195,7 @@ function trackRepoRead(repo, control) {
 
 /** Cancel stale read-only git work when the active repository changes. */
 function cancelRepoReads(repo) {
+  pendingStatusReads.delete(repoReadKey(repo));
   const controls = takeRepoReads(repo);
   for (const control of controls) control.stop('abort');
   return controls.length;
@@ -203,6 +221,7 @@ function repoWriteActive(repo) {
  */
 async function withRepoWriteBarrier(repo, work) {
   const key = repoReadKey(repo);
+  pendingStatusReads.delete(key);
   activeRepoWrites.set(key, (activeRepoWrites.get(key) || 0) + 1);
   try {
     await cancelRepoReadsAndWait(repo);
@@ -240,7 +259,7 @@ function runGit(repo, args, {
     : { ...process.env, ...noPrompt };
   // Callers may need their own variables - probing an unknown URL must set
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
-  const env = envOverride ? { ...base, ...envOverride } : base;
+  const env = gitEnvironment(envOverride ? { ...base, ...envOverride } : base);
   const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive });
   // Do not start a disposable preview behind an index writer. This is intentionally an
   // aborted result rather than a wait: queued previews become stale while Stage/Pull runs,
@@ -254,7 +273,7 @@ function runGit(repo, args, {
     let untrack = null;
     const child = execFile(
       'git',
-      args,
+      ['-c', 'protocol.ext.allow=never', ...args],
       {
         cwd: repo, env,
         // Large previews opt into a much smaller cap. Applying the cap in execFile means
@@ -714,9 +733,9 @@ function runGitRaw(repo, args, {
   return new Promise((resolve) => {
     let control;
     let untrack = null;
-    const child = execFile('git', args, {
+    const child = execFile('git', ['-c', 'protocol.ext.allow=never', ...args], {
       cwd: repo,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...(envOverride || {}) },
+      env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...(envOverride || {}) }),
       encoding: 'buffer', maxBuffer, windowsHide: true,
       detached: process.platform !== 'win32',
     }, async (err, stdout, stderr) => {
@@ -876,6 +895,8 @@ async function aheadBehind(repo, ref) {
  * that follows.
  */
 const staleMemo = new Map(); // repo -> { key, files }
+const MAX_STALE_MEMO_REPOS = 48;
+const MAX_STALE_MEMO_PATHS = 10000;
 async function upstreamStale(repo, { remote = 'origin', integrationBranch = '' } = {}) {
   if (!integrationBranch) return [];
   const ref = `${remote}/${integrationBranch}`;
@@ -887,9 +908,17 @@ async function upstreamStale(repo, { remote = 'origin', integrationBranch = '' }
   const key = `${head}|${tip}`;
   const hit = staleMemo.get(repo);
   if (hit && hit.key === key) return hit.files;
-  const raw = await out(repo, ['diff', '--name-only', '-z', '--no-renames', `HEAD...${ref}`]);
+  const raw = await modelOut(repo, ['diff', '--name-only', '-z', '--no-renames', `HEAD...${ref}`]);
   const files = raw ? raw.split(NUL).filter(Boolean) : [];
-  staleMemo.set(repo, { key, files });
+  staleMemo.delete(repo);
+  // An unusually large answer remains complete for this request without pinning it
+  // in memory for every repository ever visited during a long desktop session.
+  if (files.length <= MAX_STALE_MEMO_PATHS && (!raw || raw.length <= 512 * 1024)) {
+    staleMemo.set(repo, { key, files });
+    while (staleMemo.size > MAX_STALE_MEMO_REPOS) {
+      staleMemo.delete(staleMemo.keys().next().value);
+    }
+  }
   return files;
 }
 
@@ -924,8 +953,33 @@ function parseStatusParts(parts) {
 }
 
 async function status(repo) {
-  const raw = await modelOut(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  const raw = await statusOutput(repo, false);
   return raw ? parseStatusParts(raw.split(NUL)) : emptyStatus();
+}
+
+function statusOutput(repo, includeBranch) {
+  const key = repoReadKey(repo);
+  let entry = pendingStatusReads.get(key);
+  const kind = includeBranch ? 'branch' : 'files';
+  if (entry && entry[kind] && !repoWriteActive(repo)) return entry[kind];
+  if (!includeBranch && entry && entry.branch && !repoWriteActive(repo)) {
+    return entry.branch.then((raw) => raw.slice(raw.indexOf(NUL) + 1));
+  }
+  if (!entry) {
+    entry = {};
+    pendingStatusReads.set(key, entry);
+  }
+  const args = ['status', '--porcelain=v1', '-z'];
+  if (includeBranch) args.push('--branch');
+  args.push('--untracked-files=all');
+  const request = modelOut(repo, args).finally(() => {
+    if (entry[kind] === request) delete entry[kind];
+    if (pendingStatusReads.get(key) === entry && !entry.files && !entry.branch) {
+      pendingStatusReads.delete(key);
+    }
+  });
+  entry[kind] = request;
+  return request;
 }
 
 /**
@@ -937,7 +991,7 @@ async function status(repo) {
  * status() already parses, prefixed by one NUL-terminated `##` record.
  */
 async function statusAndBranch(repo) {
-  const raw = await modelOut(repo, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all']);
+  const raw = await statusOutput(repo, true);
   const parts = raw ? raw.split(NUL) : [];
   let header = parts.shift() || '## HEAD (no branch)';
   header = header.replace(/^##\s*/, '')
@@ -983,16 +1037,16 @@ async function statusAndBranch(repo) {
  */
 async function syncState(repo) {
   const empty = { unpushed: new Set(), incoming: new Set() };
-  const remotes = await out(repo, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
+  const remotes = await modelOut(repo, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
   if (!remotes) return empty;
   const toSet = (raw) => new Set(raw ? raw.split('\n').map((s) => s.trim()).filter(Boolean) : []);
   const [mine, theirs] = await Promise.all([
-    out(repo, ['rev-list', '--branches', '--not', '--remotes']),
+    modelOut(repo, ['rev-list', '--branches', '--not', '--remotes']),
     // The registry branch is our own bookkeeping and is excluded from the graph, so it
     // must not be counted as something waiting to be pulled either.
     // `--exclude` applies to the NEXT pseudo-ref option, so it has to precede
     // `--remotes`; after it, Git silently ignored the exclusion.
-    out(repo, ['rev-list', '--exclude=refs/remotes/*/claude-connector',
+    modelOut(repo, ['rev-list', '--exclude=refs/remotes/*/claude-connector',
       '--remotes', '--not', '--branches']),
   ]);
   return { unpushed: toSet(mine), incoming: toSet(theirs) };
@@ -1008,7 +1062,7 @@ async function commitCount(repo) {
   // As with log(), exclusions must come before --all. Besides making the number correct,
   // this keeps coordination heartbeats from making an otherwise idle repository appear
   // to gain commits forever.
-  const raw = await out(repo, ['rev-list', '--count',
+  const raw = await modelOut(repo, ['rev-list', '--count',
     '--exclude=refs/remotes/*/claude-connector', '--exclude=refs/claude-connector/*',
     '--exclude=refs/heads/claude-connector', '--exclude=refs/remotes/*/HEAD', '--all']);
   const n = parseInt(raw, 10);
@@ -1024,7 +1078,7 @@ async function commitCount(repo) {
  * than the last screenful.
  */
 async function subjects(repo, limit = 2000) {
-  const raw = await out(repo, [
+  const raw = await modelOut(repo, [
     'log',
     `--max-count=${limit}`,
     '--exclude=refs/remotes/*/claude-connector',
@@ -1044,7 +1098,9 @@ async function log(repo, limit = 200) {
   // branch does not - except when it points AT an excluded branch, and then it drags the
   // registry back into the graph through the side door. Which is exactly what happened:
   // a stale origin/HEAD aimed at claude-connector put the lock registry in the history.
-  const raw = await out(repo, [
+  // The commit walk and reachability badges are independent. Starting both here avoids
+  // serialising two graph walks and several Windows process launches on first opening.
+  const [raw, sync] = await Promise.all([modelOut(repo, [
     'log',
     `--max-count=${limit}`,
     '--exclude=refs/remotes/*/claude-connector',
@@ -1054,9 +1110,8 @@ async function log(repo, limit = 200) {
     '--all',
     `--pretty=format:${fmt}${REC}`,
     '--date-order',
-  ]);
+  ]), syncState(repo)]);
   if (!raw) return [];
-  const sync = await syncState(repo);
   return raw
     .split(REC)
     .map((line) => line.replace(/^\n/, ''))
@@ -1109,13 +1164,15 @@ async function branches(repo) {
       .split('\n')
       .filter(Boolean)
       .map((l) => l.split('\t'));
-  const localRaw = await modelOut(repo, [
-    'for-each-ref',
-    '--format=%(refname:short)\t%(objectname:short)\t%(HEAD)\t%(upstream:short)',
-    'refs/heads',
-  ]);
-  const [remoteRaw, remoteVerbose] = await Promise.all([
-    modelOut(repo, ['for-each-ref', '--format=%(refname:short)\t%(objectname:short)', 'refs/remotes']),
+  const [refsRaw, remoteVerbose] = await Promise.all([
+    // Git calculates tracking counts in-process. Spawning one rev-list per local
+    // branch costs hundreds of milliseconds on Windows and used to fan out without
+    // a bound in repositories with dozens of branches.
+    modelOut(repo, [
+      'for-each-ref',
+      '--format=%(refname)\t%(refname:short)\t%(objectname:short)\t%(HEAD)\t%(upstream:short)\t%(upstream:track,nobracket)',
+      'refs/heads', 'refs/remotes',
+    ], { env: { LC_ALL: 'C', LANG: 'C' } }),
     // The fetch URL of each remote, so the sidebar can say which repository a remote points
     // at on hover - and after a migration, tell origin from origin-old at a glance.
     modelOut(repo, ['remote', '-v']),
@@ -1125,28 +1182,20 @@ async function branches(repo) {
     const [name, rest] = line.split('\t');
     if (name && rest && !(name in remoteUrls)) remoteUrls[name] = rest.replace(/\s+\(\w+\)$/, '');
   }
-  // Compute per-branch ahead/behind in PARALLEL (was sequential -> slow with many branches).
-  const local = await Promise.all(
-    parse(localRaw).map(async ([name, sha, head, upstream]) => {
+  const refs = parse(refsRaw);
+  const local = refs.filter(([ref]) => ref.startsWith('refs/heads/'))
+    .map(([, name, sha, head, upstream, tracking]) => {
       let ahead = 0;
       let behind = 0;
-      if (upstream) {
-        const counts = await modelOut(
-          repo,
-          ['rev-list', '--left-right', '--count', `${upstream}...${name}`],
-          { allowFailure: true }
-        );
-        if (counts) {
-          const [b, a] = counts.split(/\s+/).map((n) => parseInt(n, 10) || 0);
-          behind = b;
-          ahead = a;
-        }
+      for (const bit of String(tracking || '').split(',')) {
+        const count = /\b(ahead|behind)\s+(\d+)/.exec(bit);
+        if (count && count[1] === 'ahead') ahead = parseInt(count[2], 10) || 0;
+        if (count && count[1] === 'behind') behind = parseInt(count[2], 10) || 0;
       }
       return { name, sha, current: head === '*', upstream: upstream || null, ahead, behind };
-    })
-  );
-  const remote = parse(remoteRaw)
-    .map(([name, sha]) => ({ name, sha }))
+    });
+  const remote = refs.filter(([ref]) => ref.startsWith('refs/remotes/'))
+    .map(([, name, sha]) => ({ name, sha }))
     // A real remote branch is "<remote>/<branch>". Exclude the remote HEAD symref
     // whose short name is just "<remote>" (no slash) and any "*/HEAD". Also hide the
     // coordination registry branch: it is our own bookkeeping, nobody should check it
@@ -1156,23 +1205,30 @@ async function branches(repo) {
 }
 
 async function diff(repo, file, { staged = false, full = false } = {}) {
+  const relative = normalizeRepoRelative(file);
+  const LIMIT = 400 * 1024;
   // "Is this file tracked?" via ls-files (one cheap index read) instead of a second
   // full `status --untracked-files=all`, which the caller already ran milliseconds ago
   // and which is itself an index.lock writer.
-  const tracked = await out(repo, ['ls-files', '--error-unmatch', '--', file]);
+  const tracked = await modelOut(repo, ['ls-files', '--error-unmatch', '--', `:(literal)${relative}`], { allowFailure: true });
   if (tracked === null) {
-    let text = '';
+    const resolved = await resolveWorkingFile(repo, relative);
+    if (!resolved.ok) return { binary: true, text: '', error: resolved.error, code: resolved.code };
+    // Match the explicit full-diff budget, but never load an ordinary untracked preview
+    // synchronously or before checking its size. Generated Unity assets can be gigabytes.
+    const max = full ? 128 * 1024 * 1024 : LIMIT;
+    if (resolved.stat.size > max) return { untracked: true, text: '', truncated: true, bytes: resolved.stat.size, staged };
     try {
-      text = fs.readFileSync(path.join(repo, file), 'utf8');
-    } catch {
-      return { binary: true, text: '' };
+      const read = await readWorkingFileBytes(resolved, { max });
+      if (read.buffer.includes(0)) return { binary: true, text: '' };
+      return { untracked: true, text: read.buffer.toString('utf8') };
+    } catch (error) {
+      return { binary: true, text: '', error: error.message, code: error.code };
     }
-    return { untracked: true, text };
   }
   const args = ["diff"];
   if (staged) args.push("--cached");
-  args.push("--", file);
-  const LIMIT = 400 * 1024;
+  args.push("--", `:(literal)${relative}`);
   const r = await runGit(repo, args, {
     readOnly: true,
     maxBuffer: full ? 128 * 1024 * 1024 : LIMIT,
@@ -1401,6 +1457,14 @@ async function resolveWorkingFile(repo, file, requestContext = null) {
     );
   }
 
+  try { normalizeRepoRelative(fileInput); }
+  catch (error) {
+    return workingFileFailure(
+      error.code === 'REPOSITORY_INTERNAL' ? 'repository-internal' : 'invalid-path',
+      error.code || 'INVALID_PATH', error.message
+    );
+  }
+
   const root = path.resolve(repoInput);
   const target = path.resolve(root, fileInput);
   if (!isInside(root, target) || target === root) {
@@ -1518,6 +1582,40 @@ async function resolveWorkingFile(repo, file, requestContext = null) {
   };
 }
 
+// A fixed-size descriptor read cannot follow a replaced file or allocate an unbounded
+// buffer when another program grows the file after the editor's initial stat.
+async function readWorkingFileBytes(resolved, { signal, max = WORKING_FILE_MAX_BYTES } = {}) {
+  const checkAborted = () => {
+    if (signal && signal.aborted) throw Object.assign(new Error('read cancelled'), { name: 'AbortError' });
+  };
+  const changed = () => Object.assign(new Error('The file changed while reading. Reload it and try again.'), { code: 'FILE_CHANGED' });
+  checkAborted();
+  const handle = await fsp.open(resolved.realTarget, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+  try {
+    checkAborted();
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw changed();
+    if (stat.size > max) throw Object.assign(new Error('The file grew beyond the safe editor limit.'), { code: 'FILE_TOO_LARGE' });
+    const canonical = await fsp.realpath(resolved.target);
+    const latest = await fsp.lstat(resolved.target);
+    if (latest.isSymbolicLink() || canonical !== resolved.realTarget ||
+        stat.dev !== resolved.stat.dev || stat.ino !== resolved.stat.ino ||
+        latest.dev !== stat.dev || latest.ino !== stat.ino) throw changed();
+    const buffer = Buffer.alloc(Math.min(stat.size + 1, max + 1));
+    let length = 0;
+    while (length < buffer.length) {
+      checkAborted();
+      const { bytesRead } = await handle.read(buffer, length, Math.min(64 * 1024, buffer.length - length), length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    checkAborted();
+    const after = await handle.stat();
+    if (length !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw changed();
+    return { buffer: buffer.subarray(0, length), stat };
+  } finally { await handle.close(); }
+}
+
 function workingFileSnapshot(buf) {
   return `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`;
 }
@@ -1626,8 +1724,9 @@ async function readWorkingFile(repo, file) {
   let buf;
   let latestStat = resolved.stat;
   try {
-    buf = await fsp.readFile(resolved.realTarget);
-    latestStat = await fsp.stat(resolved.realTarget);
+    const read = await readWorkingFileBytes(resolved);
+    buf = read.buffer;
+    latestStat = read.stat;
   } catch (err) {
     return workingFileFailure('read-failed', 'READ_FAILED', `Cannot read the file: ${err.message}`, {
       path: resolved.path,
@@ -2047,9 +2146,10 @@ async function definitionsForWorkingFile(repo, file, budget, cancelled, resolveC
   let buf;
   let stat;
   try {
-    buf = await fsp.readFile(resolved.realTarget, { signal });
+    const read = await readWorkingFileBytes(resolved, { signal, max: WORKING_SYMBOL_FILE_BYTES });
+    buf = read.buffer;
     if (cancelled()) return [];
-    stat = await fsp.stat(resolved.realTarget);
+    stat = read.stat;
   } catch {
     return [];
   }
@@ -2265,7 +2365,7 @@ async function writeWorkingFile(repo, file, {
 
   let current;
   try {
-    current = await fsp.readFile(resolved.realTarget);
+    current = (await readWorkingFileBytes(resolved)).buffer;
   } catch (err) {
     return workingFileFailure(
       'read-failed', 'READ_FAILED', `Cannot re-read the file before saving: ${err.message}`, {
@@ -2335,6 +2435,8 @@ async function writeWorkingFile(repo, file, {
     dir,
     `.${base}.gitconnector-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`
   );
+  const tempRelative = path.relative(resolved.root, temp).split(path.sep).join('/');
+  const realTemp = path.resolve(resolved.realRoot, tempRelative);
   let fh = null;
   try {
     fh = await fsp.open(temp, 'wx', resolved.stat.mode & 0o777);
@@ -2351,7 +2453,7 @@ async function writeWorkingFile(repo, file, {
         conflict: true, stale: true, path: resolved.path,
       });
     }
-    const latest = await fsp.readFile(latestResolved.realTarget);
+    const latest = (await readWorkingFileBytes(latestResolved)).buffer;
     const latestSnapshot = workingFileSnapshot(latest);
     if (latestSnapshot !== wantedSnapshot) {
       return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
@@ -2374,7 +2476,7 @@ async function writeWorkingFile(repo, file, {
         // Virus scanners and Unity can briefly hold the destination on Windows. Waiting is
         // safe only while the original snapshot is still there; otherwise the retry would
         // widen the race window into an overwrite of somebody else's newer save.
-        const afterWait = await fsp.readFile(latestResolved.target);
+        const afterWait = (await readWorkingFileBytes(latestResolved)).buffer;
         const afterWaitSnapshot = workingFileSnapshot(afterWait);
         if (afterWaitSnapshot !== wantedSnapshot) {
           return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
@@ -2390,6 +2492,23 @@ async function writeWorkingFile(repo, file, {
         if (retryGuardFailure) return retryGuardFailure;
       }
       try {
+        // Lock verification and Windows retry delays can yield long enough for another
+        // editor to save or replace a parent directory. Recheck both the exact bytes and
+        // both paths after those waits, immediately before the final replacement.
+        const beforeRename = await resolveWorkingFile(repo, resolved.path);
+        const tempCheck = await resolveWorkingFile(repo, tempRelative);
+        if (!beforeRename.ok || beforeRename.realRoot !== resolved.realRoot ||
+            !tempCheck.ok || tempCheck.realTarget !== realTemp) {
+          return workingFileFailure('stale', 'STALE_FILE', 'The file path changed. Reload it before saving.', {
+            conflict: true, stale: true, path: resolved.path,
+          });
+        }
+        const finalSnapshot = workingFileSnapshot((await readWorkingFileBytes(beforeRename)).buffer);
+        if (finalSnapshot !== wantedSnapshot) {
+          return workingFileFailure('stale', 'STALE_FILE', 'The file changed on disk. Reload it before saving.', {
+            conflict: true, stale: true, path: resolved.path, currentSnapshot: finalSnapshot,
+          });
+        }
         await fsp.rename(temp, latestResolved.target);
         break;
       } catch (err) {
@@ -2403,7 +2522,10 @@ async function writeWorkingFile(repo, file, {
     });
   } finally {
     if (fh) await fh.close().catch(() => {});
-    await fsp.unlink(temp).catch(() => {});
+    try {
+      const safeTemp = resolveRepoRelative(repo, tempRelative, { regularFile: true });
+      if (safeTemp === realTemp) await fsp.unlink(safeTemp).catch(() => {});
+    } catch { /* do not follow a replaced parent during cleanup */ }
   }
 
   const savedSnapshot = workingFileSnapshot(output);
@@ -2419,7 +2541,7 @@ async function writeWorkingFile(repo, file, {
   }
   let persisted;
   try {
-    persisted = await fsp.readFile(post.realTarget);
+    persisted = (await readWorkingFileBytes(post)).buffer;
   } catch (err) {
     return workingFileFailure(
       'stale', 'STALE_FILE', 'The file changed again immediately after saving. Reload it before saving again.',
@@ -3130,13 +3252,13 @@ function runUserGit(repo, argv, timeoutOrOptions) {
     let control;
     const child = execFile(
       'git',
-      argv,
+      ['-c', 'protocol.ext.allow=never', ...argv],
       {
         cwd: repo,
         // The console has no terminal to prompt into, so git's own prompt stays off - but
         // the credential manager has its own window and can still ask, which is the only
         // way a typed `git push` in here could ever authenticate.
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' },
+        env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' }),
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,
         detached: process.platform !== 'win32',
@@ -3820,11 +3942,11 @@ function applyPatchOnce(repo, patch, {
     const args = ['apply', '--cached', '--recount', '--whitespace=nowarn'];
     if (reverse) args.push('--reverse');
     args.push('-');
-    const ch = spawn('git', args, {
+    const ch = spawn('git', ['-c', 'protocol.ext.allow=never', ...args], {
       cwd: repo,
       windowsHide: true,
       detached: process.platform !== 'win32',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' },
+      env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' }),
     });
     const control = controlProcess(ch, { timeoutMs: deadline, signal });
     let err = '';
@@ -3860,8 +3982,9 @@ function isRepo(dir) {
   try {
     if (!fs.existsSync(dir)) return false;
     // cheap sync check is fine here (used only when adding repos)
-    return require('child_process').spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    return require('child_process').spawnSync('git', ['-c', 'protocol.ext.allow=never', 'rev-parse', '--is-inside-work-tree'], {
       cwd: dir,
+      env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }),
       windowsHide: true,
       timeout: GIT_TIMEOUTS.localRead,
     }).status === 0;

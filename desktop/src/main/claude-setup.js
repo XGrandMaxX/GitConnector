@@ -12,6 +12,7 @@ const agents = require('./agent-setup');
 
 module.exports = {
   status: () => agents.statusOf('claude'),
+  statusAsync: () => agents.statusOfAsync('claude'),
   install: () => agents.installFor('claude'),
   uninstall: () => agents.uninstallFor('claude'),
   refreshEngine: agents.refreshEngine,

@@ -149,6 +149,7 @@ function writeExceptions(repo, paths) {
  * twice). The store is rebuilt if the identity or the branch/remote it points at changes.
  */
 const storeCache = new Map();
+const MAX_STORE_CACHE_REPOS = 48;
 /**
  * @param {boolean} [allowFetch=true] whether building the store may hit the network to
  *   seed the registry ref. The read worker passes false so a first open never blocks first
@@ -164,11 +165,17 @@ function ctx(repo, allowFetch = true) {
     // A store seeded local-only (empty orphan, no fetch yet) is cached so reads are fast,
     // but marked so the next net-lane use fetches the real registry into it.
     entry = { key, store, seeded: allowFetch };
-    storeCache.set(repo, entry);
   } else if (allowFetch && !entry.seeded) {
     entry.store.fetch(cfg.hookNetTimeoutMs);
     entry.store.reconcile();
     entry.seeded = true;
+  }
+  // Each store retains its parsed registry snapshot. Keep recent projects warm without
+  // retaining every project visited in a long-running Team Radar session forever.
+  storeCache.delete(repo);
+  storeCache.set(repo, entry);
+  while (storeCache.size > MAX_STORE_CACHE_REPOS) {
+    storeCache.delete(storeCache.keys().next().value);
   }
   return { cfg, store: entry.store };
 }

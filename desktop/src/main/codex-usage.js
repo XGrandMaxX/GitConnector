@@ -26,6 +26,7 @@
  */
 
 const fs = require('fs');
+const { readBytes, appendLines, primeLines } = require('./usage-file-read');
 const os = require('os');
 const path = require('path');
 const { insideRepo } = require('./usage-scope');
@@ -125,8 +126,7 @@ function cwdOf(file) {
     const fd = fs.openSync(file, 'r');
     try {
       const size = fs.fstatSync(fd).size;
-      const buf = Buffer.allocUnsafe(Math.min(HEAD, size));
-      fs.readSync(fd, buf, 0, buf.length, 0);
+      const buf = readBytes(fd, Math.min(HEAD, size), 0);
       const m = /"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(buf.toString('utf8'));
       if (m) cwd = JSON.parse('"' + m[1] + '"');
     } finally { fs.closeSync(fd); }
@@ -153,44 +153,12 @@ function cwdOf(file) {
  * and the worker resumes on the next short-TTL pass without ever declaring old data complete.
  */
 function primeBackwards(fd, rec, size, cutoff, deadline, floorAt) {
-  let end = size;
-  // `carry` is the suffix of the JSONL record crossing `end`.  It must live on the cached
-  // record rather than on this stack: the deadline may expire while that record spans one or
-  // many chunks.  Keeping both the byte frontier and the suffix lets the next short-TTL pass
-  // resume without rereading/counting newer lines or dropping the boundary record.
-  let carry = Buffer.isBuffer(rec.backCarry) ? rec.backCarry : Buffer.alloc(0);
   void floorAt; // retained in the call shape for compatibility with older cached records
-  while (end > 0) {
-    // The budget has to be honoured HERE, not only between files: one session log is large
-    // enough on its own to hold the window for minutes. Where it stopped is returned, so the
-    // next pass carries on from the same byte instead of starting over.
-    // A boundary record can be larger than a chunk, so it is not safe to postpone the
-    // deadline until `carry` becomes empty (in normal files it stays non-empty at every
-    // frontier).  Persist the suffix and yield after any chunk instead.
-    if (Date.now() > deadline) {
-      rec.backCarry = carry;
-      return end;
-    }
-    const start = Math.max(0, end - CHUNK);
-    const buf = Buffer.allocUnsafe(end - start);
-    fs.readSync(fd, buf, 0, buf.length, start);
-    const joined = carry.length ? Buffer.concat([buf, carry]) : buf;
-    let textBuf = joined;
-    if (start > 0) {
-      const nl = buf.indexOf(0x0A);
-      if (nl < 0) { carry = joined; end = start; continue; }
-      textBuf = joined.subarray(nl + 1);
-      carry = buf.subarray(0, nl + 1);
-    }
-    const text = textBuf.toString('utf8');
+  return primeLines(fd, rec, size, { chunkBytes: CHUNK, cutoff, deadline, accept(text) {
     const oldest = addLines(rec, text);
-    end = start;
     const stamp = /"timestamp"\s*:\s*"([^"]+)"/.exec(text);
-    const dated = stamp ? Date.parse(stamp[1]) || Infinity : Infinity;
-    if (Math.min(oldest, dated) < cutoff) break;
-  }
-  rec.backCarry = Buffer.alloc(0);
-  return 0;                  // reached the window, or the bound: nothing left to go back for
+    return Math.min(oldest, stamp ? Date.parse(stamp[1]) || Infinity : Infinity);
+  } });
 }
 
 function readTail(file, cutoff, deadline) {
@@ -202,7 +170,8 @@ function readTail(file, cutoff, deadline) {
   // reveal the newly included older turns.
   const expanded = rec && Number.isFinite(rec.cutoff) && cutoff < rec.cutoff;
   const fresh = !rec || st.size < rec.size || expanded;
-  if (fresh) rec = { size: 0, back: st.size, from: st.size, cutoff, buckets: new Map() };
+  if (fresh) rec = { size: st.size, back: st.size, backAtEof: st.size > 0,
+    from: st.size, cutoff, buckets: new Map() };
   if (!fresh && st.size === rec.size && !rec.back) { rememberSeen(file, rec); return; }
 
   try {
@@ -210,21 +179,10 @@ function readTail(file, cutoff, deadline) {
     try {
       // Still working backwards through this session from an earlier pass that ran out of time.
       if (rec.back) rec.back = primeBackwards(fd, rec, rec.back, cutoff, deadline, rec.from);
-      if (fresh) {
-        rec.size = st.size;
-      } else if (st.size > rec.size) {
-        const len = st.size - rec.size;
-        const buf = Buffer.allocUnsafe(len);
-        fs.readSync(fd, buf, 0, len, rec.size);
-        const text = buf.toString('utf8');
-        // A tail can begin mid-line when the previous read stopped at a partial write; that
-        // line is skipped rather than guessed at, and the offset set to the last newline.
-        const lastNl = text.lastIndexOf('\n');
-        if (lastNl >= 0) {
-          addLines(rec, text.slice(0, lastNl));
-          rec.size += Buffer.byteLength(text.slice(0, lastNl + 1), 'utf8');
-        }
+      if (!rec.backAtEof && st.size > rec.size) {
+        appendLines(fd, rec, st.size, (line) => addLines(rec, line));
       }
+      rec.pendingAppend = rec.size < st.size;
     } finally { fs.closeSync(fd); }
   } catch { return; }
   for (const slot of [...rec.buckets.keys()]) {
@@ -315,7 +273,7 @@ function forRepo(repoPath, from, now) {
   // first scan needs a much shorter TTL so the next slice continues promptly.
   const partial = ranOut || mine.some((file) => {
     const rec = seen.get(file);
-    return !!(rec && rec.back);
+    return !!(rec && (rec.back || rec.pendingAppend));
   });
   return { ok: true, week, five, files, prompts: recentPrompts(mine, 3), searched: sessionsRoot(), partial };
 }
@@ -360,8 +318,7 @@ function promptTurnsForFile(file, st) {
     const fd = fs.openSync(file, 'r');
     try {
       const start = Math.max(0, st.size - PROMPT_TAIL);
-      const buf = Buffer.allocUnsafe(st.size - start);
-      fs.readSync(fd, buf, 0, buf.length, start);
+      const buf = readBytes(fd, st.size - start, start);
       text = buf.toString('utf8');
       if (start > 0) text = text.slice(text.indexOf('\n') + 1);
     } finally { fs.closeSync(fd); }

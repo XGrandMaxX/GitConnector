@@ -714,6 +714,9 @@ class GitStore {
       );
     }
     this._portableTrees.add(commit);
+    // The desktop keeps a store alive while the repository is open. Every sync can
+    // introduce a new orphan commit; retain a bounded set of immutable verdicts.
+    while (this._portableTrees.size > 256) this._portableTrees.delete(this._portableTrees.values().next().value);
   }
 
   _commitTime(commit) {
@@ -733,6 +736,11 @@ class GitStore {
   _unionTrees(a, b) {
     const ta = this._lsTree(a);
     const tb = this._lsTree(b);
+    // Every timestamp/conflict decision reads immutable blobs from these two trees.
+    // Read them together: a per-record cat-file process cost tens of seconds on
+    // Windows once a team accumulated hundreds of claims/tombstones.
+    const records = this._readBlobJsonBatch([...ta, ...tb]
+      .filter(([p]) => p.endsWith('.json')).map(([, entry]) => entry.sha));
     const horizon = Math.floor(Date.now() / 1000) + 5 * 60;
     const rawTimeA = this._commitTime(a);
     const rawTimeB = this._commitTime(b);
@@ -749,16 +757,16 @@ class GitStore {
       const ea = ta.get(p);
       const eb = tb.get(p);
       if (ea && !eb) {
-        this._assertEntryNotFuture(p, ea);
+        this._assertEntryNotFuture(p, ea, records);
         entries.set(p, ea);
       } else if (eb && !ea) {
-        this._assertEntryNotFuture(p, eb);
+        this._assertEntryNotFuture(p, eb, records);
         entries.set(p, eb);
       } else if (ea.sha === eb.sha) {
-        this._assertEntryNotFuture(p, ea);
+        this._assertEntryNotFuture(p, ea, records);
         entries.set(p, ea);
       }
-      else entries.set(p, this._resolveConflict(p, ea, eb, aNewer));
+      else entries.set(p, this._resolveConflict(p, ea, eb, aNewer, records));
     }
     // The union that IS one side needs no new tree at all - and this is the common case:
     // the other machine has nothing we lack. Decided here in JS, where it costs nothing,
@@ -780,10 +788,10 @@ class GitStore {
    * useful. Equal timestamps fall back to the blob sha so both machines pick the SAME
    * side - an arbitrary but deterministic winner beats a split-brain tree.
    */
-  _resolveConflict(p, ea, eb, aNewer) {
+  _resolveConflict(p, ea, eb, aNewer, records) {
     if (p.endsWith('.json')) {
-      const ra = this._readBlobJson(ea.sha);
-      const rb = this._readBlobJson(eb.sha);
+      const ra = records ? records.get(ea.sha) : this._readBlobJson(ea.sha);
+      const rb = records ? records.get(eb.sha) : this._readBlobJson(eb.sha);
       // A whole-file claim has one shared store path. If two owners acquired from the
       // same stale snapshot, timestamp LWW let both report success and the later clock
       // silently erased the first. The remote side is the already-serialised incumbent:
@@ -853,22 +861,25 @@ class GitStore {
   }
 
   /** Timestamp used by LWW records; presence from 0.31.x used `at` only. */
-  _entryStamp(p, entry) {
+  _entryStamp(p, entry, records) {
     if (!p.endsWith('.json') || !entry) return 0;
-    const record = this._readBlobJson(entry.sha);
+    const record = records ? records.get(entry.sha) : this._readBlobJson(entry.sha);
     if (!record) return 0;
     const raw = record.updatedAt || (p.startsWith('presence/') ? record.at : null);
     return raw ? Date.parse(raw) || 0 : 0;
   }
 
-  _assertEntryNotFuture(p, entry) {
-    if (this._entryStamp(p, entry) > Date.now() + 5 * 60 * 1000) {
+  _assertEntryNotFuture(p, entry, records) {
+    if (this._entryStamp(p, entry, records) > Date.now() + 5 * 60 * 1000) {
       throw new Error(`GitStore.reconcile: refusing future-dated registry record ${JSON.stringify(p)}`);
     }
   }
 
   _assertNoFutureRecords(commit) {
-    for (const [p, entry] of this._lsTree(commit)) this._assertEntryNotFuture(p, entry);
+    const entries = this._lsTree(commit);
+    const records = this._readBlobJsonBatch([...entries]
+      .filter(([p]) => p.endsWith('.json')).map(([, entry]) => entry.sha));
+    for (const [p, entry] of entries) this._assertEntryNotFuture(p, entry, records);
   }
 
   _readBlobJson(sha) {
@@ -890,20 +901,26 @@ class GitStore {
       cwd: this.root,
       input: wanted.join('\n') + '\n',
     });
+    // A failed/truncated batch is unknown, never an empty registry. In particular,
+    // accepting the prefix could hide a future-dated record or an owner-set guard.
+    if (!r.ok) throw new Error('GitStore: failed to read the complete registry JSON batch');
     const buf = r.stdout;
     let off = 0;
-    while (off < buf.length) {
+    for (const sha of wanted) {
       const nl = buf.indexOf(0x0a, off);
-      if (nl < 0) break;
-      const header = buf.slice(off, nl).toString('utf8').split(' ');
-      if (header.length < 3) break;
-      const size = parseInt(header[2], 10);
-      if (!Number.isFinite(size)) break;
+      if (nl < 0) throw new Error('GitStore: truncated registry JSON batch header');
+      const header = /^([0-9a-f]{40,64}) blob (\d+)$/.exec(buf.subarray(off, nl).toString('ascii'));
+      if (!header || header[1] !== sha) throw new Error('GitStore: missing or invalid registry JSON batch object');
+      const size = Number(header[2]);
       const start = nl + 1;
-      const raw = buf.slice(start, start + size).toString('utf8');
-      try { out.set(header[0], JSON.parse(raw)); } catch { out.set(header[0], null); }
+      if (!Number.isSafeInteger(size) || size < 0 || size >= buf.length - start || buf[start + size] !== 0x0a) {
+        throw new Error('GitStore: truncated registry JSON batch content');
+      }
+      const raw = buf.subarray(start, start + size).toString('utf8');
+      try { out.set(sha, JSON.parse(raw)); } catch { out.set(sha, null); }
       off = start + size + 1;
     }
+    if (off !== buf.length) throw new Error('GitStore: unexpected trailing registry JSON batch content');
     return out;
   }
 
@@ -1159,6 +1176,73 @@ class GitStore {
     return out;
   }
 
+  /** Avoid generating indefinitely many tiny packs during long-lived heartbeats. */
+  _canPackBlobs() {
+    try {
+      // --git-path honours worktree/common directories and GIT_OBJECT_DIRECTORY.
+      // This is a live, read-only count: no maintenance or user Git config changes.
+      const result = runGit(['rev-parse', '--git-path', 'objects/pack'], { cwd: this.root });
+      if (!result.ok || !result.stdout) return false;
+      const directory = path.resolve(this.root, result.stdout);
+      return fs.readdirSync(directory).filter((name) => name.endsWith('.pack')).length < 32;
+    } catch { return false; }
+  }
+
+  /** Store raw blobs without changing any ref; the caller still owns tree/ref CAS. */
+  _writeBlobBatch(writes) {
+    if (!writes.length) return [];
+    if (writes.some((write) => typeof write.content !== 'string' && !ArrayBuffer.isView(write.content))) {
+      throw new Error('GitStore.write: registry blob content must be text or bytes');
+    }
+    if (writes.length === 1) {
+      return [gitOut(['hash-object', '-w', '--stdin'], {
+        cwd: this.root, input: writes[0].content, mustSucceed: true,
+      })];
+    }
+    // On Windows each loose-object creation can cost 50+ ms. A 300-claim batch
+    // spent 16 seconds in hash-object even though it already used one Git process.
+    // A blob-only fast-import writes one pack and no branch, commit, tree or index.
+    // Exact byte-counted data prevents registry text from becoming import commands.
+    const streamLimit = 16 * 1024 * 1024;
+    let bytes = 5; // final done command
+    if (writes.length >= 64) {
+      for (const write of writes) {
+        bytes += Buffer.byteLength(write.content) + 128; // bounded command/framing overhead
+        if (bytes > streamLimit) break;
+      }
+    }
+    if (writes.length >= 64 && bytes <= streamLimit && this._canPackBlobs()) {
+      const chunks = [];
+      for (const [i, write] of writes.entries()) {
+        const content = typeof write.content === 'string' ? Buffer.from(write.content)
+          : Buffer.from(write.content.buffer, write.content.byteOffset, write.content.byteLength);
+        chunks.push(Buffer.from(`blob\nmark :${i + 1}\ndata ${content.length}\n`), content,
+          Buffer.from(`\nget-mark :${i + 1}\n`));
+      }
+      chunks.push(Buffer.from('done\n'));
+      const result = runGit(['-c', 'fastimport.unpackLimit=0', 'fast-import', '--quiet', '--done'], {
+        cwd: this.root, input: Buffer.concat(chunks), mustSucceed: true,
+      });
+      return result.stdout.split('\n').map((sha) => sha.trim()).filter(Boolean);
+    }
+    // Keep large payloads streaming via files instead of building an unbounded
+    // import buffer. Small batches keep ordinary loose objects to avoid tiny packs.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gcstore-'));
+    try {
+      const files = writes.map((write, i) => {
+        const file = path.join(tmpDir, String(i));
+        fs.writeFileSync(file, write.content);
+        return file;
+      });
+      const result = runGit(['hash-object', '-w', '--no-filters', '--stdin-paths'], {
+        cwd: this.root, input: files.join('\n') + '\n', mustSucceed: true,
+      });
+      return result.stdout.split('\n').map((sha) => sha.trim()).filter(Boolean);
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+
   // ---- writes ------------------------------------------------------------
 
   /**
@@ -1278,34 +1362,13 @@ class GitStore {
         if (tip) runGit(['read-tree', tip], { cwd: this.root, env, mustSucceed: true });
         else runGit(['read-tree', '--empty'], { cwd: this.root, env, mustSucceed: true });
 
-        // Two processes for the whole batch, not two per entry. A gc pass that restamps
-        // 130 records, or the auto-claim burst when 130 modified files get claimed at
-        // once, used to pay hash-object + update-index per record - 260 spawns, most of
-        // the multi-second "everything to do with locks is slow at 130 files" complaint.
-        // hash-object reads paths from stdin (contents go through temp files, --no-filters
-        // so the bytes stay exactly what --stdin used to hash), and --index-info applies
-        // every add and removal in one process. Removing an absent path is a no-op, same
-        // as --force-remove was.
+        // One blob batch plus one index update, irrespective of record count. The
+        // blob writer creates no refs; guarded tree publication below is unchanged.
         const writes = attemptChanges.filter((ch) => !ch.remove);
         let shas = [];
         if (writes.length) {
-          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gcstore-'));
-          try {
-            const files = writes.map((ch, i) => {
-              const f = path.join(tmpDir, String(i));
-              fs.writeFileSync(f, ch.content);
-              return f;
-            });
-            const r = runGit(['hash-object', '-w', '--no-filters', '--stdin-paths'], {
-              cwd: this.root,
-              input: files.join('\n') + '\n',
-              mustSucceed: true,
-            });
-            shas = r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
-          } finally {
-            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
-          }
-          if (shas.length !== writes.length) {
+          shas = this._writeBlobBatch(writes);
+          if (shas.length !== writes.length || shas.some((sha) => !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha))) {
             throw new Error(`GitStore.write: hashed ${shas.length} of ${writes.length} blobs`);
           }
         }

@@ -4,11 +4,14 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const assert = require('assert');
 const { execFileSync } = require('child_process');
 const safe = require('../src/main/discard-undo');
 const git = require('../src/main/git-service');
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-discard-undo-'));
+const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-discard-undo-'));
+const tmp = path.join(testRoot, 'repo');
+fs.mkdirSync(tmp);
 let pass = 0;
 function check(name, value, detail = '') {
   if (!value) throw new Error(`${name}${detail ? `: ${detail}` : ''}`);
@@ -31,8 +34,19 @@ function run(args) { return execFileSync('git', args, { cwd: tmp, encoding: 'utf
 
     fs.writeFileSync(path.join(tmp, 'src', 'tracked.txt'), 'working bytes\nwith tail  \n');
     fs.writeFileSync(path.join(tmp, 'src', 'new.bin'), Buffer.from([0, 1, 2, 3, 255]));
-    const first = await safe.discard(tmp, ['src/tracked.txt', 'src/new.bin'], git.discard);
+    let reservedManifestSize = 0;
+    const first = await safe.discard(tmp, ['src/tracked.txt', 'src/new.bin'], async (repo, files) => {
+      const undoRoot = path.join(tmp, '.git', 'gitconnector', 'undo');
+      const token = fs.readdirSync(undoRoot)[0];
+      const reserved = fs.readFileSync(path.join(undoRoot, token, 'manifest.json'));
+      reservedManifestSize = reserved.length;
+      check('Undo reserves fixed-size post fingerprints before invoking Discard',
+        JSON.parse(reserved).records.every((r) => r.postHash === '0'.repeat(64)));
+      return git.discard(repo, files);
+    });
     check('discard returns a persistent Undo token', first.ok && first.undoToken, JSON.stringify(first));
+    check('finalizing Undo cannot grow its manifest beyond the pre-discard reservation',
+      fs.statSync(path.join(tmp, '.git', 'gitconnector', 'undo', first.undoToken, 'manifest.json')).size === reservedManifestSize);
     check('tracked file is restored immediately', fs.readFileSync(path.join(tmp, 'src', 'tracked.txt'), 'utf8') === 'committed\n');
     check('untracked file leaves the working tree', !fs.existsSync(path.join(tmp, 'src', 'new.bin')));
 
@@ -63,9 +77,69 @@ function run(args) { return execFileSync('git', args, { cwd: tmp, encoding: 'utf
     try { safe.normalizeTargets(['../outside.txt']); } catch { unsafe = true; }
     check('paths outside the repository are rejected before any copy', unsafe);
 
+    const outside = path.join(testRoot, 'protected.txt');
+    fs.writeFileSync(outside, 'outside protected bytes');
+    fs.writeFileSync(path.join(tmp, 'src', 'tracked.txt'), 'recoverable bytes');
+    const forged = await safe.discard(tmp, ['src/tracked.txt'], git.discard);
+    const manifestPath = path.join(tmp, '.git', 'gitconnector', 'undo', forged.undoToken, 'manifest.json');
+    const goodManifest = fs.readFileSync(manifestPath, 'utf8');
+    const manifest = JSON.parse(goodManifest);
+    manifest.targets = ['../protected.txt'];
+    manifest.records = [{ path: '../protected.txt', kind: 'missing' }];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const forgedResult = await safe.undo(tmp, forged.undoToken, { force: true });
+    check('tampered Undo paths are rejected even with force', forgedResult.ok === false);
+    check('tampered Undo cannot delete outside the checkout', fs.readFileSync(outside, 'utf8') === 'outside protected bytes');
+    fs.writeFileSync(manifestPath, goodManifest);
+
+    const externalDir = path.join(testRoot, 'external');
+    fs.mkdirSync(externalDir);
+    fs.writeFileSync(path.join(externalDir, 'tracked.txt'), 'junction protected bytes');
+    const movedSrc = path.join(tmp, 'src-original');
+    fs.renameSync(path.join(tmp, 'src'), movedSrc);
+    let linked = false;
+    try {
+      fs.symlinkSync(externalDir, path.join(tmp, 'src'), process.platform === 'win32' ? 'junction' : 'dir');
+      linked = true;
+      const junctionResult = await safe.undo(tmp, forged.undoToken, { force: true });
+      check('Undo refuses a replaced parent junction before removal', junctionResult.ok === false);
+      check('outside bytes survive a rejected junction Undo', fs.readFileSync(path.join(externalDir, 'tracked.txt'), 'utf8') === 'junction protected bytes');
+      await assert.rejects(safe.discard(tmp, ['src/tracked.txt'], git.discard), /link|junction/i);
+      check('Discard also refuses files reached through parent junctions', true);
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+      console.log('  - junction test skipped (OS privilege unavailable)');
+    } finally {
+      if (linked) fs.unlinkSync(path.join(tmp, 'src'));
+      fs.renameSync(movedSrc, path.join(tmp, 'src'));
+    }
+    const recovered = await safe.undo(tmp, forged.undoToken, { force: true });
+    check('refused Undo retains the backup for a later safe retry', recovered.ok === true);
+
+    let oversizedDiscardCalls = 0;
+    const beforeOversized = fs.readFileSync(path.join(tmp, 'src', 'tracked.txt'));
+    const manyPaths = ['src/tracked.txt', ...Array.from({ length: 12000 }, (_, i) =>
+      'src/' + 'a'.repeat(145) + '-' + i + '.txt')];
+    const oversized = await safe.discard(tmp, manyPaths, async () => { oversizedDiscardCalls++; return { ok: true }; });
+    check('oversized Undo selection is refused before any destructive callback',
+      oversized.ok === false && oversized.code === 'UNDO_MANIFEST_TOO_LARGE' && oversizedDiscardCalls === 0);
+    check('refusing an oversized Undo selection preserves working bytes',
+      fs.readFileSync(path.join(tmp, 'src', 'tracked.txt')).equals(beforeOversized));
+
+    const legacy = await safe.discard(tmp, ['src/tracked.txt'], git.discard);
+    const legacyPath = path.join(tmp, '.git', 'gitconnector', 'undo', legacy.undoToken, 'manifest.json');
+    const legacyManifest = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
+    for (const record of legacyManifest.records) {
+      delete record.postHash;
+      record.post = await safe.fingerprint(path.join(tmp, record.path));
+    }
+    fs.writeFileSync(legacyPath, JSON.stringify(legacyManifest));
+    check('existing Undo snapshots with legacy fingerprints remain restorable',
+      (await safe.undo(tmp, legacy.undoToken)).ok === true);
+
     console.log(`\nALL PASS: ${pass} passed`);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(testRoot, { recursive: true, force: true });
   }
 })().catch((err) => {
   console.error(err && err.stack ? err.stack : err);

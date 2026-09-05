@@ -89,6 +89,12 @@ async function testPaths(tmp) {
   expectCode(() => security.resolveRepoRelative(repo, '../outside.txt'), 'INVALID_PATH');
   expectCode(() => security.resolveRepoRelative(repo, outside), 'INVALID_PATH');
   expectCode(() => security.resolveRepoRelative(repo, '.git/HEAD'), 'REPOSITORY_INTERNAL');
+  for (const rel of ['src/.GiT/config', 'git~1/config']) {
+    expectCode(() => security.normalizeRepoRelative(rel), 'REPOSITORY_INTERNAL');
+  }
+  for (const rel of ['.git./config', '.git /config', 'inside.txt:secret', 'src/NUL.txt', 'line\n*.secret']) {
+    expectCode(() => security.normalizeRepoRelative(rel), 'INVALID_PATH');
+  }
   expectCode(() => security.resolveRegisteredTarget(repoManager, outside, { mustExist: true }),
     'UNKNOWN_REPOSITORY');
   assert.strictEqual(
@@ -106,11 +112,63 @@ async function testPaths(tmp) {
     if (argv[0] === 'rev-parse' && argv[1] === '--absolute-git-dir') return path.join(repo, '.git');
     return '';
   };
+  // Atomic replacement of a hardlinked .gitignore must not truncate its other name.
+  fs.linkSync(outside, path.join(repo, '.gitignore'));
+  const ignore = await hidden.ignore(repo, ['inside.txt'], out, async () => ({ ok: true }));
+  assert.strictEqual(ignore.ok, true);
+  assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'do not delete');
+  assert.match(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8'), /\/inside\.txt/);
+
+  // A short read used to expose the untouched tail of Buffer.allocUnsafe to the renderer.
+  const originalReadSync = fs.readSync;
+  let shortReads = 0;
+  try {
+    fs.readSync = (fd, buffer, offset, length, position) => {
+      if (shortReads++ > 0) return 0;
+      return originalReadSync(fd, buffer, offset, Math.min(length, 2), position);
+    };
+    const short = hidden.read(repo, 'inside.txt');
+    assert.strictEqual(short.text, 'in', 'only initialized bytes may cross IPC');
+  } finally { fs.readSync = originalReadSync; }
+
+  // Simulate the Windows race where O_NOFOLLOW is unavailable: the descriptor must
+  // still identify the same inode checked before open, not an attacker replacement.
+  const originalOpen = fs.openSync;
+  const selected = path.join(repo, 'inside.txt');
+  const moved = path.join(repo, 'inside-original.txt');
+  let replaced = false;
+  try {
+    fs.openSync = (file, ...args) => {
+      if (file === selected && !replaced) {
+        replaced = true;
+        fs.renameSync(selected, moved);
+        fs.linkSync(outside, selected);
+      }
+      return originalOpen(file, ...args);
+    };
+    expectCode(() => security.readRegisteredFile(repoManager, selected), 'FILE_CHANGED');
+  } finally {
+    fs.openSync = originalOpen;
+    if (replaced) { fs.unlinkSync(selected); fs.renameSync(moved, selected); }
+  }
   const traversalRead = hidden.read(repo, '../outside.txt');
   assert.strictEqual(traversalRead.code, 'INVALID_PATH');
   const traversalDelete = await hidden.remove(repo, ['../outside.txt'], out);
   assert.deepStrictEqual(traversalDelete.deleted, []);
   assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'do not delete');
+  await assert.rejects(gitSvc.diff(repo, '../outside.txt'), (error) => error.code === 'INVALID_PATH');
+
+  fs.writeFileSync(path.join(repo, 'large-untracked.txt'), Buffer.alloc(401 * 1024, 0x61));
+  const cappedDiff = await gitSvc.diff(repo, 'large-untracked.txt');
+  assert.strictEqual(cappedDiff.truncated, true);
+  assert.strictEqual(cappedDiff.text, '');
+  const fullDiff = await gitSvc.diff(repo, 'large-untracked.txt', { full: true });
+  assert.strictEqual(fullDiff.untracked, true);
+  assert.strictEqual(fullDiff.text.length, 401 * 1024, 'an explicit full preview stays available');
+  fs.writeFileSync(path.join(repo, 'binary-untracked.bin'), Buffer.from([1, 0, 2]));
+  const binaryDiff = await gitSvc.diff(repo, 'binary-untracked.bin');
+  assert.strictEqual(binaryDiff.binary, true);
+  assert.strictEqual(binaryDiff.text, '');
 
   const unsafeRestore = await gitSvc.stashRestore(
     repo, 'a'.repeat(40), ['../outside.txt'], { drop: false });
@@ -127,6 +185,12 @@ async function testPaths(tmp) {
     assert.strictEqual(linkedRead.code, 'SYMLINK');
     const linkedDelete = await hidden.remove(repo, ['linked.txt'], out);
     assert.deepStrictEqual(linkedDelete.deleted, []);
+    assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'do not delete');
+    fs.unlinkSync(path.join(repo, '.gitignore'));
+    fs.symlinkSync(outside, path.join(repo, '.gitignore'), 'file');
+    const refusedIgnore = await hidden.ignore(repo, ['inside.txt'], out, async () => ({ ok: true }));
+    assert.strictEqual(refusedIgnore.ok, false);
+    assert.strictEqual(refusedIgnore.code, 'SYMLINK');
     assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'do not delete');
   } catch (error) {
     if (!['EPERM', 'EACCES', 'UNKNOWN'].includes(error && error.code)) throw error;
@@ -145,6 +209,12 @@ async function testGitAndIpcBoundary(tmp) {
   assert.strictEqual(security.validateUserGitArgv(['diff', '--output=/tmp/leak']).ok, false);
   assert.strictEqual(security.validateUserGitArgv(['apply', '../outside.patch']).ok, false);
   assert.strictEqual(security.validateUserGitArgv(['worktree', 'add', '/tmp/elsewhere']).ok, false);
+  for (const argv of [
+    ['rebase', '-x', 'calc'], ['rebase', '-ixcalc'], ['rebase', '--ex=calc'],
+    ['fetch', '--upload-p=calc', 'origin'], ['diff', '--out=outside'],
+    ['apply', '--build-fake-a=outside'], ['grep', '-Ocalc', 'needle'],
+    ['branch', '--edit-desc'], ['cat-file', '--filt', 'HEAD:file'],
+  ]) assert.strictEqual(security.validateUserGitArgv(argv).ok, false, argv.join(' '));
 
   const repo = path.join(tmp, 'registered');
   fs.mkdirSync(repo, { recursive: true });
@@ -154,11 +224,25 @@ async function testGitAndIpcBoundary(tmp) {
   registerIpc(ipcMain, { repoManager, isTrustedSender: (event) => event && event.trusted === true });
 
   const originalRun = gitSvc.runUserGit;
+  const originalTestRemote = gitSvc.testRemote;
   let calls = 0;
   gitSvc.runUserGit = async () => { calls++; return { ok: true }; };
+  gitSvc.testRemote = async () => { calls++; return { ok: true }; };
   try {
     const foreign = await handlers.get('git:run')({ trusted: false }, { repo, argv: ['status'] });
     assert.strictEqual(foreign.ok, false);
+    assert.strictEqual(calls, 0);
+
+    for (const url of ['--upload-pack=calc', 'ext::calc', 'helper://payload']) {
+      const result = await handlers.get('git:testRemote')({ trusted: true }, { repo, url });
+      assert.strictEqual(result.ok, false, `unsafe URL reached the dedicated test route: ${url}`);
+      assert.strictEqual(calls, 0);
+    }
+    expectCode(() => security.validateGitPayload('git:checkout', { branch: '--orphan=bad' }), 'UNSAFE_GIT_ARGUMENT');
+    assert.doesNotThrow(() => security.validateGitPayload('git:testRemote', { url: 'git@gitlab.com:team/project.git' }));
+
+    const missingRepo = await handlers.get('git:run')({ trusted: true }, { argv: ['status'] });
+    assert.strictEqual(missingRepo.ok, false, 'missing repository must not inherit the app cwd');
     assert.strictEqual(calls, 0);
 
     const unknownRepo = await handlers.get('git:run')(
@@ -180,6 +264,7 @@ async function testGitAndIpcBoundary(tmp) {
     assert.strictEqual(calls, 1);
   } finally {
     gitSvc.runUserGit = originalRun;
+    gitSvc.testRemote = originalTestRemote;
     try { require('../src/main/lock-service').dispose(); } catch { /* no worker was started */ }
   }
 }

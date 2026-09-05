@@ -34,6 +34,7 @@
  */
 
 const fs = require('fs');
+const { readBytes, appendLines, primeLines } = require('./usage-file-read');
 const os = require('os');
 const path = require('path');
 
@@ -215,28 +216,9 @@ function addLines(rec, text) {
  * here is 121 MB and only the last day or two of it is ever in the window. Transcripts are
  * append-only and in time order, so walking back from the end reads the window and stops.
  */
-function primeBackwards(fd, rec, size, cutoff) {
-  let end = size;
-  let carry = Buffer.alloc(0);
-  while (end > 0) {
-    const start = Math.max(0, end - CHUNK);
-    const buf = Buffer.allocUnsafe(end - start);
-    fs.readSync(fd, buf, 0, buf.length, start);
-    // Away from the file start, the chunk opens mid-line. Carry that fragment backwards and
-    // prepend the preceding chunk until the complete line arrives. Merely moving `end` to
-    // the first newline can make no progress when one JSONL record is larger than CHUNK.
-    const joined = carry.length ? Buffer.concat([buf, carry]) : buf;
-    let textBuf = joined;
-    if (start > 0) {
-      const nl = buf.indexOf(0x0A);
-      if (nl < 0) { carry = joined; end = start; continue; }
-      textBuf = joined.subarray(nl + 1);
-      carry = buf.subarray(0, nl + 1);
-    }
-    const oldest = addLines(rec, textBuf.toString('utf8'));
-    end = start;
-    if (oldest < cutoff) break;
-  }
+function primeBackwards(fd, rec, size, cutoff, deadline) {
+  return primeLines(fd, rec, size, { chunkBytes: CHUNK, cutoff, deadline,
+    accept: (text) => addLines(rec, text) });
 }
 
 /**
@@ -245,7 +227,7 @@ function primeBackwards(fd, rec, size, cutoff) {
  * Truncation or replacement (size smaller than remembered) restarts that file rather than
  * trusting an offset into content that is no longer there.
  */
-function readTail(file, dir, cutoff) {
+function readTail(file, dir, cutoff, deadline) {
   let st;
   try { st = fs.statSync(file); } catch { return; }
   let rec = seen.get(file);
@@ -254,28 +236,18 @@ function readTail(file, dir, cutoff) {
   // be rebuilt; otherwise the newly included part remains invisible until app restart.
   const expanded = rec && Number.isFinite(rec.cutoff) && cutoff < rec.cutoff;
   const fresh = !rec || st.size < rec.size || expanded;
-  if (fresh) rec = { size: 0, dir, cutoff, buckets: new Map(), ids: new Set(), idOrder: [], idCursor: 0 };
-  if (!fresh && st.size === rec.size) { rememberSeen(file, rec); return; }
+  if (fresh) rec = { size: st.size, back: st.size, backAtEof: st.size > 0,
+    dir, cutoff, buckets: new Map(), ids: new Set(), idOrder: [], idCursor: 0 };
+  if (!fresh && st.size === rec.size && !rec.back) { rememberSeen(file, rec); return; }
 
   try {
     const fd = fs.openSync(file, 'r');
     try {
-      if (fresh) {
-        primeBackwards(fd, rec, st.size, cutoff);
-        rec.size = st.size;
-      } else {
-        const len = st.size - rec.size;
-        const buf = Buffer.allocUnsafe(len);
-        fs.readSync(fd, buf, 0, len, rec.size);
-        const text = buf.toString('utf8');
-        // A tail can begin mid-line when the previous read stopped at a partial write; that
-        // line is skipped rather than guessed at, and the offset set to the last newline.
-        const lastNl = text.lastIndexOf('\n');
-        if (lastNl >= 0) {
-          addLines(rec, text.slice(0, lastNl));
-          rec.size += Buffer.byteLength(text.slice(0, lastNl + 1), 'utf8');
-        }
+      if (rec.back) rec.back = primeBackwards(fd, rec, rec.back, cutoff, deadline);
+      if (!rec.backAtEof && st.size > rec.size) {
+        appendLines(fd, rec, st.size, (line) => addLines(rec, line));
       }
+      rec.pendingAppend = rec.size < st.size;
     } finally { fs.closeSync(fd); }
   } catch { return; }
   for (const slot of [...rec.buckets.keys()]) {
@@ -294,6 +266,7 @@ function readTail(file, dir, cutoff) {
  */
 function scanRepo(dirs, now, cutoff) {
   const read = [];
+  const deadline = Date.now() + 400;
   for (const dir of dirs) {
     let files = [];
     try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
@@ -310,7 +283,8 @@ function scanRepo(dirs, now, cutoff) {
         promptCache.delete(full);
         continue;
       }
-      readTail(full, dir, cutoff);
+      if (Date.now() > deadline && !seen.has(full)) { read.partial = true; continue; }
+      readTail(full, dir, cutoff, deadline);
       read.push(full);
     }
   }
@@ -384,7 +358,11 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   // `files` is reported so the interface can say "Claude Code is here, but has never been used
   // on this repository" instead of vanishing and looking broken.
   weigh(week); weigh(five);
-  return { ok: true, week, five, files, prompts: recentPrompts(mine, 3),
+  const partial = !!read.partial || mine.some((file) => {
+    const rec = seen.get(file);
+    return !!(rec && (rec.back || rec.pendingAppend));
+  });
+  return { ok: true, week, five, files, partial, prompts: recentPrompts(mine, 3),
     searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
 }
 
@@ -447,8 +425,7 @@ function promptTurnsForFile(file, st) {
     const fd = fs.openSync(file, 'r');
     try {
       const start = Math.max(0, st.size - PROMPT_TAIL);
-      const buf = Buffer.allocUnsafe(st.size - start);
-      fs.readSync(fd, buf, 0, buf.length, start);
+      const buf = readBytes(fd, st.size - start, start);
       text = buf.toString('utf8');
       if (start > 0) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
     } finally { fs.closeSync(fd); }

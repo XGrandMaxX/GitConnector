@@ -14,7 +14,7 @@ const conflictForecast = require('./conflict-forecast');
 const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
-const { registeredRepo, validateUserGitArgv } = require('./ipc-security');
+const { registeredRepo, validateUserGitArgv, validateGitPayload } = require('./ipc-security');
 
 /**
  * How many index-mutating git commands are running right now.
@@ -121,10 +121,14 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     ipcMain.handle(channel, async (evt, payload = {}) => {
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
-        if (payload && Object.prototype.hasOwnProperty.call(payload, 'repo') &&
-            !registeredRepo(repoManager, payload.repo)) {
-          throw new Error('IPC request rejected: repository is not saved in GitConnector');
+        if (/^(?:repo|git|hidden|hooks|lock):/.test(channel) ||
+            (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
+          const saved = registeredRepo(repoManager, payload && payload.repo);
+          if (!saved) throw new Error('IPC request rejected: repository is not saved in GitConnector');
+          // Aliases of a saved repository share its cache keys and mutation gate.
+          payload = { ...payload, repo: saved };
         }
+        validateGitPayload(channel, payload);
         return { ok: true, data: await fn(payload) };
       } catch (err) {
         const failure = { ok: false, error: err && err.message ? err.message : String(err) };
@@ -303,23 +307,38 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
 
   // ---- one-shot overview for the Changes view ----------------------------
   handle('repo:overview', async ({ repo }) => {
-    const [gitOverview, gone, locks, coordination, refsSig] = await Promise.all([
+    // Start dependent reads as soon as their own input is ready. A slow Unity index
+    // walk must not hold the cheap ref count or the independent incoming-file check.
+    const refsPromise = gitSvc.refsSignature(repo);
+    const coordinationPromise = LockService.summary(repo);
+    const countPromise = refsPromise.then(async (refsSig) => {
+      const cachedCount = commitCountCache.get(repo);
+      return cachedCount && cachedCount.refsSig === refsSig
+        ? cachedCount.count
+        : rememberCommitCount(repo, refsSig, await gitSvc.commitCount(repo));
+    });
+    const stalePromise = coordinationPromise.then((coordination) => {
+      if (!coordination || !coordination.integrationBranch) return [];
+      return gitSvc.upstreamStale(repo, {
+        remote: coordination.remote || 'origin',
+        integrationBranch: coordination.integrationBranch,
+      }).catch(() => []);
+    });
+    const [gitOverview, gone, locks, coordination, refsSig, commitCount, stale] = await Promise.all([
       gitSvc.statusAndBranch(repo),
       hiddenSet(repo),
       LockService.lockMap(repo),
-      LockService.summary(repo),
+      coordinationPromise,
       // One line naming every branch and its tip. The sidebar only needs redrawing when
       // this changes; the poll can compare it and skip the multi-command branches() read
       // otherwise - which is why a deleted branch lingered in the list until the next
       // manual action instead of vanishing on the next tick.
-      gitSvc.refsSignature(repo),
+      refsPromise,
+      countPromise,
+      stalePromise,
     ]);
     const branch = gitOverview.branch;
     const status = filterStatus(gitOverview.status, gone);
-    const cachedCount = commitCountCache.get(repo);
-    const commitCount = cachedCount && cachedCount.refsSig === refsSig
-      ? cachedCount.count
-      : rememberCommitCount(repo, refsSig, await gitSvc.commitCount(repo));
     // A branch that tracks nothing has no "behind" of its own, so the Pull badge stayed
     // empty while the shared branch moved on - and the first word about it was a push
     // being refused. Measure against the shared branch instead, and say which one it is.
@@ -334,17 +353,6 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
           .aheadBehind(repo, `${remote}/${coordination.integrationBranch}`)
           .catch(() => null);
       }
-    }
-    // Files the shared branch has moved on without us. Not a lock - nobody is holding
-    // them - so it cannot ride in the lock map; it is a property of this checkout.
-    let stale = [];
-    if (coordination && coordination.integrationBranch) {
-      stale = await gitSvc
-        .upstreamStale(repo, {
-          remote: coordination.remote || 'origin',
-          integrationBranch: coordination.integrationBranch,
-        })
-        .catch(() => []);
     }
     return {
       branch, status, locks, coordination, commitCount, refsSig, stale,
@@ -766,11 +774,11 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   handleMut('lock:clearRemoteMove', ({ repo }) => LockService.clearRemoteMove(repo));
 
   // ---- Claude Code integration ------------------------------------------
-  handle('claude:status', () => claudeSetup.status());
+  handle('claude:status', () => claudeSetup.statusAsync());
   handle('claude:install', () => claudeSetup.install());
   handle('claude:uninstall', () => claudeSetup.uninstall());
   // Every agent on the machine, so the setup gate can offer each one and both can be on.
-  handle('agents:status', () => require('./agent-setup').statusAll());
+  handle('agents:status', () => require('./agent-setup').statusAllAsync());
   handle('agents:install', ({ id }) => require('./agent-setup').installFor(id));
   handle('agents:uninstall', ({ id }) => require('./agent-setup').uninstallFor(id));
 }

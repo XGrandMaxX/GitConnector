@@ -457,9 +457,13 @@ function showLogTab(on) {
   if (on) renderEventLog();
 }
 function esc(s) {
-  return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  // Repository paths, authors and lock owners appear in both text AND quoted attributes.
+  // Escaping angle brackets alone lets a quote terminate title/data/value attributes.
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
 }
-const codeClass = (c) => (/[MADR]/.test(c) ? c : 'U');
+const codeClass = (c) => (/^[MADR]$/.test(c) ? c : 'U');
 /** How many line ranges are worth reading before the row stops being a row. */
 const REGIONS_SHOWN = 10;
 
@@ -471,9 +475,13 @@ const REGIONS_SHOWN = 10;
  * answer that as well as forty do. The rest is one more word.
  */
 function fmtRegions(regions, limit = REGIONS_SHOWN) {
-  const all = (regions || []).map((r) => (r.e >= 1e9 ? 'whole' : r.s === r.e ? `${r.s}` : `${r.s}-${r.e}`));
-  if (all.length <= limit) return all.join(', ');
-  return `${all.slice(0, limit).join(', ')} etc.`;
+  const list = Array.isArray(regions) ? regions : [];
+  const shown = list.slice(0, Math.min(50, Math.max(0, limit)));
+  const all = shown.map((r) => {
+    if (!r || !Number.isSafeInteger(r.s) || !Number.isSafeInteger(r.e)) return '?';
+    return r.e >= 1e9 ? 'whole' : r.s === r.e ? `${r.s}` : `${r.s}-${r.e}`;
+  });
+  return all.join(', ') + (list.length > shown.length ? ' etc.' : '');
 }
 
 /** Every range, for the tooltip - the full answer stays one hover away. */
@@ -490,7 +498,8 @@ function fmtRegionsFull(regions) {
  * much of it. Both fit in "29-232 (12)". The list itself is a hover away and unabridged.
  */
 function fmtRegionsShort(regions) {
-  const list = (regions || []).filter((r) => r && typeof r.s === 'number');
+  const list = (Array.isArray(regions) ? regions : [])
+    .filter((r) => r && Number.isSafeInteger(r.s) && Number.isSafeInteger(r.e));
   if (!list.length) return '';
   if (list.some((r) => r.e >= 1e9)) return 'whole';
   if (list.length === 1) return list[0].s === list[0].e ? `${list[0].s}` : `${list[0].s}-${list[0].e}`;
@@ -1081,6 +1090,27 @@ function resetToEmpty() {
   cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
   state.repo = null;
+  stopCoordSync();
+  clearFilePreview();
+  clearCommitDetail();
+  state.overview = null;
+  state.branches = null;
+  state.commits = [];
+  state.graph = null;
+  state.selectedCommit = null;
+  state.tabFiles = null;
+  state.tabDrawn = null;
+  state.tree = null;
+  state.treeFile = null;
+  state.treeOpen.clear();
+  changeRowIndex.clear();
+  previousChangeRows = null;
+  clearTimeout(dirClickTimer);
+  dirClickTimer = null;
+  closedDirs.staged.clear(); closedDirs.unstaged.clear();
+  for (const id of ['list-staged', 'list-unstaged', 'commit-rows']) {
+    const list = $(id); if (list) list.replaceChildren();
+  }
   window.api.setActiveRepo(null);
   $('sidebar').classList.add('hidden');
   $('split-sidebar').classList.add('hidden');
@@ -1131,6 +1161,15 @@ function dropRepoCaches(repo) {
   if (typeof historyLoadedLimit !== 'undefined') historyLoadedLimit.delete(repo);
   if (typeof historyJobs !== 'undefined') historyJobs.delete(repo);
   if (typeof historyJobLimits !== 'undefined') historyJobLimits.delete(repo);
+  if (typeof subjectCache !== 'undefined') subjectCache.delete(repo);
+  if (typeof subjectJobs !== 'undefined') subjectJobs.delete(repo);
+  const avatarPrefix = String(repo || '') + '\0';
+  for (const key of avatarCache.keys()) {
+    if (!key.startsWith(avatarPrefix)) continue;
+    avatarCacheChars -= avatarCache.get(key).length;
+    avatarCache.delete(key);
+  }
+  for (const key of avatarAsked.keys()) if (key.startsWith(avatarPrefix)) avatarAsked.delete(key);
 }
 
 function repositoryAccessDenied(overview = state.overview) {
@@ -1144,6 +1183,7 @@ async function selectRepo(r) {
   // interleave two loads, and the slower one would overwrite the newer one's data -
   // which looked like "the tab did not respond".
   const seq = ++switchSeq;
+  clearFilePreview();
   state.repo = r.path;
   const cached = repoModels.get(r.path);
   // Never let a transient first read for repo B reuse repo A's overview. The per-repo
@@ -3281,7 +3321,8 @@ function reportStageBlocked(res) {
 
 // ---- Changes -------------------------------------------------------------
 function lockFor(file) {
-  return (state.overview && state.overview.locks && state.overview.locks[file]) || null;
+  const locks = state.overview && state.overview.locks;
+  return locks && Object.hasOwn(locks, file) ? locks[file] : null;
 }
 /**
  * Has the shared branch moved this file on without us?
@@ -3331,7 +3372,8 @@ function fileKind(name) {
   // A Unity .meta describes the file beside it, so it reads better as that file's
   // companion than as a document of its own.
   const base = n.endsWith('.meta') ? n.slice(0, -5) : n;
-  return EXT_KIND[base.split('.').pop()] || 'file';
+  const ext = base.split('.').pop();
+  return Object.hasOwn(EXT_KIND, ext) ? EXT_KIND[ext] : 'file';
 }
 
 /** Status letter -> what actually happened, for the badge's tooltip. */
@@ -3473,14 +3515,33 @@ function renderChangeTree(ul, items, staged) {
 // Rebuilding a large Unity change tree already visits every row once. Index it during that
 // pass so move feedback can find N moved files in O(N), without querying and filtering the
 // entire destination DOM after it has been attached.
-const changeRowIndex = new Map();
+let changeRowIndex = new Map();
+let previousChangeRows = null;
 const changeRowKey = (path, staged) => (staged ? 's:' : 'u:') + path;
 
 function fileRow(f, staged, depth = 0, nested = false) {
   const code = typeof f === 'string' ? '?' : f.code;
   const p = typeof f === 'string' ? f : f.path;
   const name = (typeof f === 'object' && f.name) || p.split('/').pop();
+  const lock = lockFor(p);
+  const coordination = (state.overview && state.overview.coordination) || {};
+  // Staging one file does not change the other thousands of rows. Reuse their DOM and
+  // event handlers while keeping every input to their visible state in the fingerprint.
+  // The previous index exists only during this synchronous paint; removed/collapsed rows
+  // and their handlers are not retained as a historical DOM cache.
+  const key = changeRowKey(p, staged);
+  const fingerprint = JSON.stringify([
+    state.repo, name, code, f && f.from, f && f.untracked, depth, nested, lock,
+    isStale(p), coordination.remote, coordination.integrationBranch, window.i18n.getLanguage(),
+  ]);
+  const old = previousChangeRows && previousChangeRows.get(key);
+  if (old && old._changeFingerprint === fingerprint) {
+    old.classList.toggle('selected', isPicked(p, staged));
+    changeRowIndex.set(key, old);
+    return old;
+  }
   const li = document.createElement('li');
+  li._changeFingerprint = fingerprint;
   const indent = 6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0);
   li.style.paddingLeft = (indent + (nested ? META_INSET : 0)) + 'px';
   if (nested) {
@@ -3489,7 +3550,6 @@ function fileRow(f, staged, depth = 0, nested = false) {
     li.classList.add('metarow');
     li.style.setProperty('--elbow', (indent + 4) + 'px');
   }
-  const lock = lockFor(p);
   let lockHtml = '';
   if (lock && lock.state) {
     const tip = esc(lock.owner || '') + ' · ' + esc(lock.branch || '') +
@@ -3510,7 +3570,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
       const label = lock.granted
         ? '🟢 ' + t('lock.yourTurn')
         : (lite ? '✎ ' + t('lock.you') : '🔒 ' + t('lock.you'));
-      const wait = lock.waiters ? ' · ' + lock.waiters + ' ' + t('lock.waiting') : '';
+      const wait = lock.waiters ? ' · ' + esc(lock.waiters) + ' ' + esc(t('lock.waiting')) : '';
       const cls = lock.granted ? 'granted' : lite ? 'self lite' : 'self';
       const kindTip = lite ? t('lock.liteTipSelf') : t('lock.fullTipSelf');
       lockHtml = '<span class="lockbadge ' + cls + '" title="' + tip + ' - ' + esc(kindTip) + '">' +
@@ -3520,7 +3580,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
       lockHtml = '<span class="lockbadge lines" title="' + tip + ' - ' + esc(t('lock.liteTipOther')) + '">✎ ' +
         esc(lock.owner) + (where ? ' · ' + where : '') + '</span>';
     } else if (lock.state === 'busy') {
-      const pos = lock.queued ? ' · #' + lock.queuePos : '';
+      const pos = lock.queued ? ' · #' + esc(lock.queuePos) : '';
       lockHtml = '<span class="lockbadge busy' + (lock.queued ? ' queued' : '') + '" title="' + tip + ' - ' + esc(t('lock.fullTipOther')) + '">🔒 ' + esc(lock.owner) + pos + '</span>';
     } else if (lock.state === 'stale') {
       lockHtml = '<span class="lockbadge stale" title="' + tip + '">⚠ stale</span>';
@@ -3749,10 +3809,10 @@ function renderChanges() {
   const { status } = state.overview;
   const stagedList = $('list-staged');
   const unstaged = $('list-unstaged');
-  changeRowIndex.clear();
+  previousChangeRows = changeRowIndex;
+  changeRowIndex = new Map();
   const stagedTree = document.createDocumentFragment();
   const unstagedTree = document.createDocumentFragment();
-  renderChangeTree(stagedTree, status.staged.map(asItem), true);
   const changed = [
     ...status.unstaged,
     ...status.conflicted.map((p) => ({ path: p, code: 'U' })),
@@ -3761,7 +3821,12 @@ function renderChanges() {
     // and it rendered as an unstyled grey glyph next to properly coloured M and D rows.
     ...status.untracked.map((p) => ({ path: p, code: 'A', untracked: true })),
   ];
-  renderChangeTree(unstagedTree, changed.map(asItem), false);
+  try {
+    renderChangeTree(stagedTree, status.staged.map(asItem), true);
+    renderChangeTree(unstagedTree, changed.map(asItem), false);
+  } finally {
+    previousChangeRows = null;
+  }
   // Attach each complete tree once. Appending thousands of rows to a live list one by one
   // repeatedly dirtied style/layout and made the refresh dominate a quick git add/reset.
   stagedList.replaceChildren(stagedTree);
@@ -3823,6 +3888,7 @@ function clearFilePreview() {
   // This helper is called by status refreshes, Discard Undo and conflict actions. None of
   // those owns a typed editor buffer, so they may never erase it as a side effect.
   if (fileEditorState.open && (fileEditorState.dirty || fileEditorState.saving)) return false;
+  fileSelectionSeq++;
   cancelSymbolNavigation();
   state.selected = null;
   shownDiffSig = null;
@@ -3960,7 +4026,8 @@ async function rowAction(action, file, opts = {}) {
       const repo = state.repo;
       const res = await invoke('git:discard', { repo, files });
       if (res && res.ok === false) {
-        toast(res.stderr || res.error || 'discard failed', 'err');
+        toast(res.code === 'UNDO_MANIFEST_TOO_LARGE' ? t('discard.tooLarge') :
+          res.stderr || res.error || 'discard failed', 'err');
         return;
       }
       showDiscardUndo(repo, res, files.length);
@@ -4006,26 +4073,30 @@ function fmtBytes(n) {
  * why the same picture appeared twice, one under the other. Only the newest may paint.
  */
 let previewSeq = 0;
+let fileSelectionSeq = 0;
 // What the pane is showing now, and the file it was made from. Staging a file does not
 // change one byte of it, but the refresh that follows asked for the whole thing again -
 // read, base64-encoded, and pushed across to the renderer. On a 46 MB sound that is 286 ms
 // of doing nothing, twice, for a click that moves a row from one list to the other. That is
 // what "audio files are slow to stage" was.
-let painted = null; // { file, size, mtimeMs }
+let painted = null; // { repo, file, size, mtimeMs }
 
 async function previewBinary(file) {
+  const repo = state.repo;
   const ext = file.toLowerCase().split('.').pop();
-  const mime = PREVIEW_MIME[ext];
+  const mime = Object.hasOwn(PREVIEW_MIME, ext) ? PREVIEW_MIME[ext] : '';
   const pane = $('diff');
   if (!mime) return false;
   // Ask the cheap question first: a stat is free, and if nothing moved the picture already
   // on screen is the right one. Keyed on size AND mtime, so a file that really did change -
   // re-imported audio, an edited sprite - still repaints.
-  if (painted && painted.file === file) {
-    const st = await invoke('app:readFile', { path: absPath(file), statOnly: true }).catch(() => null);
-    if (st && st.ok && st.size === painted.size && st.mtimeMs === painted.mtimeMs) return true;
-  }
   const seq = ++previewSeq;
+  const previous = painted;
+  if (previous && previous.repo === repo && previous.file === file) {
+    const st = await invoke('app:readFile', { path: absPath(file), statOnly: true }).catch(() => null);
+    if (repo !== state.repo || seq !== previewSeq) return true;
+    if (st && st.ok && st.size === previous.size && st.mtimeMs === previous.mtimeMs) return true;
+  }
   painted = null; // whatever was there is about to be replaced
   pane.textContent = '';
   // A deleted file is not on disk. Reading it from HEAD shows the version being removed,
@@ -4033,13 +4104,14 @@ async function previewBinary(file) {
   // deciding whether to delete THAT picture. Asking the filesystem for it produced an
   // ENOENT toast and an empty pane.
   let r = await invoke('app:readFile', { path: absPath(file) }).catch(() => null);
+  if (repo !== state.repo || seq !== previewSeq) return true;
   let deleted = false;
   if (!r || !r.ok) {
-    const fromHead = await invoke('git:blobBase64', { repo: state.repo, rev: 'HEAD', file }).catch(() => null);
+    const fromHead = await invoke('git:blobBase64', { repo, rev: 'HEAD', file }).catch(() => null);
     if (fromHead && fromHead.ok) { r = fromHead; deleted = true; }
   }
   if (!r || !r.ok) {
-    if (seq !== previewSeq) return true;
+    if (repo !== state.repo || seq !== previewSeq) return true;
     // Centred, with the file's own icon and name. A line of grey text in the top-left
     // corner of an empty pane reads as something having gone wrong; this is the app
     // saying it chose not to load 65 MB, which is a different message.
@@ -4054,6 +4126,7 @@ async function previewBinary(file) {
       '</div>';
     return true;
   }
+  if (repo !== state.repo || seq !== previewSeq) return true;
   const src = `data:${mime};base64,${r.base64}`;
   const wrap = document.createElement('div');
   wrap.className = 'preview';
@@ -4084,12 +4157,12 @@ async function previewBinary(file) {
   }
   wrap.appendChild(meta);
   // A newer selection started while this one was reading: the pane is its, not ours.
-  if (seq !== previewSeq) return true;
+  if (repo !== state.repo || seq !== previewSeq) return true;
   pane.textContent = '';
   pane.appendChild(wrap);
   // Remember what this was made from, so the next refresh can skip it. Not for a file read
   // out of HEAD: there is no working copy to compare a stat against.
-  painted = deleted ? null : { file, size: r.size, mtimeMs: r.mtimeMs };
+  painted = deleted ? null : { repo, file, size: r.size, mtimeMs: r.mtimeMs };
   return true;
 }
 
@@ -4607,12 +4680,13 @@ function updateDiffModeBtn() {
  * the folder instead. Below it, the wait is a moment, and the placeholder covers it.
  */
 async function renderFullFile(file, staged) {
+  const repo = state.repo, selection = state.selected;
   const pane = $('diff');
   pane.innerHTML = '<div class="bin-note centred"><div class="bd-title">' +
     esc(t('diff.loadingFull')) + '</div></div>';
-  const d = await invoke('git:fullFile', { repo: state.repo, file, staged }).catch(() => null);
+  const d = await invoke('git:fullFile', { repo, file, staged }).catch(() => null);
   // A slow answer must not paint over whatever the user selected meanwhile.
-  if (!state.selected || state.selected.file !== file || state.selected.staged !== staged) return;
+  if (repo !== state.repo || selection !== state.selected || !selection || selection.file !== file || selection.staged !== staged) return;
   if (!d) { pane.textContent = ''; return; }
   if (d.refused) {
     pane.innerHTML = '';
@@ -4644,9 +4718,11 @@ async function renderFullFile(file, staged) {
  * what actually differs instead of from the file name.
  */
 async function renderConflictPane(file) {
+  const repo = state.repo, selection = state.selected;
   const pane = $('diff');
   pane.innerHTML = '';
-  const info = await invoke('git:conflictInfo', { repo: state.repo, file }).catch(() => null);
+  const info = await invoke('git:conflictInfo', { repo, file }).catch(() => null);
+  if (repo !== state.repo || selection !== state.selected) return;
   if (!info || !info.ok) { pane.textContent = t('conflict.gone'); return; }
 
   const box = document.createElement('div');
@@ -4673,8 +4749,10 @@ async function renderConflictPane(file) {
       // rewritten - so it is confirmed, naming which side is being kept.
       const label = which === 'mine' ? t('conflict.mine') : t('conflict.server');
       if (!(await confirmDialog(t('conflict.confirm', { side: label, file }), { danger: true }))) return;
-      const r = await invoke('git:resolveConflict', { repo: state.repo, file, side: which });
+      if (repo !== state.repo || selection !== state.selected) return;
+      const r = await invoke('git:resolveConflict', { repo, file, side: which });
       if (!r || r.ok === false) { toast((r && r.error) || t('conflict.failed'), 'err'); return; }
+      if (repo !== state.repo || selection !== state.selected) return;
       toast(t('conflict.resolved', { side: label }), 'ok');
       clearFilePreview();
       await refreshActive();
@@ -4696,7 +4774,9 @@ async function renderConflictPane(file) {
 
 async function selectFile(file, staged, keep) {
   const repo = state.repo;
+  const selectionSeq = ++fileSelectionSeq;
   if (!(await mayLeaveFileEditor(file, repo))) {
+    if (selectionSeq !== fileSelectionSeq || repo !== state.repo) return false;
     // pickFile() updates the multi-selection before the async leave check. Put the visible
     // selection back on the buffer that stayed open when the user chose Cancel.
     clearPicked();
@@ -4704,6 +4784,7 @@ async function selectFile(file, staged, keep) {
     renderChanges();
     return false;
   }
+  if (selectionSeq !== fileSelectionSeq || repo !== state.repo) return false;
   state.selected = { file, staged };
   // Record what is now on screen, so the poll's renderChanges leaves it alone until this
   // file's own status changes. Set here rather than only in renderChanges so a click and a
@@ -4728,11 +4809,12 @@ async function selectFile(file, staged, keep) {
   const conflicted = (state.overview && state.overview.status.conflicted) || [];
   if (conflicted.includes(file)) return renderConflictPane(file);
   if (await previewBinary(file)) return;
+  if (selectionSeq !== fileSelectionSeq || repo !== state.repo) return;
   // Untracked files aside: their ordinary view is already the whole file.
   const isUntrackedRow = !staged && (state.overview && state.overview.status.untracked || []).includes(file);
   if (diffFullMode && !isUntrackedRow) return renderFullFile(file, staged);
   const d = await invoke('git:diff', { repo, file, staged });
-  if (repo !== state.repo || !state.selected || state.selected.file !== file || state.selected.staged !== staged) return;
+  if (selectionSeq !== fileSelectionSeq || repo !== state.repo || !state.selected || state.selected.file !== file || state.selected.staged !== staged) return;
   // Too big to be worth drawing unasked. A Unity .asset with a texture inside it is
   // megabytes of "0000000..." - not an answer to "what changed here", just a slower way
   // of not answering. Offered rather than imposed: the button is there for the rare
@@ -4750,8 +4832,8 @@ async function selectFile(file, staged, keep) {
     btn.onclick = async () => {
       btn.disabled = true;
       btn.textContent = 'Loading…';
-      const whole = await invoke('git:diff', { repo: state.repo, file, staged, full: true }).catch(() => null);
-      if (whole) renderDiff(pane, whole.text, null);
+      const whole = await invoke('git:diff', { repo, file, staged, full: true }).catch(() => null);
+      if (whole && selectionSeq === fileSelectionSeq && repo === state.repo) renderDiff(pane, whole.text, null);
     };
     box.appendChild(btn);
     pane.appendChild(box);
@@ -4765,7 +4847,7 @@ async function selectFile(file, staged, keep) {
     : {
         label: t(staged ? 'diff.unstageHunk' : 'diff.stageHunk'),
         i18nKey: staged ? 'diff.unstageHunk' : 'diff.stageHunk',
-        fn: (i) => applyHunk(file, staged, i),
+        fn: (i) => applyHunk(file, staged, i, repo),
         lineSelection,
       };
   // Only somebody ELSE's claim is worth drawing here: our own lines are not a collision.
@@ -4983,11 +5065,39 @@ async function applyHunk(file, staged, idx, targetRepo = state.repo) {
 
 // ---- Diff ----------------------------------------------------------------
 const DIFF_LINE_CAP = 4000;
+const DIFF_MAX_LINE_CHARS = 20000;
+const DIFF_MAX_STYLED_TOKENS = 40000;
+/** Count omitted lines without allocating an array for every newline of a generated file. */
+function previewLines(text, limit = DIFF_LINE_CAP) {
+  const source = String(text);
+  const lines = [];
+  let start = 0, end, count = 0;
+  do {
+    end = source.indexOf('\n', start);
+    if (count < limit) lines.push(source.slice(start, end < 0 ? source.length : end));
+    count++;
+    start = end + 1;
+  } while (end >= 0);
+  return { lines, omitted: Math.max(0, count - lines.length) };
+}
+
+function diffCodeTokens(line, lang, budget) {
+  // Generated/minified lines remain completely readable/copyable, but cannot create a
+  // DOM node per token. Normal source keeps its colouring and Ctrl+click method markers.
+  if (line.length > DIFF_MAX_LINE_CHARS || (budget && budget.styled >= DIFF_MAX_STYLED_TOKENS)) {
+    return [{ t: '', s: line }];
+  }
+  const tokens = tokenize(line, lang, {
+    maxTokens: 4000,
+    maxStyled: Math.min(2000, DIFF_MAX_STYLED_TOKENS - (budget ? budget.styled : 0)),
+  });
+  if (budget) budget.styled += tokens.styledCount;
+  return tokens;
+}
 /** File contents, NOT a diff: no +/- colouring, and honest wording when truncated. */
 function renderPlain(container, text) {
   container.innerHTML = '';
-  const all = String(text).split('\n');
-  const lines = all.length > DIFF_LINE_CAP ? all.slice(0, DIFF_LINE_CAP) : all;
+  const { lines, omitted } = previewLines(text);
   const frag = document.createDocumentFragment();
   for (const line of lines) {
     const span = document.createElement('span');
@@ -4995,10 +5105,10 @@ function renderPlain(container, text) {
     span.textContent = line || ' ';
     frag.appendChild(span);
   }
-  if (all.length > lines.length) {
+  if (omitted) {
     const more = document.createElement('span');
     more.className = 'ln meta';
-    more.textContent = `… ${all.length - lines.length} more lines not shown (file too long to display)`;
+    more.textContent = t('preview.omittedLines', { n: omitted });
     frag.appendChild(more);
   }
   container.appendChild(frag);
@@ -5212,20 +5322,20 @@ function tokenize(line, lang, limits = null) {
 }
 
 /** The same colouring as HTML, for the places that build their markup as a string. */
-function codeHtml(line, lang) {
+function codeHtml(line, lang, budget = null) {
   if (!lang) return esc(line == null ? '' : line);
-  return tokenize(String(line == null ? '' : line), lang)
+  return diffCodeTokens(String(line == null ? '' : line), lang, budget)
     .map((tk) => (tk.t ? `<span class="tk-${tk.t}">${esc(tk.s)}</span>` : esc(tk.s)))
     .join('');
 }
 
 /** Paint one diff line into `el`, keeping its +/- prefix out of the colouring. */
-function paintCode(el, line, lang) {
+function paintCode(el, line, lang, budget = null) {
   if (!lang || !line) { el.textContent = line || ' '; return; }
   const head = /^[-+ ]/.test(line) ? line[0] : '';
   const body = head ? line.slice(1) : line;
   if (head) el.appendChild(document.createTextNode(head));
-  for (const tk of tokenize(body, lang)) {
+  for (const tk of diffCodeTokens(body, lang, budget)) {
     if (!tk.t) { el.appendChild(document.createTextNode(tk.s)); continue; }
     const s = document.createElement('span');
     s.className = 'tk-' + tk.t;
@@ -5500,8 +5610,8 @@ function renderDiff(container, text, hunkAction, claim) {
   let hunkBodyIdx = -1;
   // One <span> per line with no ceiling: a regenerated Unity scene or a vendored bundle
   // is tens of thousands of lines, and building that synchronously locks the window.
-  const all = text.split('\n');
-  const lines = all.length > DIFF_LINE_CAP ? all.slice(0, DIFF_LINE_CAP) : all;
+  const { lines, omitted } = previewLines(text);
+  const syntaxBudget = { styled: 0 };
   // Line numbers, both sides, the way every other git client shows them: the old file on
   // the left, the new one beside it. A hunk header carries where it starts, so the
   // counters are read from it and stepped per line - deletions advance only the old
@@ -5583,14 +5693,14 @@ function renderDiff(container, text, hunkAction, claim) {
     const body = document.createElement('span');
     body.className = 'lc';
     if (meta || !lang) body.textContent = line || ' ';
-    else paintCode(body, line, lang);
+    else paintCode(body, line, lang, syntaxBudget);
     span.appendChild(body);
     frag.appendChild(span);
   }
-  if (all.length > lines.length) {
+  if (omitted) {
     const more = document.createElement('span');
     more.className = 'ln meta';
-    more.textContent = `… ${all.length - lines.length} more lines not shown (diff too large to render)`;
+    more.textContent = t('preview.omittedLines', { n: omitted });
     frag.appendChild(more);
   }
   // Said once, at the top, where it is read before the scrolling starts. A marked line is
@@ -5605,7 +5715,7 @@ function renderDiff(container, text, hunkAction, claim) {
     container.appendChild(warn);
   }
   container.appendChild(frag);
-  return { shown: lines.length, total: all.length, clashes };
+  return { shown: lines.length, total: lines.length + omitted, clashes };
 }
 
 // ---- Commit --------------------------------------------------------------
@@ -5733,31 +5843,63 @@ function hashHue(s) {
  * afterwards and replace it in place. Anyone without one - or on a machine with no way to
  * reach GitLab - simply keeps the initial.
  */
-const avatarCache = new Map(); // lowercased email -> data: URI
-const avatarAsked = new Set();
+const avatarCache = new Map(); // repo + lowercased email -> data: URI
+const avatarAsked = new Map(); // bounded negative cache; a temporary failure may be retried
+const MAX_AVATAR_ENTRIES = 256;
+const MAX_AVATAR_CACHE_CHARS = 4 * 1024 * 1024;
+const AVATAR_RETRY_MS = 5 * 60 * 1000;
+let avatarCacheChars = 0;
+const avatarKey = (email, repo = state.repo) => String(repo || '') + '\0' + email;
+
+function rememberAvatar(email, uri, repo = state.repo) {
+  // Only raster data returned by the image service belongs in a renderer <img>. Enforce
+  // the boundary again here so future providers cannot add network/file/SVG image loads.
+  if (typeof uri !== 'string' || uri.length > 384 * 1024 ||
+      !/^data:image\/(?:png|jpeg|gif|webp|bmp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(uri)) return false;
+  const key = avatarKey(email, repo);
+  avatarCacheChars -= (avatarCache.get(key) || '').length;
+  avatarCache.delete(key);
+  avatarCache.set(key, uri);
+  avatarCacheChars += uri.length;
+  while (avatarCache.size > MAX_AVATAR_ENTRIES || avatarCacheChars > MAX_AVATAR_CACHE_CHARS) {
+    const oldest = avatarCache.keys().next().value;
+    avatarCacheChars -= avatarCache.get(oldest).length;
+    avatarCache.delete(oldest);
+  }
+  return true;
+}
 
 function avatarHTML(author, email) {
   const key = String(email || '').trim().toLowerCase();
   const color = AVATAR_COLORS[hashHue(author || '?') % AVATAR_COLORS.length];
   const at = key ? ` data-av="${esc(key)}"` : '';
-  const pic = key && avatarCache.get(key);
-  if (pic) return `<span class="avatar has-pic"${at}><img src="${esc(pic)}" alt="" /></span>`;
+  const scoped = avatarKey(key);
+  const pic = key && avatarCache.get(scoped);
+  if (pic) {
+    avatarCache.delete(scoped); avatarCache.set(scoped, pic);
+    return `<span class="avatar has-pic"${at}><img src="${esc(pic)}" alt="" /></span>`;
+  }
   return `<span class="avatar"${at} style="background:${color}">${esc((author || '?').trim()[0] || '?')}</span>`;
 }
 
 /** Ask for the ones we have not asked about, then swap them in wherever they are drawn. */
 async function loadAvatars(emails) {
+  const repo = state.repo;
+  const now = Date.now();
+  for (const [email, askedAt] of avatarAsked) {
+    if (now - askedAt >= AVATAR_RETRY_MS) avatarAsked.delete(email);
+  }
   const want = [...new Set((emails || [])
     .map((e) => String(e || '').trim().toLowerCase())
-    .filter((e) => e && !avatarCache.has(e) && !avatarAsked.has(e)))];
+    .filter((e) => e && e.length <= 254 && !avatarCache.has(avatarKey(e, repo)) && !avatarAsked.has(avatarKey(e, repo))))].slice(0, 100);
   if (!want.length) return;
-  for (const e of want) avatarAsked.add(e);
-  const got = await invoke('app:avatars', { emails: want }).catch(() => null);
-  if (!got) return;
+  for (const e of want) avatarAsked.set(avatarKey(e, repo), now);
+  while (avatarAsked.size > MAX_AVATAR_ENTRIES * 2) avatarAsked.delete(avatarAsked.keys().next().value);
+  const got = await invoke('app:avatars', { repo, emails: want }).catch(() => null);
+  if (!got || repo !== state.repo) return;
   let any = false;
   for (const [email, uri] of Object.entries(got)) {
-    if (!uri) continue;
-    avatarCache.set(email, uri);
+    if (!want.includes(email) || !rememberAvatar(email, uri, repo)) continue;
     any = true;
     for (const el of document.querySelectorAll(`.avatar[data-av="${CSS.escape(email)}"]`)) {
       el.classList.add('has-pic');
@@ -6850,7 +6992,7 @@ function fileListFrag(files, onPick) {
   for (const f of files) {
     const li = document.createElement('li');
     li.dataset.path = f.path;
-    li.innerHTML = `<span class="code ${codeClass(f.code)}">${f.code}</span><span class="fp">${esc(f.path)}</span>`;
+    li.innerHTML = `<span class="code ${codeClass(f.code)}">${esc(f.code)}</span><span class="fp">${esc(f.path)}</span>`;
     // A rename shows only its destination, which on its own reads as a brand-new file.
     if (f.from) li.title = `renamed from ${f.from}`;
     li.onclick = () => onPick(f, li);
@@ -7037,7 +7179,7 @@ function treeFileRow(path, label, pad) {
   row.className = 'ftrow' + (ch ? ' changed' : '') + (state.treeFile === path ? ' selected' : '');
   row.style.paddingLeft = pad + 'px';
   row.dataset.path = path;
-  row.innerHTML = (ch ? `<span class="code ${codeClass(ch.code)}">${ch.code}</span>` : '<span class="tw sp"></span>') +
+  row.innerHTML = (ch ? `<span class="code ${codeClass(ch.code)}">${esc(ch.code)}</span>` : '<span class="tw sp"></span>') +
     `<span class="fn">${esc(label)}</span>`;
   if (ch && ch.from) row.title = `renamed from ${ch.from}`;
   row.onclick = () => openTreeFile(path);
@@ -7075,7 +7217,7 @@ async function openTreeFile(path) {
   }
   const r = await invoke('git:fileAtCommit', { repo: state.repo, sha, file: path }).catch(() => ({ error: 'read failed' }));
   if (stale()) return;
-  if (r.binary) { pre.innerHTML = `<span class="ln meta">Binary file · ${r.size} bytes</span>`; return; }
+  if (r.binary) { pre.innerHTML = `<span class="ln meta">Binary file · ${esc(r.size)} bytes</span>`; return; }
   if (r.tooLarge) { pre.innerHTML = '<span class="ln meta">File too large to preview.</span>'; return; }
   // A submodule is a gitlink, not a blob, so git's own message is plumbing noise.
   if (r.error) {
@@ -7349,6 +7491,8 @@ function renderSplitDiff(host, text, file) {
   // and it was the one place left in monochrome.
   const lang = langOf(file || (state.selected && state.selected.file) || '');
   const rows = [];
+  const { lines, omitted } = previewLines(text);
+  const syntaxBudget = { styled: 0 };
   let ln = 0; let rn = 0;
   const pend = { del: [], add: [] };
   const flush = () => {
@@ -7358,7 +7502,7 @@ function renderSplitDiff(host, text, file) {
     }
     pend.del = []; pend.add = [];
   };
-  for (const raw of String(text || '').split('\n')) {
+  for (const raw of lines) {
     if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode)/.test(raw)) continue;
     const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (m) { flush(); ln = +m[1]; rn = +m[2]; rows.push({ kind: 'gap', text: raw }); continue; }
@@ -7370,7 +7514,7 @@ function renderSplitDiff(host, text, file) {
   }
   flush();
   const cell = (c, side) => c
-    ? `<td class="sd-n">${c.n}</td><td class="sd-t ${side}">${codeHtml(c.text, lang)}</td>`
+    ? `<td class="sd-n">${c.n}</td><td class="sd-t ${side}">${codeHtml(c.text, lang, syntaxBudget)}</td>`
     : '<td class="sd-n"></td><td class="sd-t sd-none"></td>';
   const html = rows.map((r) => {
     if (r.kind === 'gap') return `<tr class="sd-gap"><td colspan="4">${esc(r.text)}</td></tr>`;
@@ -7378,7 +7522,8 @@ function renderSplitDiff(host, text, file) {
     return `<tr class="${cls}">${cell(r.l, r.l && r.kind === 'change' ? 'sd-del' : '')}` +
       `${cell(r.r, r.r && r.kind === 'change' ? 'sd-add' : '')}</tr>`;
   }).join('');
-  host.innerHTML = `<table class="split-diff"><tbody>${html}</tbody></table>`;
+  const more = omitted ? `<tr class="sd-gap"><td colspan="4">${esc(t('preview.omittedLines', { n: omitted }))}</td></tr>` : '';
+  host.innerHTML = `<table class="split-diff"><tbody>${html}${more}</tbody></table>`;
 }
 
 async function openLockedFile(l) {

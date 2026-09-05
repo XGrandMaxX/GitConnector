@@ -35,7 +35,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security');
+const { normalizeRepoRelative, resolveRepoRelative, readRepoFile, writeRepoFileAtomic } = require('./ipc-security');
 
 const MARK = '# gitconnector: hidden files (local only, not committed)';
 
@@ -66,7 +66,9 @@ function listFile(gitDir) {
 
 function readList(gitDir) {
   try {
-    const j = JSON.parse(fs.readFileSync(listFile(gitDir), 'utf8'));
+    const read = readRepoFile(gitDir, 'gitconnector-hidden.json', { max: 1024 * 1024 });
+    if (read.tooBig) return [];
+    const j = JSON.parse(read.buffer.toString('utf8'));
     return Array.isArray(j.paths) ? j.paths.filter((p) => typeof p === 'string' && p) : [];
   } catch { return []; }
 }
@@ -91,7 +93,7 @@ function literalPathspec(value) {
 
 function writeList(gitDir, paths) {
   const uniq = [...new Set(paths)].sort();
-  fs.writeFileSync(listFile(gitDir), JSON.stringify({ paths: uniq }, null, 2) + '\n');
+  writeRepoFileAtomic(gitDir, 'gitconnector-hidden.json', JSON.stringify({ paths: uniq }, null, 2) + '\n');
   return uniq;
 }
 
@@ -101,9 +103,14 @@ function writeList(gitDir, paths) {
  * path here removes its line, and a rule somebody added themselves is left alone.
  */
 function syncExclude(gitDir, excludePaths) {
-  const file = path.join(gitDir, 'info', 'exclude');
   let raw = '';
-  try { raw = fs.readFileSync(file, 'utf8'); } catch { raw = ''; }
+  try {
+    const read = readRepoFile(gitDir, 'info/exclude', { max: 1024 * 1024 });
+    if (read.tooBig) return;
+    raw = read.buffer.toString('utf8');
+  } catch (error) {
+    if (!['NOT_FOUND', 'ENOENT'].includes(error.code)) return;
+  }
   const lines = raw.split(/\r?\n/);
   const start = lines.indexOf(MARK);
   let before = lines;
@@ -115,14 +122,18 @@ function syncExclude(gitDir, excludePaths) {
     before = lines.slice(0, start);
     after = lines.slice(end);
   }
-  const block = excludePaths.length ? [MARK, ...excludePaths.map((p) => '/' + p)] : [];
+  const block = excludePaths.length ? [MARK, ...excludePaths.map(ignorePatternFor)] : [];
   const outLines = [...before, ...block, ...after];
   // Collapse the runs of blank lines that repeated editing would otherwise leave behind.
   const text = outLines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, text.endsWith('\n') || text === '' ? text : text + '\n');
+    fs.mkdirSync(resolveRepoRelative(gitDir, 'info'), { recursive: true });
+    writeRepoFileAtomic(gitDir, 'info/exclude', text.endsWith('\n') || text === '' ? text : text + '\n');
   } catch { /* the app-level filter still holds */ }
+}
+
+function ignorePatternFor(p) {
+  return '/' + p.split('/').map((seg) => seg.replace(/([[\]*?!\\#])/g, '\\$1')).join('/');
 }
 
 /** Which of these paths does git already have? Those cannot be hidden by an exclude rule. */
@@ -183,23 +194,27 @@ async function unhide(repo, paths, out) {
 async function ignore(repo, paths, out, runGit) {
   const want = safePaths(repo, paths);
   if (!want.length) return { ok: true, added: [], untracked: [], notIgnored: [] };
-  const file = path.join(repo, '.gitignore');
   let raw = '';
-  try { raw = fs.readFileSync(file, 'utf8'); } catch { raw = ''; }
+  try {
+    const read = readRepoFile(repo, '.gitignore', { max: 1024 * 1024 });
+    if (read.tooBig) return { ok: false, error: '.gitignore is too large to edit safely' };
+    raw = read.buffer.toString('utf8');
+  } catch (error) {
+    if (!['NOT_FOUND', 'ENOENT'].includes(error.code)) return { ok: false, error: error.message, code: error.code };
+  }
   const have = new Set(raw.split(/\r?\n/).map((l) => l.trim()));
   // Anchored at the repository root and escaped, so "a[1].txt" means that file and not a
   // character class, and "docs/README.md" cannot match a README.md somewhere else.
-  const patternFor = (p) => '/' + p.split('/').map((seg) => seg.replace(/([[\]*?!\\#])/g, '\\$1')).join('/');
   const added = [];
   for (const p of want) {
-    const pat = patternFor(p);
+    const pat = ignorePatternFor(p);
     if (have.has(pat) || have.has(p)) continue;
     added.push(pat);
     have.add(pat);
   }
   if (added.length) {
     const head = raw && !raw.endsWith('\n') ? '\n' : '';
-    try { fs.writeFileSync(file, raw + head + added.join('\n') + '\n'); }
+    try { writeRepoFileAtomic(repo, '.gitignore', raw + head + added.join('\n') + '\n'); }
     catch (e) { return { ok: false, error: String(e.message || e) }; }
   }
   // Anything already in the repository has to leave the index, or the rule changes nothing.
@@ -249,29 +264,23 @@ async function info(repo, out) {
 /** Enough of a file to read it, with a ceiling so a huge one cannot lock the window. */
 const READ_MAX = 512 * 1024;
 function read(repo, rel) {
-  let full;
-  try { full = resolveRepoRelative(repo, rel, { mustExist: true, regularFile: true }); }
-  catch (error) {
-    if (error && error.code === 'NOT_FOUND') return { missing: true };
-    return { error: String(error && error.message || error), code: error && error.code };
-  }
-  let st = null;
-  try { st = fs.lstatSync(full); } catch { return { missing: true }; }
-  const fd = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
-    const len = Math.min(st.size, READ_MAX);
-    const buf = Buffer.allocUnsafe(len);
-    fs.readSync(fd, buf, 0, len, 0);
+    const result = readRepoFile(repo, rel, { max: READ_MAX, truncate: true });
+    const st = result.stat;
+    const buf = result.buffer;
     // A NUL in the first stretch is how git itself decides a file is binary.
     const binary = buf.includes(0);
     return {
       size: st.size,
       mtime: st.mtimeMs,
-      truncated: st.size > len,
+      truncated: result.truncated,
       binary,
       text: binary ? '' : buf.toString('utf8'),
     };
-  } finally { fs.closeSync(fd); }
+  } catch (error) {
+    if (error && ['NOT_FOUND', 'ENOENT'].includes(error.code)) return { missing: true };
+    return { error: String(error && error.message || error), code: error && error.code };
+  }
 }
 
 /**

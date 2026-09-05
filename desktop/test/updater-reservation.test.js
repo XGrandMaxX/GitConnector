@@ -59,7 +59,6 @@ class MockAutoUpdater extends EventEmitter {
     const updaterPath = require.resolve('../src/main/updater');
     delete require.cache[updaterPath];
     updater = require(updaterPath);
-
     let gateOpen = true;
     let tokenNumber = 0;
     const released = [];
@@ -75,6 +74,16 @@ class MockAutoUpdater extends EventEmitter {
       reserveQuit: () => gateOpen ? { id: ++tokenNumber } : null,
       releaseQuit: (token) => { released.push(token); return true; },
     });
+    // The runtime deliberately stays unloaded until the first post-paint/user check.
+    await updater.check();
+    const { HttpExecutor } = require('builder-util-runtime');
+    const redirected = HttpExecutor.prepareRedirectUrlOptions('https://storage.example/file', {
+      protocol: 'https:', hostname: 'gitlab.com', path: '/package',
+      headers: { 'DEPLOY-TOKEN': 'test-only', Authorization: 'test-only', 'user-agent': 'GitConnector' },
+    });
+    check('updater strips its custom deploy credential on cross-origin redirects',
+      !redirected.headers['DEPLOY-TOKEN'] && !redirected.headers.Authorization &&
+      redirected.headers['user-agent'] === 'GitConnector');
     fs.readFileSync = originalReadFileSync;
     Module._load = originalLoad;
     global.setTimeout = function (fn, ms, ...args) {

@@ -6,8 +6,8 @@
  * and writes multi-size .ico files with 32-bit BMP entries. Run: node build/make-icon.js
  *
  * Two outputs, both into assets/ - which, unlike build/, is INCLUDED in the packaged
- * app (electron-packager is told to ignore /build, so an icon left there simply does
- * not exist at runtime and the tray falls back to a blank stub):
+ * app (electron-builder only copies staged sources from /build, so an icon left elsewhere
+ * in /build would be absent at runtime and the tray would fall back to a blank stub):
  *   assets/icon.ico - the app/window/taskbar icon, full detail, 16..256
  *   assets/tray.ico - the system tray icon, 16 and 32 only, drawn SIMPLER because the
  *                     four-node graph turns to mush at 16 px on a taskbar.

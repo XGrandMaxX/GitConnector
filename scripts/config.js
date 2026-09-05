@@ -171,6 +171,21 @@ function defaults(root, opts = {}) {
  * case is one rev-parse; the file itself is only re-read when the registry moves.
  */
 const sharedCache = new Map();
+const MAX_CONFIG_REPOS = 48;
+const MAX_CONFIG_RECORD_BYTES = 256 * 1024;
+function rememberBounded(cache, key, value, limit) {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > limit) cache.delete(cache.keys().next().value);
+}
+
+function sharedRegistryTip(root) {
+  for (const ref of ['refs/claude-connector/registry', 'refs/remotes/origin/claude-connector']) {
+    const sha = gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: root });
+    if (sha) return sha;
+  }
+  return null;
+}
 /**
  * Read one JSON file out of the shared registry tree.
  *
@@ -179,26 +194,26 @@ const sharedCache = new Map();
  * record claiming to be from tomorrow is treated as if it were not there at all - the same
  * as a corrupt one.
  */
-function sharedFile(root, storePath) {
-  const refs = ['refs/claude-connector/registry', 'refs/remotes/origin/claude-connector'];
-  const ref = refs.find((r) => gitOut(['rev-parse', '--verify', '--quiet', r], { cwd: root }));
-  if (!ref) return null;
-  const sha = gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: root });
+function sharedFile(root, storePath, registryTip = undefined) {
+  const sha = registryTip === undefined ? sharedRegistryTip(root) : registryTip;
+  if (!sha) return null;
   const key = `${root}\0${storePath}`;
   const hit = sharedCache.get(key);
   if (hit && hit.sha === sha) return hit.value;
-  const raw = gitOut(['cat-file', '-p', `${sha}:${storePath}`], { cwd: root });
+  const raw = gitOut(['cat-file', '-p', `${sha}:${storePath}`], {
+    cwd: root, maxBuffer: MAX_CONFIG_RECORD_BYTES,
+  });
   let value = null;
   try { value = raw ? JSON.parse(raw) : null; } catch { value = null; }
   if (value && value.updatedAt) {
     const t = Date.parse(value.updatedAt);
     if (Number.isFinite(t) && t > Date.now() + 5 * 60 * 1000) value = null; // dated ahead: ignored
   }
-  sharedCache.set(key, { sha, value });
+  rememberBounded(sharedCache, key, { sha, value }, MAX_CONFIG_REPOS * 2);
   return value;
 }
 
-function sharedSettings(root) { return sharedFile(root, SETTINGS_STORE_PATH); }
+function sharedSettings(root, registryTip) { return sharedFile(root, SETTINGS_STORE_PATH, registryTip); }
 /**
  * Who owns origin-move announcements. Kept in the SAME record as the move itself, not a
  * separate owner.json: two files resolved independently by the union merge can land on
@@ -210,7 +225,7 @@ function sharedOwner(root) {
   const rec = sharedFile(root, REMOTE_MOVE_STORE_PATH);
   return rec && rec.ownerId ? { ownerId: rec.ownerId, ownerName: rec.ownerName || '' } : null;
 }
-function sharedRemoteMove(root) { return sharedFile(root, REMOTE_MOVE_STORE_PATH); }
+function sharedRemoteMove(root, registryTip) { return sharedFile(root, REMOTE_MOVE_STORE_PATH, registryTip); }
 
 /** A stored move is usable only if it names both ends and the new end is a real git URL. */
 function validMove(m) {
@@ -288,13 +303,17 @@ function loadConfig(root) {
   // A copy per caller: several of them mutate the object they get back.
   if (hit && Date.now() - hit.at < CFG_TTL_MS) return { ...hit.cfg };
   const cfg = buildConfig(root);
-  cfgCache.set(root, { at: Date.now(), cfg });
+  rememberBounded(cfgCache, root, { at: Date.now(), cfg }, MAX_CONFIG_REPOS);
   return { ...cfg };
 }
 
 function buildConfig(root) {
   const stored = readJson(configPath(root), {}) || {};
-  const shared = sharedSettings(root);
+  // All fields in one config must refer to the same registry snapshot. Resolve its
+  // tip once, not twice for each field; on Windows those six process launches alone
+  // consumed most of the half-second config TTL even on an idle repository.
+  const registryTip = sharedRegistryTip(root);
+  const shared = sharedSettings(root, registryTip);
 
   // Work the defaults out WITHOUT the two expensive ones, then fill those in only if
   // nothing else supplies them.
@@ -323,8 +342,10 @@ function buildConfig(root) {
   // signing). What it IS: the announcement carries who made it, the move is only ever
   // ACTED on when its announcer is the recorded owner, and applying it is always a human
   // click on a URL shown in full. That is the real safety - this just decides what to show.
-  const owner = sharedOwner(root);
-  const move = validMove(sharedRemoteMove(root));
+  const moveRecord = sharedRemoteMove(root, registryTip);
+  const owner = moveRecord && moveRecord.ownerId
+    ? { ownerId: moveRecord.ownerId, ownerName: moveRecord.ownerName || '' } : null;
+  const move = validMove(moveRecord);
   cfg.remoteMoveOwnerId = owner ? owner.ownerId || '' : '';
   cfg.remoteMoveOwnerName = owner ? owner.ownerName || '' : '';
   // An unclaimed registry lets anyone make the first announce (which claims ownership in

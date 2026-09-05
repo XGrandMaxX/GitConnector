@@ -21,6 +21,7 @@ const appSettings = require('./app-settings');
 const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
 const { trackRenderer, forceRendererShutdown } = require('./renderer-lifecycle');
+const { secureWindow } = require('./window-security');
 const {
   APP_FILE_READ_MAX_BYTES,
   readRegisteredFile,
@@ -207,6 +208,7 @@ function createWindow() {
   });
   win.setMenuBarVisibility(false);
   trackRenderer(win.webContents);
+  secureWindow(win.webContents, RENDERER_URL);
   // The app has no embedded browser. Links are opened through the validated http(s)-only
   // IPC handler below; popups, webviews and renderer navigation have no legitimate use.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -660,10 +662,10 @@ app.whenReady().then(() => {
   handleTrusted('app:version', () => ({ ok: true, data: app.getVersion() }));
   // Avatars are fetched here, never in the renderer: its CSP allows images from 'self' and
   // data: only, and that is worth keeping. Failure is silent - the interface keeps initials.
-  handleTrusted('app:avatars', async (_e, { emails, size } = {}) => {
+  handleTrusted('app:avatars', async (_e, { repo, emails, size } = {}) => {
     // Commit email lookup is a network disclosure, so it is opt-in and its destination is
     // derived from the active repository's remote. The renderer cannot nominate a host.
-    if (appSettings.get().avatarsEnabled !== true || !activeRepo) return { ok: true, data: {} };
+    if (appSettings.get().avatarsEnabled !== true || !activeRepo || repo !== activeRepo) return { ok: true, data: {} };
     try { return { ok: true, data: await require('./avatars').forRepository(activeRepo, emails, size || 48) }; }
     catch { return { ok: true, data: {} }; }
   });

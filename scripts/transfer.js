@@ -54,10 +54,15 @@ function isExpired(record, cfg, now = Date.now()) {
  * "../../file")` a write outside the repository, and an in-repo symlink could do the same
  * thing indirectly. Both are refused here, before fetch, inspect, backup, or write.
  */
-function targetFor(root, relPath, { allowMissing = true } = {}) {
+function targetFor(root, relPath, { allowMissing = true, privatePath = false } = {}) {
   const rel = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
   if (!rel || rel.includes('\0') || path.posix.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
     return { ok: false, error: 'unsafe transfer path' };
+  }
+  const segments = rel.split('/');
+  if (segments.some((part) => /[\x00-\x1f:]/.test(part) || /[. ]$/.test(part) ||
+      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+    return { ok: false, error: 'non-portable transfer path' };
   }
   const rootAbs = path.resolve(root);
   const abs = path.resolve(rootAbs, ...rel.split('/'));
@@ -65,7 +70,8 @@ function targetFor(root, relPath, { allowMissing = true } = {}) {
   if (isOutsideRepo(back) || back.split(path.sep).join('/') !== rel) {
     return { ok: false, error: 'transfer path leaves the repository' };
   }
-  if (rel === '.git' || rel.startsWith('.git/') || rel === '.claude-connector' || rel.startsWith('.claude-connector/')) {
+  if (segments.some((part) => /^\.git$/i.test(part) || /^git~[1-9]$/i.test(part)) ||
+      (!privatePath && segments[0].toLowerCase() === '.claude-connector')) {
     return { ok: false, error: 'connector internals cannot be transferred' };
   }
 
@@ -75,7 +81,8 @@ function targetFor(root, relPath, { allowMissing = true } = {}) {
   while (cursor !== rootAbs) {
     try {
       if (fs.lstatSync(cursor).isSymbolicLink()) return { ok: false, error: 'symlink transfer targets are not supported' };
-    } catch {
+    } catch (error) {
+      if (error.code !== 'ENOENT') return { ok: false, error: 'transfer target cannot be checked safely' };
       if (!allowMissing && cursor === abs) return { ok: false, error: 'no such file here' };
     }
     const parent = path.dirname(cursor);
@@ -318,20 +325,84 @@ function preview(root, cfg, relPath, blob, opts = {}) {
 }
 
 function undoDir(root, token) {
-  return path.join(root, UNDO_ROOT, token);
+  return privateTarget(root, `${UNDO_ROOT}/${token}`);
+}
+
+function privateTarget(root, relative) {
+  const checked = targetFor(root, relative, { privatePath: true });
+  if (!checked.ok) throw new Error(checked.error);
+  return checked.abs;
+}
+
+function withPrivateFile(root, token, name, limit, read) {
+  const rel = `${UNDO_ROOT}/${token}/${name}`;
+  const file = privateTarget(root, rel);
+  const before = fs.lstatSync(file);
+  if (!before.isFile() || before.size > limit) throw new Error('invalid or oversized undo backup');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+  try {
+    const st = fs.fstatSync(fd);
+    const latest = fs.lstatSync(privateTarget(root, rel));
+    if (!st.isFile() || st.size > limit || before.dev !== st.dev || before.ino !== st.ino ||
+        latest.dev !== st.dev || latest.ino !== st.ino) throw new Error('undo backup changed while opening');
+    const result = read(fd, st.size);
+    const after = fs.fstatSync(fd);
+    const finalPath = fs.lstatSync(privateTarget(root, rel));
+    if (after.size !== st.size || after.mtimeMs !== st.mtimeMs ||
+        finalPath.dev !== st.dev || finalPath.ino !== st.ino) {
+      throw new Error('undo backup changed while reading');
+    }
+    return result;
+  } finally { fs.closeSync(fd); }
+}
+
+function readPrivateFile(root, token, name, limit) {
+  return withPrivateFile(root, token, name, limit, (fd, size) => {
+    const bytes = Buffer.alloc(size);
+    let length = 0;
+    while (length < bytes.length) {
+      const n = fs.readSync(fd, bytes, length, bytes.length - length, length);
+      if (!n) throw new Error('undo backup changed while reading');
+      length += n;
+    }
+    return bytes;
+  });
+}
+
+// The original Unity asset may be much larger than the incoming hand-off. Restore
+// through checked descriptors with constant memory instead of limiting Undo to 64MiB.
+function streamPrivateFileTo(root, token, name, destination) {
+  return withPrivateFile(root, token, name, Infinity, (fd, size) => {
+    const chunk = Buffer.alloc(64 * 1024);
+    const deadline = Date.now() + 60000;
+    let position = 0;
+    while (position < size) {
+      if (Date.now() >= deadline) throw new Error('undo restore timed out; the backup is retained, retry when the disk is available');
+      const n = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - position), position);
+      if (!n) throw new Error('undo backup changed while reading');
+      let written = 0;
+      while (written < n) {
+        const count = fs.writeSync(destination, chunk, written, n - written, position + written);
+        if (!count) throw new Error('could not write the restored file');
+        written += count;
+      }
+      position += n;
+    }
+  });
 }
 
 function pruneUndo(root) {
-  const base = path.join(root, UNDO_ROOT);
+  let base;
   let entries = [];
-  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return; }
+  try { base = privateTarget(root, UNDO_ROOT); entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return; }
   const now = Date.now();
   const live = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(base, entry.name);
+    if (!entry.isDirectory() || !/^[0-9a-f]{32}$/i.test(entry.name)) continue;
+    let dir;
+    try { dir = undoDir(root, entry.name); } catch { continue; }
     try {
-      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+      const manifest = JSON.parse(readPrivateFile(root, entry.name, 'manifest.json', 1024 * 1024).toString('utf8'));
       const createdAt = Date.parse(manifest.createdAt || '');
       if (!Number.isFinite(createdAt) || now - createdAt > UNDO_TTL_MS) {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -353,16 +424,24 @@ function pruneUndo(root) {
 }
 
 function writeManifest(file, value) {
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.tmp-${crypto.randomUUID()}`;
+  let created = false;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    created = true;
+    fs.renameSync(tmp, file);
+  } finally {
+    if (created) { try { fs.unlinkSync(tmp); } catch { /* renamed or already removed */ } }
+  }
 }
 
 /** Persist the exact pre-apply state. The token survives a restart. */
 function createBackup(root, target, incomingBlob, state) {
   pruneUndo(root);
   const token = crypto.randomBytes(16).toString('hex');
-  const dir = undoDir(root, token);
+  let dir;
+  try { dir = undoDir(root, token); }
+  catch (error) { return { ok: false, error: error.message }; }
   const contentFile = path.join(dir, 'content.bin');
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.mkdirSync(dir, { recursive: false });
@@ -402,17 +481,40 @@ function createBackup(root, target, incomingBlob, state) {
   }
 }
 
-function atomicWrite(abs, content, mode) {
+function atomicWrite(root, relative, content, mode) {
+  let target = targetFor(root, relative);
+  if (!target.ok) throw new Error(target.error);
+  const abs = target.abs;
   fs.mkdirSync(path.dirname(abs), { recursive: true });
-  const tmp = path.join(path.dirname(abs), `.gitconnector-receive-${process.pid}-${Date.now()}.tmp`);
+  const tmp = path.join(path.dirname(abs), `.gitconnector-receive-${crypto.randomUUID()}.tmp`);
+  let created = false;
+  let fd;
   try {
-    fs.writeFileSync(tmp, content);
-    if (mode === '100755') {
-      try { fs.chmodSync(tmp, 0o755); } catch { /* Windows / filesystem without modes */ }
+    target = targetFor(root, relative);
+    if (!target.ok) throw new Error(target.error);
+    fd = fs.openSync(tmp, 'wx', 0o644);
+    created = true;
+    if (typeof content === 'function') content(fd);
+    else fs.writeFileSync(fd, content);
+    const permissions = Number.isInteger(mode) ? mode : mode === '100755' ? 0o755 : null;
+    if (permissions != null) {
+      try { fs.fchmodSync(fd, permissions); } catch { /* Windows / filesystem without modes */ }
+    }
+    const written = fs.fstatSync(fd);
+    fs.closeSync(fd); fd = undefined;
+    target = targetFor(root, relative);
+    if (!target.ok) throw new Error(target.error);
+    const tempInfo = fs.lstatSync(tmp);
+    if (!tempInfo.isFile() || tempInfo.dev !== written.dev || tempInfo.ino !== written.ino) {
+      throw new Error('temporary hand-off file changed before saving');
     }
     fs.renameSync(tmp, abs);
+    created = false;
   } finally {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* renamed, or cleanup */ }
+    if (fd !== undefined) fs.closeSync(fd);
+    if (created && targetFor(root, relative).ok) {
+      try { fs.unlinkSync(tmp); } catch { /* renamed, or cleanup */ }
+    }
   }
 }
 
@@ -441,7 +543,7 @@ function receive(root, cfg, relPath, blob, opts = {}) {
   const content = blobBytes(root, fetched.blob);
   if (!content) return { ok: false, error: 'the transferred file is not here yet' };
   try {
-    atomicWrite(fetched.target.abs, content, opts.fileMode);
+    atomicWrite(root, fetched.target.rel, content, opts.fileMode);
   } catch (e) {
     return {
       ok: false,
@@ -533,9 +635,12 @@ function pruneStale(root, cfg, now = Date.now()) {
 /** Restore a received file, unless it has been edited again since receipt. */
 function undo(root, token, { force = false } = {}) {
   if (!/^[0-9a-f]{32}$/i.test(String(token || ''))) return { ok: false, error: 'invalid undo token' };
-  const dir = undoDir(root, token);
+  let dir;
   let manifest;
-  try { manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')); }
+  try {
+    dir = undoDir(root, token);
+    manifest = JSON.parse(readPrivateFile(root, token, 'manifest.json', 1024 * 1024).toString('utf8'));
+  }
   catch { return { ok: false, error: 'undo backup not found or expired' }; }
   if (manifest.token !== token || manifest.version !== 1) return { ok: false, error: 'invalid undo backup' };
   const target = targetFor(root, manifest.path);
@@ -560,11 +665,8 @@ function undo(root, token, { force = false } = {}) {
   }
   try {
     if (manifest.existed) {
-      const saved = fs.readFileSync(path.join(dir, 'content.bin'));
-      atomicWrite(target.abs, saved, null);
-      if (manifest.originalMode != null) {
-        try { fs.chmodSync(target.abs, manifest.originalMode); } catch { /* Windows */ }
-      }
+      atomicWrite(root, target.rel, (fd) => streamPrivateFileTo(root, token, 'content.bin', fd),
+        manifest.originalMode);
     } else {
       fs.rmSync(target.abs, { force: true });
     }

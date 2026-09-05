@@ -4,6 +4,7 @@
 /** Regression coverage for the per-repository IPC mutation gate and truthful Stage result. */
 
 const gitSvc = require('../src/main/git-service');
+const path = require('path');
 const hidden = require('../src/main/hidden');
 const lockModule = require('../src/main/lock-service');
 const { LockService } = lockModule;
@@ -158,7 +159,7 @@ const originals = {
       JSON.stringify(recovered));
     check('index-lock recovery passes only repo and expectedToken, ignoring renderer lockPath',
       recoverCalls.length === 1 && recoverCalls[0].length === 2 &&
-      recoverCalls[0][0] === repoA && recoverCalls[0][1] === recoveryToken,
+      recoverCalls[0][0] === path.resolve(repoA) && recoverCalls[0][1] === recoveryToken,
       JSON.stringify(recoverCalls));
 
     const unknownRecovery = await invoke('git:recoverIndexLock', {

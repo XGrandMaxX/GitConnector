@@ -291,6 +291,9 @@ async function testModelReadsNeverPublishCancelledEmpties(repo, tempRoot) {
     await assertTransientModelRead(gitService.branchInfo(repo), 'branchInfo');
     await assertTransientModelRead(gitService.refsSignature(repo), 'refsSignature');
     await assertTransientModelRead(gitService.branches(repo), 'branches');
+    await assertTransientModelRead(gitService.log(repo), 'history');
+    await assertTransientModelRead(gitService.subjects(repo), 'commit subjects');
+    await assertTransientModelRead(gitService.commitCount(repo), 'commit count');
     await assertTransientModelRead(gitService.remotes(repo), 'remotes');
     await assertTransientModelRead(gitService.remoteInfo(repo), 'remoteInfo');
     await assertTransientModelRead(gitService.remoteBranches(repo, 'origin'), 'remoteBranches');
@@ -327,6 +330,9 @@ async function testModelReadsNeverPublishCancelledEmpties(repo, tempRoot) {
     local: [], remote: [], remoteUrls: {},
   });
   assert.strictEqual(await gitService.refsSignature(empty), '');
+  assert.deepStrictEqual(await gitService.log(empty), []);
+  assert.deepStrictEqual(await gitService.subjects(empty), []);
+  assert.strictEqual(await gitService.commitCount(empty), 0);
   assert.deepStrictEqual(await gitService.remotes(empty), []);
   assert.deepStrictEqual(await gitService.remoteInfo(empty), []);
   assert.deepStrictEqual(await gitService.remoteBranches(empty, 'origin'), []);

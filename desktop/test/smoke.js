@@ -53,6 +53,7 @@ if (!process.versions.electron) {
         ...process.env,
         ELECTRON_DISABLE_SECURITY_WARNINGS: '1',
         GC_SMOKE_ROOT: smokeRoot,
+        GC_RENDERER_AUDIT_ONLY: process.argv.includes('--audit') ? '1' : '',
         APPDATA: smokeRoot,
         LOCALAPPDATA: smokeRoot,
         TEMP: smokeRoot,
@@ -87,6 +88,8 @@ app.setPath('logs', path.join(SMOKE_ROOT, 'logs'));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('disable-gpu-compositing');
+app.commandLine.appendSwitch('js-flags', '--expose-gc');
+app.commandLine.appendSwitch('enable-precise-memory-info');
 app.on('will-quit', () => {
   // A direct `electron test/smoke.js` has no parent to clean it. Normal npm/ship runs do,
   // and wait until the renderer and Chromium helpers have released every file first.
@@ -98,6 +101,25 @@ app.on('will-quit', () => {
 let PASS = 0;
 let FAIL = 0;
 const fails = [];
+
+function checkRendererAudit(out) {
+  check('large Stage refresh reuses 2,999 unchanged rows', out.treeCorrect && out.treeRetainsUnchanged && out.treeReused === 2999);
+  check('reused rows still update status, locks, collapse and expand correctly',
+    out.reusedRowsUpdateStatus && out.reusedRowsUpdateLocks && out.collapsedRowsReleased && out.expandedRowsRestored);
+  check('repository and owner quotes cannot inject HTML attributes', out.attributeSafe && out.statusCodeSafe);
+  check('generated diff lines retain all text with bounded syntax DOM', out.diffTextComplete && out.diffNodes <= 2000);
+  check('ordinary code retains syntax colors and Ctrl+click symbols', out.normalCodeStillColored);
+  check('large teammate diffs have an explicit preview ceiling', out.splitDiffBounded);
+  check('avatar memory is bounded, host provenance retained and remote/SVG payloads refused',
+    out.avatarMemoryBounded && out.avatarUnsafeRejected && out.avatarRepoScoped);
+  check('late previews cannot overwrite another repository', out.staleConflictIgnored && out.staleBinaryIgnored && out.staleFullFileIgnored);
+  check('reverse replies for the same file preserve the latest diff and Stage-lines patch', out.staleSameFileDiffIgnored);
+  check('A-to-B-to-A navigation rejects superseded diffs and preserves the hunk repository', out.staleReturningDiffIgnored && out.hunkRepoCaptured);
+  check('repeated Stage/Unstage releases detached rows and does not grow heap',
+    out.rowCacheBounded && Number.isFinite(out.heapGrowthBytes) && out.heapGrowthBytes < 8 * 1024 * 1024,
+    JSON.stringify({ heapGrowthBytes: out.heapGrowthBytes }));
+  check('closing the last repository releases history and file DOM', out.closedRepoReleased);
+}
 function check(name, cond, detail) {
   if (cond) { PASS++; console.log('  ✓ ' + name); }
   else { FAIL++; fails.push(name + (detail ? ' — ' + detail : '')); console.log('  ✗ ' + name + (detail ? '  (' + detail + ')' : '')); }
@@ -293,6 +315,202 @@ const ERR_HOOK = `(() => {
   window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
   window.addEventListener('unhandledrejection', (e) => window.__errors.push('unhandled: ' + String(e.reason)));
   return true;
+})()`;
+
+// Bounded, synthetic repositories exercise the real DOM without reading user projects.
+// --source --audit runs just this workload for before/after profiling.
+const DRIVE_AUDIT = `(async () => {
+  const saved = { repo: state.repo, overview: state.overview, selected: state.selected };
+  const out = {};
+  state.repo = 'D:/renderer-audit';
+  state.selected = null;
+  const files = Array.from({ length: 3000 }, (_, i) => ({
+    path: 'Assets/Scripts/Group' + Math.floor(i / 100) + '/Script' + i + '.cs', code: 'M',
+  }));
+  state.overview = { status: { staged: [], unstaged: files, untracked: [], conflicted: [] }, locks: {} };
+  const started = performance.now();
+  renderChanges();
+  out.treeFirstMs = Math.round(performance.now() - started);
+  const original = document.querySelector('#list-unstaged li[data-path="' + files[1].path + '"]');
+  const rowRefs = new Set(document.querySelectorAll('#list-unstaged li[data-path]'));
+  state.overview = { ...state.overview, status: {
+    staged: [files[0]], unstaged: files.slice(1), untracked: [], conflicted: [],
+  } };
+  const movedAt = performance.now();
+  renderChanges();
+  out.treeMoveMs = Math.round(performance.now() - movedAt);
+  out.treeReused = Array.from(document.querySelectorAll('#list-unstaged li[data-path]')).filter((li) => rowRefs.has(li)).length;
+  out.treeRetainsUnchanged = document.querySelector('#list-unstaged li[data-path="' + files[1].path + '"]') === original;
+  out.treeCorrect = document.querySelectorAll('#list-unstaged li[data-path]').length === 2999 &&
+    document.querySelectorAll('#list-staged li[data-path]').length === 1;
+  state.overview.locks = { [files[1].path]: { state: 'busy', owner: 'dev" data-injected="yes', queued: true, queuePos: 2 } };
+  renderChanges();
+  const held = changeRowIndex.get('u:' + files[1].path);
+  out.reusedRowsUpdateLocks = held !== original && !!held.querySelector('.lockbadge.busy') && !held.querySelector('[data-injected]');
+  state.overview.locks = {};
+  state.overview.status.unstaged = files.slice(1).map((f, i) => i === 1 ? { ...f, code: 'D' } : f);
+  renderChanges();
+  out.reusedRowsUpdateStatus = changeRowIndex.get('u:' + files[2].path).querySelector('.code').textContent === 'D';
+  closedDirs.unstaged.add('Assets/Scripts/Group0'); renderChanges();
+  out.collapsedRowsReleased = !changeRowIndex.has('u:' + files[1].path) && previousChangeRows === null;
+  closedDirs.unstaged.delete('Assets/Scripts/Group0'); renderChanges();
+  out.expandedRowsRestored = changeRowIndex.has('u:' + files[1].path);
+  const malicious = 'A" data-injected="yes';
+  const fragment = document.createElement('div');
+  fillLockCol('transfers-list', [{ path: malicious + '/File.cs', owner: malicious, whoTip: malicious }], '');
+  const lockName = document.querySelector('#transfers-list .lock-name');
+  out.attributeSafe = !document.querySelector('#transfers-list [data-injected]') &&
+    lockName && lockName.title === malicious + '/File.cs';
+  fragment.appendChild(fileListFrag([{ path: 'safe.cs', code: 'M" data-injected="yes' }], () => {}));
+  out.statusCodeSafe = !fragment.querySelector('[data-injected]');
+  const diff = document.createElement('pre');
+  const line = '+Foo(123); '.repeat(15000);
+  const diffAt = performance.now();
+  renderDiff(diff, 'diff --git a/Test.cs b/Test.cs\\n--- a/Test.cs\\n+++ b/Test.cs\\n@@ -0,0 +1 @@\\n' + line);
+  out.diffMs = Math.round(performance.now() - diffAt);
+  out.diffNodes = diff.querySelectorAll('span[class^="tk-"]').length;
+  out.diffTextComplete = Array.from(diff.querySelectorAll('.lc')).some((el) => el.textContent === line);
+  diff.replaceChildren();
+
+  renderDiff(diff, 'diff --git a/Test.cs b/Test.cs\\n--- a/Test.cs\\n+++ b/Test.cs\\n@@ -1 +1 @@\\n+private void Tick() { Foo(42); }');
+  out.normalCodeStillColored = Array.from(diff.querySelectorAll('.tk-kw')).some((el) => el.textContent === 'private') &&
+    !!diff.querySelector('[data-symbol="Foo"]');
+  renderSplitDiff(diff, '@@ -0,0 +1,9000 @@\\n' + '+hello\\n'.repeat(9000), 'Test.cs');
+  out.splitDiffBounded = diff.querySelectorAll('tr').length <= 4001 && /5002/.test(diff.textContent);
+  diff.replaceChildren();
+
+  const cacheSaved = [...avatarCache], askedSaved = [...avatarAsked], charsSaved = avatarCacheChars;
+  avatarCache.clear(); avatarAsked.clear(); avatarCacheChars = 0;
+  const img = 'data:image/png;base64,' + 'A'.repeat(65536);
+  for (let i = 0; i < 1200; i++) rememberAvatar('author' + i + '@test.local', img + 'AA==');
+  out.avatarMemoryBounded = avatarCache.size <= MAX_AVATAR_ENTRIES && avatarCacheChars <= MAX_AVATAR_CACHE_CHARS;
+  out.avatarUnsafeRejected = !rememberAvatar('bad@test', 'https://example.com/tracker') &&
+    !rememberAvatar('bad@test', 'data:image/svg+xml;base64,PHN2Zz4=');
+  rememberAvatar('scope@test', img + 'AA==');
+  const sourceHasAvatar = avatarHTML('Scoped', 'scope@test').includes('has-pic');
+  const oldRepo = state.repo; state.repo = 'D:/another-avatar-repository';
+  out.avatarRepoScoped = sourceHasAvatar && !avatarHTML('Scoped', 'scope@test').includes('has-pic');
+  state.repo = oldRepo;
+  avatarCache.clear(); avatarAsked.clear(); avatarCacheChars = charsSaved;
+  for (const [k, v] of cacheSaved) avatarCache.set(k, v);
+  for (const [k, v] of askedSaved) avatarAsked.set(k, v);
+
+  // A later response from repo A may never draw or resolve a conflict under repo B.
+  const originalInvoke = invoke;
+  let releaseConflict;
+  invoke = (channel, payload) => channel === 'git:conflictInfo'
+    ? new Promise((resolve) => { releaseConflict = resolve; }) : originalInvoke(channel, payload);
+  state.selected = { file: 'same.cs', staged: false };
+  const conflictJob = renderConflictPane('same.cs');
+  state.repo = 'D:/renderer-audit-other';
+  state.selected = { file: 'same.cs', staged: false };
+  $('diff').textContent = 'New repository preview';
+  releaseConflict({ ok: true, text: '', mineDeleted: false, serverDeleted: false });
+  await conflictJob;
+  out.staleConflictIgnored = $('diff').textContent === 'New repository preview';
+
+  let releaseBinary;
+  state.repo = 'D:/renderer-audit';
+  invoke = (channel, payload) => channel === 'app:readFile'
+    ? new Promise((resolve) => { releaseBinary = resolve; }) : originalInvoke(channel, payload);
+  const binaryJob = previewBinary('same.png');
+  state.repo = 'D:/renderer-audit-other';
+  $('diff').textContent = 'New repository binary';
+  releaseBinary({ ok: true, size: 4, mtimeMs: 1, base64: 'AAAA' });
+  await binaryJob;
+  out.staleBinaryIgnored = $('diff').textContent === 'New repository binary';
+
+  let releaseFull;
+  state.repo = 'D:/renderer-audit';
+  state.selected = { file: 'same.cs', staged: false };
+  invoke = (channel, payload) => channel === 'git:fullFile'
+    ? new Promise((resolve) => { releaseFull = resolve; }) : originalInvoke(channel, payload);
+  const fullJob = renderFullFile('same.cs', false);
+  state.repo = 'D:/renderer-audit-other';
+  state.selected = { file: 'same.cs', staged: false };
+  $('diff').textContent = 'New repository full file';
+  releaseFull({ text: '+Old repository content' });
+  await fullJob;
+  out.staleFullFileIgnored = $('diff').textContent === 'New repository full file';
+
+  // A request identity must survive equal file names and returning to the original repo.
+  // File/repo equality alone accepts an old patch, including its Stage-lines payload.
+  const auditOverview = state.overview;
+  const savedFullMode = diffFullMode;
+  const originalRenderDiff = renderDiff;
+  const originalApplyHunk = applyHunk;
+  let latestHunkAction;
+  const diffReplies = [];
+  const settleSelection = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const patchFor = (marker) => 'diff --git a/same.cs b/same.cs\\n--- a/same.cs\\n+++ b/same.cs\\n@@ -1 +1 @@\\n-old\\n+' + marker;
+  state.overview = { status: { staged: [], unstaged: [{ path: 'same.cs', code: 'M' }], untracked: [], conflicted: [] }, locks: {} };
+  diffFullMode = false;
+  renderDiff = (pane, text, hunk, theirs) => {
+    latestHunkAction = hunk;
+    return originalRenderDiff(pane, text, hunk, theirs);
+  };
+  invoke = (channel, payload) => channel === 'git:diff'
+    ? new Promise((resolve) => { diffReplies.push({ repo: payload.repo, resolve }); }) : originalInvoke(channel, payload);
+  const beginDiff = async (repo) => {
+    state.repo = repo;
+    const job = selectFile('same.cs', false, true);
+    await settleSelection();
+    return { job, reply: diffReplies.shift() };
+  };
+  const assertCurrentDiff = (patch, marker, oldMarker) => $('diff').textContent.includes(marker) &&
+    !$('diff').textContent.includes(oldMarker) && diffLineSelection.enabled &&
+    diffLineSelection.repo === 'D:/renderer-audit' && diffLineSelection.file === 'same.cs' &&
+    diffLineSelection.text === patch;
+  const firstSame = await beginDiff('D:/renderer-audit');
+  const lastSame = await beginDiff('D:/renderer-audit');
+  const newestSamePatch = patchFor('NEWEST_SAME_DIFF');
+  lastSame.reply.resolve({ text: newestSamePatch }); await lastSame.job;
+  firstSame.reply.resolve({ text: patchFor('SUPERSEDED_SAME_DIFF') }); await firstSame.job;
+  out.staleSameFileDiffIgnored = assertCurrentDiff(newestSamePatch, 'NEWEST_SAME_DIFF', 'SUPERSEDED_SAME_DIFF');
+
+  const firstA = await beginDiff('D:/renderer-audit');
+  const middleB = await beginDiff('D:/renderer-audit-other');
+  const lastA = await beginDiff('D:/renderer-audit');
+  const newestReturnPatch = patchFor('NEWEST_RETURN_DIFF');
+  lastA.reply.resolve({ text: newestReturnPatch }); await lastA.job;
+  middleB.reply.resolve({ text: patchFor('SUPERSEDED_RETURN_B') }); await middleB.job;
+  firstA.reply.resolve({ text: patchFor('SUPERSEDED_RETURN_A') }); await firstA.job;
+  out.staleReturningDiffIgnored = assertCurrentDiff(newestReturnPatch, 'NEWEST_RETURN_DIFF', 'SUPERSEDED_RETURN');
+  let hunkTarget;
+  applyHunk = (file, staged, index, repo) => { hunkTarget = { file, staged, index, repo }; };
+  state.repo = 'D:/renderer-audit-other';
+  latestHunkAction.fn(0);
+  out.hunkRepoCaptured = hunkTarget.file === 'same.cs' && hunkTarget.staged === false &&
+    hunkTarget.index === 0 && hunkTarget.repo === 'D:/renderer-audit';
+  applyHunk = originalApplyHunk;
+  renderDiff = originalRenderDiff;
+  diffFullMode = savedFullMode;
+  state.overview = auditOverview;
+  invoke = originalInvoke;
+  state.repo = 'D:/renderer-audit'; state.selected = null;
+
+  // Repeated Stage/Unstage refreshes must not accumulate detached trees/closures.
+  renderChanges();
+  const collect = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); if (window.gc) window.gc(); };
+  await collect();
+  const heapBefore = performance.memory && performance.memory.usedJSHeapSize;
+  const soakAt = performance.now();
+  for (let i = 0; i < 80; i++) {
+    state.overview.status = { staged: i % 2 ? [files[0]] : [], unstaged: i % 2 ? files.slice(1) : files, untracked: [], conflicted: [] };
+    renderChanges();
+    if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  out.refreshSoakMs = Math.round(performance.now() - soakAt);
+  await collect();
+  out.heapGrowthBytes = heapBefore ? performance.memory.usedJSHeapSize - heapBefore : null;
+  out.rowCacheBounded = changeRowIndex.size === 3000 && previousChangeRows === null;
+  state.commits = [{ subject: 'retained history' }];
+  resetToEmpty();
+  out.closedRepoReleased = state.overview === null && state.commits.length === 0 &&
+    changeRowIndex.size === 0 && document.querySelectorAll('#list-staged li, #list-unstaged li, #commit-rows tr').length === 0;
+  state.repo = saved.repo; state.overview = saved.overview; state.selected = saved.selected;
+  if (saved.overview) renderChanges();
+  return out;
 })()`;
 
 /**
@@ -2178,6 +2396,19 @@ app.whenReady().then(async () => {
   await new Promise((r) => setTimeout(r, 900));
   await executeRenderer(ERR_HOOK).catch(() => {});
 
+  if (process.env.GC_RENDERER_AUDIT_ONLY === '1') {
+    try {
+      const audit = await executeRenderer(DRIVE_AUDIT);
+      checkRendererAudit(audit);
+      console.log('RENDERER_AUDIT ' + JSON.stringify(audit));
+      w.destroy(); app.exit(FAIL ? 1 : 0);
+    } catch (error) {
+      console.log('RENDERER_AUDIT_FAILED ' + String(error && error.message || error));
+      w.destroy(); app.exit(1);
+    }
+    return;
+  }
+
   let out;
   try {
     out = await executeRenderer(DRIVE);
@@ -2923,6 +3154,9 @@ app.whenReady().then(async () => {
     (out.settingsCellSpill || 0) + ' control(s) past their own cell');
 
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
+  const audit = await executeRenderer(DRIVE_AUDIT);
+  checkRendererAudit(audit);
+  console.log('RENDERER_AUDIT ' + JSON.stringify(audit));
   // [stall] is the app correctly reporting a long task - and in here the long task is this
   // test: the whole driver arrives as one synchronous burst of work through
   // executeJavaScript, which is not something anybody does by hand. Real stalls are what the
