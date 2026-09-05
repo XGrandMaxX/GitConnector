@@ -68,6 +68,8 @@ why you would restart now", not "this mentions performance".
   времени и параллельных загрузок, защищённая обработка перенаправлений и потоковая
   проверка исторических установщиков. Обновлён Electron и устранены известные проблемы
   зависимостей; Windows-сборки получили дополнительную защиту загрузки приложения.
+  Установщик проверяет опасные общие каталоги. В новом деинсталляторе возвращено штатное
+  восстановление при ошибке обновления и убран собственный обход с удалением после перезагрузки.
 
 - **Undo проверяется до отмены изменений.** Если резервная запись для возврата
   слишком велика, Discard предлагает выбрать меньше файлов и ничего не удаляет.
@@ -107,6 +109,8 @@ why you would restart now", not "this mentions performance".
   protected redirect handling and streamed historical-installer verification. Electron
   and vulnerable dependencies are updated; Windows packages have additional application
   loading protections.
+  The installer checks dangerous shared directories. The new uninstaller restores
+  standard update rollback and removes the custom reboot-delayed deletion override.
 
 - **Undo is checked before changes are discarded.** If the recovery manifest would
   be too large, Discard asks for a smaller selection without deleting anything.

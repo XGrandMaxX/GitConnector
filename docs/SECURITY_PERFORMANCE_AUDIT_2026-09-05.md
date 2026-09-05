@@ -50,6 +50,12 @@ not an authorization boundary against a malicious repository administrator.
 - Upgrade Electron 31 to 44.2.0 and Windows build tooling; resolve known npm
   dependency advisories. Disable packaged RunAsNode, Node environment options
   and Node CLI inspection; enable ASAR-only loading and embedded ASAR integrity.
+- Initialize the new builder's PowerShell process-check state in the custom NSIS
+  hook. Remove the custom reboot-delayed recursive deletion override, restoring
+  the builder's update rollback. Reject known broad installation/removal roots
+  before destructive phases, including previous registered installation paths.
+  Resolve existing path aliases, escape apostrophes for the builder's PowerShell
+  process search, and use real absolute executable paths for process-control commands.
 - Read branches in two Git processes independent of branch count; coalesce
   simultaneous status reads without caching settled status. Parallelize history,
   count and overview reads. Read one immutable registry tip instead of six
@@ -177,6 +183,7 @@ npm --prefix desktop run test:main-smoke
 node desktop/test/smoke.js --source
 node desktop/test/main-smoke.test.js --packaged-dir desktop/release/win-unpacked --profile
 node desktop/test/obfuscation.test.js
+node desktop/test/build-compatibility.test.js --nsis-guards
 node desktop/test/registry-batch.test.js
 node desktop/test/hook-batch-performance.test.js
 node desktop/test/prune.test.js
@@ -235,8 +242,32 @@ No Authenticode publisher certificate was configured during this work. ASAR
 integrity does not replace signing the executable/installer with a trusted
 publisher certificate.
 
+Installer scope: recursive removal is dangerous for a mistakenly shared install
+directory; the [NSIS manual explicitly warns about this](https://nsis.sourceforge.io/Docs/Chapter4.html#4.9.1.9).
+The new guards protect known broad roots and validate old registered locations
+before launching the previous uninstaller. They are not an installed-file
+allowlist and cannot identify every arbitrary folder shared with unrelated data;
+custom installations still need a dedicated application directory.
+
+An upgrade can still invoke the uninstaller already shipped with the previous
+version. Removing the custom reboot-deletion override fixes the newly generated
+uninstaller; it does not retroactively change older binaries. No pending Windows
+reboot operations are edited. The old delayed-deletion risk requires elevated
+rights to schedule successfully. Actual application installation/uninstallation
+against the user's running instance, profile and registry was not performed;
+native guard tests and isolated app runtime tests do not require those mutations.
+The built application executable's Authenticode status was checked: **NotSigned**.
+The final native NSIS guard/process harness passed **66 cases**, including aliases,
+new custom directories, command quoting and user filters with spaces. It executes
+only path predicates and harmless command probes, not the real install/remove flow.
+The installer compiled successfully with warnings-as-errors still enabled. The
+native test is Windows-only and requires the NSIS compiler cache downloaded by a
+local Windows build; it explicitly skips on other platforms. Its temporary junction
+links are unlinked without following or deleting their targets.
+
 ## References
 
 - [Electron security checklist](https://www.electronjs.org/docs/latest/tutorial/security)
 - [electron-builder credential redirect advisory](https://github.com/electron-userland/electron-builder/security/advisories/GHSA-p2f4-r6v6-j797)
 - [Electron process metrics and PID reuse](https://www.electronjs.org/docs/latest/api/structures/process-metric)
+- [NSIS recursive removal and reboot-delayed deletion warnings](https://nsis.sourceforge.io/Docs/Chapter4.html#4.9.1.9)
