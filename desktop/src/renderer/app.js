@@ -9103,28 +9103,46 @@ async function openPullDialog() {
   $('pull-modal').classList.remove('hidden');
 }
 async function runPull() {
-  const remote = $('pull-remote').value;
-  const branch = $('pull-branch').value;
-  const rebase = $('pull-rebase').checked;
-  const stash = $('pull-stash').checked;
+  const request = {
+    repo: state.repo,
+    remote: $('pull-remote').value,
+    branch: $('pull-branch').value,
+    rebase: $('pull-rebase').checked,
+    stash: $('pull-stash').checked,
+  };
   $('pull-modal').classList.add('hidden');
-  await withBusy(async () => {
-    const r = await invoke('git:pull', { repo: state.repo, remote, branch, rebase, stash });
+  return runPullRequest(request);
+}
+
+// A recovery card can outlive the dialog and the selected repository. Retry the
+// captured request, never whatever happens to be selected when the user clicks it.
+async function runPullRequest(payload) {
+  const request = { ...payload };
+  const { repo, stash } = request;
+  if (!repo || state.repo !== repo) {
+    toast(t('git.retryRepositoryChanged'), 'warn');
+    return KEEP_TOAST_OPEN;
+  }
+  return withBusy(async () => {
+    const r = await invoke('git:pull', request);
     if (r && r.ok === false) {
       const err = String(r.stderr || r.error || '');
+      // Pull includes Fetch's progress before the lock error. Keep that output in
+      // the log, but use the same checked recovery controls as Stage/Unstage.
+      if (isIndexLockError(r)) {
+        showGitFailure(r, () => runPullRequest(request), { repo });
+        return false;
+      }
       // Local changes block the merge. The app already has a stash option; offer to
       // use it and retry rather than leaving the person with a wall of git text.
       if (!stash && /would be overwritten by merge|commit your changes or stash/i.test(err)) {
         logEvent('warn', t('pull.wouldOverwrite'));
         if (await confirmDialog(t('pull.stashOffer'))) {
-          const r2 = await invoke('git:pull', { repo: state.repo, remote, branch, rebase, stash: true }).catch(() => null);
-          if (r2 && r2.ok !== false) {
-            toast(r2.stashConflict ? t('pull.stashedConflict') : t('pull.stashedOk'), r2.stashConflict ? 'warn' : 'ok');
-            await refreshActive(); return;
-          }
-          toast((r2 && (r2.stderr || r2.error)) || t('pull.failed'), 'err'); return;
+          // Re-enter the same failure handler: an auto-stash retry can itself hit
+          // index.lock, and must retain both the recovery token and stash option.
+          return runPullRequest({ ...request, stash: true });
         }
-        return;
+        return false;
       }
       // No shared history. Never auto --allow-unrelated-histories: it fuses two
       // unrelated trees and is almost always the wrong answer. Explain it instead -
@@ -9135,18 +9153,19 @@ async function runPull() {
         termWrite(err, 'err');
         return;
       }
-      toast(err || 'Pull failed', 'err');
-      return;
+      showGitFailure(r, () => runPullRequest(request), { repo });
+      return false;
     }
     // A stash that would not reapply is the one outcome the user MUST notice: the pull
     // worked, so a plain "Pulled" would hide the fact that their edits are parked.
     if (r && r.stashConflict) {
-      toast('Pulled, but reapplying your changes conflicts - they are safe in the stash', 'warn');
+      toast(t('pull.stashedConflict'), 'warn');
       termWrite(r.out || 'git stash pop conflicted', 'err');
     } else {
-      toast('Pulled', 'ok');
+      toast(stash ? t('pull.stashedOk') : 'Pulled', 'ok');
     }
-    await refreshActive();
+    if (state.repo === repo) await refreshActive();
+    return true;
   });
 }
 

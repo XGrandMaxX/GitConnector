@@ -151,6 +151,7 @@ const CANNED = {
   'git:stage': { ok: true, staged: 1, blocked: [] },
   'git:unstage': { ok: true },
   'git:push': { ok: true, mrUrl: '' },
+  'git:pull': { ok: true },
   'git:branches': {
     local: [{ name: 'dev', current: true, upstream: 'origin/dev' }],
     remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
@@ -220,6 +221,8 @@ let lastStashFiles = null;
 let setRemoteUrlCalls = [];
 let readFileCalls = [];
 let pushCalls = [];
+let pullCalls = [];
+let pullResults = [];
 let openExternalCalls = [];
 let openExternalFailure = false;
 let workingFileReads = [];
@@ -257,6 +260,9 @@ contextBridge.exposeInMainWorld('probe', {
   openExternalCalls: () => openExternalCalls.slice(),
   resetPushProbe: () => { pushCalls = []; openExternalCalls = []; openExternalFailure = false; },
   setPushResult: (result) => { CANNED['git:push'] = result; },
+  pullCalls: () => pullCalls.slice(),
+  setPullResults: (results) => { pullResults = results.slice(); },
+  resetPullProbe: () => { pullCalls = []; pullResults = []; },
   setOpenExternalFailure: (failed) => { openExternalFailure = !!failed; },
   workingFileReads: () => workingFileReads.slice(),
   workingFileWrites: () => workingFileWrites.slice(),
@@ -284,6 +290,10 @@ contextBridge.exposeInMainWorld('api', {
     if (ch === 'git:unstage') unstageCalls++;
     if (ch === 'git:stashPush') { stashPushCalls++; }
     if (ch === 'git:push') { pushCalls.push(payload); }
+    if (ch === 'git:pull') {
+      pullCalls.push(payload);
+      if (pullResults.length) return Promise.resolve({ ok: true, data: pullResults.shift() });
+    }
     if (ch === 'git:readWorkingFile') { workingFileReads.push(payload); }
     if (ch === 'git:writeWorkingFile') { workingFileWrites.push(payload); }
     if (ch === 'git:findWorkingSymbol') { workingSymbolCalls.push(payload); }
@@ -1262,6 +1272,115 @@ const DRIVE_FOCUS = `(async () => {
   window.probe.setStageResult({ ok: true, staged: 1, blocked: [] });
   window.probe.setUnstageResult({ ok: true });
   clearPicked();
+
+  // Pull used to bypass showGitFailure and display the raw Fetch + index.lock
+  // paragraph with no actions. Drive the real dialog and both recovery buttons.
+  var overviewBeforePullProbe = state.overview;
+  var repoBeforePullProbe = state.repo;
+  var pullLockFailure = { ...lockFailure, stderr:
+    'From https://gitlab.com/ashen-depths/ashen-swarm\\n * branch dev -> FETCH_HEAD\\n' +
+    lockFailure.stderr.replace('fatal:', 'error:') };
+  document.querySelectorAll('#toast-stack .toast').forEach(dismissToast);
+  window.probe.resetPullProbe();
+  window.probe.resetIndexLockRecovery();
+  window.probe.setIndexLockRecoveryResult({ ok: true, removed: true, state: 'quarantined' });
+  document.getElementById('pull-remote').innerHTML = '<option>origin</option><option>other</option>';
+  document.getElementById('pull-branch').innerHTML = '<option>dev</option><option>main</option>';
+  document.getElementById('pull-rebase').checked = true;
+  document.getElementById('pull-stash').checked = false;
+  window.probe.setPullResults([pullLockFailure]);
+  var pullFailed = await runPull();
+  var pullCard = document.querySelector('#toast-stack .toast:last-child');
+  var pullActions = pullCard ? Array.from(pullCard.querySelectorAll('.toast-action')) : [];
+  var capturedPull = window.probe.pullCalls()[0];
+  seen.pullIndexLockHumanized = pullFailed === false && pullActions.length === 2 &&
+    pullActions[0].textContent === 'Повторить' && pullActions[1].classList.contains('danger') &&
+    /Удалить зависший index.lock/.test(pullActions[1].textContent) &&
+    !/FETCH_HEAD|From https|Unable to create/.test(pullCard.textContent);
+  seen.pullIndexLockDurable = !!pullCard && !!pullCard.querySelector('.toast-close') &&
+    !!pullCard._dismissTimer && TOAST_ERROR_MS >= 300000 &&
+    eventLog.some(function (entry) { return entry.message.includes(pullLockFailure.stderr); });
+  // Changing the dialog must not change the old card's captured Pull options.
+  document.getElementById('pull-remote').value = 'other';
+  document.getElementById('pull-branch').value = 'main';
+  document.getElementById('pull-rebase').checked = false;
+  document.getElementById('pull-stash').checked = true;
+  if (pullActions[1]) pullActions[1].click();
+  await frames(3);
+  answer(true);
+  await frames(16);
+  var pullRecovery = window.probe.indexLockRecoveryCalls()[0] || {};
+  seen.pullCleanupRetriesCapturedRequest = window.probe.pullCalls().length === 2 &&
+    JSON.stringify(window.probe.pullCalls()[1]) === JSON.stringify(capturedPull) &&
+    pullRecovery.repo === capturedPull.repo && pullRecovery.expectedToken === lockFailure.lockToken &&
+    Object.keys(pullRecovery).length === 2 && !pullCard.isConnected;
+
+  window.probe.setPullResults([pullLockFailure]);
+  await runPullRequest(capturedPull);
+  pullCard = document.querySelector('#toast-stack .toast:last-child');
+  var pullsBeforeWrongRepo = window.probe.pullCalls().length;
+  var recoveriesBeforeWrongRepo = window.probe.indexLockRecoveryCalls().length;
+  state.repo = 'C:/another/repository';
+  pullCard.querySelector('.toast-action:not(.danger)').click();
+  await frames(3);
+  seen.pullRetryRefusesAnotherRepo = window.probe.pullCalls().length === pullsBeforeWrongRepo && pullCard.isConnected;
+  state.repo = repoBeforePullProbe;
+  pullCard.querySelector('.toast-action.danger').click();
+  await frames(3);
+  state.repo = 'C:/another/repository';
+  answer(true);
+  await frames(4);
+  seen.pullCleanupRefusesChangedRepo = window.probe.indexLockRecoveryCalls().length === recoveriesBeforeWrongRepo &&
+    window.probe.pullCalls().length === pullsBeforeWrongRepo && pullCard.isConnected;
+  state.repo = repoBeforePullProbe;
+  dismissToast(pullCard);
+
+  window.probe.setPullResults([{ ...pullLockFailure, cleanupEligible: false }]);
+  await runPullRequest(capturedPull);
+  pullCard = document.querySelector('#toast-stack .toast:last-child');
+  seen.pullFreshLockRetryOnly = pullCard.querySelectorAll('.toast-action').length === 1 &&
+    !pullCard.querySelector('.toast-action.danger');
+  dismissToast(pullCard);
+  window.probe.setPullResults([{ ok: false, stderr: "Unable to create 'D:/repo/.git/index.lock': Permission denied" }]);
+  await runPullRequest(capturedPull);
+  pullCard = document.querySelector('#toast-stack .toast:last-child');
+  seen.pullPermissionErrorNotLockCleanup = !pullCard.querySelector('.toast-action') && /Permission denied/.test(pullCard.textContent);
+  dismissToast(pullCard);
+
+  // The automatic-stash retry must route failures through the same checked card.
+  window.probe.resetPullProbe();
+  window.probe.setPullResults([{ ok: false, stderr: 'Local changes would be overwritten by merge' }, pullLockFailure]);
+  var stashPullPromise = runPullRequest(capturedPull);
+  await frames(4);
+  answer(true);
+  await stashPullPromise;
+  pullCard = document.querySelector('#toast-stack .toast:last-child');
+  seen.pullStashFailureHasRecovery = window.probe.pullCalls().length === 2 &&
+    window.probe.pullCalls()[0].stash === false && window.probe.pullCalls()[1].stash === true &&
+    pullCard.querySelectorAll('.toast-action').length === 2;
+  pullCard.querySelector('.toast-action.danger').click();
+  await frames(3);
+  answer(true);
+  await frames(16);
+  var finalStashPull = window.probe.pullCalls()[2] || {};
+  seen.pullStashCleanupRetainsOptions = window.probe.pullCalls().length === 3 &&
+    JSON.stringify(finalStashPull) === JSON.stringify({ ...capturedPull, stash: true });
+  // Nor may accepting the stash offer after changing tabs invoke Git in either repo.
+  window.probe.setPullResults([{ ok: false, stderr: 'Local changes would be overwritten by merge' }]);
+  stashPullPromise = runPullRequest(capturedPull);
+  await frames(4);
+  var pullsBeforeStashRepoChange = window.probe.pullCalls().length;
+  state.repo = 'C:/another/repository';
+  answer(true);
+  await stashPullPromise;
+  seen.pullStashConfirmationBoundToRepo = window.probe.pullCalls().length === pullsBeforeStashRepoChange;
+  state.repo = repoBeforePullProbe;
+  state.overview = overviewBeforePullProbe;
+  // Successful Pull refreshed the cached overview too. Restore both fixture
+  // layers, or the later Stage status-only probe inherits empty canned locks.
+  cacheModel(repoBeforePullProbe, { overview: overviewBeforePullProbe });
+  window.probe.resetPullProbe();
+  document.querySelectorAll('#toast-stack .toast').forEach(dismissToast);
 
   // A zero-exit Git command is not enough for a green card: the freshly read status has
   // to show the row really moved. Then exercise a real confirmed move in both directions.
@@ -2751,6 +2870,16 @@ app.whenReady().then(async () => {
     JSON.stringify(focusSeen.indexLockIneligibleHasNoCleanup));
   check('a five-minute Retry can never act on a newly opened repository',
     focusSeen.indexLockRetryBoundToRepo === true, JSON.stringify(focusSeen.indexLockRetryBoundToRepo));
+  check('Pull with Fetch progress shows translated checked lock recovery actions', focusSeen.pullIndexLockHumanized === true);
+  check('Pull lock errors retain the five-minute closeable card and full diagnostic log', focusSeen.pullIndexLockDurable === true);
+  check('Pull lock cleanup retries exactly the captured repo, remote, branch and options', focusSeen.pullCleanupRetriesCapturedRequest === true);
+  check('Pull Retry refuses a different active repository', focusSeen.pullRetryRefusesAnotherRepo === true);
+  check('Pull cleanup rechecks the repository after confirmation', focusSeen.pullCleanupRefusesChangedRepo === true);
+  check('a fresh Pull lock offers Retry without deletion', focusSeen.pullFreshLockRetryOnly === true);
+  check('Pull permission errors never offer index.lock removal', focusSeen.pullPermissionErrorNotLockCleanup === true);
+  check('the automatic stash retry preserves lock recovery controls', focusSeen.pullStashFailureHasRecovery === true);
+  check('cleanup after automatic stash retries with the original stash options', focusSeen.pullStashCleanupRetainsOptions === true);
+  check('the stash offer cannot follow a tab switch into another repository', focusSeen.pullStashConfirmationBoundToRepo === true);
   check('green Stage/Unstage feedback requires the fresh status to confirm the move',
     focusSeen.stageSuccessNeedsFreshStatus === true && focusSeen.stageMovesConfirmedByStatus === true,
     JSON.stringify({ rejectsStale: focusSeen.stageSuccessNeedsFreshStatus, confirmsMove: focusSeen.stageMovesConfirmedByStatus }));

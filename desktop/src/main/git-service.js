@@ -2929,7 +2929,10 @@ async function pull(repo, opts = {}) {
     const st = await status(repo);
     const dirty = st.staged.length || st.unstaged.length || st.untracked.length;
     if (dirty) {
-      await runGitMut(repo, ['stash', 'push', '-u', '-m', 'GitConnector: before pull']);
+      const saved = await runGitMut(repo, ['stash', 'push', '-u', '-m', 'GitConnector: before pull']);
+      // Do not continue to Pull or pop somebody's pre-existing stash when saving
+      // these changes failed (including index.lock contention). Preserve recovery data.
+      if (!saved.ok) return saved;
       stashed = true;
     }
   }

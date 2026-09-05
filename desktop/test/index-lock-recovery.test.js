@@ -66,6 +66,51 @@ async function observedLock(repo, file) {
     fs.writeFileSync(path.join(repo, 'change.txt'), 'one\n');
 
     console.log('\n[index.lock recovery]');
+    // Reproduce the full Pull diagnostic from the UI: Fetch succeeds, then the
+    // fast-forward cannot create index.lock. No external repository is involved.
+    const pullRepo = path.join(root, 'pull repo');
+    const pullBranch = git(repo, ['branch', '--show-current']);
+    git(root, ['clone', '--no-hardlinks', repo, pullRepo]);
+    git(pullRepo, ['config', 'user.email', 'index-lock@test.invalid']);
+    git(pullRepo, ['config', 'user.name', 'Index Lock Test']);
+    fs.writeFileSync(path.join(repo, 'base.txt'), 'remote update\n');
+    git(repo, ['add', '--', 'base.txt']);
+    git(repo, ['commit', '-m', 'remote update']);
+    const pullLock = path.join(git(pullRepo, ['rev-parse', '--absolute-git-dir']), 'index.lock');
+    const beforePullBytes = fs.readFileSync(path.join(pullRepo, 'base.txt'));
+    oldLock(pullLock, 'pull-orphan');
+    const pullFailure = await gitSvc.pull(pullRepo, { remote: 'origin', branch: pullBranch });
+    check('Pull with Fetch progress preserves structured stale-lock recovery data',
+      pullFailure.ok === false && pullFailure.errorCode === 'GIT_INDEX_LOCKED' &&
+      pullFailure.cleanupEligible === true && /^[a-f0-9]{64}$/.test(pullFailure.lockToken || '') &&
+      /FETCH_HEAD/.test(pullFailure.stderr) && /index\.lock/.test(pullFailure.stderr),
+      JSON.stringify(pullFailure));
+    check('failed Pull leaves the lock and working tree untouched',
+      fs.readFileSync(pullLock, 'utf8') === 'pull-orphan' &&
+      fs.readFileSync(path.join(pullRepo, 'base.txt')).equals(beforePullBytes));
+    const pullRecovered = await gitSvc.recoverIndexLock(pullRepo, pullFailure.lockToken, {
+      quietMs: 0, processProbe: () => false,
+    });
+    const pulled = pullRecovered.ok && await gitSvc.pull(pullRepo, { remote: 'origin', branch: pullBranch });
+    check('the captured Pull succeeds after checked lock recovery',
+      pulled && pulled.ok && fs.readFileSync(path.join(pullRepo, 'base.txt'), 'utf8').replace(/\r\n/g, '\n') === 'remote update\n',
+      JSON.stringify({ recovered: pullRecovered.ok, pulled }));
+
+    // A failed preparatory stash must never pop an older, unrelated stash.
+    fs.writeFileSync(path.join(pullRepo, 'keep-stashed.txt'), 'older stash\n');
+    git(pullRepo, ['stash', 'push', '-u', '-m', 'keep this existing stash']);
+    const oldStash = git(pullRepo, ['rev-parse', 'refs/stash']);
+    fs.writeFileSync(path.join(pullRepo, 'base.txt'), 'unsaved local edits\n');
+    oldLock(pullLock, 'stash-orphan');
+    const stashFailure = await gitSvc.pull(pullRepo, { remote: 'origin', branch: pullBranch, stash: true });
+    check('failed pre-Pull stash is reported as failure, never Pull success',
+      stashFailure.ok === false && !stashFailure.stashConflict, JSON.stringify(stashFailure));
+    check('failed pre-Pull stash preserves the previous stash and local changes',
+      git(pullRepo, ['rev-parse', 'refs/stash']) === oldStash &&
+      !fs.existsSync(path.join(pullRepo, 'keep-stashed.txt')) &&
+      fs.readFileSync(path.join(pullRepo, 'base.txt'), 'utf8') === 'unsaved local edits\n' &&
+      fs.readFileSync(pullLock, 'utf8') === 'stash-orphan');
+
     oldLock(lockPath);
     let failure = await observedLock(repo, 'change.txt');
     const active = await gitSvc.recoverIndexLock(repo, failure.lockToken, {

@@ -26,6 +26,54 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.8
+
+<!-- short
+- **Checked index.lock recovery is now available in Pull errors.**
+- **Retry keeps the original repository, branch and options.**
+- **A failed pre-Pull stash no longer risks applying an older stash.**
+-->
+
+<!-- short-ru
+- **В ошибках Pull доступны кнопки безопасного восстановления index.lock.**
+- **Повтор сохраняет исходный репозиторий, ветку и параметры.**
+- **Ошибка stash перед Pull больше не приводит к попытке применить старый stash.**
+-->
+
+<!-- ru
+- **Понятная ошибка index.lock при Pull и безопасное восстановление.** Вывод Fetch
+  перед ошибкой больше не скрывает кнопки «Повторить» и «Удалить зависший index.lock
+  и повторить…». Удаление доступно только для проверенной устаревшей блокировки и
+  требует подтверждения; работающий Git-процесс, свежий или изменившийся lock
+  останавливают восстановление. Полный вывод остаётся в журнале, а панель ошибки
+  показывается пять минут и закрывается крестиком.
+
+- **Повтор Pull не зависит от повторно открытого диалога.** Сохраняются исходные
+  репозиторий, удалённая ветка, режим rebase и параметр stash. При смене вкладки
+  повтор и восстановление блокировки не запускаются в другом репозитории. Те же
+  проверки действуют после предложения автоматически сохранить локальные правки.
+
+- **Старые записи stash защищены при ошибке перед Pull.** Если сохранить текущие
+  правки не удалось, Pull останавливается и возвращает исходную ошибку. Больше нет
+  продолжения операции с попыткой применить ранее существовавший stash.
+-->
+
+- **Readable index.lock errors and checked recovery in Pull.** Fetch progress
+  before the error no longer hides Retry and Remove stale index.lock and retry.
+  Removal is offered only for a verified old lock and requires confirmation;
+  active Git processes, fresh locks and changed lock identities stop recovery.
+  The complete output remains in the log, while the error card lasts five minutes
+  and can be closed manually.
+
+- **Pull retries retain their original request.** The repository, remote branch,
+  rebase mode and stash option no longer depend on a reopened dialog. Switching
+  tabs prevents Retry or lock recovery from acting in another repository. The
+  same checks apply after accepting the automatic stash offer.
+
+- **Existing stashes are protected when preparing Pull fails.** If current edits
+  cannot be stashed, Pull stops and returns the original failure. It no longer
+  proceeds to an attempt to apply a pre-existing stash.
+
 ## 0.36.7
 
 <!-- short
