@@ -25,6 +25,7 @@ const DESKTOP = path.join(__dirname, '..');
 const STAGE = path.join(DESKTOP, 'build', 'stage', 'src', 'renderer');
 const SRC = path.join(DESKTOP, 'src', 'renderer');
 const scrollFixture = require('./renderer-scroll-fixture');
+const toastFixture = require('./renderer-toast-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -56,6 +57,8 @@ if (!process.versions.electron) {
         GC_SMOKE_ROOT: smokeRoot,
         GC_RENDERER_AUDIT_ONLY: process.argv.includes('--audit') ? '1' : '',
         GC_RENDERER_SCROLL_ONLY: process.argv.includes('--scroll') ? '1' : '',
+        GC_RENDERER_TOAST_ONLY: process.argv.includes('--toasts') ? '1' : '',
+        GC_RENDERER_TOAST_CAPTURE: process.argv.includes('--capture-toasts') ? '1' : '',
         APPDATA: smokeRoot,
         LOCALAPPDATA: smokeRoot,
         TEMP: smokeRoot,
@@ -2525,6 +2528,27 @@ app.whenReady().then(async () => {
     return;
   }
 
+  if (process.env.GC_RENDERER_TOAST_ONLY === '1') {
+    await toastFixture.run(check, w, executeRenderer);
+    if (process.env.GC_RENDERER_TOAST_CAPTURE === '1') {
+      await executeRenderer(`(() => {
+        setView('changes');
+        toast('Перемещено в Stage: 1', 'ok');
+        toast('Индекс Git занят другим процессом. Закройте Git-операции и повторите.', 'err', {
+          label: 'Повторить', run: () => KEEP_TOAST_OPEN,
+          actions: [{ label: 'Удалить зависший index.lock и повторить…', danger: true, run: () => KEEP_TOAST_OPEN }]
+        });
+      })()`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const previewDir = path.join(DESKTOP, '..', '.cache');
+      fs.mkdirSync(previewDir, { recursive: true });
+      fs.writeFileSync(path.join(previewDir, 'toast-layout-preview.png'), (await w.webContents.capturePage()).toPNG());
+    }
+    console.log('TOAST_LAYOUT: ' + PASS + ' passed, ' + FAIL + ' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0);
+    return;
+  }
+
   if (process.env.GC_RENDERER_AUDIT_ONLY === '1') {
     try {
       const audit = await executeRenderer(DRIVE_AUDIT);
@@ -3298,6 +3322,7 @@ app.whenReady().then(async () => {
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));
   const scroll = await executeRenderer(scrollFixture.drive);
   scrollFixture.verify(check, scroll);
+  await toastFixture.run(check, w, executeRenderer);
   // [stall] is the app correctly reporting a long task - and in here the long task is this
   // test: the whole driver arrives as one synchronous burst of work through
   // executeJavaScript, which is not something anybody does by hand. Real stalls are what the

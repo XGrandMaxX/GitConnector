@@ -1,0 +1,90 @@
+'use strict';
+
+// Real Chromium layout and hit testing; the smoke preload stubs every Git call.
+const drive = String.raw`(async () => {
+  const root = document.documentElement;
+  const saved = { theme: root.getAttribute('data-theme'), scale: root.style.getPropertyValue('--fs') };
+  const elements = [...document.querySelectorAll('.view'), $('sidebar'), $('split-sidebar'), $('setup-gate')].filter(Boolean);
+  const hidden = elements.map(el => el.classList.contains('hidden'));
+  const sidebarStyle = $('sidebar').getAttribute('style');
+  const pane = document.querySelector('.pane-left');
+  const paneStyle = pane.getAttribute('style');
+  const clear = () => [...$('toast-stack').children].forEach(dismissToast);
+  const tick = () => new Promise(resolve => setTimeout(resolve, 60));
+  const rect = el => el.getBoundingClientRect();
+  const fits = (a, b) => a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+  const out = [];
+  try {
+    for (const el of elements) el.classList.toggle('hidden', el.id === 'setup-gate' || (el.classList.contains('view') && el.id !== 'view-changes'));
+    // Exercise the narrowest sidebar and file pane as well as large text.
+    $('sidebar').style.cssText = 'width:150px;flex:0 0 150px';
+    pane.style.cssText = 'width:300px;flex:0 0 300px';
+    for (const theme of ['dark', 'light']) for (const scale of [0.9, 1.3]) {
+      clear();
+      root.setAttribute('data-theme', theme);
+      root.style.setProperty('--fs', String(scale));
+      const short = toast('Перемещено в Stage: 1', 'ok');
+      await tick();
+      const sr = rect(short), footer = rect($('statusbar'));
+      const commit = $('btn-commit'), cr = rect(commit);
+      const hit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
+      const result = { theme, scale, width: innerWidth,
+        compact: sr.width < 290 && sr.height < 60,
+        leftBottom: sr.left >= 8 && sr.left <= 16 && sr.bottom <= footer.top - 6 && footer.top - sr.bottom < 24,
+        commitReachable: cr.width > 0 && (hit === commit || commit.contains(hit)),
+      };
+      clear();
+      let actions = 0;
+      const text = 'Индекс Git занят другим процессом. Закройте Git-операции и повторите.\n' + 'D:/Project/Assets/VeryLongPath/'.repeat(80);
+      const error = toast(text, 'err', { label: 'Повторить', run: () => { actions++; return KEEP_TOAST_OPEN; },
+        actions: [{ label: 'Удалить зависший index.lock и повторить…', danger: true, run: () => KEEP_TOAST_OPEN }] });
+      await tick();
+      const er = rect(error), message = error.querySelector('.toast-message'), close = error.querySelector('.toast-close');
+      const buttons = [...error.querySelectorAll('.toast-action')];
+      const controls = error.querySelector('.toast-controls');
+      const stack = $('toast-stack');
+      result.errorBounded = er.width <= 321 && er.height < 310 && er.left >= 0 && er.bottom <= footer.top - 6;
+      result.fullText = message.textContent === text && message.scrollHeight > message.clientHeight;
+      result.controlsFit = buttons.every(button => fits(rect(button), er)) && rect(controls).top >= rect(message).bottom - 1 && fits(rect(close), er);
+      result.noHorizontalOverflow = stack.scrollWidth <= stack.clientWidth + 1 && error.scrollWidth <= error.clientWidth + 1;
+      const ch = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
+      result.errorLeavesCommit = ch === commit || commit.contains(ch);
+      message.scrollTop = message.scrollHeight;
+      result.messageScrolls = message.scrollTop > 0 && fits(rect(close), er);
+      buttons[0].click(); await tick();
+      result.actionWorks = actions === 1 && error.isConnected && !buttons[0].disabled;
+      close.click();
+      result.dismissWorks = !error.isConnected;
+      for (let i = 0; i < 10; i++) toast('Уведомление ' + i, 'warn');
+      await tick();
+      result.stackBounded = rect(stack).height <= 361 && rect(stack).bottom <= footer.top - 6;
+      out.push(result);
+    }
+    return out;
+  } finally {
+    clear();
+    if (saved.theme === null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', saved.theme);
+    if (saved.scale) root.style.setProperty('--fs', saved.scale); else root.style.removeProperty('--fs');
+    elements.forEach((el, i) => el.classList.toggle('hidden', hidden[i]));
+    if (sidebarStyle === null) $('sidebar').removeAttribute('style'); else $('sidebar').setAttribute('style', sidebarStyle);
+    if (paneStyle === null) pane.removeAttribute('style'); else pane.setAttribute('style', paneStyle);
+  }
+})()`;
+
+async function run(check, window, executeRenderer) {
+  const original = window.getSize();
+  try {
+    for (const [width, height] of [[1280, 800], [720, 700]]) {
+      window.setSize(width, height);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const results = await executeRenderer(drive);
+      for (const key of ['compact', 'leftBottom', 'commitReachable', 'errorBounded', 'fullText',
+        'controlsFit', 'noHorizontalOverflow', 'errorLeavesCommit', 'messageScrolls', 'actionWorks', 'dismissWorks', 'stackBounded']) {
+        check('compact notifications ' + width + ': ' + key, results.every(result => result[key]),
+          JSON.stringify(results.filter(result => !result[key])));
+      }
+    }
+  } finally { window.setSize(...original); }
+}
+
+module.exports = { drive, run };

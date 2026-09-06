@@ -345,7 +345,9 @@ function toast(msg, type = '', action = null, options = {}) {
   close.title = t('toast.close');
   close.setAttribute('aria-label', t('toast.close'));
   close.onclick = () => dismissToast(box);
-  controls.appendChild(close);
+  // Keep dismiss reachable at the top even when a long error scrolls or its
+  // recovery actions wrap onto several lines in the compact notification.
+  box.appendChild(close);
   box.appendChild(controls);
   stack.appendChild(box);
   // Keep a bounded amount of DOM/timers. A routine success may evict an older routine

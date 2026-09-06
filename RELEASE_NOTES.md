@@ -26,6 +26,46 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.10
+
+<!-- short
+- **Compact notifications in the lower-left corner leave Commit accessible.**
+- **Long errors scroll inside the card; recovery buttons and Close stay visible.**
+-->
+
+<!-- short-ru
+- **Компактные уведомления слева снизу не перекрывают Commit.**
+- **Длинные ошибки прокручиваются внутри карточки; кнопки действий и крестик остаются видны.**
+-->
+
+<!-- ru
+- **Компактные уведомления слева снизу.** Карточки расположены над строкой состояния,
+  а короткие сообщения занимают только нужную ширину. Уведомления Stage, Unstage и
+  Commit больше не растягиваются по центру окна и не перекрывают кнопку Commit.
+
+- **Длинные ошибки не закрывают рабочую область большой панелью.** Полный текст
+  доступен с прокруткой внутри карточки. Кнопки повторения, Undo и восстановления
+  блокировки располагаются под текстом и переносятся на следующую строку при
+  необходимости; крестик остаётся сверху. Размер всей стопки уведомлений ограничен.
+
+- **Сохранены время показа и доступность действий.** Важные ошибки остаются на пять
+  минут, простые проблемы — минимум на десять секунд. Независимое закрытие карточек,
+  обе темы и увеличенный размер текста поддерживаются и в узком окне.
+-->
+
+- **Compact notifications in the lower-left corner.** Cards sit above the status
+  bar, while short messages use only the width they need. Stage, Unstage and Commit
+  notifications no longer stretch across the center of the window or cover Commit.
+
+- **Long errors no longer take over the workspace.** The complete message remains
+  available by scrolling inside the card. Retry, Undo and lock-recovery buttons sit
+  below the text and wrap when needed, while Close stays at the top. The notification
+  stack also has a bounded height.
+
+- **Display times and accessible actions are preserved.** Critical errors remain
+  for five minutes and routine problems for at least ten seconds. Independent card
+  dismissal, both themes and enlarged text remain supported in narrow windows.
+
 ## 0.36.9
 
 <!-- short

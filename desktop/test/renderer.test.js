@@ -263,6 +263,13 @@ check('notification cards use theme text on a neutral surface with severity edge
   /\.toast\.err\s*\{\s*border-left-color:\s*var\(--red\)/.test(CSS) &&
   /\.toast-message\s*\{[^}]*user-select:\s*text/.test(CSS) &&
   /\.toast-stack\s*\{[^}]*z-index:\s*110/.test(CSS));
+check('notifications are compact at the lower left with bounded scrolling',
+  /\.toast-stack\s*\{[^}]*left:\s*12px[^}]*bottom:\s*45px/.test(CSS) &&
+  /width:\s*min\(320px,/.test(CSS) &&
+  /\.toast-message\s*\{[^}]*max-height:[^}]*overflow-y:\s*auto/.test(CSS));
+check('notification dismiss stays separate from wrapping recovery actions',
+  /box\.appendChild\(close\)/.test(APP) && !/controls\.appendChild\(close\)/.test(APP) &&
+  /\.toast-action\s*\{[^}]*white-space:\s*normal/.test(CSS));
 check('index.lock errors have Russian and English recovery instructions',
   (I18N.match(/'git\.indexLocked':/g) || []).length === 2 &&
   /git\.indexLockStale/.test(I18N) && /git\.exe/.test(I18N) && /Повторить/.test(I18N));
