@@ -356,7 +356,9 @@ textarea { resize: none; }
 /* Fork-style two-pane staging: Unstaged on top, Staged below, each scrolls */
 .stage-panes { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .stage-panes .group { flex: 1; display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--line); }
-.stage-panes .filelist { flex: 1; overflow-y: auto; }
+/* Incremental changes keep each viewport in place. Do not let Chromium's scroll
+   anchor follow a row removed from this list or moved into the other pane. */
+.stage-panes .filelist { flex: 1; overflow-y: auto; overflow-anchor: none; }
 .hbtn { padding: 2px 14px; font-size: calc(11px * var(--fs)); background: var(--panel); border: 1px solid var(--line-2); border-radius: 4px; }
 .hbtn:hover { background: var(--hover); }
 .group-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--text-dim); background: var(--sidebar); border-bottom: 1px solid var(--line); flex: none; }
@@ -997,6 +999,10 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 /* A commit can touch two thousand files. Rows outside the scrolled view skip layout and
    paint entirely; the intrinsic size keeps the scrollbar honest. */
 .filelist li { content-visibility: auto; contain-intrinsic-size: 0 22px; }
+/* Retained rows must also retain their measured height when they leave the
+   viewport. Replacing it with the estimate on every scroll makes the range
+   fluctuate, especially with a non-default font size or nested Unity .meta rows. */
+.stage-panes .filelist li { contain-intrinsic-block-size: auto calc(22px * var(--fs)); }
 
 /* Team rows are not file paths: they read left to right and must not be truncated
    from the left, which is what the rtl trick does for deep folder names. */

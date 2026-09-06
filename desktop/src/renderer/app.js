@@ -3097,10 +3097,26 @@ function openContextMenu(x, y, items) {
   const top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4));
   menu.style.left = left + 'px';
   menu.style.top = top + 'px';
+  // A queued scroll notification from before this click may arrive after the
+  // menu opens. Only actual movement since opening should dismiss a file menu.
+  menu._changeScroll = new Map(['list-unstaged', 'list-staged'].map(id => {
+    const list = $(id);
+    return [list, { top: list.scrollTop, left: list.scrollLeft }];
+  }));
 }
 function closeContextMenu() {
   const menu = $('ctx-menu');
-  if (menu) menu.classList.add('hidden');
+  if (menu) {
+    menu.classList.add('hidden');
+    menu._changeScroll = null;
+  }
+}
+function closeContextMenuOnScroll(event) {
+  const menu = $('ctx-menu');
+  if (!menu || menu.classList.contains('hidden')) return;
+  const before = menu._changeScroll && menu._changeScroll.get(event.target);
+  if (before && event.target.scrollTop === before.top && event.target.scrollLeft === before.left) return;
+  closeContextMenu();
 }
 
 /** What you can do to a file right now, in a sensible order. */
@@ -3471,42 +3487,53 @@ function pairMeta(files) {
   return out;
 }
 
-function renderChangeTree(ul, items, staged) {
+function renderChangeTree(rows, items, staged) {
   const closed = closedDirs[staged ? 'staged' : 'unstaged'];
+  const directories = new Map();
+  for (const row of $(staged ? 'list-staged' : 'list-unstaged').children) {
+    if (row.dataset.dir) directories.set(row.dataset.dir, row);
+  }
   const walk = (node, prefix, depth) => {
     for (const d of foldersOf(node, prefix)) {
-      const li = document.createElement('li');
-      li.className = 'dirrow';
-      li.dataset.dir = d.path;
-      li.dataset.staged = staged ? '1' : '';
-      li.style.paddingLeft = (6 + depth * TREE_STEP) + 'px';
-      const shut = closed.has(d.path);
-      li.innerHTML =
-        '<span class="tw">' + (shut ? '▸' : '▾') + '</span>' +
-        '<span class="fico dir">' + FICONS.folder + '</span>' +
-        '<span class="dname">' + esc(d.label) + '</span>';
-      // Collapsing waits a moment to see whether a second click is coming. A double-click
-      // stages or unstages the whole folder, and toggling the tree on the first of those
-      // two clicks would rebuild the list out from under the second one.
-      li.onclick = () => {
-        clearTimeout(dirClickTimer);
-        dirClickTimer = setTimeout(() => {
-          if (closed.has(d.path)) closed.delete(d.path); else closed.add(d.path);
-          renderChanges();
-        }, 200);
-      };
-      li.ondblclick = () => {
-        clearTimeout(dirClickTimer);
-        const files = filesUnder(d.path, staged);
-        if (files.length) rowAction(staged ? 'unstage' : 'stage', files);
-      };
-      li.title = d.path + (staged ? '  (double-click to unstage the folder)' : '  (double-click to stage the folder)');
-      ul.appendChild(li);
+      const dirPath = d.path;
+      const shut = closed.has(dirPath);
+      let li = directories.get(dirPath);
+      if (!li) {
+        li = document.createElement('li');
+        li.className = 'dirrow';
+        li.dataset.dir = dirPath;
+        li.dataset.staged = staged ? '1' : '';
+        // Capture only the path, not d.node and its obsolete whole subtree.
+        // The delay lets a folder double-click cancel its single-click collapse.
+        li.onclick = () => {
+          clearTimeout(dirClickTimer);
+          dirClickTimer = setTimeout(() => {
+            if (closed.has(dirPath)) closed.delete(dirPath); else closed.add(dirPath);
+            renderChanges();
+          }, 200);
+        };
+        li.ondblclick = () => {
+          clearTimeout(dirClickTimer);
+          const files = filesUnder(dirPath, staged);
+          if (files.length) rowAction(staged ? 'unstage' : 'stage', files);
+        };
+        li.title = dirPath + (staged ? '  (double-click to unstage the folder)' : '  (double-click to stage the folder)');
+      }
+      const fingerprint = JSON.stringify([d.label, depth, shut]);
+      if (li._dirFingerprint !== fingerprint) {
+        li._dirFingerprint = fingerprint;
+        li.style.paddingLeft = (6 + depth * TREE_STEP) + 'px';
+        li.innerHTML =
+          '<span class="tw">' + (shut ? '▸' : '▾') + '</span>' +
+          '<span class="fico dir">' + FICONS.folder + '</span>' +
+          '<span class="dname">' + esc(d.label) + '</span>';
+      }
+      rows.push(li);
       if (!shut) walk(d.node, d.path, depth + 1);
     }
     // Files after folders: the folders are the route, the files are the destination.
     for (const f of pairMeta([...node.files].sort((a, b) => a.name.localeCompare(b.name)))) {
-      ul.appendChild(fileRow(f, staged, depth, f.nested === true));
+      rows.push(fileRow(f, staged, depth, f.nested === true));
     }
   };
   walk(buildFileTree(items), '', 0);
@@ -3518,6 +3545,17 @@ function renderChangeTree(ul, items, staged) {
 let changeRowIndex = new Map();
 let previousChangeRows = null;
 const changeRowKey = (path, staged) => (staged ? 's:' : 'u:') + path;
+
+function paintChangeRowIndent(row, depth, nested) {
+  if (row._changeDepth === depth && row._changeNested === nested) return;
+  row._changeDepth = depth;
+  row._changeNested = nested;
+  const indent = 6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0);
+  row.style.paddingLeft = (indent + (nested ? META_INSET : 0)) + 'px';
+  row.classList.toggle('metarow', nested);
+  if (nested) row.style.setProperty('--elbow', (indent + 4) + 'px');
+  else row.style.removeProperty('--elbow');
+}
 
 function fileRow(f, staged, depth = 0, nested = false) {
   const code = typeof f === 'string' ? '?' : f.code;
@@ -3531,25 +3569,21 @@ function fileRow(f, staged, depth = 0, nested = false) {
   // and their handlers are not retained as a historical DOM cache.
   const key = changeRowKey(p, staged);
   const fingerprint = JSON.stringify([
-    state.repo, name, code, f && f.from, f && f.untracked, depth, nested, lock,
+    state.repo, name, code, f && f.from, f && f.untracked, lock,
     isStale(p), coordination.remote, coordination.integrationBranch, window.i18n.getLanguage(),
   ]);
   const old = previousChangeRows && previousChangeRows.get(key);
   if (old && old._changeFingerprint === fingerprint) {
+    // Adding a second directory can expand a compressed folder chain and change
+    // the indent of every file. That is a style update, not 1,500 new DOM rows.
+    paintChangeRowIndent(old, depth, nested);
     old.classList.toggle('selected', isPicked(p, staged));
     changeRowIndex.set(key, old);
     return old;
   }
   const li = document.createElement('li');
   li._changeFingerprint = fingerprint;
-  const indent = 6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0);
-  li.style.paddingLeft = (indent + (nested ? META_INSET : 0)) + 'px';
-  if (nested) {
-    // The elbow is drawn from the asset row above, so it has to start where THAT row
-    // starts - which is an inline pixel value, not something a stylesheet can know.
-    li.classList.add('metarow');
-    li.style.setProperty('--elbow', (indent + 4) + 'px');
-  }
+  paintChangeRowIndent(li, depth, nested);
   let lockHtml = '';
   if (lock && lock.state) {
     const tip = esc(lock.owner || '') + ' · ' + esc(lock.branch || '') +
@@ -3804,15 +3838,60 @@ function clearStageMoveHighlights() {
   }
 }
 
+/** Selection changes do not change tree structure. Keep rows attached (and the
+ * browser's scroll/focus state intact), especially while opening a context menu. */
+function paintChangeSelection() {
+  for (const [key, row] of changeRowIndex) {
+    row.classList.toggle('selected', isPicked(key.slice(2), key.startsWith('s:')));
+  }
+  paintChangeActionLabels();
+}
+
+function paintChangeActionLabels() {
+  const nUn = picked.unstaged.size;
+  const nSt = picked.staged.size;
+  $('btn-stage').textContent = nUn > 1 ? t('ui.stageN', { n: nUn }) : nUn ? t('ui.stage') : t('ui.stageAll');
+  $('btn-unstage').textContent = nSt > 1 ? t('ui.unstageN', { n: nSt }) : nSt ? t('ui.unstage') : t('ui.unstageAll');
+}
+
+/** Build the desired order without detaching reused rows. Insert new/reordered
+ * nodes first and retire obsolete ones last: the live scroll range never briefly
+ * collapses to an empty list. No per-row geometry reads or delayed scroll repair. */
+function reconcileChangeRows(list, rows) {
+  if (!list.firstChild) {
+    const fragment = document.createDocumentFragment();
+    for (const row of rows) fragment.appendChild(row);
+    list.replaceChildren(fragment);
+    return;
+  }
+  const wanted = new Set(rows);
+  let cursor = list.firstChild;
+  for (const row of rows) {
+    // Skip obsolete rows without deleting them yet. For example, staging the
+    // first file must not reinsert every subsequent file before that old row.
+    while (cursor && !wanted.has(cursor)) cursor = cursor.nextSibling;
+    if (row === cursor) cursor = cursor.nextSibling;
+    else list.insertBefore(row, cursor);
+  }
+  for (let child = list.firstChild; child;) {
+    const next = child.nextSibling;
+    if (!wanted.has(child)) child.remove();
+    child = next;
+  }
+}
+
 function renderChanges() {
   if (!state.overview) return;
   const { status } = state.overview;
   const stagedList = $('list-staged');
   const unstaged = $('list-unstaged');
+  const scrollPositions = [stagedList, unstaged].map(list => ({
+    list, top: list.scrollTop, left: list.scrollLeft,
+  }));
   previousChangeRows = changeRowIndex;
   changeRowIndex = new Map();
-  const stagedTree = document.createDocumentFragment();
-  const unstagedTree = document.createDocumentFragment();
+  const stagedTree = [];
+  const unstagedTree = [];
   const changed = [
     ...status.unstaged,
     ...status.conflicted.map((p) => ({ path: p, code: 'U' })),
@@ -3827,18 +3906,15 @@ function renderChanges() {
   } finally {
     previousChangeRows = null;
   }
-  // Attach each complete tree once. Appending thousands of rows to a live list one by one
-  // repeatedly dirtied style/layout and made the refresh dominate a quick git add/reset.
-  stagedList.replaceChildren(stagedTree);
-  unstaged.replaceChildren(unstagedTree);
+  // Planning above never removes rows from either live pane. Keep unchanged rows
+  // attached so Stage, Unstage and polling cannot invalidate Chromium's viewport.
+  reconcileChangeRows(stagedList, stagedTree);
+  reconcileChangeRows(unstaged, unstagedTree);
   // Both sections always visible, with live counts.
   $('h-staged').textContent = `${t('ui.staged')} (${status.staged.length})`;
   $('h-unstaged').textContent = `${t('ui.unstaged')} (${changed.length})`;
   // Header buttons act on the selection, or on everything when nothing is selected.
-  const nUn = picked.unstaged.size;
-  const nSt = picked.staged.size;
-  $('btn-stage').textContent = nUn > 1 ? t('ui.stageN', { n: nUn }) : nUn ? t('ui.stage') : t('ui.stageAll');
-  $('btn-unstage').textContent = nSt > 1 ? t('ui.unstageN', { n: nSt }) : nSt ? t('ui.unstage') : t('ui.unstageAll');
+  paintChangeActionLabels();
   $('btn-stage').disabled = changed.length === 0;
   $('btn-unstage').disabled = status.staged.length === 0;
   // Commit needs something staged - except when amending, where the point can be to fix
@@ -3854,6 +3930,13 @@ function renderChanges() {
   if (emptyS) emptyS.classList.toggle('hidden', status.staged.length > 0);
   if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
   paintPendingStageMoveHighlights();
+  // Preserve both axes if replacement heights/font rounding clamped a viewport.
+  // One synchronous restoration per pane; never scroll a row into view or queue
+  // callbacks which could overwrite a later user scroll or repository switch.
+  for (const { list, top, left } of scrollPositions) {
+    if (top) list.scrollTop = top;
+    if (left) list.scrollLeft = left;
+  }
   // A file that left every list is no longer a change to show. Committing it, discarding it,
   // or unstaging-then-committing all take it out of staged AND unstaged - but its working
   // copy is unchanged and still on disk, so a preview would happily keep drawing it. That is
@@ -4781,7 +4864,7 @@ async function selectFile(file, staged, keep) {
     // selection back on the buffer that stayed open when the user chose Cancel.
     clearPicked();
     bucket(fileEditorState.staged).add(fileEditorState.file);
-    renderChanges();
+    paintChangeSelection();
     return false;
   }
   if (selectionSeq !== fileSelectionSeq || repo !== state.repo) return false;
@@ -4790,7 +4873,7 @@ async function selectFile(file, staged, keep) {
   // file's own status changes. Set here rather than only in renderChanges so a click and a
   // background refresh cannot both draw the same diff.
   shownDiffSig = diffSigFor(file);
-  if (!keep) renderChanges();
+  if (!keep) paintChangeSelection();
   paintDiffHead(file, staged);
   updateDiffModeBtn();
   // Both Stage and Unstage rows refer to the same working file. Keep an open editor alive
@@ -9817,7 +9900,7 @@ function wire() {
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(false); }
     else if (e.key === 'Enter') { e.preventDefault(); closeConfirm(document.activeElement === $('confirm-yes')); }
   });
-  document.addEventListener('scroll', closeContextMenu, true);
+  document.addEventListener('scroll', closeContextMenuOnScroll, true);
   window.addEventListener('blur', closeContextMenu);
   window.addEventListener('resize', closeContextMenu);
   // ONE handler for right-click, on the document. It must read the row's identity

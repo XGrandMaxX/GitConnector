@@ -26,6 +26,48 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.9
+
+<!-- short
+- **Stable scrolling during Stage, Unstage and right-click.**
+- **Faster selection in large file lists.**
+- **Context menus stay open until an actual scroll or dismissal.**
+-->
+
+<!-- short-ru
+- **Прокрутка не прыгает при Stage, Unstage и ПКМ.**
+- **Быстрее выбор файлов в больших списках.**
+- **Контекстное меню не закрывается от запоздавших событий прокрутки.**
+-->
+
+<!-- ru
+- ⚡ **Быстрее выбор файлов и открытие меню в больших списках.** Обычный клик и ПКМ
+  больше не пересобирают дерево файлов. При Stage и Unstage неизменившиеся строки
+  файлов и папок обновляются на месте; вложенность пар файлов и `.meta` сохраняется.
+
+- **Прокрутка обеих панелей сохраняется при Stage и Unstage.** Перенос файлов и
+  фоновое обновление не сбрасывают положение списков. Высота строк за пределами
+  экрана учитывает выбранный размер текста. Исправление работает и при отключённой
+  подсветке перемещения; опустевший список возвращается к началу независимо от второго.
+
+- **Контекстное меню не закрывается само сразу после ПКМ.** Запоздавшие события
+  без фактического перемещения списка больше не закрывают меню. Настоящая прокрутка,
+  Escape и клик за пределами меню по-прежнему закрывают его.
+-->
+
+- ⚡ **Faster file selection and context menus in large lists.** Clicking or
+  right-clicking no longer rebuilds the file tree. Stage and Unstage update unchanged
+  file and folder rows in place, preserving nesting for files and their `.meta` pairs.
+
+- **Both panes retain their scroll positions during Stage and Unstage.** Moving
+  files and background refreshes no longer reset the lists. Off-screen row heights
+  respect the selected text size. This also works with movement highlighting disabled;
+  an emptied list returns to the top independently of the other pane.
+
+- **Context menus stay open after right-click.** Delayed events without an actual
+  change in scroll position no longer dismiss the menu. Actual scrolling, Escape
+  and clicking outside the menu still close it.
+
 ## 0.36.8
 
 <!-- short

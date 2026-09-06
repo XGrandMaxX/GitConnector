@@ -153,8 +153,11 @@ check('move feedback does not force layout or animate an unbounded bulk operatio
   !/\.scrollIntoView\s*\(/.test(APP) &&
   /MAX_STAGE_MOVE_ANIMATIONS/.test(APP) &&
   /changeRowIndex\.get/.test(APP));
-check('large change trees are attached atomically',
-  /createDocumentFragment\(\)/.test(APP) && /replaceChildren\(stagedTree\)/.test(APP));
+check('initial change trees attach atomically and later paints keep unchanged rows attached',
+  /createDocumentFragment\(\)/.test(APP) && /list\.replaceChildren\(fragment\)/.test(APP) &&
+  /reconcileChangeRows\(stagedList, stagedTree\)/.test(APP) &&
+  /reconcileChangeRows\(unstaged, unstagedTree\)/.test(APP) &&
+  /if \(row === cursor\) cursor = cursor\.nextSibling/.test(APP));
 check('Unstage reuses known rename sources instead of pre-scanning status',
   /function runUnstageFiles[\s\S]{0,700}?stagedRenameSources\(requested, beforeStatus\)[\s\S]{0,300}?git:unstage[\s\S]{0,180}?renameSources/.test(APP));
 {
