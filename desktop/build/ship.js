@@ -821,6 +821,14 @@ async function main() {
       '  Scroll up for the failing checks - they name what broke.');
   }
 
+  // The renderer smoke stubs Git. Exercise the packaged ASAR's real main/preload/IPC
+  // and bulk index writes before changing the update feed, using an isolated repository.
+  const mainSmoke = spawnSync(process.execPath, [
+    path.join(DESKTOP, 'test', 'main-smoke.test.js'), '--packaged-dir', path.join(OUT, 'win-unpacked'),
+  ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
+  if (mainSmoke.status !== 0) die('the packaged main/IPC/Git smoke test failed. Nothing was uploaded.');
+  console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
+
   // --ask keeps the old behaviour on top: useful when the change is visual and no
   // assertion can judge it.
   if (process.argv.includes('--ask')) {

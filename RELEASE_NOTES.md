@@ -26,6 +26,40 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.11
+
+<!-- short
+- **Large Stage/Unstage selections no longer fail with spawn ENAMETOOLONG on Windows.**
+- **Exact file selection and both halves of renames are preserved.**
+-->
+
+<!-- short-ru
+- **Исправлена ошибка spawn ENAMETOOLONG при массовом Stage/Unstage в Windows.**
+- **Сохраняется точный выбор файлов, включая обе части переименований.**
+-->
+
+<!-- ru
+- **Массовый Stage и Unstage без ограничения длины командной строки Windows.**
+  Список выбранных файлов передаётся Git через входной поток. Тысячи длинных путей
+  больше не приводят к ошибке spawn ENAMETOOLONG. Весь выбор обрабатывается одним
+  запуском Git с прежними проверками блокировки индекса и отмены операции.
+
+- **Точный выбор файлов при больших операциях.** Пробелы, кириллица и квадратные
+  скобки в именах передаются буквально. Пары Unity `.meta`, добавленные и удалённые
+  файлы обрабатываются корректно; Unstage снимает обе части переименования и
+  сохраняет рабочие файлы. Пустой выбор не снимает с индекса остальные файлы.
+-->
+
+- **Bulk Stage and Unstage bypass the Windows command-line length limit.**
+  Selected paths are sent to Git over standard input. Thousands of long paths no
+  longer cause spawn ENAMETOOLONG. One Git process handles the entire selection,
+  retaining index-lock checks, retries and cancellation.
+
+- **Exact file selection during large operations.** Spaces, Unicode and brackets
+  in filenames are passed literally. Unity `.meta` pairs, additions and deletions
+  work correctly; Unstage handles both halves of a rename while preserving working
+  files. An empty selection cannot unstage other files.
+
 ## 0.36.10
 
 <!-- short

@@ -2567,7 +2567,27 @@ async function writeWorkingFile(repo, file, {
   );
 }
 
-const stage = (repo, files, opts = {}) => runGitMut(repo, ['add', '--', ...files], opts);
+/**
+ * Send an exact selection over stdin, never Windows' length-limited command line.
+ * One Git process owns the complete index write and the normal lock retry/barrier.
+ * NUL separators preserve spaces/quotes; literal matching keeps bracketed asset names
+ * from selecting other files. An empty selection must never reset the entire index.
+ */
+async function runSelectedPathsMut(repo, args, files, opts = {}) {
+  const selected = [...new Set(files.map(normalizeRepoRelative))];
+  if (!selected.length) return { ok: true, code: 0, stdout: '', stderr: '' };
+  return runGitMut(repo, [...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
+    ...opts,
+    input: selected.join(NUL) + NUL,
+    env: {
+      ...(opts.env || {}),
+      GIT_LITERAL_PATHSPECS: '1', GIT_GLOB_PATHSPECS: '0',
+      GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0',
+    },
+  });
+}
+
+const stage = (repo, files, opts = {}) => runSelectedPathsMut(repo, ['add'], files, opts);
 
 /**
  * Take paths out of the index - including the half of a rename that has no row of its own.
@@ -2581,24 +2601,25 @@ const stage = (repo, files, opts = {}) => runGitMut(repo, ['add', '--', ...files
 async function unstage(repo, files, opts = {}) {
   const { renameSources = null } = opts;
   const wanted = new Set(files);
-  const extra = [];
+  if (!wanted.size) return { ok: true, code: 0, stdout: '', stderr: '' };
+  const selectedTargets = new Set(wanted);
   if (Array.isArray(renameSources)) {
     // The Changes model already carries the old half of every rename. Reusing it avoids
     // a complete working-tree scan immediately before reset; the status refresh after the
     // mutation remains the authoritative result. Older callers omit this field and keep
     // the safe discovery fallback below.
     for (const from of renameSources) {
-      if (typeof from === 'string' && from && !wanted.has(from) && !extra.includes(from)) extra.push(from);
+      if (typeof from === 'string' && from) wanted.add(from);
     }
   } else {
     const st = await status(repo).catch(() => null);
     if (st) {
       for (const f of st.staged) {
-        if (f.from && wanted.has(f.path) && !wanted.has(f.from)) extra.push(f.from);
+        if (f.from && selectedTargets.has(f.path)) wanted.add(f.from);
       }
     }
   }
-  return runGitMut(repo, ['reset', '-q', 'HEAD', '--', ...files, ...extra], opts);
+  return runSelectedPathsMut(repo, ['reset', '-q', 'HEAD'], [...wanted], opts);
 }
 /**
  * Throw local changes away.

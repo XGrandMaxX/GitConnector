@@ -168,6 +168,21 @@ Module._load = originalLoad;
   check(unstaged.ok && unstaged.data.ok, 'real IPC Unstage failed');
   check(git(['diff', '--cached', '--name-only']) === '', 'Unstage did not empty the real fixture index');
   check(fs.readFileSync(path.join(repo, 'script.cs'), 'utf8').includes('value = 1'), 'Unstage changed the working file');
+  // A real renderer/preload IPC request must carry a selection far beyond Windows'
+  // command-line limit all the way into the packaged backend, not a stubbed Git service.
+  const bulkFolder = 'Assets/LongFolderForBulkIndexSelection';
+  fs.mkdirSync(path.join(repo, bulkFolder), { recursive: true });
+  const bulkFiles = Array.from({ length: 1200 }, (_, i) => bulkFolder +
+    '/Asset_With_A_Long_Descriptive_Name_' + String(Math.floor(i / 2)).padStart(4, '0') + '.asset' + (i % 2 ? '.meta' : ''));
+  for (const file of bulkFiles) fs.writeFileSync(path.join(repo, file), 'bulk fixture\n');
+  const bulkStage = await invoke('git:stage', { repo, files: bulkFiles });
+  check(bulkStage.ok && bulkStage.data.ok && bulkStage.data.staged === bulkFiles.length, 'large real IPC Stage failed');
+  check(git(['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean).length === bulkFiles.length,
+    'large Stage missed files or staged outside the selection');
+  const bulkUnstage = await invoke('git:unstage', { repo, files: bulkFiles, renameSources: [] });
+  check(bulkUnstage.ok && bulkUnstage.data.ok, 'large real IPC Unstage failed');
+  check(git(['diff', '--cached', '--name-only']) === '', 'large Unstage left files in the index');
+  check(fs.readFileSync(path.join(repo, bulkFiles[1]), 'utf8') === 'bulk fixture\n', 'large Unstage changed a working .meta file');
   check(!(await invoke('git:statusAndBranch', {})).ok, 'omitted repository gained workspace access');
   check(!(await invoke('git:statusAndBranch', { repo: temporary })).ok, 'unregistered repository gained access');
   const unsafe = await invoke('git:run', { repo, argv: ['-c', 'alias.bad=!echo unsafe', 'bad'] });
