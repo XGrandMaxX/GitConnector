@@ -95,7 +95,7 @@ check('Commit refreshes status and ahead directly without waiting for coordinati
   /refreshGitAfterCommit\(repo\)[\s\S]{0,180}?toast\('Committed', 'ok'\)[\s\S]{0,220}?refreshActive\(\{ claim: false \}\)/.test(APP));
 check('transient Git model errors are silent, structured and retried',
   /quietBarrierAbort[\s\S]{0,160}?r\.aborted[\s\S]{0,80}?!r\.timedOut/.test(APP) &&
-  /if \(!quietBarrierAbort\) toast/.test(APP) &&
+  /if \(!quietBarrierAbort && !\(r && r\._timeoutShown\)\) toast/.test(APP) &&
   /err\.transient = !!\(r && r\.transient\)/.test(APP) &&
   /catch \(err\) \{[\s\S]{0,100}?if \(!\(err && err\.transient\)\) throw err/.test(APP) &&
   /errorCode = err\.code[\s\S]{0,160}?failure\.transient/.test(IPC));
@@ -150,7 +150,7 @@ check('Stage / Unstage confirms the real status without joining the coordination
   (APP.match(/await refreshGitAfterCommit\(repo\)/g) || []).length >= 3 &&
   /repo:localOverview[\s\S]{0,180}?statusOnly/.test(APP));
 check('move feedback does not force layout or animate an unbounded bulk operation',
-  !/\.scrollIntoView\s*\(/.test(APP) &&
+  !/\.scrollIntoView\s*\(/.test(APP.slice(APP.indexOf('function paintPendingStageMoveHighlights'), APP.indexOf('function reconcileChangeRows'))) &&
   /MAX_STAGE_MOVE_ANIMATIONS/.test(APP) &&
   /changeRowIndex\.get/.test(APP));
 check('initial change trees attach atomically and later paints keep unchanged rows attached',

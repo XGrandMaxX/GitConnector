@@ -56,9 +56,9 @@ parentPort.on('message', (msg) => {
     const fn = core[op];
     if (typeof fn !== 'function') throw new Error(`unknown op: ${op}`);
     const callArgs = isReadLane ? localReadArgs(op, args) : args;
-    const data = isReadLane
-      ? eng.util.withGitDeadline(20000, () => fn(...callArgs))
-      : fn(...callArgs);
+    const remaining = Number.isFinite(msg.deadlineAt) ? msg.deadlineAt - Date.now() : 300000;
+    if (remaining <= 0) throw new Error(`${op} operation deadline expired before dispatch`);
+    const data = eng.util.withGitDeadline(Math.min(isReadLane ? 20000 : 110000, remaining), () => fn(...callArgs));
     parentPort.postMessage({ id, ok: true, data });
   } catch (err) {
     parentPort.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) });

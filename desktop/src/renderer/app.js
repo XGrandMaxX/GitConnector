@@ -19,17 +19,97 @@ const state = {
   commits: [],
   selectedCommit: null,
 };
+let changeFilter = 'all';
+const activeOperations = new Map();
+let operationSeq = 0, operationTicker = null, operationHideTimer = null, operationPageClosed = false;
+function formatDuration(ms) {
+  return window.changeTools.duration(ms, [t('duration.s'), t('duration.m'), t('duration.h')]);
+}
+function paintOperationTime() {
+  const badge = $('sb-operation');
+  if (!badge || operationPageClosed) return;
+  const operation = [...activeOperations.values()].at(-1);
+  if (!operation) return;
+  badge.classList.remove('hidden');
+  badge.textContent = `${operation.name} · ${formatDuration(performance.now() - operation.started)}` +
+    (activeOperations.size > 1 ? ` (+${activeOperations.size - 1})` : '');
+  badge.title = [...activeOperations.values()].map(x => `${x.name} · ${x.repo || ''} · ${formatDuration(performance.now() - x.started)}`).join('\n');
+}
+function openOperationDiagnostic(entry, text) {
+  toggleTerminal(true);
+  showLogTab(false);
+  if (!entry.isConnected) entry = termWrite(text, 'err');
+  for (const old of $('term-out').querySelectorAll('.term-diagnostic')) old.classList.remove('term-diagnostic');
+  entry.classList.add('term-diagnostic');
+  entry.scrollIntoView({ block: 'nearest' });
+}
+function showOperationTimeout(data) {
+  if (data._timeoutShown) return;
+  data._timeoutShown = true;
+  const params = { command: data.operationName || data.command || 'Git', time: formatDuration(data.durationMs || data.timeoutMs || 300000) };
+  const message = t('operation.timeout', params);
+  const detail = `${message}\n${String(data.stderr || data.error || '').slice(0, 24000)}`;
+  const entry = termWrite(detail, 'err');
+  toast(message, 'err', { messageKey: 'operation.timeout', messageParams: params, logMessage: detail,
+    actions: [{ label: t('operation.openConsole'), labelKey: 'operation.openConsole',
+      run: () => { openOperationDiagnostic(entry, detail); return KEEP_TOAST_OPEN; } }] });
+}
+
+window.addEventListener('pagehide', () => {
+  operationPageClosed = true;
+  clearInterval(operationTicker); clearTimeout(operationHideTimer);
+  operationTicker = null; activeOperations.clear();
+});
 
 // ---- IPC helpers ---------------------------------------------------------
 async function invoke(channel, payload) {
-  const r = await window.api.invoke(channel, payload);
+  const tracked = window.changeTools.action(channel);
+  const name = channel === 'git:run' ? `git ${(payload && payload.argv && payload.argv[0]) || 'run'}` : channel.split(':')[1];
+  const id = ++operationSeq;
+  const started = performance.now();
+  if (tracked) {
+    if (activeOperations.size >= 32) throw new Error(t('operation.tooMany'));
+    activeOperations.set(id, { name, repo: payload && payload.repo, started });
+    clearTimeout(operationHideTimer);
+    if (!operationTicker) operationTicker = setInterval(paintOperationTime, 1000);
+    paintOperationTime();
+  }
+  let r;
+  try { r = await window.api.invoke(channel, payload); }
+  catch (error) { r = { ok: false, error: String(error && error.message || error) }; }
+  finally {
+    if (tracked) {
+      activeOperations.delete(id);
+      if (activeOperations.size) paintOperationTime();
+      else {
+        clearInterval(operationTicker); operationTicker = null;
+        if (!operationPageClosed) {
+          $('sb-operation').textContent = `${name} · ${formatDuration(performance.now() - started)}`;
+          $('sb-operation').title = payload && payload.repo || '';
+          operationHideTimer = setTimeout(() => $('sb-operation').classList.add('hidden'), 10000);
+        }
+      }
+    }
+  }
+  if (tracked) {
+    const result = r && r.ok ? r.data : r;
+    const durationMs = performance.now() - started;
+    if (result && typeof result === 'object') Object.assign(result, { durationMs, operationName: name });
+    const failed = !r || !r.ok || (result && result.ok === false);
+    const line = `${new Date().toISOString()} · ${payload && payload.repo || ''}\n${name} · ${formatDuration(durationMs)} · ${t(failed ? 'operation.failed' : 'operation.done')}`;
+    termWrite(line, failed ? 'err' : 'ok');
+    if (result && (result.timedOut || /timed out|deadline expired/i.test(rawGitError(result)))) {
+      result.timedOut = true;
+      showOperationTimeout(result);
+    } else logEvent(failed ? 'err' : 'info', line);
+  }
   if (!r || !r.ok) {
     const message = (r && r.error) || 'Operation failed';
     // A read cancelled by the repository write barrier carries no user-actionable failure.
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
     const quietBarrierAbort = !!(r && r.transient && r.aborted && !r.timedOut);
-    if (!quietBarrierAbort) toast(message, 'err', null, { critical: true });
+    if (!quietBarrierAbort && !(r && r._timeoutShown)) toast(message, 'err', null, { critical: true });
     const err = new Error(message);
     err.code = r && r.errorCode;
     err.transient = !!(r && r.transient);
@@ -149,6 +229,7 @@ async function recoverStaleIndexLock(data, repo, retry) {
 }
 
 function showGitFailure(data, retry = null, { repo = null } = {}) {
+  if (data && data._timeoutShown) return;
   const notice = gitFailureNotice(data);
   const message = notice.text;
   const raw = rawGitError(data);
@@ -647,6 +728,8 @@ function applyCoordinationMode() {
 function applyLanguage(lang) {
   window.i18n.setLanguage(lang || 'en');
   window.i18n.applyI18n();
+  paintChangeFilters();
+  paintOperationTime();
   closeContextMenu();
   if (state.overview) {
     renderStatus(state.overview);
@@ -2584,6 +2667,7 @@ function termWrite(text, cls) {
   out.appendChild(span);
   while (out.childElementCount > TERM_MAX_LINES) out.removeChild(out.firstChild);
   out.scrollTop = out.scrollHeight;
+  return span;
 }
 
 /** Split a command line into argv, respecting quotes: git commit -m "two words". */
@@ -2633,8 +2717,7 @@ async function runTermCommand(raw) {
     const r = await invoke('git:run', { repo: state.repo, argv });
     if (r.stdout) termWrite(r.stdout, '');
     if (r.stderr) termWrite(r.stderr, r.ok ? 'ok' : 'err');
-    if (r.timedOut) termWrite('(timed out after 2 minutes and was stopped)', 'err');
-    else if (!r.ok && !r.stderr) termWrite(`(exit code ${r.code})`, 'err');
+    if (!r.ok && !r.stderr && !r.timedOut) termWrite(`(exit code ${r.code})`, 'err');
     // Anything could have changed the working tree or the refs.
     await refreshActive();
     await renderSidebarBranches();
@@ -2646,6 +2729,7 @@ async function runTermCommand(raw) {
 }
 
 function wireTerminal() {
+  wireChangeFilters();
   const input = $('term-cmd');
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -2662,6 +2746,12 @@ function wireTerminal() {
     }
   });
   $('term-clear').onclick = () => { $('term-out').innerHTML = ''; };
+  $('term-copy').onclick = () => {
+    const text = logTabOpen ? eventLog.map(x => `${new Date(x.at).toISOString()}\t${x.level}\t${x.message}${x.count > 1 ? ' ×' + x.count : ''}`).join('\n\n') : $('term-out').textContent;
+    const limit = 2 * 1024 * 1024;
+    const bounded = text.length > limit ? t('diagnostics.trimmed') + '\n' + text.slice(-limit) : text;
+    copyText(`GitConnector ${$('brand-version').textContent}\n${new Date().toISOString()}\n${state.repo || ''}\n\n${bounded}`, t('log.copied'));
+  };
   $('term-hide').onclick = () => toggleTerminal(false);
   $('term-tab-console').onclick = () => showLogTab(false);
   $('term-tab-log').onclick = () => showLogTab(true);
@@ -3182,7 +3272,7 @@ function filesUnder(dir, staged) {
     ? (st.staged || [])
     : [...(st.unstaged || []), ...(st.conflicted || []), ...(st.untracked || [])];
   const pre = dir.endsWith('/') ? dir : dir + '/';
-  return src.map((f) => (typeof f === 'string' ? f : f.path)).filter((p) => p.startsWith(pre));
+  return src.map((f) => (typeof f === 'string' ? f : f.path)).filter((p) => p.startsWith(pre) && window.changeTools.matches(p, changeFilter));
 }
 
 /**
@@ -3912,8 +4002,49 @@ function paintChangeSelection() {
 function paintChangeActionLabels() {
   const nUn = picked.unstaged.size;
   const nSt = picked.staged.size;
-  $('btn-stage').textContent = nUn > 1 ? t('ui.stageN', { n: nUn }) : nUn ? t('ui.stage') : t('ui.stageAll');
-  $('btn-unstage').textContent = nSt > 1 ? t('ui.unstageN', { n: nSt }) : nSt ? t('ui.unstage') : t('ui.unstageAll');
+  $('btn-stage').textContent = nUn > 1 ? t('ui.stageN', { n: nUn }) : nUn ? t('ui.stage') : t(changeFilter === 'all' ? 'ui.stageAll' : 'filter.stageVisible');
+  $('btn-unstage').textContent = nSt > 1 ? t('ui.unstageN', { n: nSt }) : nSt ? t('ui.unstage') : t(changeFilter === 'all' ? 'ui.unstageAll' : 'filter.unstageVisible');
+}
+
+const FILTER_ICONS = {
+  all: '<path d="M4 7h16M7 12h10M10 17h4"/>',
+  code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/>',
+  assets: '<path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10v10M3 7l9 5 9-5M7 5l9 5"/>',
+  images: '<rect x="2" y="3" width="20" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m2 17 6-5 4 3 4-6 6 8"/>',
+};
+function paintChangeFilters() {
+  for (const host of [$('filters-unstaged'), $('filters-staged')]) {
+    if (!host) continue;
+    host.setAttribute('aria-label', t('filter.label'));
+    for (const button of host.children) {
+      const key = `filter.${button.dataset.filter}`;
+      button.setAttribute('aria-pressed', String(button.dataset.filter === changeFilter));
+      button.setAttribute('aria-label', t(key));
+      button.title = t(key);
+    }
+  }
+}
+function wireChangeFilters() {
+  for (const host of [$('filters-unstaged'), $('filters-staged')]) {
+    for (const [filter, icon] of Object.entries(FILTER_ICONS)) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'filter-btn'; button.dataset.filter = filter;
+      button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`;
+      button.onclick = () => {
+        changeFilter = changeFilter === filter ? 'all' : filter;
+        clearPicked(); paintChangeFilters();
+        if (state.overview) renderChanges();
+      };
+      host.appendChild(button);
+    }
+  }
+  paintChangeFilters();
+}
+function visibleChangeFiles(staged) {
+  const status = state.overview && state.overview.status;
+  if (!status) return [];
+  const list = staged ? status.staged : [...status.unstaged, ...status.untracked, ...status.conflicted];
+  return [...new Set(list.map(f => typeof f === 'string' ? f : f.path).filter(p => window.changeTools.matches(p, changeFilter)))];
 }
 
 /** Build the desired order without detaching reused rows. Insert new/reordered
@@ -3962,9 +4093,11 @@ function renderChanges() {
     // and it rendered as an unstyled grey glyph next to properly coloured M and D rows.
     ...status.untracked.map((p) => ({ path: p, code: 'A', untracked: true })),
   ];
+  const visibleStaged = status.staged.filter(f => window.changeTools.matches(f, changeFilter));
+  const visibleChanged = changed.filter(f => window.changeTools.matches(f, changeFilter));
   try {
-    renderChangeTree(stagedTree, status.staged.map(asItem), true);
-    renderChangeTree(unstagedTree, changed.map(asItem), false);
+    renderChangeTree(stagedTree, visibleStaged.map(asItem), true);
+    renderChangeTree(unstagedTree, visibleChanged.map(asItem), false);
   } finally {
     previousChangeRows = null;
   }
@@ -3973,24 +4106,31 @@ function renderChanges() {
   reconcileChangeRows(stagedList, stagedTree);
   reconcileChangeRows(unstaged, unstagedTree);
   // Both sections always visible, with live counts.
-  $('h-staged').textContent = `${t('ui.staged')} (${status.staged.length})`;
-  $('h-unstaged').textContent = `${t('ui.unstaged')} (${changed.length})`;
+  const count = (visible, total) => changeFilter === 'all' ? total : `${visible}/${total}`;
+  $('h-staged').textContent = `${t('ui.staged')} (${count(visibleStaged.length, status.staged.length)})`;
+  $('h-unstaged').textContent = `${t('ui.unstaged')} (${count(visibleChanged.length, changed.length)})`;
   // Header buttons act on the selection, or on everything when nothing is selected.
   paintChangeActionLabels();
-  $('btn-stage').disabled = changed.length === 0;
-  $('btn-unstage').disabled = status.staged.length === 0;
+  $('btn-stage').disabled = visibleChanged.length === 0;
+  $('btn-unstage').disabled = visibleStaged.length === 0;
   // Commit needs something staged - except when amending, where the point can be to fix
   // the message of a commit whose files are already in it.
   const canCommit = status.staged.length > 0 || $('amend').checked;
   $('btn-commit').disabled = !canCommit;
   $('btn-commit').title = canCommit
-    ? ''
+    ? (changeFilter === 'all' ? '' : t('filter.commitAll'))
     : 'Nothing is staged. Stage a file, or tick Amend to change the last commit.';
   $('grp-staged').classList.remove('hidden');
   const emptyS = $('empty-staged');
   const emptyU = $('empty-unstaged');
-  if (emptyS) emptyS.classList.toggle('hidden', status.staged.length > 0);
-  if (emptyU) emptyU.classList.toggle('hidden', changed.length > 0);
+  if (emptyS) {
+    emptyS.classList.toggle('hidden', visibleStaged.length > 0);
+    emptyS.textContent = t(status.staged.length && changeFilter !== 'all' ? 'filter.empty' : 'ui.nothingStaged');
+  }
+  if (emptyU) {
+    emptyU.classList.toggle('hidden', visibleChanged.length > 0);
+    emptyU.textContent = t(changed.length && changeFilter !== 'all' ? 'filter.empty' : 'ui.noLocalChanges');
+  }
   paintPendingStageMoveHighlights();
   // Preserve both axes if replacement heights/font rounding clamped a viewport.
   // One synchronous restoration per pane; never scroll a row into view or queue
@@ -10157,13 +10297,13 @@ function wire() {
   $('btn-stage').onclick = async () => {
     const files = picked.unstaged.size
       ? [...picked.unstaged]
-      : [...state.overview.status.unstaged.map((f) => f.path), ...state.overview.status.untracked];
+      : visibleChangeFiles(false);
     if (files.length) {
       await withBusy(() => runStageFiles(files));
     }
   };
   $('btn-unstage').onclick = async () => {
-    const files = picked.staged.size ? [...picked.staged] : state.overview.status.staged.map((f) => f.path);
+    const files = picked.staged.size ? [...picked.staged] : visibleChangeFiles(true);
     if (files.length) {
       await withBusy(() => runUnstageFiles(files));
     }

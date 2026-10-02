@@ -27,6 +27,7 @@ const SRC = path.join(DESKTOP, 'src', 'renderer');
 const scrollFixture = require('./renderer-scroll-fixture');
 const bulkFixture = require('./renderer-bulk-fixture');
 const toastFixture = require('./renderer-toast-fixture');
+const changeToolsFixture = require('./renderer-change-tools-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -236,6 +237,7 @@ let workingFileWrites = [];
 let workingSymbolCalls = [];
 let indexLockRecoveryCalls = [];
 const eventListeners = new Map();
+let stageDelay = 0;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
@@ -250,6 +252,7 @@ contextBridge.exposeInMainWorld('probe', {
   resetInstallBuild: () => { installBuildCalls = 0; },
   resetUnstageCalls: () => { unstageCalls = 0; },
   setStageResult: (result) => { CANNED['git:stage'] = result; },
+  setStageDelay: (ms) => { stageDelay = Math.max(0, Number(ms) || 0); },
   setUnstageResult: (result) => { CANNED['git:unstage'] = result; },
   setIndexLockRecoveryResult: (result) => { CANNED['git:recoverIndexLock'] = result; },
   indexLockRecoveryCalls: () => indexLockRecoveryCalls.slice(),
@@ -293,7 +296,10 @@ contextBridge.exposeInMainWorld('api', {
     }
     if (ch === 'lock:sync') syncCalls++;
     if (ch === 'git:fullFile') fullFileCalls++;
-    if (ch === 'git:stage') stageCalls++;
+    if (ch === 'git:stage') {
+      stageCalls++;
+      if (stageDelay) return new Promise(resolve => setTimeout(() => resolve({ok: true, data: CANNED[ch]}), stageDelay));
+    }
     if (ch === 'git:unstage') unstageCalls++;
     if (ch === 'git:stashPush') { stashPushCalls++; }
     if (ch === 'git:push') { pushCalls.push(payload); }
@@ -3329,6 +3335,7 @@ app.whenReady().then(async () => {
 
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
   bulkFixture.verify(check, await executeRenderer(bulkFixture.drive));
+  changeToolsFixture.verify(check, await executeRenderer(changeToolsFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

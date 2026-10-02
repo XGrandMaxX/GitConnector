@@ -263,6 +263,30 @@ const originals = {
     check('the queued Stage runs after the first and both complete',
       entered === 2 && serialResults.every((r) => r.ok && r.data.ok));
 
+    // Shorten only this test's request budget, retaining the real IPC gate.
+    const operationDeadline = require('../src/main/operation-deadline');
+    const originalDeadlineRun = operationDeadline.run;
+    let releaseDeadlineWriter, deadlineEntries = 0, nextLimit = 1000;
+    operationDeadline.run = (command, work) => originalDeadlineRun(command, work, nextLimit);
+    try {
+      gitSvc.stage = async () => {
+        if (++deadlineEntries === 1) await new Promise(resolve => { releaseDeadlineWriter = resolve; });
+        return {ok: true, code: 0};
+      };
+      const writer = invoke('git:stage', {repo: repoA, files: ['first.cs']});
+      await tick(); nextLimit = 35;
+      const expired = await invoke('git:stage', {repo: repoA, files: ['must-not-start.cs']});
+      check('queued request returns a structured timeout without releasing the active writer',
+        expired.ok === false && expired.timedOut && expired.errorCode === 'OPERATION_TIMEOUT' &&
+        expired.command === 'git:stage' && mutationsInFlight() === 1);
+      nextLimit = 1000;
+      const afterExpiry = invoke('git:stage', {repo: repoA, files: ['after.cs']});
+      releaseDeadlineWriter();
+      const completed = await Promise.all([writer, afterExpiry]);
+      check('an expired queue entry never executes and does not wedge later Stage',
+        deadlineEntries === 2 && completed.every(r => r.ok && r.data.ok) && mutationsInFlight() === 0);
+    } finally { operationDeadline.run = originalDeadlineRun; }
+
     let releaseConsole;
     let stageEnteredDuringConsole = false;
     gitSvc.runUserGit = async () => {

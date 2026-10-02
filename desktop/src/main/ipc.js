@@ -11,6 +11,7 @@ const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
 const discardUndo = require('./discard-undo');
 const conflictForecast = require('./conflict-forecast');
+const operationDeadline = require('./operation-deadline');
 const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
@@ -124,6 +125,7 @@ function userGitCanBypassMutationGate(argv) {
 function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {
+      const started = Date.now();
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
         if (/^(?:repo|git|hidden|hooks|lock):/.test(channel) ||
@@ -134,9 +136,15 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
           payload = { ...payload, repo: saved };
         }
         validateGitPayload(channel, payload);
-        return { ok: true, data: await fn(payload) };
+        const data = await operationDeadline.run(channel, () => fn(payload));
+        return { ok: true, data, durationMs: Date.now() - started };
       } catch (err) {
         const failure = { ok: false, error: err && err.message ? err.message : String(err) };
+        failure.durationMs = Date.now() - started;
+        if (err && err.code === 'OPERATION_TIMEOUT') {
+          Object.assign(failure, { errorCode: err.code, timedOut: true,
+            command: err.command, timeoutMs: err.timeoutMs });
+        }
         // Authoritative Git model reads distinguish cancellation/timeout from an actual
         // repository failure. Preserve only this small, renderer-safe diagnostic surface:
         // the window can retain its last model and retry without showing a five-minute
@@ -188,6 +196,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
       }
       const repo = repoGateKey(payload && payload.repo);
       const run = () => {
+        operationDeadline.check(); // expired queue entries must never mutate the repository
         inFlight++;
         return Promise.resolve()
           .then(() => fn(payload))
@@ -200,7 +209,10 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
         // Do not delete a newer operation that joined while this one was running.
         if (gates.get(repo) === current) gates.delete(repo);
       }).catch(() => {}); // cleanup's derived Promise must not become unhandled
-      return current;
+      // Race the WAIT only, not a running write or its process-tree cleanup.
+      // Once run() starts, the outer request still waits for the actual operation.
+      const waiting = operationDeadline.waitQueued(before);
+      return waiting.then(() => current);
   };
   const handleMut = (channel, fn) => {
     handle(channel, (payload) => enqueueMutation(payload, fn));

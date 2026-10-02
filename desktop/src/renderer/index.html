@@ -152,12 +152,12 @@
               <div class="pane pane-left">
                 <div class="stage-panes">
                   <div class="group" id="grp-unstaged">
-                    <div class="group-head"><span id="h-unstaged">Unstaged</span><button id="btn-stage" class="hbtn">Stage</button></div>
+                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-stage" class="hbtn">Stage</button></div>
                     <div id="empty-unstaged" class="list-empty hidden" data-i18n="ui.noLocalChanges">No local changes.</div>
                     <ul class="filelist" id="list-unstaged"></ul>
                   </div>
                   <div class="group" id="grp-staged">
-                    <div class="group-head"><span id="h-staged">Staged</span><button id="btn-unstage" class="hbtn">Unstage</button></div>
+                    <div class="group-head change-head"><span id="h-staged">Staged</span><div id="filters-staged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-unstage" class="hbtn">Unstage</button></div>
                     <div id="empty-staged" class="list-empty hidden" data-i18n="ui.nothingStaged">Nothing staged.</div>
                     <ul class="filelist" id="list-staged"></ul>
                   </div>
@@ -426,6 +426,7 @@
           </span>
           <span class="term-cwd" id="term-cwd"></span>
           <span class="spacer"></span>
+          <button id="term-copy" class="hbtn" data-i18n="diagnostics.copy">Copy</button>
           <button id="term-clear" class="link" data-i18n="ui.clear">Clear</button>
           <button id="term-hide" class="link" data-i18n="ui.hide">Hide</button>
         </div>
@@ -448,6 +449,7 @@
         <span class="spacer"></span>
         <button id="sb-offline" class="sb-btn hidden" data-i18n="offline.label" data-i18n-title="offline.detail">Offline · team sync paused</button>
         <span id="sb-updated" class="sb-item sb-quiet"></span>
+        <span id="sb-operation" class="sb-item hidden" role="status" aria-live="off"></span>
         <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)" data-i18n-title="tip.console">
           <span class="ti">▸_</span> <span data-i18n="ui.console">Console</span>
         </button>
@@ -1047,6 +1049,7 @@
     <!-- Before app.js: t() and SubjectSearch are used while the renderer defines helpers. -->
     <script src="i18n.js"></script>
     <script src="subject-search.js"></script>
+    <script src="change-tools.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

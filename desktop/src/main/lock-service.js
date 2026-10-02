@@ -23,6 +23,7 @@
 const path = require('path');
 const { Worker } = require('worker_threads');
 const repoAccess = require('./repo-access');
+const operationDeadline = require('./operation-deadline');
 
 const LANES = { read: null, net: null };
 const pending = new Map();
@@ -76,6 +77,7 @@ function ensureWorker(lane) {
 }
 
 function call(lane, op, ...args) {
+  try { operationDeadline.check(); } catch (error) { return Promise.reject(error); }
   if (require('./engine').coordinationMode.isOffline()) {
     try { return Promise.resolve(require('./coordination-offline').result(op, args)); }
     catch (error) { return Promise.reject(error); }
@@ -94,7 +96,7 @@ function call(lane, op, ...args) {
     if (timer && typeof timer.unref === 'function') timer.unref();
     pending.set(id, { resolve, reject, lane, worker: w, timer });
     try {
-      w.postMessage({ id, op, args });
+      w.postMessage({ id, op, args, deadlineAt: operationDeadline.deadlineAt() });
     } catch (err) {
       finishPending(id, (p) => p.reject(err));
       if (LANES[lane] === w) LANES[lane] = null;

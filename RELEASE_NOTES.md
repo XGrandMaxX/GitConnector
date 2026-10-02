@@ -26,6 +26,79 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.37.0
+
+<!-- short
+- **Quick filters: source code, assets and images, including Unity .meta pairs.**
+- **Live operation time and a shared five-minute Git deadline.**
+- **Timeouts link to the exact console error; Console and Log copy in one click.**
+-->
+
+<!-- short-ru
+- **Быстрые фильтры: код, ресурсы и изображения, включая Unity .meta.**
+- **Время операций и общий предел ожидания Git в пять минут.**
+- **Переход из таймаута к ошибке; консоль и журнал копируются одной кнопкой.**
+-->
+
+<!-- ru
+- ⚡ **Фильтры в заголовках Stage и Unstage.** Небольшие контрастные иконки показывают
+  исходники разных языков, включая C#, 1С/BSL, C++, Java, JavaScript и Python;
+  отдельные кнопки выбирают ресурсы Unity, модели, медиа и шрифты либо изображения.
+  Кнопка «Все» сбрасывает фильтр. Unity .meta остаются рядом со своим типом файлов.
+  Фильтры не читают содержимое файлов и не запускают дополнительные Git-процессы.
+
+- **Понятный объём действия.** Счётчики показывают видимое и общее количество.
+  «Stage видимые», «Unstage видимые» и действия с папками применяются только к
+  показанным файлам; прежнее выделение сбрасывается при смене фильтра. Коммит по-прежнему
+  включает весь индекс, что указано в подсказке кнопки. Правки в редакторе не теряются.
+
+- **Время выполнения.** Stage, Unstage, Commit, Fetch, Pull, Push, команды консоли
+  и явные действия координации показывают время в строке состояния: секунды,
+  затем минуты и часы. Название операции, результат, время и репозиторий сохраняются
+  в консоли и журнале. В простое таймер не работает.
+
+- **Общий предел ожидания — пять минут.** Очередь, повторы и последовательные
+  Git-команды одной операции делят общий бюджет. Просроченная задача в очереди
+  не запускается позднее. Зависший Git завершается вместе с дочерними процессами;
+  очередь записи освобождается после завершения очистки. Более короткие ограничения
+  фоновых чтений сохранены. Перед повтором стоит проверить состояние репозитория:
+  шаги, завершённые до таймаута, не откатываются автоматически.
+
+- **Диагностика без ручного выделения.** Уведомление о таймауте остаётся пять минут,
+  закрывается крестиком и открывает точную выделенную запись в консоли. Кнопка
+  «Копировать» на вкладках консоли и журнала собирает видимый вывод, путь проекта,
+  версию и время. Очень большой вывод копируется с явным ограничением последних
+  двух миллионов символов, чтобы не подвешивать интерфейс.
+-->
+
+- ⚡ **Filters in the Stage and Unstage headers.** Small high-contrast icons select
+  source code across languages, including C#, 1C/BSL, C++, Java, JavaScript and Python;
+  separate filters show Unity assets, models, media and fonts, or images. All resets
+  the filter. Unity .meta companions follow their source type. Filtering performs
+  no content reads and starts no additional Git processes.
+
+- **Honest action scope.** Counts show visible and total files. Stage visible,
+  Unstage visible and folder actions operate only on shown files; changing the
+  filter clears the previous selection. Commit still includes the whole index,
+  explicitly noted in its tooltip. Unsaved editor content remains intact.
+
+- **Operation timing.** Stage, Unstage, Commit, Fetch, Pull, Push, console commands
+  and explicit coordination actions show seconds, minutes and hours in the status
+  bar. The command, result, duration and repository enter Console and Log.
+  No operation interval runs while idle.
+
+- **One five-minute budget.** Queuing, retries and successive Git subprocesses
+  share an operation deadline. Expired queue entries cannot start later. Hung Git
+  is stopped with its child processes; the write gate remains held through cleanup.
+  Shorter background-read limits remain. Check repository state before retrying:
+  steps completed before a timeout are not automatically rolled back.
+
+- **Copyable diagnostics.** A timeout notification stays for five minutes, has a
+  dismiss button and opens its exact highlighted console entry. Copy on Console
+  and Log collects the output, project path, version and timestamp. Very large
+  output is explicitly limited to its most recent two million characters to avoid
+  blocking the interface.
+
 ## 0.36.13
 
 <!-- short

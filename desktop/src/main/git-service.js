@@ -14,6 +14,7 @@ const { execFile, spawn } = require('child_process');
 const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security');
 
 const fsp = fs.promises;
+const operationDeadline = require('./operation-deadline');
 const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
 });
@@ -46,12 +47,12 @@ const REC = String.fromCharCode(30); // record separator between commits (RS)
  */
 const GIT_TIMEOUTS = Object.freeze({
   localRead: 2 * 60 * 1000,
-  localWrite: 3 * 60 * 1000,
+  localWrite: 5 * 60 * 1000,
   network: 2 * 60 * 1000,
-  interactiveNetwork: 15 * 60 * 1000,
+  interactiveNetwork: 5 * 60 * 1000,
   userCommand: 5 * 60 * 1000,
   rawRead: 2 * 60 * 1000,
-  patch: 60 * 1000,
+  patch: 5 * 60 * 1000,
 });
 
 const NETWORK_GIT_COMMANDS = new Set([
@@ -63,9 +64,9 @@ function isNetworkGit(args) {
 }
 
 function commandTimeout(args, { timeoutMs, readOnly = false, interactive = false } = {}) {
-  if (Number.isFinite(timeoutMs) && timeoutMs > 0) return Math.max(1, Math.floor(timeoutMs));
-  if (isNetworkGit(args)) return interactive ? GIT_TIMEOUTS.interactiveNetwork : GIT_TIMEOUTS.network;
-  return readOnly ? GIT_TIMEOUTS.localRead : GIT_TIMEOUTS.localWrite;
+  return operationDeadline.budget(Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs :
+    isNetworkGit(args) ? (interactive ? GIT_TIMEOUTS.interactiveNetwork : GIT_TIMEOUTS.network) :
+      readOnly ? GIT_TIMEOUTS.localRead : GIT_TIMEOUTS.localWrite);
 }
 
 function cancelledResult(reason, timeoutMs, raw = false) {
@@ -265,6 +266,7 @@ function runGit(repo, args, {
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
   const env = gitEnvironment(envOverride ? { ...base, ...envOverride } : base);
   const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive });
+  signal = operationDeadline.signal(signal);
   // Do not start a disposable preview behind an index writer. This is intentionally an
   // aborted result rather than a wait: queued previews become stale while Stage/Pull runs,
   // retain renderer state, and all get refreshed by the normal repo-changed event anyway.
@@ -690,6 +692,7 @@ function indexLockRetryDelay(delay, jitter) {
  * other git error is returned untouched.
  */
 async function runGitMut(repo, args, opts = {}) {
+  opts = { ...opts, signal: operationDeadline.signal(opts.signal) };
   return withRepoWriteBarrier(repo, async () => {
     // Tests may shorten only the backoff, never bypass the same real Git execution.
     const customDelays = Array.isArray(opts.indexLockRetryDelays);
@@ -734,8 +737,8 @@ function runGitRaw(repo, args, {
   maxBuffer = 8 * 1024 * 1024, timeoutMs = GIT_TIMEOUTS.rawRead,
   signal = null, env: envOverride = null,
 } = {}) {
-  const deadline = Number.isFinite(timeoutMs) && timeoutMs > 0
-    ? Math.floor(timeoutMs) : GIT_TIMEOUTS.rawRead;
+  const deadline = operationDeadline.budget(timeoutMs || GIT_TIMEOUTS.rawRead);
+  signal = operationDeadline.signal(signal);
   if (repoWriteActive(repo)) return Promise.resolve(cancelledResult('abort', deadline, true));
   if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline, true));
   return new Promise((resolve) => {
@@ -3306,9 +3309,8 @@ function runUserGit(repo, argv, timeoutOrOptions) {
     ? timeoutOrOptions
     : { timeoutMs: timeoutOrOptions };
   const defaultMs = isNetworkGit(argv) ? GIT_TIMEOUTS.interactiveNetwork : GIT_TIMEOUTS.userCommand;
-  const timeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
-    ? Math.floor(opts.timeoutMs) : defaultMs;
-  const signal = opts.signal || null;
+  const timeoutMs = operationDeadline.budget(opts.timeoutMs || defaultMs);
+  const signal = operationDeadline.signal(opts.signal || null);
   if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', timeoutMs));
   return new Promise((resolve) => {
     let control;
@@ -3970,6 +3972,7 @@ async function unstageSelectedLines(repo, diffText, selections, opts = {}) {
  * The patch is fed on stdin and is always bounded/cancellable like every other git job.
  */
 async function applyPatch(repo, patch, opts = {}) {
+  opts = { ...opts, signal: operationDeadline.signal(opts.signal) };
   return withRepoWriteBarrier(repo, async () => {
     const customDelays = Array.isArray(opts.indexLockRetryDelays);
     const delays = customDelays
@@ -3997,8 +4000,8 @@ async function applyPatch(repo, patch, opts = {}) {
 function applyPatchOnce(repo, patch, {
   reverse = false, timeoutMs = GIT_TIMEOUTS.patch, signal = null,
 } = {}) {
-  const deadline = Number.isFinite(timeoutMs) && timeoutMs > 0
-    ? Math.floor(timeoutMs) : GIT_TIMEOUTS.patch;
+  const deadline = operationDeadline.budget(timeoutMs || GIT_TIMEOUTS.patch);
+  signal = operationDeadline.signal(signal);
   if (signal && signal.aborted) return Promise.resolve(cancelledResult('abort', deadline));
   return new Promise((resolve) => {
     const args = ['apply', '--cached', '--recount', '--whitespace=nowarn'];

@@ -9,7 +9,7 @@ const path = require('path');
 const allTests = [
   'usage-service', 'agent-setup', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
-  'git-service-advanced', 'bulk-index', 'git-bulk-write', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
+  'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
   'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
   'subject-search', 'renderer', 'update-integrity', 'updater-reservation', 'updater-lazy', 'updater-bundle',
   'renderer-lifecycle', 'release-manifest', 'third-party-notices', 'worker-cache', 'build-compatibility', 'obfuscation',
@@ -21,7 +21,10 @@ const desktop = path.resolve(__dirname, '..');
 const cache = path.join(desktop, '..', '.cache');
 fs.mkdirSync(cache, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(cache, 'suite-'));
-const env = { ...process.env, TEMP: temporary, TMP: temporary, TMPDIR: temporary };
+const fixtureHome = path.join(temporary, 'home');
+fs.mkdirSync(fixtureHome);
+const env = { ...process.env, TEMP: temporary, TMP: temporary, TMPDIR: temporary,
+  HOME: fixtureHome, USERPROFILE: fixtureHome };
 // Fixtures live inside the checkout for disk hygiene. A deliberately non-Git
 // directory must not accidentally inherit the parent workspace's .git directory.
 env.GIT_CEILING_DIRECTORIES = [temporary, env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(path.delimiter);

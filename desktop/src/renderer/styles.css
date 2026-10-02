@@ -367,6 +367,17 @@ textarea { resize: none; }
 .list-empty { padding: 7px 12px 9px; font-size: calc(11px * var(--fs)); color: var(--text-faint); }
 .group { border-bottom: 1px solid var(--line); }
 .group-head .link { font-weight: 500; }
+.change-head { gap: 6px; flex-wrap: wrap; }
+.change-head > span { min-width: 0; overflow-wrap: anywhere; }
+.change-head > .hbtn { margin-left: auto; white-space: nowrap; }
+.change-filters { display: flex; gap: 3px; align-items: center; }
+.filter-btn { display: grid; place-items: center; width: 27px; height: 26px; padding: 4px; border: 1px solid transparent; border-radius: 5px; color: var(--text-dim); background: transparent; cursor: pointer; }
+.filter-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.filter-btn:hover, .filter-btn:focus-visible { color: var(--text); border-color: var(--line); background: var(--hover); }
+.filter-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--sel); }
+#sb-operation { font-variant-numeric: tabular-nums; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-diagnostic { display: block; outline: 1px solid var(--accent); outline-offset: -1px; }
+.term-head { flex-wrap: wrap; }
 .filelist li:hover { background: var(--hover); }
 .filelist li.selected { background: var(--sel); }
 /* Stage / Unstage redraws both lists, so the row otherwise appears to teleport with no
