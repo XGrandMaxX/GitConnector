@@ -26,6 +26,48 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.4
+
+<!-- short
+- **One smooth top progress rail replaces duplicate moving loaders.**
+- **File counts stay visible; progress does not rewind between phases.**
+-->
+
+<!-- short-ru
+- **Одна плавная полоса сверху вместо двух бегущих загрузок.**
+- **Счётчики файлов остаются видны; прогресс не откатывается между этапами.**
+-->
+
+<!-- ru
+- **Один понятный индикатор вместо двух загрузок.** Stage, Unstage и остальные
+  действия используют одну тонкую полосу сверху. Реальный счётчик подготовки
+  плавно заполняет её слева направо. Когда точный прогресс не измеряется,
+  используется спокойная дорожка ожидания без бегущей анимации и выдуманного
+  процента. При переходе к сохранению объектов и обновлению индекса последнее
+  измеренное заполнение сохраняется; завершение подтверждается зелёным цветом
+  только после успешного ответа команды, а ошибка — красным.
+
+- **Списки остаются на своём месте.** Дополнительные полосы внутри Stage/Unstage
+  удалены, заголовки постоянно показывают число файлов. Этап и таймер доступны
+  в строке состояния и подсказке верхнего индикатора. Место под верхнюю полосу
+  зарезервировано, поэтому начало и окончание действия не сдвигают интерфейс.
+  Поздние счётчики или этапы не возвращают полосу назад. Системное отключение
+  анимации учитывается; обработка файлов и правила работы Git не изменены.
+-->
+
+- **One clear indicator instead of duplicate loaders.** Stage, Unstage and other
+  actions share a single thin top rail. Actual preparation counts smoothly fill
+  it from left to right. Unmeasured work uses a quiet waiting track without
+  travelling animations or invented percentages. Saving objects and final
+  indexing retain the last measured fill; green confirms a successful command
+  response, while red indicates failure.
+
+- **File lists stay in place.** Extra Stage/Unstage bars are removed and headers
+  keep displaying file counts. The phase and elapsed time remain available in
+  the status bar and the top rail's tooltip. Reserved rail space prevents layout
+  shifts when work starts or ends. Late counters/phases cannot rewind progress.
+  Reduced-motion preferences are respected; file processing and Git rules are unchanged.
+
 ## 0.38.3
 
 <!-- short

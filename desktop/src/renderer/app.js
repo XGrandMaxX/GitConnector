@@ -24,14 +24,15 @@ const activeOperations = new Map();
 const stageProgressLabels = {prepare: 'operation.stage.prepare', pack: 'operation.stage.pack', index: 'operation.stage.index'};
 const indexOperationProgress = window.indexProgress.create({element: $, translate: (key, params) => t(key, params), duration: formatDuration});
 let operationSeq = 0, operationTicker = null, operationHideTimer = null, operationPageClosed = false;
+let busyCount = 0;
 function formatDuration(ms) {
   return window.changeTools.duration(ms, [t('duration.s'), t('duration.m'), t('duration.h')]);
 }
 function paintOperationTime() {
-  indexOperationProgress.sync(state.repo, [...activeOperations.values()]);
+  const displayed = indexOperationProgress.sync(state.repo, [...activeOperations.values()], busyCount > 0);
   const badge = $('sb-operation');
   if (!badge || operationPageClosed) return;
-  const operation = [...activeOperations.values()].at(-1);
+  const operation = displayed || [...activeOperations.values()].at(-1);
   if (!operation) return;
   badge.classList.remove('hidden');
   badge.textContent = `${operation.name} · ${formatDuration(performance.now() - operation.started)}` +
@@ -620,11 +621,10 @@ function fmtRegionsShort(regions) {
   return `${lo}-${hi} (${list.length})`;
 }
 
-// Busy indicator (shows the top progress bar while async work runs).
-let busyCount = 0;
+// One shared progress rail; busy wrappers must not create a second loader.
 function setBusy(on) {
   busyCount = Math.max(0, busyCount + (on ? 1 : -1));
-  $('progress').classList.toggle('hidden', busyCount === 0);
+  paintOperationTime();
 }
 async function withBusy(fn) {
   setBusy(true);
@@ -4293,7 +4293,7 @@ function renderChanges() {
   $('h-unstaged').textContent = `${t('ui.unstaged')} (${count(visibleChanged.length, changed.length)})`;
   // Header buttons always act on the full list; selected-file actions live in the menu.
   paintChangeActionLabels();
-  indexOperationProgress.sync(state.repo, [...activeOperations.values()]);
+  indexOperationProgress.sync(state.repo, [...activeOperations.values()], busyCount > 0);
   // Commit needs something staged - except when amending, where the point can be to fix
   // the message of a commit whose files are already in it.
   const canCommit = status.staged.length > 0 || $('amend').checked;
@@ -10601,6 +10601,10 @@ function wire() {
     const operation = Number.isSafeInteger(progressId) ? activeOperations.get(progressId) :
       [...activeOperations.values()].find(x => x.channel === 'git:stage' && x.repo === repo);
     if (!operation || operation.channel !== 'git:stage' || operation.repo !== repo) return;
+    // Delayed counters/phases cannot rewind the same operation or its visible caption.
+    const order = {prepare: 0, pack: 1, index: 2};
+    if (operation.bulk && (order[phase] < order[operation.bulk.phase] ||
+        (phase === 'prepare' && operation.bulk.phase === phase && total === operation.bulk.total && completed < operation.bulk.completed))) return;
     operation.bulk = {phase, completed, total};
     paintOperationTime();
   });
