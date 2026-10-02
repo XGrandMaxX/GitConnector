@@ -2699,7 +2699,11 @@ async function discard(repo, files) {
 }
 
 function commit(repo, message, { amend = false } = {}) {
-  const args = ['commit', '-m', message];
+  // A GUI already reports completion and offers the commit diff separately. Native
+  // commit's printable summary reads/counts the contents of every changed blob and
+  // detects renames again; 15k Unity assets can spend longer here than writing the
+  // commit. Quiet skips ONLY this successful summary, never hooks, signing or errors.
+  const args = ['commit', '--quiet', '-m', message];
   if (amend) args.push('--amend');
   return runGitMut(repo, args);
 }

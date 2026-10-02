@@ -26,6 +26,67 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.3
+
+<!-- short
+- ⚡ **Large commits skip an expensive printable file summary.**
+- **Clear all-files buttons and an animated Stage/Unstage progress bar.**
+-->
+
+<!-- short-ru
+- ⚡ **Большие коммиты не тратят время на печатную сводку всех файлов.**
+- **Постоянные кнопки для всего списка и плавная полоса Stage/Unstage.**
+-->
+
+<!-- ru
+- ⚡ **Быстрее коммиты с тысячами файлов.** Git не рассчитывает лишнюю печатную
+  сводку изменений после успешного коммита. В отдельной копии последнего коммита
+  с 15 129 файлами замер составил 1,5 секунды вместо 5,7; результат зависит от
+  диска, кэша и проверок проекта. Проверки, подпись, Amend и реальные ошибки
+  сохранены. Проверка замков больше не сравнивает содержимое ради определения
+  переименований: исходный и новый пути по-прежнему защищены. Автоматически
+  обновляется только точная прежняя версия проверки; пользовательские изменения
+  и настройки репозитория не перезаписываются.
+
+- **Верхняя кнопка всегда относится ко всему списку.** «Добавить всё в индекс»
+  и «Убрать всё из индекса» больше не меняют название и действие после щелчка
+  по файлу. Фильтры типов влияют только на просмотр: кнопка обрабатывает весь
+  список, включая скрытые фильтром строки. Исключённые из репозитория файлы
+  и чужие замки по-прежнему проверяются. Действия с выбранными файлами доступны
+  через контекстное меню; исключение из индекса не удаляет рабочие файлы.
+
+- **Плавный прогресс Stage и Unstage.** Полоса находится под заголовком своей
+  панели и не сдвигает списки, прокрутку или кнопку Commit. Подготовка большого
+  Stage показывает фактическое число обработанных путей; сохранение объектов,
+  обновление индекса и Unstage используют анимацию ожидания без выдуманных
+  процентов. Видны текущий этап и прошедшее время. Успех и ошибка имеют разные
+  цвета, устаревший прогресс другой операции или вкладки не появляется.
+  Отключение анимации в системных настройках учитывается; постоянных фоновых
+  таймеров и обработки каждого файла в интерфейсе не добавлено.
+-->
+
+- ⚡ **Faster commits with thousands of files.** Git skips its expensive printable
+  change summary after a successful commit. An isolated copy of the last
+  15,129-file commit took 1.5 seconds instead of 5.7; disk, cache and project
+  checks still affect timing. Hooks, signing, Amend and real errors remain intact.
+  The claim guard no longer compares file contents to infer renames: both old
+  and new paths remain protected. Only an exact previously shipped guard is
+  automatically refreshed; custom hooks and repository settings are not overwritten.
+
+- **Header buttons always cover the entire list.** Stage all and Unstage all
+  no longer change their labels or scope after clicking a file. Type filters
+  only control the view: the header action includes rows hidden by the filter.
+  Repository-excluded files and other people's claims remain checked. Selected-file
+  actions remain in the context menu; unstaging does not remove working files.
+
+- **Smooth Stage and Unstage progress.** Each bar sits beneath its own header
+  without moving file viewports, scroll positions or Commit. Large Stage
+  preparation uses actual processed-path counts; saving objects, final indexing
+  and Unstage animate without invented percentages. The current phase and elapsed
+  time remain visible. Success and failure have distinct colors, and stale
+  progress from a different operation or tab is ignored. System reduced-motion
+  preferences are respected; no always-running timers or per-file UI work is added.
+
 ## 0.38.2
 
 <!-- short

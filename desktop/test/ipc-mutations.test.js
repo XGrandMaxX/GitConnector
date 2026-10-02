@@ -61,10 +61,14 @@ const originals = {
       return {ok: true};
     };
     const progressResult = await handlers.get('git:stage')({sender: {send: (...args) => stageProgress.push(args)}},
-      {repo: 'D:/repo', files: ['progress.cs']});
+      {repo: 'D:/repo', files: ['progress.cs'], progressId: 123});
     check('Stage progress reaches only its requesting window with validated counters',
       progressResult.ok && stageProgress.length === 1 && stageProgress[0][0] === 'git:stageProgress' &&
-      stageProgress[0][1].repo === path.resolve('D:/repo') && stageProgress[0][1].phase === 'prepare');
+      stageProgress[0][1].repo === path.resolve('D:/repo') && stageProgress[0][1].phase === 'prepare' && stageProgress[0][1].progressId === 123);
+    stageProgress.length = 0;
+    await handlers.get('git:stage')({sender: {send: (...args) => stageProgress.push(args)}},
+      {repo: 'D:/repo', files: ['progress.cs'], progressId: 'untrusted'});
+    check('Stage progress never echoes arbitrary request identifiers', stageProgress.length === 1 && !('progressId' in stageProgress[0][1]));
     gitSvc.stage = originals.stage;
 
     const modelReadError = new Error('write barrier cancelled repository model read');

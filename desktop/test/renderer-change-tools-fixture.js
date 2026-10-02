@@ -16,7 +16,7 @@ const drive = String.raw`(async () => {
     out.code = visibleChangeFiles(false).join('|') === all.slice(0, 5).join('|') && filesUnder('src', false).length === 5;
     out.safeSelection = picked.unstaged.size === 0 && picked.staged.size === 0;
     out.counts = $('h-unstaged').textContent.includes('5/10') && $('h-staged').textContent.includes('5/10');
-    out.buttons = $('filters-staged').querySelector('[data-filter="code"]').getAttribute('aria-pressed') === 'true' && $('btn-stage').textContent === t('filter.stageVisible');
+    out.buttons = $('filters-staged').querySelector('[data-filter="code"]').getAttribute('aria-pressed') === 'true' && $('btn-stage').textContent === t('ui.stageAll') && $('btn-unstage').textContent === t('ui.unstageAll');
     out.commitAll = !$('btn-commit').disabled && $('btn-commit').title === t('filter.commitAll');
     let staged = [], unstaged = [];
     invoke = async (channel, payload) => {
@@ -24,8 +24,11 @@ const drive = String.raw`(async () => {
       if (channel === 'git:unstage') { unstaged = payload.files; return {ok: false, stderr: 'fixture refusal'}; }
       return saved.invoke(channel, payload);
     };
+    picked.unstaged.add('src/A.cs'); picked.staged.add('src/A.cs');
+    paintChangeActionLabels();
+    out.buttons = out.buttons && $('btn-stage').textContent === t('ui.stageAll') && $('btn-unstage').textContent === t('ui.unstageAll');
     await $('btn-stage').onclick(); await $('btn-unstage').onclick();
-    out.bulkScope = staged.join('|') === all.slice(0, 5).join('|') && unstaged.join('|') === staged.join('|');
+    out.bulkScope = staged.join('|') === all.join('|') && unstaged.join('|') === staged.join('|');
     invoke = saved.invoke;
     $('filters-staged').querySelector('[data-filter="images"]').click();
     out.images = visibleChangeFiles(false).join('|') === all.slice(7, 9).join('|');
@@ -137,7 +140,7 @@ const drive = String.raw`(async () => {
 })()`;
 function verify(check, out) {
   check('type filters include C#, 1C, C++, Java and Unity companion metadata', out.code && out.images && out.assets && out.reset, JSON.stringify(out));
-  check('filtered bulk actions and folder actions never include hidden files or old selection', out.bulkScope && out.safeSelection);
+  check('header actions always include the entire list regardless of filter or selection; folder actions respect the filter', out.bulkScope && out.safeSelection && out.code);
   check('filters have readable icons, synchronized selection, counts and honest Commit scope', out.layout && out.buttons && out.counts && out.commitAll);
   check('filter and Stage/Unstage toolbar geometry stays fixed across widths, languages, themes and font sizes', out.stableLayout, JSON.stringify(out));
   check('completion duration formats subsecond, minutes and hours and survives language changes', out.completedFormat && out.languageDuration && out.quick);

@@ -371,7 +371,21 @@ textarea { resize: none; }
    always use two rows; wide panes always use one. Filtering cannot change height. */
 .change-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'label label' 'filters action'; grid-template-rows: calc(16px * var(--fs)) max(22.1px, calc(20px * var(--fs))); gap: 3.4px 6px; }
 .change-head > span { grid-area: label; min-width: 0; line-height: calc(16px * var(--fs)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.change-head > .hbtn { grid-area: action; justify-self: end; width: calc(124px * var(--fs)); min-width: 0; padding-inline: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.change-head > .hbtn { grid-area: action; justify-self: end; width: min(calc(156px * var(--fs)), calc(100cqw - 132px)); min-width: 0; padding-inline: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.change-head > .index-progress-label { visibility: hidden; color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; }
+.index-running .change-head > #h-unstaged, .index-running .change-head > #h-staged { visibility: hidden; }
+.index-running .change-head > .index-progress-label { visibility: visible; }
+/* Keep the six-pixel slot even when idle: progress never shifts the file viewport.
+   Only transforms/opacity animate, with no JS animation loop or layout reads. */
+.index-progress { height: 6px; margin: 0 12px; flex: none; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); opacity: 0; transition: opacity 180ms ease; }
+.index-progress.active { opacity: 1; }
+.index-progress-fill { position: relative; height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 75%, var(--text)), var(--accent)); border-radius: inherit; transition: transform 320ms cubic-bezier(.2,.7,.2,1); }
+.index-progress.active:not(.complete):not(.failed) .index-progress-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 25%, #ffffff35 50%, transparent 75%); animation: index-progress-glow 1.7s ease-in-out infinite; }
+.index-progress.indeterminate .index-progress-fill { width: 35%; animation: index-progress-wait 1.25s ease-in-out infinite; }
+.index-progress.complete .index-progress-fill { background: var(--green); }
+.index-progress.failed .index-progress-fill { transform: scaleX(1); background: var(--red); }
+@keyframes index-progress-wait { from { transform: translateX(-110%); } to { transform: translateX(390%); } }
+@keyframes index-progress-glow { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .change-filters { grid-area: filters; display: flex; gap: 2.55px; align-items: center; }
 .filter-btn { display: grid; place-items: center; flex: none; width: 22.95px; height: 22.1px; padding: 3.4px; border: 1px solid transparent; border-radius: 4.25px; color: var(--text-dim); background: transparent; cursor: pointer; }
 .filter-btn svg { width: 15.3px; height: 15.3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
@@ -1900,6 +1914,9 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 }
 /* Somebody who has asked the system for less motion has asked for it here too. */
 @media (prefers-reduced-motion: reduce) {
+  .index-progress, .index-progress-fill { transition: none; }
+  .index-progress-fill, .index-progress-fill::after { animation: none !important; }
+  .index-progress.indeterminate .index-progress-fill { transform: translateX(90%); }
   .wn-ver.major::before { animation: none; background-position: 50% 0; }
   .settings-page { animation: none; }
   .settings-switch > span, .settings-switch > span::after { transition: none; }

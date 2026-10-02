@@ -28,6 +28,7 @@ const scrollFixture = require('./renderer-scroll-fixture');
 const bulkFixture = require('./renderer-bulk-fixture');
 const toastFixture = require('./renderer-toast-fixture');
 const changeToolsFixture = require('./renderer-change-tools-fixture');
+const indexProgressFixture = require('./renderer-index-progress-fixture');
 const settingsLayoutFixture = require('./renderer-settings-layout-fixture');
 
 // ---------------------------------------------------------------------------
@@ -62,6 +63,8 @@ if (!process.versions.electron) {
         GC_RENDERER_SCROLL_ONLY: process.argv.includes('--scroll') ? '1' : '',
         GC_RENDERER_TOAST_ONLY: process.argv.includes('--toasts') ? '1' : '',
         GC_RENDERER_TOAST_CAPTURE: process.argv.includes('--capture-toasts') ? '1' : '',
+        GC_RENDERER_PROGRESS_ONLY: process.argv.includes('--progress') ? '1' : '',
+        GC_RENDERER_PROGRESS_CAPTURE: process.argv.includes('--capture-progress') ? '1' : '',
         APPDATA: smokeRoot,
         LOCALAPPDATA: smokeRoot,
         TEMP: smokeRoot,
@@ -241,6 +244,7 @@ let workingSymbolCalls = [];
 let indexLockRecoveryCalls = [];
 const eventListeners = new Map();
 let stageDelay = 0;
+let unstageDelay = 0;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
@@ -256,6 +260,7 @@ contextBridge.exposeInMainWorld('probe', {
   resetUnstageCalls: () => { unstageCalls = 0; },
   setStageResult: (result) => { CANNED['git:stage'] = result; },
   setStageDelay: (ms) => { stageDelay = Math.max(0, Number(ms) || 0); },
+  setUnstageDelay: (ms) => { unstageDelay = Math.max(0, Number(ms) || 0); },
   setUnstageResult: (result) => { CANNED['git:unstage'] = result; },
   setIndexLockRecoveryResult: (result) => { CANNED['git:recoverIndexLock'] = result; },
   indexLockRecoveryCalls: () => indexLockRecoveryCalls.slice(),
@@ -303,7 +308,10 @@ contextBridge.exposeInMainWorld('api', {
       stageCalls++;
       if (stageDelay) return new Promise(resolve => setTimeout(() => resolve({ok: true, data: CANNED[ch]}), stageDelay));
     }
-    if (ch === 'git:unstage') unstageCalls++;
+    if (ch === 'git:unstage') {
+      unstageCalls++;
+      if (unstageDelay) return new Promise(resolve => setTimeout(() => resolve({ok: true, data: CANNED[ch]}), unstageDelay));
+    }
     if (ch === 'git:stashPush') { stashPushCalls++; }
     if (ch === 'git:push') { pushCalls.push(payload); }
     if (ch === 'git:pull') {
@@ -2549,6 +2557,27 @@ app.whenReady().then(async () => {
     return;
   }
 
+  if (process.env.GC_RENDERER_PROGRESS_ONLY === '1') {
+    indexProgressFixture.verify(check, await executeRenderer(indexProgressFixture.drive));
+    if (process.env.GC_RENDERER_PROGRESS_CAPTURE === '1') {
+      w.setSize(1180, 800); w.webContents.setBackgroundThrottling(false);
+      await executeRenderer(indexProgressFixture.capture);
+      const previewDir = path.join(DESKTOP, '..', '.cache'); fs.mkdirSync(previewDir, {recursive:true});
+      for (const theme of ['dark', 'light']) {
+        await executeRenderer(`(() => {appCfg.theme = '${theme}'; document.documentElement.setAttribute('data-theme','${theme}'); return true;})()`);
+        // A hidden BrowserWindow may retain its last composited frame. Prime capture
+        // once before waiting for the new theme/transform to be painted.
+        await w.webContents.capturePage();
+        await new Promise(resolve => setTimeout(resolve, 400));
+        console.log('PROGRESS_CAPTURE ' + JSON.stringify(await executeRenderer(`(() => {const bar=$('index-progress-unstaged'),fill=$('index-progress-fill-unstaged');return {theme:document.documentElement.getAttribute('data-theme'),background:getComputedStyle(document.body).backgroundColor,fraction:bar.getAttribute('aria-valuenow'),transform:getComputedStyle(fill).transform};})()`)));
+        fs.writeFileSync(path.join(previewDir, 'index-progress-' + theme + '-preview.png'), (await w.webContents.capturePage()).toPNG());
+      }
+      await executeRenderer('(async () => {await window.progressCapture; return true;})()');
+    }
+    console.log('INDEX_PROGRESS_LAYOUT: ' + PASS + ' passed, ' + FAIL + ' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
+  }
+
   if (process.env.GC_RENDERER_SETTINGS_ONLY === '1') {
     if (process.env.GC_RENDERER_COMMIT_DOCK === 'right') {
       check('saved commit panel opens below the diff, ignoring the retired field-swap preference', await executeRenderer(`$('commit-box').parentElement.classList.contains('pane-right') && $('split-commit').parentElement === $('commit-box').parentElement && $('commit-fields').firstElementChild.dataset.commitField === 'subject'`));
@@ -3381,6 +3410,7 @@ app.whenReady().then(async () => {
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
   bulkFixture.verify(check, await executeRenderer(bulkFixture.drive));
   changeToolsFixture.verify(check, await executeRenderer(changeToolsFixture.drive));
+  indexProgressFixture.verify(check, await executeRenderer(indexProgressFixture.drive));
   settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);

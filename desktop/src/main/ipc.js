@@ -537,7 +537,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
    * The permitted files still go in: refusing all fifty because two are held would make people
    * work around the guard rather than with it.
    */
-  handleMut('git:stage', async ({ repo, files }, evt) => {
+  handleMut('git:stage', async ({ repo, files, progressId }, evt) => {
     const list = Array.isArray(files) ? files : [];
     // Hidden means hidden from the repository, not merely from the list. "Stage all" is the
     // path that would otherwise sweep one back in without anybody choosing it.
@@ -558,7 +558,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     const onBulkProgress = ({phase, completed, total}) => {
       if (!['prepare', 'pack', 'index'].includes(phase) || !Number.isSafeInteger(completed) ||
           !Number.isSafeInteger(total) || completed < 0 || completed > total || total > 100000) return;
-      try {evt?.sender?.send('git:stageProgress', {repo, phase, completed, total});} catch {}
+      try {evt?.sender?.send('git:stageProgress', {repo, phase, completed, total,
+        ...(Number.isSafeInteger(progressId) && progressId > 0 ? {progressId} : {})});} catch {}
     };
     const result = allowed.length ? await gitSvc.stage(repo, allowed, {onBulkProgress}) : { ok: true };
     // Never turn "Git refused every file" into "Staged (14 files)". The previous code

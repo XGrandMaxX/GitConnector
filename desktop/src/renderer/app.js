@@ -22,11 +22,13 @@ const state = {
 let changeFilter = 'all';
 const activeOperations = new Map();
 const stageProgressLabels = {prepare: 'operation.stage.prepare', pack: 'operation.stage.pack', index: 'operation.stage.index'};
+const indexOperationProgress = window.indexProgress.create({element: $, translate: (key, params) => t(key, params), duration: formatDuration});
 let operationSeq = 0, operationTicker = null, operationHideTimer = null, operationPageClosed = false;
 function formatDuration(ms) {
   return window.changeTools.duration(ms, [t('duration.s'), t('duration.m'), t('duration.h')]);
 }
 function paintOperationTime() {
+  indexOperationProgress.sync(state.repo, [...activeOperations.values()]);
   const badge = $('sb-operation');
   if (!badge || operationPageClosed) return;
   const operation = [...activeOperations.values()].at(-1);
@@ -61,6 +63,7 @@ window.addEventListener('pagehide', () => {
   operationPageClosed = true;
   clearInterval(operationTicker); clearTimeout(operationHideTimer);
   operationTicker = null; activeOperations.clear();
+  indexOperationProgress.dispose();
 });
 
 // ---- IPC helpers ---------------------------------------------------------
@@ -71,17 +74,23 @@ async function invoke(channel, payload) {
   const started = performance.now();
   if (tracked) {
     if (activeOperations.size >= 32) throw new Error(t('operation.tooMany'));
-    activeOperations.set(id, { name, channel, repo: payload && payload.repo, started });
+    activeOperations.set(id, { id, name, channel, repo: payload && payload.repo, started,
+      total: Array.isArray(payload?.files) ? payload.files.length : 0 });
     clearTimeout(operationHideTimer);
     if (!operationTicker) operationTicker = setInterval(paintOperationTime, 1000);
     paintOperationTime();
+    if (channel === 'git:stage' || channel === 'git:unstage') paintChangeActionLabels();
   }
   let r;
-  try { r = await window.api.invoke(channel, payload); }
+  try { r = await window.api.invoke(channel, channel === 'git:stage' ? {...payload, progressId: id} : payload); }
   catch (error) { r = { ok: false, error: String(error && error.message || error) }; }
   finally {
     if (tracked) {
+      const operation = activeOperations.get(id);
       activeOperations.delete(id);
+      const result = r?.ok ? r.data : r;
+      indexOperationProgress.finish(operation, !!r?.ok && result?.ok !== false);
+      if (channel === 'git:stage' || channel === 'git:unstage') paintChangeActionLabels();
       if (activeOperations.size) paintOperationTime();
       else {
         clearInterval(operationTicker); operationTicker = null;
@@ -4162,10 +4171,14 @@ function paintChangeSelection() {
 }
 
 function paintChangeActionLabels() {
-  const nUn = picked.unstaged.size;
-  const nSt = picked.staged.size;
-  $('btn-stage').textContent = nUn > 1 ? t('ui.stageN', { n: nUn }) : nUn ? t('ui.stage') : t(changeFilter === 'all' ? 'ui.stageAll' : 'filter.stageVisible');
-  $('btn-unstage').textContent = nSt > 1 ? t('ui.unstageN', { n: nSt }) : nSt ? t('ui.unstage') : t(changeFilter === 'all' ? 'ui.unstageAll' : 'filter.unstageVisible');
+  $('btn-stage').textContent = t('ui.stageAll');
+  $('btn-unstage').textContent = t('ui.unstageAll');
+  $('btn-stage').title = t('indexProgress.stageAllHint');
+  $('btn-unstage').title = t('indexProgress.unstageAllHint');
+  const status = state.overview?.status;
+  const busy = [...activeOperations.values()].some(op => op.repo === state.repo && ['git:stage', 'git:unstage'].includes(op.channel));
+  $('btn-stage').disabled = busy || !(status?.unstaged?.length || status?.untracked?.length || status?.conflicted?.length);
+  $('btn-unstage').disabled = busy || !status?.staged?.length;
 }
 
 const FILTER_ICONS = {
@@ -4207,6 +4220,13 @@ function visibleChangeFiles(staged) {
   if (!status) return [];
   const list = staged ? status.staged : [...status.unstaged, ...status.untracked, ...status.conflicted];
   return [...new Set(list.map(f => typeof f === 'string' ? f : f.path).filter(p => window.changeTools.matches(p, changeFilter)))];
+}
+
+function allChangeFiles(staged) {
+  const status = state.overview?.status;
+  if (!status) return [];
+  const list = staged ? status.staged : [...status.unstaged, ...status.untracked, ...status.conflicted];
+  return [...new Set(list.map(f => typeof f === 'string' ? f : f.path).filter(Boolean))];
 }
 
 /** Build the desired order without detaching reused rows. Insert new/reordered
@@ -4271,10 +4291,9 @@ function renderChanges() {
   const count = (visible, total) => changeFilter === 'all' ? total : `${visible}/${total}`;
   $('h-staged').textContent = `${t('ui.staged')} (${count(visibleStaged.length, status.staged.length)})`;
   $('h-unstaged').textContent = `${t('ui.unstaged')} (${count(visibleChanged.length, changed.length)})`;
-  // Header buttons act on the selection, or on everything when nothing is selected.
+  // Header buttons always act on the full list; selected-file actions live in the menu.
   paintChangeActionLabels();
-  $('btn-stage').disabled = visibleChanged.length === 0;
-  $('btn-unstage').disabled = visibleStaged.length === 0;
+  indexOperationProgress.sync(state.repo, [...activeOperations.values()]);
   // Commit needs something staged - except when amending, where the point can be to fix
   // the message of a commit whose files are already in it.
   const canCommit = status.staged.length > 0 || $('amend').checked;
@@ -10562,27 +10581,26 @@ function wire() {
   // renderSetupAgents() when the gate is shown.
   $('policy-select').onchange = setPolicy;
   $('btn-stage').onclick = async () => {
-    const files = picked.unstaged.size
-      ? [...picked.unstaged]
-      : visibleChangeFiles(false);
+    const files = allChangeFiles(false);
     if (files.length) {
       await withBusy(() => runStageFiles(files));
     }
   };
   $('btn-unstage').onclick = async () => {
-    const files = picked.staged.size ? [...picked.staged] : visibleChangeFiles(true);
+    const files = allChangeFiles(true);
     if (files.length) {
       await withBusy(() => runUnstageFiles(files));
     }
   };
   // The server refused to take our claims. Loud, because the failure mode is silence: locks
   // stop reaching anybody and the screen still looks like a working coordination tool.
-  const removeStageProgress = window.api.on('git:stageProgress', ({repo, phase, completed, total} = {}) => {
+  const removeStageProgress = window.api.on('git:stageProgress', ({repo, progressId, phase, completed, total} = {}) => {
     if (operationPageClosed || !['prepare', 'pack', 'index'].includes(phase) ||
         !Number.isSafeInteger(completed) || !Number.isSafeInteger(total) ||
         completed < 0 || completed > total || total > 100000) return;
-    const operation = [...activeOperations.values()].find(x => x.channel === 'git:stage' && x.repo === repo);
-    if (!operation) return;
+    const operation = Number.isSafeInteger(progressId) ? activeOperations.get(progressId) :
+      [...activeOperations.values()].find(x => x.channel === 'git:stage' && x.repo === repo);
+    if (!operation || operation.channel !== 'git:stage' || operation.repo !== repo) return;
     operation.bulk = {phase, completed, total};
     paintOperationTime();
   });

@@ -65,7 +65,7 @@ esac
 # -z, because Unity paths have spaces in them ("Assets/Scenes/Main Menu.unity"). Splitting
 # on whitespace left exactly those files unprotected while matching unrelated claims on the
 # fragments - the two failure modes pointing in opposite directions, both silent.
-STAGED=$(git diff --cached --name-status -z 2>/dev/null | tr '\0' '\n' | awk '
+STAGED=$(git diff --cached --no-renames --name-status -z 2>/dev/null | tr '\0' '\n' | awk '
     # -z prints the status and each path as separate records, strictly alternating:
     #   R100 / old path / new path,  D / path,  M / path
     # Which record is a status is decided by POSITION, not by what it looks like - a path
@@ -76,6 +76,10 @@ STAGED=$(git diff --cached --name-status -z 2>/dev/null | tr '\0' '\n' | awk '
     { print; want-- }
   ')
 [ -n "$STAGED" ] || exit 0
+
+# Claim protection needs paths, not similarity scores. --no-renames represents every
+# rename as deletion + addition, so BOTH endpoints stay protected without comparing
+# thousands of added/deleted asset contents. The parser also accepts explicit R/C rows.
 
 # Match the complete staged set against the registry in ONE awk process. The previous loop
 # launched awk once per path; on Git for Windows, 300 staged Unity assets meant 300 shells and

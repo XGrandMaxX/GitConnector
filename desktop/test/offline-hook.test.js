@@ -23,7 +23,9 @@ function git(args, input, overrides) {
   git(['init', '-q', '-b', 'main']); git(['config', 'user.name', 'Offline hook fixture']); git(['config', 'user.email', 'offline@example.invalid']);
   fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n'); git(['add','file.txt']); git(['commit','-qm','initial']);
   const body = fs.readFileSync(path.resolve(__dirname, '../../scripts/hooks/pre-commit'), 'utf8').replace(/\r\n/g, '\n');
-  const legacy = body.replace(/\n# The app sets an explicit mode[\s\S]*?\nfi\n/, '');
+  const previous = body.replace('git diff --cached --no-renames --name-status', 'git diff --cached --name-status')
+    .replace(/\n# Claim protection needs paths,[\s\S]*?# thousands of added\/deleted asset contents\. The parser also accepts explicit R\/C rows\.\n/, '');
+  const legacy = previous.replace(/\n# The app sets an explicit mode[\s\S]*?\nfi\n/, '');
   const hookFile = path.join(repo, '.git/hooks/pre-commit'); fs.writeFileSync(hookFile, legacy, { mode: 0o755 });
   check((await hooks.status(repo)).outdated === true, 'The exact shipped legacy hook must be eligible for refresh');
   fs.appendFileSync(hookFile, '\n# local customization\n');
@@ -35,6 +37,10 @@ function git(args, input, overrides) {
   check(!(await hooks.install(repo, { refreshOnly: true })).ok && fs.readFileSync(linkedHook, 'utf8') === legacy, 'Automatic refresh must not overwrite hard-linked hook targets');
   fs.unlinkSync(linkedHook);
   check((await hooks.install(repo, { refreshOnly: true })).ok && fs.readFileSync(hookFile, 'utf8').replace(/\r\n/g,'\n') === body, 'Legacy hook must be updated to the offline-aware version');
+  fs.writeFileSync(hookFile, previous);
+  check((await hooks.status(repo)).outdated === true && (await hooks.install(repo, {refreshOnly:true})).ok,
+    'The exact 0.38.2 hook is refreshed for linear path-only checking');
+  check(!(await hooks.status(repo)).outdated, 'The new shipped hook is not repeatedly refreshed');
   const blob = git(['hash-object','-w','--stdin'], 'file.txt\tteammate\tfile\tmain\t0\t0\n');
   const index = git(['mktree'], `100644 blob ${blob}\tlocks.tsv\n`);
   const tree = git(['mktree'], `040000 tree ${index}\tindex\n`);

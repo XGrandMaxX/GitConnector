@@ -152,13 +152,15 @@
               <div class="pane pane-left">
                 <div class="stage-panes">
                   <div class="group" id="grp-unstaged">
-                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-stage" class="hbtn">Stage</button></div>
+                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><span id="index-progress-label-unstaged" class="index-progress-label" aria-hidden="true"></span><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-stage" class="hbtn">Stage all</button></div>
+                    <div id="index-progress-unstaged" class="index-progress" role="progressbar" aria-hidden="true" aria-valuemin="0" aria-valuemax="100" data-i18n-aria-label="ui.stageAll"><div id="index-progress-fill-unstaged" class="index-progress-fill"></div></div>
                     <div id="empty-unstaged" class="list-empty hidden" data-i18n="ui.noLocalChanges">No local changes.</div>
                     <ul class="filelist" id="list-unstaged"></ul>
                   </div>
                   <div class="splitter splitter-h" id="split-stage" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="10" aria-valuemax="90" aria-valuenow="50" data-i18n-aria-label="layout.stageResize" data-i18n-title="layout.stageResize"></div>
                   <div class="group" id="grp-staged">
-                    <div class="group-head change-head"><span id="h-staged">Staged</span><div id="filters-staged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-unstage" class="hbtn">Unstage</button></div>
+                    <div class="group-head change-head"><span id="h-staged">Staged</span><span id="index-progress-label-staged" class="index-progress-label" aria-hidden="true"></span><div id="filters-staged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-unstage" class="hbtn">Unstage all</button></div>
+                    <div id="index-progress-staged" class="index-progress" role="progressbar" aria-hidden="true" aria-valuemin="0" aria-valuemax="100" data-i18n-aria-label="ui.unstageAll"><div id="index-progress-fill-staged" class="index-progress-fill"></div></div>
                     <div id="empty-staged" class="list-empty hidden" data-i18n="ui.nothingStaged">Nothing staged.</div>
                     <ul class="filelist" id="list-staged"></ul>
                   </div>
@@ -1075,6 +1077,7 @@
     <script src="i18n.js"></script>
     <script src="subject-search.js"></script>
     <script src="change-tools.js"></script>
+    <script src="index-progress.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

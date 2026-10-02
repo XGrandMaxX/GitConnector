@@ -49,6 +49,14 @@ check('bulk Stage progress is bounded, localised and detached when the window cl
   APP.includes("window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true})") &&
   ['prepare', 'pack', 'index'].every(phase =>
     (I18N.match(new RegExp("'operation.stage." + phase + "':", 'g')) || []).length === 2));
+check('index progress module loads before app and releases its slots when the window closes',
+  HTML.indexOf('src="index-progress.js"') < HTML.indexOf('src="app.js"') &&
+  HTML.includes('src="index-progress.js"') && APP.includes('indexOperationProgress.dispose()'));
+check('header bulk actions have natural localized labels, always cover the full list, and expose their exact scope',
+  APP.includes("$('btn-stage').textContent = t('ui.stageAll')") &&
+  APP.includes("$('btn-unstage').textContent = t('ui.unstageAll')") &&
+  APP.includes('const files = allChangeFiles(false)') && APP.includes('const files = allChangeFiles(true)') &&
+  ['stageAllHint','unstageAllHint'].every(key => (I18N.match(new RegExp("'indexProgress."+key+"':",'g')) || []).length === 2));
 
 console.log('\n[renderer: declarations]');
 

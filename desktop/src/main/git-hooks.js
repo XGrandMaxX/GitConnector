@@ -115,7 +115,10 @@ async function status(repo) {
       // Only an exact shipped legacy hook may be refreshed automatically. A user-edited
       // hook (or a team's configured hooks directory) is never overwritten on startup.
       const hash = require('crypto').createHash('sha256').update(body.replace(/\r\n/g, '\n')).digest('hex');
-      const outdated = !h.configured && hash === '56cb23c7fb3d1ff569a378507e923eb05cab7f44c5540c4ad42e64d2718b5c45';
+      const outdated = !h.configured && [
+        '56cb23c7fb3d1ff569a378507e923eb05cab7f44c5540c4ad42e64d2718b5c45',
+        '6b1d6c9f340ba1a37c94a111becce4c656dfd14a7a2f010c26b860be2927d28d',
+      ].includes(hash);
       return { ok: true, state: 'installed', path: target, outdated };
     }
   }
