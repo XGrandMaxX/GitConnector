@@ -141,7 +141,7 @@ const PRELOAD = `
 'use strict';
 const { contextBridge } = require('electron');
 const CANNED = {
-  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, autoStart: true, stageMoveHighlight: true, installId: 'x', layout: {} },
+  'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, autoStart: true, stageMoveHighlight: true, installId: 'x', layout: ${JSON.stringify(process.env.GC_RENDERER_COMMIT_DOCK === 'right' ? {commitDock:'right',commitOrder:'description-first'} : {})} },
   'repos:list': [],
   'claude:status': { installed: true },
   'app:version': '0.0.0-test',
@@ -2550,6 +2550,9 @@ app.whenReady().then(async () => {
   }
 
   if (process.env.GC_RENDERER_SETTINGS_ONLY === '1') {
+    if (process.env.GC_RENDERER_COMMIT_DOCK === 'right') {
+      check('saved commit panel opens below the diff, ignoring the retired field-swap preference', await executeRenderer(`$('commit-box').parentElement.classList.contains('pane-right') && $('split-commit').parentElement === $('commit-box').parentElement && $('commit-fields').firstElementChild.dataset.commitField === 'subject'`));
+    }
     settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
     w.setSize(720, 720); await new Promise(resolve => setTimeout(resolve, 120));
     settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
@@ -2574,6 +2577,13 @@ app.whenReady().then(async () => {
         await executeRenderer(`showSettingsPage('${page}')`); await new Promise(resolve => setTimeout(resolve, 150));
         fs.writeFileSync(path.join(previewDir, 'settings-' + page + '-preview.png'), (await w.webContents.capturePage()).toPNG());
       }
+      await executeRenderer(`(() => { paintSetupAgents([{id:'claude',label:'Claude Code',detected:true,configured:true,installed:true},{id:'codex',label:'Codex (ChatGPT)',detected:true,configured:true,installed:true}]); integrationChecks.set('codex',{ok:true,code:'ready',localOnly:true,trustReview:true}); paintIntegrationDetails(); showSettingsPage('integrations'); })()`);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      fs.writeFileSync(path.join(previewDir, 'settings-integrations-passed-preview.png'), (await w.webContents.capturePage()).toPNG());
+      w.setSize(1180, 800);
+      await executeRenderer(`(() => { closeSettings(); setView('changes'); $('empty').classList.add('hidden'); applyLanguage('ru'); $('commit-subject').value = 'Обновление панели коммита'; $('commit-msg').value = 'Заголовок, описание и кнопка Commit перемещаются вместе.'; $('commit-dock-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})); })()`);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      fs.writeFileSync(path.join(previewDir, 'commit-dock-right-preview.png'), (await w.webContents.capturePage()).toPNG());
     }
     console.log('SETTINGS_LAYOUT: ' + PASS + ' passed, ' + FAIL + ' failed');
     w.destroy(); app.exit(FAIL ? 1 : 0); return;

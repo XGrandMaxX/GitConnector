@@ -1,12 +1,12 @@
 'use strict';
 const drive = String.raw`(async () => {
   const out = {}, tick = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const fields = $('commit-fields'), split = $('split-stage');
+  const fields = $('commit-fields'), split = $('split-stage'), box = $('commit-box'), grip = $('commit-dock-grip');
   const saved = { invoke, repo: state.repo, usage: state.usage, usageRepo: state.usageRepo,
     subject: $('commit-subject').value, body: $('commit-msg').value, page: settingsPage,
     language: window.i18n.getLanguage(), theme: document.documentElement.getAttribute('data-theme'),
     scale: document.documentElement.style.getPropertyValue('--fs'),
-    order: fields.firstElementChild.dataset.commitField, fraction: Number(split.getAttribute('aria-valuenow')) / 100,
+    dock: box.parentElement.classList.contains('pane-right') ? 'right' : 'left', fraction: Number(split.getAttribute('aria-valuenow')) / 100,
     modal: $('settings-modal').classList.contains('hidden'), checks: new Map(integrationChecks) };
   let saves = [], checkCalls = 0;
   const moveStage = fraction => {
@@ -30,9 +30,11 @@ const drive = String.raw`(async () => {
       return saved.invoke(channel, payload);
     };
     $('commit-subject').value = 'Keep title unchanged'; $('commit-msg').value = 'Keep description\nSecond line';
-    const subject = fields.querySelector('[data-commit-field="subject"]'), grip = subject.querySelector('.commit-grip');
-    grip.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
-    out.keyboardOrder = fields.firstElementChild.dataset.commitField === 'description';
+    const subjectNode = $('commit-subject'), bodyNode = $('commit-msg'), commitNode = $('btn-commit'), splitterNode = $('split-commit');
+    const moveDock = side => grip.dispatchEvent(new KeyboardEvent('keydown', {key:side === 'right' ? 'ArrowRight' : 'ArrowLeft', bubbles:true}));
+    moveDock('right'); await tick(20);
+    out.keyboardDock = box.parentElement.classList.contains('pane-right') && splitterNode.parentElement === box.parentElement;
+    out.fieldsStayTogether = fields.firstElementChild.dataset.commitField === 'subject' && box.contains(subjectNode) && box.contains(bodyNode) && box.contains(commitNode);
     renderSubjectSuggestions('Tempter fix', ['Tempter fix #1', 'Tempter fix #2']);
     const suggestionRect = $('subject-sugg').getBoundingClientRect();
     out.suggestionsFit = $('subject-sugg').parentElement === document.body && !$('subject-sugg').classList.contains('hidden') &&
@@ -44,13 +46,38 @@ const drive = String.raw`(async () => {
     const capture = grip.setPointerCapture, release = grip.releasePointerCapture;
     grip.setPointerCapture = () => {}; grip.releasePointerCapture = () => {};
     $('commit-subject').focus(); $('commit-subject').setSelectionRange(5, 9);
-    grip.onpointerdown({button:0, pointerId:71, preventDefault(){}});
-    grip.onpointerup({pointerId:71, clientY: fields.getBoundingClientRect().top - 10});
-    out.pointerOrder = fields.firstElementChild.dataset.commitField === 'subject';
+    const start = grip.getBoundingClientRect(), left = document.querySelector('#view-changes .pane-left').getBoundingClientRect();
+    const drop = {pointerId:71, clientX:left.left + left.width / 2, clientY:left.bottom - 20};
+    grip.onpointerdown({button:0, pointerId:71, clientX:start.left + 5, clientY:start.top + 5, preventDefault(){}});
+    grip.onpointermove(drop);
+    out.dropPreview = document.querySelectorAll('.commit-drop-zone:not(.hidden)').length === 2 && !!document.querySelector('.commit-drop-zone.active');
+    grip.onpointerup(drop);
+    out.pointerDock = box.parentElement.classList.contains('pane-left') && splitterNode.parentElement === box.parentElement;
     out.cursorSafe = document.activeElement === $('commit-subject') && $('commit-subject').selectionStart === 5 && $('commit-subject').selectionEnd === 9;
-    grip.onpointerdown({button:0, pointerId:72, preventDefault(){}});
+    grip.onpointerdown({button:0, pointerId:72, clientX:start.left, clientY:start.top, preventDefault(){}});
     grip.onpointercancel({pointerId:72});
-    out.cancelled = !subject.classList.contains('moving') && fields.firstElementChild.dataset.commitField === 'subject';
+    out.cancelled = !box.classList.contains('moving') && !document.querySelector('.commit-drop-zone') && box.parentElement.classList.contains('pane-left');
+    out.repeatedDockSafe = true;
+    for (let index = 0; index < 20; index++) {
+      $('commit-dock-toggle').click();
+      grip.onpointerdown({button:0, pointerId:80 + index, clientX:start.left, clientY:start.top, preventDefault(){}});
+      window.dispatchEvent(new Event('blur'));
+      out.repeatedDockSafe &&= !document.querySelector('.commit-drop-zone') && !document.body.classList.contains('resizing');
+    }
+    out.repeatedDockSafe &&= $('commit-subject') === subjectNode && $('commit-msg') === bodyNode && $('btn-commit') === commitNode && document.querySelectorAll('#commit-box').length === 1;
+    grip.onpointerdown({button:0, pointerId:111, clientX:start.left, clientY:start.top, preventDefault(){}});
+    window.dispatchEvent(new Event('resize'));
+    out.resizeCancelsDock = !document.querySelector('.commit-drop-zone') && !box.classList.contains('moving');
+    moveDock('right'); await tick(20);
+    const dockBoxRect = box.getBoundingClientRect(), commitRect = commitNode.getBoundingClientRect(), right = document.querySelector('#view-changes .pane-right').getBoundingClientRect();
+    out.rightCommitReachable = commitRect.left >= right.left && commitRect.right <= right.right + 1 && commitRect.bottom <= dockBoxRect.bottom + 1;
+    const resizeAt = splitterNode.getBoundingClientRect();
+    splitterNode.dispatchEvent(new MouseEvent('mousedown', {button:0,clientY:resizeAt.top + 2,bubbles:true}));
+    document.dispatchEvent(new MouseEvent('mousemove', {clientY:resizeAt.top - 28,bubbles:true}));
+    document.dispatchEvent(new MouseEvent('mouseup', {bubbles:true}));
+    out.rightResize = box.getBoundingClientRect().height > dockBoxRect.height + 20 && splitterNode.parentElement === box.parentElement;
+    splitterNode.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    moveDock('left');
     grip.setPointerCapture = capture; grip.releasePointerCapture = release;
     const before = $('grp-unstaged').getBoundingClientRect().height;
     moveStage(.67); await tick(40);
@@ -68,7 +95,10 @@ const drive = String.raw`(async () => {
     split.dispatchEvent(new MouseEvent('dblclick', {bubbles:true})); await tick(40);
     out.reset = Math.abs($('grp-unstaged').getBoundingClientRect().height - $('grp-staged').getBoundingClientRect().height) <= 2;
     await tick(450);
-    out.persisted = saves.some(item => item.stageFraction === .5 && item.commitOrder === 'subject-first') && saves.length <= 2;
+    out.persisted = saves.some(item => item.stageFraction === .5 && item.commitDock === 'left' && !('commitOrder' in item)) && saves.length <= 2;
+    moveDock('right'); await tick(450);
+    out.dockPersisted = saves.at(-1).commitDock === 'right';
+    moveDock('left');
     openSettings(); await tick(40);
     out.profileFirst = document.querySelector('.settings-nav-item').dataset.settingsPage === 'profile' && !!document.querySelector('.settings-nav-divider');
     showSettingsPage('project');
@@ -82,11 +112,17 @@ const drive = String.raw`(async () => {
     const first = check.onclick(); check.onclick();
     out.checkPending = check.disabled;
     await first;
-    out.checkHonest = checkCalls === 1 && !check.disabled && document.querySelector('.sa-check-result').textContent.includes(t('integration.programMissing'));
+    out.checkHonest = checkCalls === 1 && !check.disabled && document.querySelector('.sa-check-result').textContent === t('integration.programMissing') &&
+      document.querySelector('#settings-agents .sa-state').textContent === t('integration.notPassed');
     integrationChecks.set('codex',{ok:true,code:'ready',localOnly:true,trustReview:true}); paintIntegrationDetails();
     out.checkRecovers = !document.querySelector('#settings-agents .setup-agent').classList.contains('check-failed') &&
-      document.querySelector('#settings-agents .sa-state').textContent === t('setup.configured') &&
-      document.querySelector('.sa-check-result').textContent.includes(t('integration.localOnly'));
+      document.querySelector('#settings-agents .sa-state').textContent === t('integration.ready') &&
+      document.querySelector('.sa-check-result').classList.contains('hidden') && document.querySelector('.sa-check-result').textContent === '';
+    integrationChecks.set('codex',{ok:true,code:'unexpected'}); paintIntegrationDetails();
+    out.unknownIsNotSuccess = document.querySelector('#settings-agents .sa-state').textContent === t('integration.notPassed') &&
+      !document.querySelector('#settings-agents .setup-agent').classList.contains('check-passed');
+    integrationChecks.delete('codex'); paintIntegrationDetails();
+    out.uncheckedIsHonest = document.querySelector('#settings-agents .sa-state').textContent === t('integration.notChecked') && document.querySelector('.sa-check-result').classList.contains('hidden');
     out.usageVisible = document.querySelector('.sa-usage').textContent.includes('≈') && document.querySelector('.sa-usage').textContent.includes('1') && document.querySelector('.sa-usage').title.length > 40;
     state.usageRepo = 'another-repo'; paintIntegrationDetails();
     out.noStaleUsage = document.querySelector('.sa-usage').textContent === t('settings.activityNoData');
@@ -104,12 +140,20 @@ const drive = String.raw`(async () => {
         out.layout = out.layout && panel.scrollWidth <= panel.clientWidth + 1 && document.querySelector('.settings-pages').scrollWidth <= document.querySelector('.settings-pages').clientWidth + 1;
       }
     }
+    closeSettings(); out.dockFitsBothPanes = true;
+    for (const scale of [0.7,1.3]) for (const side of ['left','right']) {
+      document.documentElement.style.setProperty('--fs', String(scale)); moveDock(side); await tick(20);
+      const paneRect = box.parentElement.getBoundingClientRect(), boxRect = box.getBoundingClientRect(), actionRect = commitNode.getBoundingClientRect();
+      out.dockFitsBothPanes &&= actionRect.left >= paneRect.left && actionRect.right <= paneRect.right + 1 && actionRect.bottom <= boxRect.bottom + 1 &&
+        subjectNode.getBoundingClientRect().right <= paneRect.right + 1 && bodyNode.getBoundingClientRect().bottom <= actionRect.top;
+      if (!out.dockFitsBothPanes) out.dockFitDiagnostic = {scale,side,pane: paneRect.toJSON(),box:boxRect.toJSON(),action:actionRect.toJSON(),body:bodyNode.getBoundingClientRect().toJSON()};
+    }
   } finally {
     closeSettings();
     document.documentElement.setAttribute('data-theme', saved.theme); document.documentElement.style.setProperty('--fs', saved.scale);
     integrationChecks.clear(); for (const [id,result] of saved.checks) integrationChecks.set(id,result);
     state.repo = saved.repo; state.usage = saved.usage; state.usageRepo = saved.usageRepo;
-    fields.querySelector('[data-commit-field="subject"] .commit-grip').dispatchEvent(new KeyboardEvent('keydown', {key:saved.order === 'subject' ? 'ArrowUp' : 'ArrowDown', bubbles:true}));
+    grip.dispatchEvent(new KeyboardEvent('keydown', {key:saved.dock === 'right' ? 'ArrowRight' : 'ArrowLeft', bubbles:true}));
     moveStage(saved.fraction); await tick(450); invoke = saved.invoke;
     $('commit-subject').value = saved.subject; $('commit-msg').value = saved.body;
     showSettingsPage(saved.page); applyLanguage(saved.language);
@@ -121,7 +165,7 @@ const drive = String.raw`(async () => {
 function verify(check, out) {
   for (const [name,value] of Object.entries(out)) {
     if (name.endsWith('Diagnostic')) continue;
-    check('settings / resizable composer: '+name, value === true, JSON.stringify(name === 'stageDrag' ? out.stageDragDiagnostic : value));
+    check('settings / resizable composer: '+name, value === true, JSON.stringify(name === 'stageDrag' ? out.stageDragDiagnostic : name === 'dockFitsBothPanes' ? out.dockFitDiagnostic : value));
   }
 }
 module.exports = { drive, verify };

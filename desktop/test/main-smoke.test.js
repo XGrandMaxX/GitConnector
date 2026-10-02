@@ -166,7 +166,13 @@ Module._load = originalLoad;
     'real Git status must survive sender validation, preload serialization and sandbox');
   check(branches.ok && branches.data.local.some((entry) => entry.name === 'main' && entry.current),
     'real branches must be visible through IPC');
-  check((await invoke('app:getSettings', {})).data.offlineMode === false, 'Team synchronization must be enabled by default');
+  const initialSettings = (await invoke('app:getSettings', {})).data;
+  check(initialSettings.offlineMode === false, 'Team synchronization must be enabled by default');
+  const savedDock = await invoke('app:setSettings', { layout: { ...initialSettings.layout, commitDock: 'right' } });
+  check(savedDock.ok && savedDock.data.layout.commitDock === 'right' &&
+    JSON.parse(fs.readFileSync(path.join(userData, 'app-settings.json'), 'utf8')).layout.commitDock === 'right',
+    'Commit panel placement must persist to disk through real preload and settings IPC');
+  await invoke('app:setSettings', { layout: initialSettings.layout });
   const offlineSettings = await invoke('app:setSettings', { offlineMode: true });
   check(offlineSettings.ok && offlineSettings.data.offlineMode === true, 'Offline preference did not save through real IPC');
   const modeFile = path.join(os.homedir(), '.gitconnector-desktop', 'coordination-mode.json');

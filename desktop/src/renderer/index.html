@@ -164,7 +164,11 @@
                   </div>
                 </div>
                 <div class="splitter splitter-h" id="split-commit" title="Drag to resize" data-i18n-title="tip.dragResize"></div>
-                <div class="commit-box">
+                <div class="commit-box" id="commit-box">
+                  <div class="commit-dock-bar">
+                    <button type="button" id="commit-dock-grip" class="commit-dock-grip" data-i18n-title="layout.moveCommit" data-i18n-aria-label="layout.moveCommit"><svg viewBox="0 0 12 18" aria-hidden="true"><path d="M3 4h0M9 4h0M3 9h0M9 9h0M3 14h0M9 14h0"/></svg><span data-i18n="ui.commit">Commit</span></button>
+                    <button type="button" id="commit-dock-toggle" class="commit-dock-toggle" data-i18n-title="layout.commitRight" data-i18n-aria-label="layout.commitRight"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M2 2h16v12H2zM10 2v12M5 8h10m-3-3 3 3-3 3"/></svg></button>
+                  </div>
                   <!-- Whether this name has been used before. Two "Arena Update #3" a week
                        apart is not a conflict git will ever mention - it just leaves a history
                        nobody can navigate - so it is checked while the name is still typed.
@@ -172,7 +176,6 @@
                        when there is something to act on. -->
                   <div class="commit-fields" id="commit-fields">
                   <div class="commit-field" data-commit-field="subject">
-                    <button type="button" class="commit-grip" data-i18n-title="layout.moveSubject" data-i18n-aria-label="layout.moveSubject"><svg viewBox="0 0 12 18" aria-hidden="true"><path d="M3 4h0M9 4h0M3 9h0M9 9h0M3 14h0M9 14h0"/></svg></button>
                   <div class="subject-wrap">
                     <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" role="combobox" aria-autocomplete="list" aria-controls="subject-sugg" aria-expanded="false" data-i18n-aria-label="commit.name" />
                     <span id="subject-badge" class="subject-badge hidden" aria-hidden="true"></span>
@@ -184,7 +187,6 @@
                   <div id="subject-hint" class="subject-hint hidden" role="status" aria-live="polite"></div>
                   </div>
                   <div class="commit-field" data-commit-field="description">
-                    <button type="button" class="commit-grip" data-i18n-title="layout.moveDescription" data-i18n-aria-label="layout.moveDescription"><svg viewBox="0 0 12 18" aria-hidden="true"><path d="M3 4h0M9 4h0M3 9h0M9 9h0M3 14h0M9 14h0"/></svg></button>
                   <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>
                   </div>
                   </div>

@@ -2837,7 +2837,8 @@ function wireTerminal() {
 function wireSplitters() {
   const layout = { sidebar: 224, leftPane: 0, commitBox: 0, histDetail: 0, detailList: 0, ...(appCfg.layout || {}) };
   layout.stageFraction = Number.isFinite(layout.stageFraction) ? Math.max(.1, Math.min(.9, layout.stageFraction)) : .5;
-  layout.commitOrder = layout.commitOrder === 'description-first' ? 'description-first' : 'subject-first';
+  layout.commitDock = layout.commitDock === 'right' ? 'right' : 'left';
+  delete layout.commitOrder; // Field swapping was not the intended movable composer.
   const stageRoom = () => Math.max(0, document.querySelector('.stage-panes').clientHeight - $('split-stage').offsetHeight);
   const paintStageSize = () => {
     const room = stageRoom();
@@ -2972,7 +2973,7 @@ function wireSplitters() {
   // grow to at most 3x its normal size, AND it may never squeeze its neighbour below a
   // usable minimum. Fixed pixel maxima looked fine on one window size and let the diff
   // collapse to nothing on another.
-  const DEFAULTS = { sidebar: 224, leftPaneFraction: 0.4, commitBox: 130 };
+  const DEFAULTS = { sidebar: 224, leftPaneFraction: 0.4, commitBox: 156 };
   const clamp = (min, natural, roomFor) => [
     Math.max(min, Math.round(natural * 0.45)),
     Math.max(min + 40, Math.min(Math.round(natural * 3), Math.round(roomFor))),
@@ -2999,10 +3000,11 @@ function wireSplitters() {
     return clamp(200, w * 0.4, w - 260);
   };
   boundsOf.commitBox = () => {
-    const pane = document.querySelector('.pane-left');
+    const box = $('commit-box'), pane = box.parentElement;
     const h = pane ? pane.getBoundingClientRect().height : 0;
     if (!h) return null;
-    return clamp(126, DEFAULTS.commitBox, h - 240);
+    const minimum = parseFloat(getComputedStyle(box).minHeight) || 148;
+    return clamp(minimum, DEFAULTS.commitBox, h - (layout.commitDock === 'right' ? 120 : 240));
   };
 
   drag('split-sidebar', () => $('sidebar'), 'x', (px) => {
@@ -3024,7 +3026,7 @@ function wireSplitters() {
     el.style.height = px + 'px';
     el.style.flex = '0 0 auto';
     // ...and always leave room for both file lists above it.
-  }, () => boundsOf.commitBox() || [126, 390]);
+  }, () => boundsOf.commitBox() || [148, 390]);
 
   drag('split-stage', () => $('grp-unstaged'), 'y', (px) => {
     const room = stageRoom();
@@ -3041,7 +3043,7 @@ function wireSplitters() {
   const stageObserver = new ResizeObserver(paintStageSize);
   stageObserver.observe(document.querySelector('.stage-panes'));
   window.addEventListener('pagehide', () => stageObserver.disconnect(), { once: true });
-  wireCommitFields(layout, save);
+  wireCommitDock(layout, save, apply);
 
   drag('split-history', () => $('history-detail'), 'y', (px) => {
     layout.histDetail = px;
@@ -3076,68 +3078,85 @@ function wireSplitters() {
   window.addEventListener('resize', () => { closeSuggestions(); apply(); save(); });
 }
 
-function wireCommitFields(layout, save) {
-  const host = $('commit-fields');
+function wireCommitDock(layout, save, fitLayout) {
+  const box = $('commit-box'), grip = $('commit-dock-grip'), toggle = $('commit-dock-toggle');
+  const panes = { left: document.querySelector('#view-changes .pane-left'), right: document.querySelector('#view-changes .pane-right') };
   // The composer clips overflowing inputs so Commit stays reachable. Its suggestions
-  // belong to a viewport layer instead: reordering fields must not clip the list.
+  // belong to a viewport layer instead, including when the composer changes panes.
   document.body.appendChild($('subject-sugg'));
-  const subject = host.querySelector('[data-commit-field="subject"]');
-  const description = host.querySelector('[data-commit-field="description"]');
-  const applyOrder = order => {
-    closeSuggestions();
-    layout.commitOrder = order;
-    host.insertBefore(order === 'description-first' ? description : subject, host.firstElementChild);
+  const rememberFocus = () => {
+    const focus = document.activeElement;
+    return { focus, selection: typeof focus?.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection] : null };
   };
-  applyOrder(layout.commitOrder);
-  for (const field of [subject, description]) {
-    const grip = field.querySelector('.commit-grip');
-    let gesture = null;
-    const finish = (event, cancelled = false) => {
-      if (!gesture) return;
-      const current = gesture; gesture = null;
-      field.classList.remove('moving');
-      if (!cancelled) {
-        const y = event.clientY;
-        if (current.first ? y > current.threshold : y < current.threshold) {
-          applyOrder(field === subject ? (current.first ? 'description-first' : 'subject-first')
-            : (current.first ? 'subject-first' : 'description-first'));
-          save();
-        }
-      }
-      try { grip.releasePointerCapture(current.pointerId); } catch { /* already released */ }
-      window.removeEventListener('blur', cancel);
-      window.removeEventListener('pagehide', cancel);
-      current.focus?.focus({ preventScroll: true });
-      if (current.selection && typeof current.focus.setSelectionRange === 'function') {
-        current.focus.setSelectionRange(...current.selection);
-      }
-    };
-    const cancel = event => finish(event, true);
-    grip.onpointerdown = event => {
-      if (event.button !== 0 || gesture) return;
-      closeSuggestions();
-      event.preventDefault();
-      const other = field === subject ? description : subject;
-      const rect = other.getBoundingClientRect(), focus = document.activeElement;
-      gesture = { pointerId: event.pointerId, first: field === host.firstElementChild,
-        threshold: rect.top + rect.height / 2, focus,
-        selection: typeof focus.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd] : null };
-      field.classList.add('moving');
-      grip.setPointerCapture(event.pointerId);
-      window.addEventListener('blur', cancel, { once: true });
-      window.addEventListener('pagehide', cancel, { once: true });
-    };
-    grip.onpointerup = event => finish(event);
-    grip.onpointercancel = cancel;
-    grip.onlostpointercapture = cancel;
-    grip.onkeydown = event => {
-      if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-      event.preventDefault();
-      applyOrder(field === subject ? (event.key === 'ArrowUp' ? 'subject-first' : 'description-first')
-        : (event.key === 'ArrowUp' ? 'description-first' : 'subject-first'));
-      grip.focus({ preventScroll: true }); save();
-    };
-  }
+  const restoreFocus = current => {
+    if (!current?.focus?.isConnected) return;
+    current.focus.focus({ preventScroll: true });
+    if (current.selection && typeof current.focus.setSelectionRange === 'function') current.focus.setSelectionRange(...current.selection);
+  };
+  const dock = (side, persist = true, focus = rememberFocus()) => {
+    closeSuggestions();
+    layout.commitDock = side === 'right' ? 'right' : 'left';
+    const pane = panes[layout.commitDock];
+    // Move the existing inputs and splitter. Drafts, undo, listeners and Commit stay
+    // together; no cloned form or duplicated action is ever created.
+    if (box.parentElement !== pane) pane.append($('split-commit'), box);
+    toggle.dataset.dock = layout.commitDock;
+    const key = layout.commitDock === 'left' ? 'layout.commitRight' : 'layout.commitLeft';
+    toggle.dataset.i18nTitle = toggle.dataset.i18nAriaLabel = key;
+    toggle.title = t(key); toggle.setAttribute('aria-label', t(key));
+    fitLayout(); restoreFocus(focus);
+    if (persist) save();
+  };
+  dock(layout.commitDock, false);
+  let gesture = null;
+  const targetAt = event => gesture?.zones.find(zone => event.clientX >= zone.rect.left && event.clientX <= zone.rect.right &&
+    event.clientY >= zone.rect.top && event.clientY <= zone.rect.bottom)?.side;
+  const finish = (event, cancelled = false) => {
+    if (!gesture || (event.pointerId !== undefined && gesture.pointerId !== event.pointerId)) return;
+    const side = !cancelled && gesture.moved ? targetAt(event) : null;
+    const current = gesture; gesture = null;
+    current.zones.forEach(zone => zone.node.remove());
+    box.classList.remove('moving'); document.body.classList.remove('resizing', 'commit-dragging');
+    window.removeEventListener('blur', cancel); window.removeEventListener('pagehide', cancel);
+    try { grip.releasePointerCapture(current.pointerId); } catch { /* already released */ }
+    if (side && side !== layout.commitDock) dock(side, true, current);
+    else restoreFocus(current);
+  };
+  const cancel = event => finish(event, true);
+  grip.onpointerdown = event => {
+    if (event.button !== 0 || gesture) return;
+    closeSuggestions(); event.preventDefault();
+    const zones = Object.entries(panes).map(([side, pane]) => {
+      const paneRect = pane.getBoundingClientRect(), height = Math.min(paneRect.height * .5, Math.max(148, box.offsetHeight));
+      const rect = { left: paneRect.left, right: paneRect.right, top: paneRect.bottom - height, bottom: paneRect.bottom };
+      const node = document.createElement('div'); node.className = 'commit-drop-zone hidden';
+      node.textContent = t(side === 'left' ? 'layout.commitLeft' : 'layout.commitRight');
+      Object.assign(node.style, { left: rect.left + 3 + 'px', top: rect.top + 3 + 'px', width: Math.max(0, paneRect.width - 6) + 'px', height: Math.max(0, height - 6) + 'px' });
+      document.body.appendChild(node); return { side, rect, node };
+    });
+    gesture = { ...rememberFocus(), pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false, zones };
+    try { grip.setPointerCapture(event.pointerId); } catch { cancel(event); return; }
+    window.addEventListener('blur', cancel, { once: true }); window.addEventListener('pagehide', cancel, { once: true });
+  };
+  grip.onpointermove = event => {
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    gesture.moved ||= Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) >= 4;
+    if (!gesture.moved) return;
+    box.classList.add('moving'); document.body.classList.add('resizing', 'commit-dragging');
+    const side = targetAt(event);
+    gesture.zones.forEach(zone => { zone.node.classList.remove('hidden'); zone.node.classList.toggle('active', zone.side === side); });
+  };
+  grip.onpointerup = event => finish(event);
+  grip.onpointercancel = cancel; grip.onlostpointercapture = cancel;
+  grip.onkeydown = event => {
+    if (event.key === 'Escape') { cancel(event); return; }
+    if (!['ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) return;
+    event.preventDefault(); cancel(event);
+    dock(event.key === 'ArrowLeft' ? 'left' : event.key === 'ArrowRight' ? 'right' : layout.commitDock === 'left' ? 'right' : 'left');
+  };
+  toggle.onclick = () => dock(layout.commitDock === 'left' ? 'right' : 'left');
+  // Cached drop rectangles must not survive a window layout change.
+  window.addEventListener('resize', cancel);
 }
 
 // ---- Commit detail tabs, tree controls, and commit-list keyboard ----------
@@ -8750,15 +8769,17 @@ function paintIntegrationDetails() {
     const check = row.querySelector('.sa-check'); check.disabled = integrationPending.has(id);
     check.textContent = t(check.disabled ? 'settings.checking' : 'settings.checkConnection');
     const result = integrationChecks.get(id), output = row.querySelector('.sa-check-result');
-    output.classList.toggle('hidden', !result);
-    output.classList.toggle('failed', !!result && !result.ok);
-    output.classList.toggle('passed', !!result?.ok);
-    row.classList.toggle('check-failed', !!result && !result.ok);
-    row.querySelector('.sa-state').textContent = t(result && !result.ok ? 'setup.needsAttention' : row.dataset.stateKey);
-    if (result) output.textContent = row.querySelector('.sa-name').textContent + ': ' + t(INTEGRATION_CHECK_KEYS[result.code] || 'integration.checkFailed') +
-      (result.localOnly ? '\n' + t('integration.localOnly') : '') +
-      (result.trustReview ? '\n' + t('integration.trustReview') : '') +
-      (appCfg.offlineMode ? '\n' + t('integration.offline') : '');
+    const passed = result?.ok === true && result.code === 'ready', failed = !!result && !passed && !check.disabled;
+    output.classList.toggle('hidden', !failed);
+    output.classList.toggle('failed', failed);
+    row.classList.toggle('check-failed', failed);
+    row.classList.toggle('check-passed', passed && !check.disabled);
+    const status = row.querySelector('.sa-state');
+    status.setAttribute('role', 'status');
+    status.textContent = t(check.disabled ? 'settings.checking' : passed ? 'integration.ready' : result ? 'integration.notPassed' : 'integration.notChecked');
+    // A successful LOCAL check is one line, not a claim about provider auth or sync.
+    // Keep only an actionable cause on failure; never turn an unexpected response green.
+    output.textContent = failed ? t(result.code !== 'ready' && INTEGRATION_CHECK_KEYS[result.code] || 'integration.checkFailed') : '';
   }
 }
 

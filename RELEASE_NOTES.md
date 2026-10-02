@@ -26,6 +26,46 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.1
+
+<!-- short
+- **Move the entire commit panel below the files or the diff.**
+- **Local AI checks show a short, honest result without a wall of text.**
+-->
+
+<!-- short-ru
+- **Панель коммита целиком переносится под файлы или под изменения.**
+- **Локальная проверка AI показывает короткий честный результат без лишнего текста.**
+-->
+
+<!-- ru
+- **Перенос всей панели коммита.** Заголовок, описание, Amend и кнопка Commit
+  перемещаются вместе: под списки файлов слева или под изменения справа.
+  Место назначения подсвечивается при перетаскивании; перенести панель также
+  можно кнопкой или клавишами влево/вправо. Положение сохраняется после перезапуска,
+  текст и курсор не теряются. Изменение высоты работает на обеих сторонах;
+  перетаскивание полей друг относительно друга заменено переносом всей панели.
+
+- **Короткий результат локальной проверки.** В AI-интеграциях показывается одна
+  строка: проверка пройдена, не пройдена или ещё не выполнена. Причина появляется
+  только при проблеме. Неожиданный ответ не считается успехом, непроверенная
+  интеграция не подсвечивается зелёным. Кнопка «Проверить локально» ясно указывает
+  область проверки; она не обещает проверку входа в аккаунт или сервера провайдера.
+  Подпись времени активности тоже стала короче.
+-->
+
+- **Move the complete commit panel.** Subject, description, Amend and Commit move
+  together below the file lists on the left or below the diff on the right.
+  Drop targets are highlighted; the panel can also move using a button or left/right
+  keys. Placement survives restart without losing text or cursor position. Height
+  resizing works on either side; field reordering is replaced by whole-panel docking.
+
+- **Concise local check results.** AI integrations show one status line: passed,
+  failed or not checked yet. A cause appears only on failure. Unexpected responses
+  never count as success, and unchecked integrations are not highlighted green.
+  The "Check locally" button makes the scope clear; it does not claim to verify
+  provider account authentication or server availability. Activity labels are shorter too.
+
 ## 0.38.0
 
 <!-- short

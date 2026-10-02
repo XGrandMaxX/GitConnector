@@ -439,7 +439,7 @@ textarea { resize: none; }
    tooltip invisible whenever the animation does not run (a throttled or backgrounded
    window is enough), and an invisible tooltip is worse than an abrupt one. */
 
-.splitter { flex: none; background: var(--line); transition: background .12s; }
+.splitter { position: relative; flex: none; background: var(--line); transition: background .12s; }
 .splitter-v { width: 5px; margin: 0 -2px; cursor: col-resize; z-index: 5; }
 .splitter-h { height: 5px; margin: -2px 0; cursor: row-resize; z-index: 5; }
 .splitter:hover, .splitter.dragging { background: var(--accent); }
@@ -447,6 +447,7 @@ textarea { resize: none; }
    passes over panes. */
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing.row { cursor: row-resize; }
+body.commit-dragging, body.commit-dragging .commit-dock-grip { cursor: grabbing; }
 
 /* Right-click menu. Replaces the hover buttons that used to sit on each file row:
    they were invisible until you pointed at the row and competed with long paths. */
@@ -488,9 +489,9 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
    down and the buttons slid under the window edge. */
 /* min-height is the guarantee, not a suggestion: it beats the inline height the
    splitter writes, so no drag - and no size restored from an older build with looser
-   limits - can ever push the Commit button out of the window. 126px is subject +
-   a one-line description + the button row + padding. */
-.commit-box { border-top: 1px solid var(--line); padding: 8px; background: var(--sidebar); flex: none; display: flex; flex-direction: column; min-height: 126px; overflow: hidden; }
+   limits - can ever push the Commit button out of the window. The minimum includes
+   the dock handle, subject, a one-line description and the action row. */
+.commit-box { border-top: 1px solid var(--line); padding: 8px; background: var(--sidebar); flex: none; display: flex; flex-direction: column; min-height: calc(112px + 36px * var(--fs)); overflow: hidden; }
 .commit-box #commit-subject { width: 100%; margin-bottom: 6px; flex: none; }
 .commit-box textarea { width: 100%; height: auto; flex: 1; min-height: 34px; resize: none; }
 /* space-between spread three children across the row, which parked the "!" halfway
@@ -499,13 +500,20 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .commit-actions { display: flex; align-items: center; gap: 5px; margin-top: 6px; flex: none; }
 .commit-actions #btn-commit { margin-left: auto; }
 .commit-fields { display: flex; flex-direction: column; flex: 1; min-height: 68px; gap: 4px; }
-.commit-field { position: relative; min-width: 0; padding-left: 22px; flex: none; }
+.commit-field { position: relative; min-width: 0; flex: none; }
 .commit-field[data-commit-field="description"] { display: flex; flex: 1; min-height: 34px; }
 .commit-field #commit-subject { margin-bottom: 0; }
-.commit-grip { position: absolute; left: 0; top: 2px; width: 19px; height: 25px; display: grid; place-items: center; padding: 1px; border: 0; background: transparent; color: var(--text-faint); cursor: grab; touch-action: none; }
-.commit-grip:hover, .commit-grip:focus-visible { color: var(--accent); background: var(--hover); }
-.commit-grip svg { width: 10px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
-.commit-field.moving { outline: 1px dashed var(--accent); outline-offset: -1px; }
+.commit-dock-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex: none; margin: -4px 0 4px; }
+.commit-dock-grip { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; padding: 1px 3px; border: 0; background: transparent; color: var(--text-dim); font-size: calc(10px * var(--fs)); cursor: grab; touch-action: none; text-align: left; }
+.commit-dock-grip:hover, .commit-dock-grip:focus-visible { color: var(--accent); background: var(--hover); }
+.commit-dock-grip svg { width: 9px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; flex: none; }
+.commit-dock-toggle { padding: 1px 4px; border: 0; background: transparent; color: var(--text-dim); display: grid; place-items: center; }
+.commit-dock-toggle:hover, .commit-dock-toggle:focus-visible { color: var(--accent); background: var(--hover); }
+.commit-dock-toggle svg { width: 18px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.commit-dock-toggle[data-dock="right"] svg { transform: scaleX(-1); }
+.commit-box.moving { outline: 1px dashed var(--accent); outline-offset: -2px; }
+.commit-drop-zone { position: fixed; z-index: 1600; border: 2px dashed var(--accent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 13%, var(--panel)); display: grid; place-items: center; color: var(--accent); font-size: calc(12px * var(--fs)); pointer-events: none; }
+.commit-drop-zone.active { border-style: solid; background: color-mix(in srgb, var(--accent) 24%, var(--panel)); }
 #split-stage { flex: 0 0 7px; min-height: 7px; border-block: 1px solid var(--line); touch-action: none; }
 #split-stage::after { content: ''; width: 34px; height: 2px; border-radius: 2px; background: var(--text-faint); position: absolute; left: calc(50% - 17px); top: 2px; }
 #split-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1703,13 +1711,15 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .nav-item.disabled:hover { background: none; }
 /* In Settings the connector rows sit in a normal setting row, so they lose the gate's margins. */
 .set-connectors .setup-agents { margin: 4px 0 0; }
-.set-connectors .setup-agent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; opacity: 1; }
+.set-connectors .setup-agent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; opacity: 1; border-color: var(--line-2); }
+.set-connectors .setup-agent .sa-state { color: var(--text-dim); }
 .sa-copy { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .sa-usage { color: var(--text-dim); font-size: calc(10.5px * var(--fs)); }
 .sa-actions { display: flex; flex-direction: column; gap: 6px; }
 .sa-check-result { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px; font-size: calc(11px * var(--fs)); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-dim); }
 .sa-check-result.failed { color: var(--gold); }
-.sa-check-result.passed { color: var(--green); }
+.set-connectors .setup-agent.check-passed .sa-state { color: var(--green); }
+.set-connectors .setup-agent.check-passed { border-color: var(--green); }
 .set-connectors .setup-agent.check-failed { border-color: var(--gold); }
 .set-connectors .setup-agent.check-failed .sa-state { color: var(--gold); }
 
