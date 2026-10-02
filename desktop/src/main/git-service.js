@@ -18,6 +18,7 @@ const operationDeadline = require('./operation-deadline');
 const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
 });
+const bulkStage = require('./git-bulk-stage').createBulkStage({runGit, writeBarrier: withRepoWriteBarrier});
 
 function gitEnvironment(overrides = {}) {
   const env = { ...process.env, ...overrides };
@@ -2588,7 +2589,7 @@ async function runSelectedPathsMut(repo, args, files, opts = {}) {
   const selected = [...new Set(files.map(normalizeRepoRelative))];
   if (!selected.length) return { ok: true, code: 0, stdout: '', stderr: '' };
   const policy = args[0] === 'add' ? await bulkWritePolicy.argsForStage(repo, selected.length) : [];
-  return runGitMut(repo, [...policy, ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
+  const finalAdd = () => runGitMut(repo, [...policy, ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
     ...opts,
     input: selected.join(NUL) + NUL,
     env: {
@@ -2597,6 +2598,11 @@ async function runSelectedPathsMut(repo, args, files, opts = {}) {
       GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0',
     },
   });
+  if (args[0] === 'add') {
+    const prepared = await bulkStage(repo, selected, {...opts, signal: operationDeadline.signal(opts.signal)}, finalAdd);
+    if (prepared) return prepared;
+  }
+  return finalAdd();
 }
 
 async function stage(repo, files, opts = {}) {

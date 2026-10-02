@@ -10,7 +10,11 @@ const cp = require('child_process');
 const launches = [];
 const execFile = cp.execFile;
 cp.execFile = function (file, args, ...rest) {
-  if (file === 'git') launches.push(args.find(arg => ['add', 'reset'].includes(arg)) || 'read');
+  if (file === 'git') {
+    const privateIndex = rest[0]?.env?.GIT_INDEX_FILE;
+    launches.push(privateIndex && /gitconnector-stage-/.test(privateIndex) ? 'prepare' :
+      args.find(arg => ['add', 'reset'].includes(arg)) || 'read');
+  }
   return execFile.call(this, file, args, ...rest);
 };
 let gitService;

@@ -43,6 +43,13 @@ const SHIP = fs.readFileSync(path.join(R, '..', '..', 'build', 'ship.js'), 'utf8
 // parses as a declaration and swallows the real one that follows it.
 const CSS = fs.readFileSync(path.join(R, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
+check('bulk Stage progress is bounded, localised and detached when the window closes',
+  APP.includes("window.api.on('git:stageProgress'") && APP.includes('completed > total || total > 100000') &&
+  APP.includes("x.channel === 'git:stage' && x.repo === repo") &&
+  APP.includes("window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true})") &&
+  ['prepare', 'pack', 'index'].every(phase =>
+    (I18N.match(new RegExp("'operation.stage." + phase + "':", 'g')) || []).length === 2));
+
 console.log('\n[renderer: declarations]');
 
 /** Top-level `function name(` declarations, with the line each was found on. */

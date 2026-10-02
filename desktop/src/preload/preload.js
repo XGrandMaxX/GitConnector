@@ -42,7 +42,7 @@ const INVOKE_CHANNELS = new Set([
   'update:installBuild', 'update:state',
 ]);
 const EVENT_CHANNELS = new Set([
-  'coord:pushRefused', 'repo:changed', 'update:available', 'update:downloaded',
+  'coord:pushRefused', 'git:stageProgress', 'repo:changed', 'update:available', 'update:downloaded',
   'update:progress', 'update:state', 'update:waiting',
 ]);
 

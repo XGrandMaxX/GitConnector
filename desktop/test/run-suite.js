@@ -9,7 +9,7 @@ const path = require('path');
 const allTests = [
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
-  'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
+  'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
   'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
   'subject-search', 'renderer', 'update-integrity', 'updater-reservation', 'updater-lazy', 'updater-bundle',
   'renderer-lifecycle', 'release-manifest', 'third-party-notices', 'worker-cache', 'build-compatibility', 'obfuscation',
@@ -48,7 +48,7 @@ async function run(name) {
       const lines = (carry + text).split(/\r?\n/);
       carry = lines.pop().slice(-1000);
       for (const line of lines) {
-        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:/.test(line)) summary = line.trim();
+        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:/.test(line)) summary = line.trim();
         if (/^\s*[✓✗]/u.test(line)) latest = line.trim().slice(0, 160);
       }
     };

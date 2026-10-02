@@ -53,6 +53,20 @@ const originals = {
     hidden.list = async () => [];
     LockService.lockMap = async () => ({});
 
+    const stageProgress = [];
+    gitSvc.stage = async (_, files, options) => {
+      options.onBulkProgress({phase: 'prepare', completed: 1, total: files.length});
+      options.onBulkProgress({phase: 'unexpected', completed: 1, total: files.length});
+      options.onBulkProgress({phase: 'pack', completed: -1, total: files.length});
+      return {ok: true};
+    };
+    const progressResult = await handlers.get('git:stage')({sender: {send: (...args) => stageProgress.push(args)}},
+      {repo: 'D:/repo', files: ['progress.cs']});
+    check('Stage progress reaches only its requesting window with validated counters',
+      progressResult.ok && stageProgress.length === 1 && stageProgress[0][0] === 'git:stageProgress' &&
+      stageProgress[0][1].repo === path.resolve('D:/repo') && stageProgress[0][1].phase === 'prepare');
+    gitSvc.stage = originals.stage;
+
     const modelReadError = new Error('write barrier cancelled repository model read');
     modelReadError.code = 'GIT_MODEL_READ_TRANSIENT';
     modelReadError.transient = true;

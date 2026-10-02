@@ -26,6 +26,53 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.2
+
+<!-- short
+- ⚡ **Large Stage selections prepare in bounded parallel batches.**
+- **Live progress shows preparation, saving objects and updating the index.**
+-->
+
+<!-- short-ru
+- ⚡ **Большой Stage подготавливается фрагментами, до четырёх одновременно.**
+- **Виден прогресс: подготовка, сохранение объектов и обновление индекса.**
+-->
+
+<!-- ru
+- ⚡ **Пакетный Stage без тысяч отдельных сбросов на диск.** На Windows выборки
+  от 256 путей подготавливаются фрагментами по 512 файлов, до четырёх одновременно.
+  Временные объекты сохраняются надёжным пакетом, затем обычный Git обновляет
+  рабочий индекс одной командой. Нормальные правила .gitignore, преобразования
+  текста, уже добавленные файлы и точный выбор сохраняются. Пользовательские
+  clean/process-фильтры и sparse checkout используют обычный безопасный путь.
+  Настройки репозитория не меняются. Повторный замер на 14 527 файлах / 1,1 ГБ
+  занял 54,9 секунды; результат зависит от диска, содержимого и нагрузки,
+  поэтому минута не гарантируется для каждого проекта.
+
+- **Понятный прогресс большого Stage.** Рядом с таймером видны число подготовленных
+  путей и текущий этап: подготовка, сохранение объектов или обновление индекса.
+  Подготовленные файлы не выдаются за уже добавленные в Stage. Ошибка или отмена
+  подготовки не меняет рабочий индекс; все временные процессы завершаются до
+  очистки и снятия блокировки обновления приложения. Общий лимит пять минут
+  и обычная диагностика ошибок сохраняются.
+-->
+
+- ⚡ **Batched Stage without thousands of individual disk flushes.** On Windows,
+  selections of at least 256 paths prepare in batches of 512 files, with up to four
+  workers. Temporary objects are saved as a durable pack, then ordinary Git updates
+  the live index in one command. Normal ignore rules, text conversions, existing
+  staging and exact selection are preserved. Custom clean/process filters and sparse
+  checkout use the ordinary safe path. Repository settings are not changed. A repeat
+  measurement on 14,527 files / 1.1 GB took 54.9 seconds; disk, content and load affect
+  results, so one minute is not guaranteed for every project.
+
+- **Clear progress for large Stage operations.** The timer shows prepared-path counts
+  and the current phase: preparation, saving objects or updating the index. Prepared
+  paths are never presented as already staged. Preparation failure or cancellation
+  leaves the live index unchanged; all temporary processes exit before cleanup and
+  before the update reservation is released. The shared five-minute limit and normal
+  error diagnostics remain in place.
+
 ## 0.38.1
 
 <!-- short

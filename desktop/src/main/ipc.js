@@ -136,7 +136,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
           payload = { ...payload, repo: saved };
         }
         validateGitPayload(channel, payload);
-        const data = await operationDeadline.run(channel, () => fn(payload));
+        const data = await operationDeadline.run(channel, () => fn(payload, evt));
         return { ok: true, data, durationMs: Date.now() - started };
       } catch (err) {
         const failure = { ok: false, error: err && err.message ? err.message : String(err) };
@@ -215,7 +215,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
       return waiting.then(() => current);
   };
   const handleMut = (channel, fn) => {
-    handle(channel, (payload) => enqueueMutation(payload, fn));
+    handle(channel, (payload, evt) => enqueueMutation(payload, value => fn(value, evt)));
   };
   const handleCoordinationMut = (channel, fn) => {
     handle(channel, (payload) => enqueueMutation(payload, fn, coordinationGates));
@@ -537,7 +537,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
    * The permitted files still go in: refusing all fifty because two are held would make people
    * work around the guard rather than with it.
    */
-  handleMut('git:stage', async ({ repo, files }) => {
+  handleMut('git:stage', async ({ repo, files }, evt) => {
     const list = Array.isArray(files) ? files : [];
     // Hidden means hidden from the repository, not merely from the list. "Stage all" is the
     // path that would otherwise sweep one back in without anybody choosing it.
@@ -555,7 +555,12 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     const blocked = list.filter(held);
     const allowed = list.filter((f) => !held(f));
     const blockedDetails = blocked.map((f) => ({ path: f, owner: (map[f] || {}).owner || '' }));
-    const result = allowed.length ? await gitSvc.stage(repo, allowed) : { ok: true };
+    const onBulkProgress = ({phase, completed, total}) => {
+      if (!['prepare', 'pack', 'index'].includes(phase) || !Number.isSafeInteger(completed) ||
+          !Number.isSafeInteger(total) || completed < 0 || completed > total || total > 100000) return;
+      try {evt?.sender?.send('git:stageProgress', {repo, phase, completed, total});} catch {}
+    };
+    const result = allowed.length ? await gitSvc.stage(repo, allowed, {onBulkProgress}) : { ok: true };
     // Never turn "Git refused every file" into "Staged (14 files)". The previous code
     // discarded result completely and counted the files we intended to stage, which is
     // exactly how a persistent index.lock produced a green success over an unchanged list.

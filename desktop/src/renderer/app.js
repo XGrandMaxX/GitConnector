@@ -21,6 +21,7 @@ const state = {
 };
 let changeFilter = 'all';
 const activeOperations = new Map();
+const stageProgressLabels = {prepare: 'operation.stage.prepare', pack: 'operation.stage.pack', index: 'operation.stage.index'};
 let operationSeq = 0, operationTicker = null, operationHideTimer = null, operationPageClosed = false;
 function formatDuration(ms) {
   return window.changeTools.duration(ms, [t('duration.s'), t('duration.m'), t('duration.h')]);
@@ -32,6 +33,7 @@ function paintOperationTime() {
   if (!operation) return;
   badge.classList.remove('hidden');
   badge.textContent = `${operation.name} · ${formatDuration(performance.now() - operation.started)}` +
+    (operation.bulk ? ` · ${t(stageProgressLabels[operation.bulk.phase], operation.bulk)}` : '') +
     (activeOperations.size > 1 ? ` (+${activeOperations.size - 1})` : '');
   badge.title = [...activeOperations.values()].map(x => `${x.name} · ${x.repo || ''} · ${formatDuration(performance.now() - x.started)}`).join('\n');
 }
@@ -69,7 +71,7 @@ async function invoke(channel, payload) {
   const started = performance.now();
   if (tracked) {
     if (activeOperations.size >= 32) throw new Error(t('operation.tooMany'));
-    activeOperations.set(id, { name, repo: payload && payload.repo, started });
+    activeOperations.set(id, { name, channel, repo: payload && payload.repo, started });
     clearTimeout(operationHideTimer);
     if (!operationTicker) operationTicker = setInterval(paintOperationTime, 1000);
     paintOperationTime();
@@ -10575,6 +10577,16 @@ function wire() {
   };
   // The server refused to take our claims. Loud, because the failure mode is silence: locks
   // stop reaching anybody and the screen still looks like a working coordination tool.
+  const removeStageProgress = window.api.on('git:stageProgress', ({repo, phase, completed, total} = {}) => {
+    if (operationPageClosed || !['prepare', 'pack', 'index'].includes(phase) ||
+        !Number.isSafeInteger(completed) || !Number.isSafeInteger(total) ||
+        completed < 0 || completed > total || total > 100000) return;
+    const operation = [...activeOperations.values()].find(x => x.channel === 'git:stage' && x.repo === repo);
+    if (!operation) return;
+    operation.bulk = {phase, completed, total};
+    paintOperationTime();
+  });
+  window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true});
   window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, detail } = {}) => {
     if (appCfg.offlineMode === true) return;
     const msg = authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
