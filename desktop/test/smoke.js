@@ -28,6 +28,7 @@ const scrollFixture = require('./renderer-scroll-fixture');
 const bulkFixture = require('./renderer-bulk-fixture');
 const toastFixture = require('./renderer-toast-fixture');
 const changeToolsFixture = require('./renderer-change-tools-fixture');
+const settingsLayoutFixture = require('./renderer-settings-layout-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -2548,6 +2549,36 @@ app.whenReady().then(async () => {
     return;
   }
 
+  if (process.env.GC_RENDERER_SETTINGS_ONLY === '1') {
+    settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
+    w.setSize(720, 720); await new Promise(resolve => setTimeout(resolve, 120));
+    settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
+    if (process.env.GC_RENDERER_SETTINGS_CAPTURE === '1') {
+      w.webContents.setBackgroundThrottling(false);
+      await executeRenderer(`(async () => {
+        const captureStyle = document.createElement('style'); captureStyle.textContent = '.settings-page{animation:none !important}'; document.head.appendChild(captureStyle);
+        applyLanguage('ru'); document.documentElement.style.setProperty('--fs', '.85');
+        state.repo = 'D:/Projects/CrashTheCastleSteam';
+        openSettings(); await new Promise(resolve => setTimeout(resolve, 50));
+        paintSetupAgents([{id:'claude',label:'Claude Code',detected:true,configured:true,installed:true},
+          {id:'codex',label:'Codex (ChatGPT)',detected:false,configured:false,installed:false}]);
+        integrationChecks.set('codex',{ok:false,code:'programMissing'}); paintIntegrationDetails();
+        const original = invoke; invoke = async (channel,payload) => channel === 'update:builds'
+          ? {ok:true,current:'0.37.2',builds:[{version:'0.37.2',channel:'stable',date:'2026-10-02'},
+            {version:'0.37.1',channel:'stable',date:'2026-09-30'}, {version:'0.38.0-beta.1',channel:'beta',date:'2026-10-01'}]}
+          : original(channel,payload);
+        await showBuilds(); invoke = original;
+      })()`);
+      const previewDir = path.join(DESKTOP, '..', '.cache'); fs.mkdirSync(previewDir, {recursive:true});
+      for (const page of ['profile','project','integrations','updates']) {
+        await executeRenderer(`showSettingsPage('${page}')`); await new Promise(resolve => setTimeout(resolve, 150));
+        fs.writeFileSync(path.join(previewDir, 'settings-' + page + '-preview.png'), (await w.webContents.capturePage()).toPNG());
+      }
+    }
+    console.log('SETTINGS_LAYOUT: ' + PASS + ' passed, ' + FAIL + ' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
+  }
+
   if (process.env.GC_RENDERER_TOAST_ONLY === '1') {
     await toastFixture.run(check, w, executeRenderer);
     if (process.env.GC_RENDERER_TOAST_CAPTURE === '1') {
@@ -3340,6 +3371,7 @@ app.whenReady().then(async () => {
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
   bulkFixture.verify(check, await executeRenderer(bulkFixture.drive));
   changeToolsFixture.verify(check, await executeRenderer(changeToolsFixture.drive));
+  settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

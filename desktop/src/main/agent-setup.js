@@ -343,5 +343,5 @@ function uninstallFor(id) {
   }
 }
 
-module.exports = { statusOf, statusAll, statusOfAsync, statusAllAsync, configuredStatusOf,
+module.exports = { statusOf, statusAll, statusOfAsync, statusAllAsync, configuredStatusOf, expectedHooks: hookConfig,
   configuredStatusAll, cachedNodeRuntimeStatus, installFor, uninstallFor, refreshEngine, TARGETS };

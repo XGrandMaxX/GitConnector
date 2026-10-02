@@ -808,6 +808,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   handle('claude:uninstall', () => claudeSetup.uninstall());
   // Every agent on the machine, so the setup gate can offer each one and both can be on.
   handle('agents:status', () => require('./agent-setup').statusAllAsync());
+  handle('agents:check', ({ id }) => require('./agent-diagnostics').check(id));
   handle('agents:install', ({ id }) => require('./agent-setup').installFor(id));
   handle('agents:uninstall', ({ id }) => require('./agent-setup').uninstallFor(id));
 }

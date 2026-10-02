@@ -279,7 +279,7 @@ async function listBuilds({
   // a retention slot before that integrity decision.
   for (const f of plan(files, Number.MAX_SAFE_INTEGER).keep) {
     out.push({ version: `${f.v.major}.${f.v.minor}.${f.v.patch}${f.v.pre ? '-' + f.v.pre : ''}`,
-      channel: f.channel, file: f.file_name, size: f.size || 0 });
+      channel: f.channel, file: f.file_name, size: f.size || 0, date: f.created_at || '' });
   }
   // Newest first: the list is read top-down and the interesting one is at the top.
   return out.sort((a, b) => compareVersions(

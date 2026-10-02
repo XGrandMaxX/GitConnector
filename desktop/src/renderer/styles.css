@@ -498,6 +498,17 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
    the checkbox it annotates; only the button goes to the far end. */
 .commit-actions { display: flex; align-items: center; gap: 5px; margin-top: 6px; flex: none; }
 .commit-actions #btn-commit { margin-left: auto; }
+.commit-fields { display: flex; flex-direction: column; flex: 1; min-height: 68px; gap: 4px; }
+.commit-field { position: relative; min-width: 0; padding-left: 22px; flex: none; }
+.commit-field[data-commit-field="description"] { display: flex; flex: 1; min-height: 34px; }
+.commit-field #commit-subject { margin-bottom: 0; }
+.commit-grip { position: absolute; left: 0; top: 2px; width: 19px; height: 25px; display: grid; place-items: center; padding: 1px; border: 0; background: transparent; color: var(--text-faint); cursor: grab; touch-action: none; }
+.commit-grip:hover, .commit-grip:focus-visible { color: var(--accent); background: var(--hover); }
+.commit-grip svg { width: 10px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+.commit-field.moving { outline: 1px dashed var(--accent); outline-offset: -1px; }
+#split-stage { flex: 0 0 7px; min-height: 7px; border-block: 1px solid var(--line); touch-action: none; }
+#split-stage::after { content: ''; width: 34px; height: 2px; border-radius: 2px; background: var(--text-faint); position: absolute; left: calc(50% - 17px); top: 2px; }
+#split-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .amend { font-size: calc(12px * var(--fs)); color: var(--text-dim); }
 
 .diff-head, .commit-meta { padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar); color: var(--text-dim); font-size: calc(12px * var(--fs)); }
@@ -1200,6 +1211,22 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
 .settings-nav-item.active svg { color: var(--accent); }
+.settings-profile-nav { min-height: 58px; background: var(--panel-2); }
+.settings-profile-nav span { display: flex; flex-direction: column; gap: 3px; }
+.settings-profile-nav b { font-weight: 600; }
+.settings-profile-nav small { color: var(--text-faint); font-size: calc(10px * var(--fs)); font-weight: 400; }
+.settings-nav-divider { flex: none; height: 1px; background: var(--line); margin: 9px 4px; }
+.settings-guide { padding: 14px; border: 1px solid var(--line); border-radius: 9px; margin-bottom: 14px; }
+.settings-guide p, .settings-update-help { color: var(--text-dim); font-size: calc(11px * var(--fs)); line-height: 1.5; }
+.settings-update-help { margin-top: 12px; }
+.settings-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+.settings-examples > div { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.settings-examples code { font-size: calc(11px * var(--fs)); padding: 8px; border-radius: 5px; background: var(--sidebar); line-height: 1.6; }
+.settings-examples small { color: var(--text-faint); line-height: 1.4; }
+.settings-examples .good { color: var(--green); }
+.settings-examples .bad { color: var(--gold); }
+#settings-project-notice { margin-bottom: 10px; color: var(--gold); }
+.settings-project-options { margin-bottom: 14px; }
 .settings-pages { min-width: 0; min-height: 0; overflow: auto; background: var(--panel); }
 .settings-page { max-width: 680px; margin: 0 auto; padding: 27px 30px 36px; animation: settings-page-in .14s ease-out; }
 @keyframes settings-page-in { from { opacity: .35; transform: translateY(3px); } to { opacity: 1; transform: none; } }
@@ -1274,6 +1301,9 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   .settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .settings-sidebar { flex-direction: row; gap: 4px; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .settings-nav-item { width: auto; min-width: max-content; }
+  .settings-profile-nav { min-height: 38px; }
+  .settings-profile-nav small { display: none; }
+  .settings-nav-divider { width: 1px; height: auto; margin: 4px; }
   .settings-nav-item.active::before { left: 10px; right: 10px; top: auto; bottom: 2px; width: auto; height: 2px; }
   .settings-page { padding: 22px 18px 30px; }
   .settings-option-row { align-items: flex-start; flex-direction: column; gap: 10px; }
@@ -1285,7 +1315,11 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
   margin-top: 8px; max-height: 220px; overflow: auto;
   border: 1px solid var(--line); border-radius: 6px;
 }
-.build-row { display: flex; align-items: center; gap: 8px; padding: 5px 9px; }
+.build-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 12px; }
+.build-copy { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 5px; }
+.build-copy > div { display: flex; gap: 8px; align-items: center; }
+.build-date { color: var(--text-faint); font-size: calc(10.5px * var(--fs)); }
+#build-heading { margin-top: 19px; margin-bottom: 6px; }
 .build-row + .build-row { border-top: 1px solid var(--line); }
 .build-ver { font-family: var(--mono); font-size: calc(11.5px * var(--fs)); }
 .build-tag {
@@ -1669,6 +1703,15 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .nav-item.disabled:hover { background: none; }
 /* In Settings the connector rows sit in a normal setting row, so they lose the gate's margins. */
 .set-connectors .setup-agents { margin: 4px 0 0; }
+.set-connectors .setup-agent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; opacity: 1; }
+.sa-copy { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.sa-usage { color: var(--text-dim); font-size: calc(10.5px * var(--fs)); }
+.sa-actions { display: flex; flex-direction: column; gap: 6px; }
+.sa-check-result { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px; font-size: calc(11px * var(--fs)); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-dim); }
+.sa-check-result.failed { color: var(--gold); }
+.sa-check-result.passed { color: var(--green); }
+.set-connectors .setup-agent.check-failed { border-color: var(--gold); }
+.set-connectors .setup-agent.check-failed .sa-state { color: var(--gold); }
 
 /* ===== Usage panel: figures close together, colour doing the scanning =====
    The two headline numbers sit side by side with the label directly above, so both are read in
@@ -1784,7 +1827,7 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
    the last one was named, and that answer is already in the history. Each row leads with what
    you would actually commit - the next free number - with the name it came from underneath. */
 .subject-sugg {
-  position: absolute; left: 0; right: 0; top: calc(100% + 3px); z-index: 40;
+  position: fixed; right: auto; bottom: auto; z-index: 40;
   max-height: 190px; overflow-y: auto;
   border: 1px solid var(--line-2); border-radius: var(--radius);
   background: var(--tip-bg); box-shadow: 0 8px 22px rgba(0, 0, 0, .42);

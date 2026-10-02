@@ -1,6 +1,6 @@
 'use strict';
 
-const { normalizeBuildEntry, verifiedBuilds } = require('../src/main/update-integrity');
+const { normalizeBuildEntry, normalizeReleaseDate, verifiedBuilds } = require('../src/main/update-integrity');
 
 /** Parse the previous rollback manifest. Only 404 means there genuinely is no predecessor. */
 function previousDocument(response) {
@@ -68,7 +68,8 @@ function assembleManifest({ previous, registry, current, keepPerChannel = 10 }) 
     // Do not let a fresh registry listing overwrite release-produced integrity metadata,
     // and do not let stale metadata hide a changed registry size. ship.js re-downloads and
     // hashes every entry carried from here before versions.json is published.
-    carried.push(old);
+    const date = old.date || normalizeReleaseDate(item.date);
+    carried.push({ ...old, ...(date ? { date } : {}) });
   }
   // listBuilds is newest-first. Count the current build inside the same per-channel
   // retention limit that prune() applies later; otherwise the manifest advertises eleven
@@ -93,7 +94,8 @@ function canonicalManifest(document) {
   const fields = ['version', 'channel', 'file', 'size', 'sha512', 'sourceCommit', 'sourceTag'];
   return {
     schemaVersion: 2,
-    builds: builds.map((build) => Object.fromEntries(fields.map((key) => [key, build[key] || '']))),
+    builds: builds.map((build) => ({ ...Object.fromEntries(fields.map((key) => [key, build[key] || ''])),
+      ...(build.date ? { date: build.date } : {}) })),
   };
 }
 

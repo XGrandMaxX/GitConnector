@@ -156,6 +156,7 @@
                     <div id="empty-unstaged" class="list-empty hidden" data-i18n="ui.noLocalChanges">No local changes.</div>
                     <ul class="filelist" id="list-unstaged"></ul>
                   </div>
+                  <div class="splitter splitter-h" id="split-stage" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="10" aria-valuemax="90" aria-valuenow="50" data-i18n-aria-label="layout.stageResize" data-i18n-title="layout.stageResize"></div>
                   <div class="group" id="grp-staged">
                     <div class="group-head change-head"><span id="h-staged">Staged</span><div id="filters-staged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-unstage" class="hbtn">Unstage</button></div>
                     <div id="empty-staged" class="list-empty hidden" data-i18n="ui.nothingStaged">Nothing staged.</div>
@@ -169,6 +170,9 @@
                        nobody can navigate - so it is checked while the name is still typed.
                        A good name says so with a tick and no words; the row below appears only
                        when there is something to act on. -->
+                  <div class="commit-fields" id="commit-fields">
+                  <div class="commit-field" data-commit-field="subject">
+                    <button type="button" class="commit-grip" data-i18n-title="layout.moveSubject" data-i18n-aria-label="layout.moveSubject"><svg viewBox="0 0 12 18" aria-hidden="true"><path d="M3 4h0M9 4h0M3 9h0M9 9h0M3 14h0M9 14h0"/></svg></button>
                   <div class="subject-wrap">
                     <input id="commit-subject" type="text" placeholder="Commit subject" data-i18n-placeholder="ui.phCommitSubject" role="combobox" aria-autocomplete="list" aria-controls="subject-sugg" aria-expanded="false" data-i18n-aria-label="commit.name" />
                     <span id="subject-badge" class="subject-badge hidden" aria-hidden="true"></span>
@@ -178,7 +182,12 @@
                     <div id="subject-sugg" class="subject-sugg hidden" role="listbox" data-i18n-aria-label="commit.suggestionsLabel"></div>
                   </div>
                   <div id="subject-hint" class="subject-hint hidden" role="status" aria-live="polite"></div>
+                  </div>
+                  <div class="commit-field" data-commit-field="description">
+                    <button type="button" class="commit-grip" data-i18n-title="layout.moveDescription" data-i18n-aria-label="layout.moveDescription"><svg viewBox="0 0 12 18" aria-hidden="true"><path d="M3 4h0M9 4h0M3 9h0M9 9h0M3 14h0M9 14h0"/></svg></button>
                   <textarea id="commit-msg" placeholder="Description" data-i18n-placeholder="ui.phDescription"></textarea>
+                  </div>
+                  </div>
                   <div class="commit-actions">
                     <label class="amend"><input type="checkbox" id="amend" /> <span data-i18n="ui.amend">Amend</span></label><span class="info" tabindex="0" title="Replaces the last commit instead of adding a new one - for fixing a typo in the message, or folding in a file you forgot. It rewrites that commit, so once it has been pushed the next push has to be a force push. Never amend a commit a teammate may already have pulled." data-i18n-title="tip.amend">!</span>
                     <button id="btn-commit" class="accent" data-i18n="ui.commit">Commit</button>
@@ -685,6 +694,11 @@
           <div class="modal-body settings-body">
             <div class="settings-layout">
               <nav class="settings-sidebar" role="tablist" aria-label="Settings sections" data-i18n-aria-label="settings.sectionsAria">
+                <button type="button" class="settings-nav-item settings-profile-nav" data-settings-page="profile" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 3.5-6 8-6s7.2 1.8 8 6"/></svg>
+                  <span><b data-i18n="settings.profile">Profile</b><small data-i18n="settings.profileNav">Identity &amp; team sync</small></span>
+                </button>
+                <div class="settings-nav-divider" role="presentation"></div>
                 <button type="button" class="settings-nav-item active" data-settings-page="general" role="tab" aria-selected="true">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg>
                   <span data-i18n="settings.general">General</span>
@@ -692,10 +706,6 @@
                 <button type="button" class="settings-nav-item" data-settings-page="appearance" role="tab" aria-selected="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
                   <span data-i18n="settings.appearance">Appearance</span>
-                </button>
-                <button type="button" class="settings-nav-item" data-settings-page="profile" role="tab" aria-selected="false">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 3.5-6 8-6s7.2 1.8 8 6"/></svg>
-                  <span data-i18n="settings.profile">Profile</span>
                 </button>
                 <button type="button" class="settings-nav-item" data-settings-page="project" role="tab" aria-selected="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/></svg>
@@ -768,23 +778,15 @@
                     <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
                   </div>
                   <div class="settings-card">
-                    <label class="settings-toggle-row">
-                      <span class="settings-toggle-copy"><b data-i18n="offline.setting">Offline mode</b><small data-i18n="offline.hint">Pauses team sync and AI claims in every project. Local Stage/Commit and manual Fetch/Pull/Push still work. Team locks are not checked. Release published locks before going offline: they are not removed remotely by this switch.</small></span>
-                      <span class="settings-switch"><input type="checkbox" id="set-offline-mode" /><span aria-hidden="true"></span></span>
-                    </label>
-                    <label class="settings-toggle-row">
-                      <span class="settings-toggle-copy"><b data-i18n="ui.autoClaimLocal">Auto-claim tracked local changes</b><small data-i18n="ui.autoClaimLocalHint">Off by default. Shares file paths and ownership, but never file contents.</small></span>
-                      <span class="settings-switch"><input type="checkbox" id="set-autoclaim-local" /><span aria-hidden="true"></span></span>
-                    </label>
-                    <label class="settings-toggle-row">
-                      <span class="settings-toggle-copy"><b data-i18n="ui.shareWorkingCopy">Share working-copy previews</b><small data-i18n="ui.shareWorkingCopyHint">Off by default. Uploads eligible tracked text files to hidden service refs on the remote; repository readers may fetch them. Secrets, untracked files and large files are excluded.</small></span>
-                      <span class="settings-switch"><input type="checkbox" id="set-share-wip" /><span aria-hidden="true"></span></span>
-                    </label>
                     <div class="set-row">
                       <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
                       <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />
                       <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
                     </div>
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="offline.setting">Offline mode</b><small data-i18n="offline.hint">Pauses team sync and AI claims in every project. Local Stage/Commit and manual Fetch/Pull/Push still work. Team locks are not checked. Release published locks before going offline: they are not removed remotely by this switch.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-offline-mode" /><span aria-hidden="true"></span></span>
+                    </label>
                   </div>
                 </section>
 
@@ -794,6 +796,25 @@
                     <p data-i18n="settings.projectDesc">Rules stored only for the repository open now.</p>
                   </header>
                   <div class="settings-project-context"><span data-i18n="settings.currentProject">Current project</span><strong id="settings-project-name"></strong></div>
+                  <div class="settings-guide">
+                    <b data-i18n="settings.projectPurpose">What is this for?</b>
+                    <p data-i18n="settings.projectExplain">Exclude temporary and generated files from automatic team claims. This does not hide changes, change .gitignore, or prevent Stage / Commit. Rules apply only to this project.</p>
+                    <div class="settings-examples">
+                      <div><b class="good" data-i18n="settings.projectGood">Good exclusions</b><code>**/Temp/**<br>**/Library/**<br>*.tmp</code><small data-i18n="settings.projectGoodHint">Caches and temporary output that teammates do not need to protect.</small></div>
+                      <div><b class="bad" data-i18n="settings.projectBad">Avoid broad exclusions</b><code>**/*<br>**/*.cs<br>Assets/**</code><small data-i18n="settings.projectBadHint">These also exclude source and assets: colleagues will not be warned about concurrent edits.</small></div>
+                    </div>
+                  </div>
+                  <div id="settings-project-notice" class="set-hint"></div>
+                  <div class="settings-card settings-toggle-list settings-project-options">
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.autoClaimLocal">Auto-claim tracked local changes</b><small data-i18n="ui.autoClaimLocalHint">Off by default. Shares file paths and ownership, but never file contents.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-autoclaim-local" /><span aria-hidden="true"></span></span>
+                    </label>
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="ui.shareWorkingCopy">Share working-copy previews</b><small data-i18n="ui.shareWorkingCopyHint">Off by default. Uploads eligible tracked text files to hidden service refs on the remote; repository readers may fetch them. Secrets, untracked files and large files are excluded.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-share-wip" /><span aria-hidden="true"></span></span>
+                    </label>
+                  </div>
                   <div class="settings-card">
                     <div class="set-row">
                       <label><span data-i18n="ui.autolockIgnore">Auto-lock ignore</span> <span class="info" tabindex="0" title="Files matching these patterns are never claimed automatically. Use it for anything that changes constantly and that nobody needs protected - temp files, generated output, local caches. One glob per line; ** matches any number of folders. Stored per project." data-i18n-title="tip.autolockIgnore">!</span></label>
@@ -822,13 +843,15 @@
                     <p data-i18n="settings.updatesDesc">Installed version and available builds.</p>
                   </header>
                   <div class="settings-card">
-                    <div class="settings-card-title" data-i18n="ui.version">Version</div>
+                    <div class="settings-card-title" data-i18n="settings.installedVersion">Installed on this computer</div>
                     <div class="row-inline settings-version-row">
                       <span id="set-version" class="set-readonly"></span>
                       <button id="set-check-update" data-i18n="ui.checkUpdates">Check for updates</button>
                       <button id="set-show-builds" data-i18n="ui.otherBuilds">Other builds…</button>
                     </div>
                     <div id="set-update-hint" class="set-hint"></div>
+                    <div class="settings-update-help" data-i18n="settings.updateHelp">Check for updates to get the latest version. Other builds lets you return to an earlier release or try a beta. Installing a build restarts GitConnector.</div>
+                    <div id="build-heading" class="settings-card-title hidden" data-i18n="settings.availableBuilds">Available builds · newest first</div>
                     <ul id="build-list" class="build-list hidden"></ul>
                     <div id="build-hint" class="set-hint hidden" data-i18n="ui.buildsHint">Beta builds carry a suffix such as -beta.1 and are published before they have been used for long. Installing one closes the app and runs its installer.</div>
                   </div>

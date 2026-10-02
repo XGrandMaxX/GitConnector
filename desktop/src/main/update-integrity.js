@@ -37,6 +37,7 @@ function normalizeBuildEntry(raw) {
   const sourceTag = String(raw.sourceTag || '').trim();
   if (sourceTag !== `v${version}`) return null;
   if (!Number.isSafeInteger(raw.size) || raw.size <= 0 || raw.size > MAX_INSTALLER_BYTES) return null;
+  const date = normalizeReleaseDate(raw.date);
   return {
     version,
     file,
@@ -45,7 +46,17 @@ function normalizeBuildEntry(raw) {
     size: raw.size,
     sourceCommit,
     sourceTag,
+    ...(date ? { date } : {}),
   };
+}
+
+/** Optional display metadata never weakens executable integrity checks. */
+function normalizeReleaseDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T[^\s]{1,40})?$/.test(value)) return '';
+  if (value.length > 10 && !Number.isFinite(Date.parse(value))) return '';
+  const day = value.slice(0, 10);
+  const at = Date.parse(day + 'T00:00:00Z');
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === day ? day : '';
 }
 
 function verifiedBuilds(raw) {
@@ -135,4 +146,4 @@ async function verifyFile(file, expected, expectedSize = 0, { timeoutMs = 30000 
   }
 }
 
-module.exports = { normalizeBuildEntry, verifiedBuilds, sha512, verifyBuffer, verifyFile };
+module.exports = { normalizeBuildEntry, normalizeReleaseDate, verifiedBuilds, sha512, verifyBuffer, verifyFile };

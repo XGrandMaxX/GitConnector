@@ -335,6 +335,7 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   const read = scanRepo(dirsFor(repoPath), now, from);
 
   const mine = [];
+  const activitySlots = new Set();
   const week = { fresh: 0, cached: 0, out: 0, write: 0 };
   const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
@@ -351,6 +352,7 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
     mine.push(full);
     files++;
     for (const [slot, b] of rec.buckets) {
+      if (slot + BUCKET > from && slot <= now && (b.fresh || b.cached)) activitySlots.add(slot);
       if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; week.out += b.out; week.write += b.write; }
       if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; five.out += b.out; five.write += b.write; }
     }
@@ -363,6 +365,7 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
     return !!(rec && (rec.back || rec.pendingAppend));
   });
   return { ok: true, week, five, files, partial, prompts: recentPrompts(mine, 3),
+    activity: require('./usage-activity').activityOf(activitySlots, from, now, partial),
     searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
 }
 

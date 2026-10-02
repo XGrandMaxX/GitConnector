@@ -26,6 +26,77 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.0
+
+<!-- short
+- **Clearer settings and dated build cards.**
+- **Local AI integration checks and estimated activity time.**
+- **Reorder commit fields and resize Stage/Unstage panels.**
+-->
+
+<!-- short-ru
+- **Понятнее настройки и выбор сборок с датами.**
+- **Проверка AI-интеграций и оценка времени активности.**
+- **Перетаскивание полей коммита и изменение высоты Stage/Unstage.**
+-->
+
+<!-- ru
+- **Настройки с понятным назначением.** Профиль расположен первым и отделён от
+  остальных разделов. Раздел проекта показывает текущий репозиторий, объясняет
+  настройки координации и приводит безопасные и опасные примеры исключений.
+  Параметры проекта не заменяют .gitignore и не мешают локальным Stage и Commit.
+
+- **Удобный выбор сборки.** Карточки показывают версию, канал, дату выпуска без
+  времени и установленную сборку. Для сохранённых проверенных сборок даты
+  восстанавливаются из реестра публикаций; неизвестные даты не выдумываются.
+  Выбор другой сборки по-прежнему проверяет целостность установщика.
+
+- **Настоящая локальная проверка AI-интеграций.** Кнопка проверки диагностирует
+  наличие Codex или Claude, работоспособность доступного CLI, Node.js, настройки
+  hooks и локальный движок интеграции. Отсутствующая программа и неполная настройка
+  объясняются отдельно. Проверка ограничена по времени, не запускает платный запрос
+  и не подтверждает доступность сервера или вход в аккаунт. Для Codex отдельно
+  напоминается о проверке доверия hooks.
+
+- **Время активности интеграций.** Для текущего проекта показывается оценка по
+  журналам за период статистики, с объединением пересекающихся сессий. Это не
+  точный секундомер: используется шаг пять минут, а неполные данные отмечаются.
+  Подсчёт использует существующую фоновую обработку без дополнительного сканирования.
+
+- **Рабочая область под себя.** Заголовок и описание коммита можно менять местами
+  за рукоятки или клавишами вверх/вниз, не теряя введённый текст. Разделитель между
+  Stage и Unstage изменяет высоту панелей; двойной щелчок возвращает равные размеры.
+  Расположение сохраняется. Подсказки заголовка остаются видимыми при любом порядке
+  полей, а обе панели файлов остаются доступными в небольшом окне.
+-->
+
+- **Settings with a clear purpose.** Profile is first and separated from the other
+  sections. Project settings show the active repository, explain coordination options
+  and provide safe and unsafe exclusion examples. Project options do not replace
+  .gitignore or interfere with local Stage and Commit operations.
+
+- **Easier build selection.** Cards show version, channel, publication date without
+  time and the installed build. Dates for retained verified builds are restored from
+  the publication registry; unknown dates are not invented. Selecting another build
+  still verifies installer integrity.
+
+- **Real local AI integration checks.** The check button diagnoses Codex or Claude
+  installation, available CLI execution, Node.js, hook configuration and the local
+  integration engine. Missing programs and incomplete setup have distinct guidance.
+  Checks have a time limit, never send a billable request, and do not verify server
+  availability or account authentication. Codex also shows a hook trust-review reminder.
+
+- **Integration activity time.** The current project's log-based estimate covers
+  the statistics period and merges overlapping sessions. This is not an exact
+  stopwatch: it uses five-minute intervals and marks incomplete data. Counting reuses
+  existing background processing without an additional scan.
+
+- **An adjustable workspace.** Commit subject and description can swap positions
+  using drag handles or up/down keys without losing text. The Stage/Unstage divider
+  changes panel heights; double-click restores equal sizes. Layout is saved. Subject
+  suggestions remain visible in either field order and both file panels remain usable
+  in a small window.
+
 ## 0.37.2
 
 <!-- short

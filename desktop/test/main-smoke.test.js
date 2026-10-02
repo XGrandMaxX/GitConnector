@@ -312,6 +312,9 @@ Module._load = originalLoad;
     'async agent health did not pass through real IPC');
   check(claude.ok && claude.data.id === 'claude' && claude.data.node.ok && !claude.data.installed,
     'legacy Claude status IPC did not preserve the disconnected fixture state');
+  const invalidAgent = await invoke('agents:check', { id: '../../untrusted-program' });
+  check(invalidAgent.ok && invalidAgent.data.ok === false && invalidAgent.data.code === 'unknownAgent',
+    'integration check must cross the real preload/IPC but reject arbitrary program IDs');
   console.log(`main smoke: ${passed} checks passed; ${process.env.GC_MAIN_SMOKE_PACKAGE ? 'packaged ASAR' : 'source'}; Electron ${process.versions.electron}; real main/preload startup ${firstPaintMs} ms; local status+branches ${localLoadMs} ms`);
   app.quit();
 })().catch((error) => {

@@ -753,6 +753,9 @@ function applyLanguage(lang) {
   window.i18n.applyI18n();
   paintChangeFilters();
   paintOperationTime();
+  for (const date of document.querySelectorAll('[data-release-date]')) date.textContent = buildDateText(date.dataset.releaseDate);
+  paintSettingsProject();
+  paintIntegrationDetails();
   closeContextMenu();
   if (state.overview) {
     renderStatus(state.overview);
@@ -777,7 +780,7 @@ function applyLanguage(lang) {
   if (!$('whatsnew-modal').classList.contains('hidden')) openWhatsNew();
 }
 
-const SETTINGS_PAGES = ['general', 'appearance', 'profile', 'project', 'integrations', 'updates'];
+const SETTINGS_PAGES = ['profile', 'general', 'appearance', 'project', 'integrations', 'updates'];
 let settingsPage = 'general';
 
 /** Switch one settings category without rebuilding the controls inside it. */
@@ -824,6 +827,8 @@ function paintSettingsProject() {
   label.textContent = repo ? ((known && known.name) || leaf || repo) : t('settings.noProject');
   label.title = repo;
   label.parentElement.classList.toggle('empty', !repo);
+  $('settings-project-notice').textContent = !repo ? t('settings.projectOpenFirst')
+    : appCfg.offlineMode ? t('settings.projectOffline') : '';
 }
 
 async function openSettings() {
@@ -838,6 +843,7 @@ async function openSettings() {
   }
   $('build-list').classList.add('hidden');
   $('build-hint').classList.add('hidden');
+  $('build-heading').classList.add('hidden');
   // Connectors can be changed from another window or another agent's own config, so the rows
   // are re-read each time Settings opens rather than trusted from the last paint.
   renderSetupAgents().catch(() => {});
@@ -880,6 +886,7 @@ async function showBuilds() {
   const btn = $('set-show-builds');
   ul.classList.remove('hidden');
   hint.classList.remove('hidden');
+  $('build-heading').classList.remove('hidden');
   ul.innerHTML = '<li class="build-row">' + esc(t('ui.loadingBuilds')) + '</li>';
   btn.disabled = true;
   try {
@@ -889,6 +896,7 @@ async function showBuilds() {
       return;
     }
     ul.innerHTML = '';
+    if (!r.builds?.length) ul.textContent = t('settings.noBuilds');
     for (const b of r.builds) {
       const li = document.createElement('li');
       li.className = 'build-row';
@@ -896,9 +904,9 @@ async function showBuilds() {
       const isBeta = b.channel === 'beta';
       if (isBeta) li.classList.add('beta-row');
       li.innerHTML =
-        '<span class="build-ver">' + esc(b.version) + '</span>' +
-        (isBeta ? '<span class="build-tag beta">beta</span>' : '<span class="build-tag">stable</span>') +
-        '<span class="spacer"></span>' +
+        '<div class="build-copy"><div><span class="build-ver">' + esc(b.version) + '</span>' +
+        '<span class="build-tag' + (isBeta ? ' beta' : '') + '" data-i18n="' + (isBeta ? 'ui.channelBeta' : 'ui.channelStable') + '">' + esc(t(isBeta ? 'ui.channelBeta' : 'ui.channelStable')) + '</span></div>' +
+        '<time class="build-date" data-release-date="' + esc(b.date || '') + '">' + esc(buildDateText(b.date)) + '</time></div>' +
         (isNow ? '<span class="now">' + esc(t('wn.installed')) + '</span>' : '');
       if (!isNow) {
         const go = document.createElement('button');
@@ -924,6 +932,14 @@ async function showBuilds() {
   } finally {
     btn.disabled = false;
   }
+}
+
+function buildDateText(date) {
+  const day = typeof date === 'string' ? date.slice(0, 10) : '';
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day + 'T00:00:00Z') : NaN;
+  if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) return t('settings.unknownDate');
+  return new Intl.DateTimeFormat(window.i18n.getLanguage() === 'ru' ? 'ru-RU' : 'en-GB',
+    { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(at);
 }
 function closeSettings() {
   applyTheme(appCfg.theme); // revert any unsaved live-preview
@@ -2820,9 +2836,22 @@ function wireTerminal() {
  */
 function wireSplitters() {
   const layout = { sidebar: 224, leftPane: 0, commitBox: 0, histDetail: 0, detailList: 0, ...(appCfg.layout || {}) };
+  layout.stageFraction = Number.isFinite(layout.stageFraction) ? Math.max(.1, Math.min(.9, layout.stageFraction)) : .5;
+  layout.commitOrder = layout.commitOrder === 'description-first' ? 'description-first' : 'subject-first';
+  const stageRoom = () => Math.max(0, document.querySelector('.stage-panes').clientHeight - $('split-stage').offsetHeight);
+  const paintStageSize = () => {
+    const room = stageRoom();
+    if (!room) return;
+    const minimum = Math.min(.4, Math.max(72, $('grp-unstaged').querySelector('.group-head').offsetHeight + 26) / room);
+    const fraction = Math.max(minimum, Math.min(1 - minimum, layout.stageFraction));
+    $('grp-unstaged').style.flex = fraction + ' 1 0px';
+    $('grp-staged').style.flex = (1 - fraction) + ' 1 0px';
+    $('split-stage').setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+  };
   const boundsOf = {}; // filled in below; used by both fit() and the drag handlers
 
   const apply = () => {
+    paintStageSize();
     if (layout.sidebar) {
       layout.sidebar = fit(layout.sidebar, 'sidebar');
       $('sidebar').style.width = layout.sidebar + 'px';
@@ -2883,6 +2912,8 @@ function wireSplitters() {
     const el = $(id);
     if (!el) return;
     el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      closeSuggestions();
       e.preventDefault();
       const node = target();
       if (!node) return;
@@ -2906,18 +2937,23 @@ function wireSplitters() {
       const onUp = () => {
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onUp);
+        window.removeEventListener('pagehide', onUp);
         el.classList.remove('dragging');
         document.body.classList.remove('resizing', 'row');
         save();
       };
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('blur', onUp, { once: true });
+      window.addEventListener('pagehide', onUp, { once: true });
     });
     // Double-click resets this splitter to its default.
     el.addEventListener('dblclick', () => {
       if (id === 'split-sidebar') layout.sidebar = 224;
       if (id === 'split-diff') layout.leftPane = 0;
       if (id === 'split-commit') layout.commitBox = 0;
+      if (id === 'split-stage') layout.stageFraction = .5;
       if (id === 'split-history') layout.histDetail = 0;
       if (id === 'split-detail' || id === 'split-tree') {
         layout.detailList = 0;
@@ -2990,6 +3026,23 @@ function wireSplitters() {
     // ...and always leave room for both file lists above it.
   }, () => boundsOf.commitBox() || [126, 390]);
 
+  drag('split-stage', () => $('grp-unstaged'), 'y', (px) => {
+    const room = stageRoom();
+    if (room) layout.stageFraction = px / room;
+    paintStageSize();
+  }, () => { const room = stageRoom(), min = Math.min(room * .4, 84); return [min, room - min]; });
+  $('split-stage').onkeydown = event => {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    layout.stageFraction = event.key === 'Home' ? .1 : event.key === 'End' ? .9
+      : Math.max(.1, Math.min(.9, layout.stageFraction + (event.key === 'ArrowDown' ? .05 : -.05)));
+    paintStageSize(); save();
+  };
+  const stageObserver = new ResizeObserver(paintStageSize);
+  stageObserver.observe(document.querySelector('.stage-panes'));
+  window.addEventListener('pagehide', () => stageObserver.disconnect(), { once: true });
+  wireCommitFields(layout, save);
+
   drag('split-history', () => $('history-detail'), 'y', (px) => {
     layout.histDetail = px;
     const el = $('history-detail');
@@ -3020,7 +3073,71 @@ function wireSplitters() {
   apply();
 
   // Shrinking the window can put a saved size out of range; pull it back.
-  window.addEventListener('resize', () => { apply(); save(); });
+  window.addEventListener('resize', () => { closeSuggestions(); apply(); save(); });
+}
+
+function wireCommitFields(layout, save) {
+  const host = $('commit-fields');
+  // The composer clips overflowing inputs so Commit stays reachable. Its suggestions
+  // belong to a viewport layer instead: reordering fields must not clip the list.
+  document.body.appendChild($('subject-sugg'));
+  const subject = host.querySelector('[data-commit-field="subject"]');
+  const description = host.querySelector('[data-commit-field="description"]');
+  const applyOrder = order => {
+    closeSuggestions();
+    layout.commitOrder = order;
+    host.insertBefore(order === 'description-first' ? description : subject, host.firstElementChild);
+  };
+  applyOrder(layout.commitOrder);
+  for (const field of [subject, description]) {
+    const grip = field.querySelector('.commit-grip');
+    let gesture = null;
+    const finish = (event, cancelled = false) => {
+      if (!gesture) return;
+      const current = gesture; gesture = null;
+      field.classList.remove('moving');
+      if (!cancelled) {
+        const y = event.clientY;
+        if (current.first ? y > current.threshold : y < current.threshold) {
+          applyOrder(field === subject ? (current.first ? 'description-first' : 'subject-first')
+            : (current.first ? 'subject-first' : 'description-first'));
+          save();
+        }
+      }
+      try { grip.releasePointerCapture(current.pointerId); } catch { /* already released */ }
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pagehide', cancel);
+      current.focus?.focus({ preventScroll: true });
+      if (current.selection && typeof current.focus.setSelectionRange === 'function') {
+        current.focus.setSelectionRange(...current.selection);
+      }
+    };
+    const cancel = event => finish(event, true);
+    grip.onpointerdown = event => {
+      if (event.button !== 0 || gesture) return;
+      closeSuggestions();
+      event.preventDefault();
+      const other = field === subject ? description : subject;
+      const rect = other.getBoundingClientRect(), focus = document.activeElement;
+      gesture = { pointerId: event.pointerId, first: field === host.firstElementChild,
+        threshold: rect.top + rect.height / 2, focus,
+        selection: typeof focus.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd] : null };
+      field.classList.add('moving');
+      grip.setPointerCapture(event.pointerId);
+      window.addEventListener('blur', cancel, { once: true });
+      window.addEventListener('pagehide', cancel, { once: true });
+    };
+    grip.onpointerup = event => finish(event);
+    grip.onpointercancel = cancel;
+    grip.onlostpointercapture = cancel;
+    grip.onkeydown = event => {
+      if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      applyOrder(field === subject ? (event.key === 'ArrowUp' ? 'subject-first' : 'description-first')
+        : (event.key === 'ArrowUp' ? 'description-first' : 'subject-first'));
+      grip.focus({ preventScroll: true }); save();
+    };
+  }
 }
 
 // ---- Commit detail tabs, tree controls, and commit-list keyboard ----------
@@ -6820,12 +6937,24 @@ function renderSubjectSuggestions(typed, subjects) {
     '</div>';
   }).join('');
   host.classList.remove('hidden');
+  positionSubjectSuggestions();
   $('commit-subject').setAttribute('aria-expanded', 'true');
   for (const row of host.querySelectorAll('.ss-row')) {
     // mousedown, not click: the field loses focus first otherwise and the list is gone by the
     // time the click lands.
     row.onmousedown = (e) => { e.preventDefault(); acceptSuggestion(+row.dataset.i); };
   }
+}
+
+function positionSubjectSuggestions() {
+  const host = $('subject-sugg'), rect = $('commit-subject').getBoundingClientRect();
+  const above = rect.top - 12, below = innerHeight - rect.bottom - 12;
+  const up = below < 190 && above > below;
+  host.style.maxHeight = Math.max(24, Math.min(190, up ? above : below)) + 'px';
+  const width = Math.min(rect.width, innerWidth - 24);
+  host.style.width = width + 'px';
+  host.style.left = Math.max(12, Math.min(innerWidth - width - 12, rect.left)) + 'px';
+  host.style.top = (up ? rect.top - host.getBoundingClientRect().height - 3 : rect.bottom + 3) + 'px';
 }
 
 function highlightSuggestion(i) {
@@ -8039,6 +8168,8 @@ async function renderClaudeUsage() {
 /** The painting half, kept apart from the fetch so it can be driven directly. */
 function paintUsageChips(list) {
   state.usage = list || [];
+  state.usageRepo = state.repo;
+  paintIntegrationDetails();
   const host = $('usage-chips');
   host.innerHTML = '';
   if (!state.usage.length) { closeUsagePop(); return; }
@@ -8519,9 +8650,22 @@ async function autoInstallHook() {
  * An agent that is not installed at all is listed greyed rather than hidden - otherwise "where
  * is ChatGPT?" has no answer on screen.
  */
+let agentStatusRequest = 0;
+const integrationChecks = new Map();
+const integrationPending = new Set();
+const INTEGRATION_CHECK_KEYS = {
+  programMissing: 'integration.programMissing', programBroken: 'integration.programBroken',
+  detectionFailed: 'integration.detectionFailed',
+  nodeMissing: 'integration.nodeMissing', configInvalid: 'integration.configInvalid',
+  notConnected: 'integration.notConnected', hooksIncomplete: 'integration.hooksIncomplete',
+  hookPathMismatch: 'integration.hookPathMismatch', engineInvalid: 'integration.engineInvalid',
+  checkTimeout: 'integration.checkTimeout', checkFailed: 'integration.checkFailed',
+  unknownAgent: 'integration.unknownAgent', ready: 'integration.ready',
+};
 async function renderSetupAgents() {
+  const request = ++agentStatusRequest;
   const list = (await invoke('agents:status').catch(() => null)) || [];
-  paintSetupAgents(list);
+  if (request === agentStatusRequest) paintSetupAgents(list);
   return list;
 }
 
@@ -8542,9 +8686,10 @@ function paintAgentRows(hostId, list) {
   host.innerHTML = '';
   for (const a of list) {
     const configured = a.configured === undefined ? !!a.installed : !!a.configured;
-    const stateLabel = configured
-      ? (a.installed ? t('setup.configured') : t('setup.needsAttention'))
-      : (a.detected ? t('setup.found') : t('setup.notFound'));
+    const stateKey = configured
+      ? (a.installed ? 'setup.configured' : 'setup.needsAttention')
+      : (a.detected ? 'setup.found' : 'setup.notFound');
+    const stateLabel = t(stateKey);
     const row = document.createElement('div');
     row.className = 'setup-agent' + (a.installed ? ' on' : '') + (a.detected ? '' : ' absent');
     row.innerHTML = '<span class="sa-name">' + esc(a.label) + '</span>' +
@@ -8558,13 +8703,62 @@ function paintAgentRows(hostId, list) {
     b.onclick = () => withBusy(async () => {
       const r = await invoke(configured ? 'agents:uninstall' : 'agents:install', { id: a.id });
       if (!r || r.ok === false) { toast((r && r.error) || t('setup.failed'), 'err'); return; }
+      integrationChecks.delete(a.id);
       toast(t(configured ? 'setup.disconnected' : 'setup.connectedToast', { name: a.label }), 'ok');
       await renderSetupAgents();
       await enforceGate();
       renderClaudeUsage().catch(() => {});
     });
     row.appendChild(b);
+    if (hostId === 'settings-agents') {
+      row.dataset.agentId = a.id;
+      row.dataset.stateKey = stateKey;
+      const copy = document.createElement('div');
+      copy.className = 'sa-copy';
+      copy.append(row.querySelector('.sa-name'), row.querySelector('.sa-state'));
+      const usage = document.createElement('span'); usage.className = 'sa-usage'; copy.appendChild(usage);
+      const actions = document.createElement('div'); actions.className = 'sa-actions'; actions.appendChild(b);
+      const check = document.createElement('button'); check.className = 'sa-check';
+      check.onclick = async () => {
+        if (integrationPending.has(a.id)) return;
+        integrationPending.add(a.id); paintIntegrationDetails();
+        try {
+          const result = await invoke('agents:check', { id: a.id });
+          integrationChecks.set(a.id, result || { ok: false, code: 'checkFailed' });
+        } catch { integrationChecks.set(a.id, { ok: false, code: 'checkFailed' }); }
+        finally { integrationPending.delete(a.id); paintIntegrationDetails(); }
+      };
+      actions.appendChild(check);
+      const result = document.createElement('div'); result.className = 'sa-check-result hidden'; result.setAttribute('role', 'status');
+      row.replaceChildren(copy, actions, result);
+    }
     host.appendChild(row);
+  }
+  if (hostId === 'settings-agents') paintIntegrationDetails();
+}
+
+/** Uses the existing incremental worker result, not another transcript scan or UI timer. */
+function paintIntegrationDetails() {
+  if (typeof integrationChecks === 'undefined') return;
+  for (const row of document.querySelectorAll('#settings-agents [data-agent-id]')) {
+    const id = row.dataset.agentId;
+    const usage = state.usageRepo === state.repo ? (state.usage || []).find(item => item.id === id) : null;
+    const activity = usage?.activity;
+    row.querySelector('.sa-usage').textContent = activity ? t('settings.activity', {
+      time: formatDuration(activity.durationMs), partial: activity.partial ? t('settings.activityPartial') : '' }) : t('settings.activityNoData');
+    row.querySelector('.sa-usage').title = t('settings.activityHint');
+    const check = row.querySelector('.sa-check'); check.disabled = integrationPending.has(id);
+    check.textContent = t(check.disabled ? 'settings.checking' : 'settings.checkConnection');
+    const result = integrationChecks.get(id), output = row.querySelector('.sa-check-result');
+    output.classList.toggle('hidden', !result);
+    output.classList.toggle('failed', !!result && !result.ok);
+    output.classList.toggle('passed', !!result?.ok);
+    row.classList.toggle('check-failed', !!result && !result.ok);
+    row.querySelector('.sa-state').textContent = t(result && !result.ok ? 'setup.needsAttention' : row.dataset.stateKey);
+    if (result) output.textContent = row.querySelector('.sa-name').textContent + ': ' + t(INTEGRATION_CHECK_KEYS[result.code] || 'integration.checkFailed') +
+      (result.localOnly ? '\n' + t('integration.localOnly') : '') +
+      (result.trustReview ? '\n' + t('integration.trustReview') : '') +
+      (appCfg.offlineMode ? '\n' + t('integration.offline') : '');
   }
 }
 
@@ -9933,6 +10127,8 @@ function wire() {
   $('sb-offline').onclick = () => { showSettingsPage('profile'); openSettings(); };
   $('set-offline-mode').onchange = () => {
     const disabled = $('set-offline-mode').checked || !state.repo;
+    $('settings-project-notice').textContent = !state.repo ? t('settings.projectOpenFirst')
+      : $('set-offline-mode').checked ? t('settings.projectOffline') : '';
     for (const id of ['set-autoclaim-local', 'set-share-wip', 'ignore-text']) $(id).disabled = disabled;
   };
   $('btn-radar').onclick = () => setView('radar');

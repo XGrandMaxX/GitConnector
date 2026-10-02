@@ -232,6 +232,7 @@ function forRepo(repoPath, from, now) {
   const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
   const mine = [];
+  const activitySlots = new Set();
   // A DEADLINE, because this runs on the process that owns the window.
   //
   // Reading a week of sessions is honest work and there is no clever way to skip it: every
@@ -262,6 +263,7 @@ function forRepo(repoPath, from, now) {
     mine.push(full);
     files++;
     for (const [slot, b] of rec.buckets) {
+      if (slot + BUCKET > from && slot <= at && (b.fresh || b.cached)) activitySlots.add(slot);
       if (slot >= from) { week.fresh += b.fresh; week.cached += b.cached; week.out += b.out; week.write += b.write; }
       if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; five.out += b.out; five.write += b.write; }
     }
@@ -275,7 +277,8 @@ function forRepo(repoPath, from, now) {
     const rec = seen.get(file);
     return !!(rec && (rec.back || rec.pendingAppend));
   });
-  return { ok: true, week, five, files, prompts: recentPrompts(mine, 3), searched: sessionsRoot(), partial };
+  return { ok: true, week, five, files, prompts: recentPrompts(mine, 3), searched: sessionsRoot(), partial,
+    activity: require('./usage-activity').activityOf(activitySlots, from, at, partial) };
 }
 
 /** How much of the tail to read when looking for the most recent prompts. */

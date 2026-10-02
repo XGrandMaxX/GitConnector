@@ -891,6 +891,7 @@ async function main() {
       sha512: actual,
       sourceCommit: provenance.commit,
       sourceTag: provenance.tag,
+      date: new Date().toISOString().slice(0, 10),
     };
     const versionManifest = assembleManifest({
       previous, registry: registryBuilds, current, keepPerChannel: 10,

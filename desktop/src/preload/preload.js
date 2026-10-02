@@ -10,7 +10,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // This is a capability list, not a channel pass-through. A compromised renderer cannot
 // reach a newly added or Electron-internal handler merely by knowing its string name.
 const INVOKE_CHANNELS = new Set([
-  'agents:install', 'agents:status', 'agents:uninstall', 'ai:usage',
+  'agents:install', 'agents:status', 'agents:check', 'agents:uninstall', 'ai:usage',
   'app:avatars', 'app:getSettings', 'app:openExternal', 'app:readFile', 'app:reveal',
   'app:setSettings', 'app:titleBarTheme', 'app:version', 'app:whatsNew',
   'claude:install', 'claude:status', 'claude:uninstall',
