@@ -15,6 +15,7 @@ const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security')
 
 const fsp = fs.promises;
 const operationDeadline = require('./operation-deadline');
+const {processFailure, createModelReader} = require('./git-model-read');
 const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
 });
@@ -300,15 +301,13 @@ function runGit(repo, args, {
         if (untrack) untrack();
         await control.waitForKill();
         const reason = control.reason();
-        const timeoutText = reason === 'timeout' && !(stderr || '').trim()
-          ? `git command timed out after ${deadline} ms`
-          : (stderr || '').trim();
+        const failure = processFailure(err, stderr, reason, deadline);
         const tooLarge = !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
         resolve({
           ok: !err && !reason,
           code: reason ? 1 : err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
           stdout: (stdout || '').replace(/\s+$/, ''),
-          stderr: timeoutText,
+          ...failure,
           tooLarge,
           timedOut: reason === 'timeout',
           aborted: reason === 'abort',
@@ -758,13 +757,12 @@ function runGitRaw(repo, args, {
       if (untrack) untrack();
       await control.waitForKill();
       const reason = control.reason();
-      let errorText = (stderr || Buffer.alloc(0)).toString('utf8').trim();
-      if (reason === 'timeout' && !errorText) errorText = `git command timed out after ${deadline} ms`;
+      const failure = processFailure(err, (stderr || Buffer.alloc(0)).toString('utf8'), reason, deadline);
       resolve({
         ok: !err && !reason,
         tooLarge: !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'),
         buf: stdout || Buffer.alloc(0),
-        stderr: errorText,
+        ...failure,
         timedOut: reason === 'timeout',
         aborted: reason === 'abort',
       });
@@ -794,35 +792,8 @@ async function out(repo, args, opts) {
  * structured rejection. IPC already propagates the rejection, so the renderer keeps its
  * last good model and the normal post-write/poll refresh retries it later.
  */
-function modelReadError(args, result) {
-  const transient = !!(result && (result.aborted || result.timedOut));
-  const reason = result && result.aborted
-    ? 'cancelled'
-    : result && result.timedOut
-      ? 'timed out'
-      : 'failed';
-  const detail = String((result && result.stderr) || '').trim();
-  const err = new Error(
-    `Git repository model read ${reason}: git ${(args || []).join(' ')}` +
-    (detail ? ` (${detail})` : '')
-  );
-  err.name = 'GitModelReadError';
-  err.code = transient ? 'GIT_MODEL_READ_TRANSIENT' : 'GIT_MODEL_READ_FAILED';
-  err.transient = transient;
-  err.aborted = !!(result && result.aborted);
-  err.timedOut = !!(result && result.timedOut);
-  return err;
-}
-
-async function modelOut(repo, args, { allowFailure = false, ...opts } = {}) {
-  const result = await runGit(repo, args, { readOnly: true, ...opts });
-  if (result.ok) return result.stdout;
-  // Some secondary probes have a normal non-zero answer: an unborn/missing upstream,
-  // for example. Cancellation and timeout are never such an answer; accepting either
-  // would publish a partially fabricated model.
-  if (allowFailure && !result.aborted && !result.timedOut) return null;
-  throw modelReadError(args, result);
-}
+const modelOut = createModelReader({run:runGit, wait:cancellableSleep, writeActive:repoWriteActive,
+  signal:value => operationDeadline.signal(value)});
 
 async function branchInfo(repo) {
   // rev-parse has a normal non-zero answer before the first commit even though symbolic

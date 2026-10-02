@@ -30,6 +30,7 @@ const toastFixture = require('./renderer-toast-fixture');
 const changeToolsFixture = require('./renderer-change-tools-fixture');
 const indexProgressFixture = require('./renderer-index-progress-fixture');
 const settingsLayoutFixture = require('./renderer-settings-layout-fixture');
+const statusUxFixture = require('./renderer-status-ux-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -65,6 +66,8 @@ if (!process.versions.electron) {
         GC_RENDERER_TOAST_CAPTURE: process.argv.includes('--capture-toasts') ? '1' : '',
         GC_RENDERER_PROGRESS_ONLY: process.argv.includes('--progress') ? '1' : '',
         GC_RENDERER_PROGRESS_CAPTURE: process.argv.includes('--capture-progress') ? '1' : '',
+        GC_RENDERER_STATUS_UX_ONLY: process.argv.includes('--status-ux') ? '1' : '',
+        GC_RENDERER_STATUS_UX_CAPTURE: process.argv.includes('--capture-status-ux') ? '1' : '',
         APPDATA: smokeRoot,
         LOCALAPPDATA: smokeRoot,
         TEMP: smokeRoot,
@@ -245,9 +248,11 @@ let indexLockRecoveryCalls = [];
 const eventListeners = new Map();
 let stageDelay = 0;
 let unstageDelay = 0;
+let modelReadFailure = null;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
+  setModelReadFailure: (failure) => { modelReadFailure = failure; },
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
   fullFileCalls: () => fullFileCalls,
@@ -295,6 +300,7 @@ contextBridge.exposeInMainWorld('probe', {
 });
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch, payload) => {
+    if (ch === 'git:status' && modelReadFailure) return Promise.resolve(modelReadFailure);
     if (ch === 'app:readFile') {
       const statOnly = !!(payload && payload.statOnly);
       readFileCalls.push(statOnly ? 'stat' : 'full');
@@ -2557,6 +2563,31 @@ app.whenReady().then(async () => {
     return;
   }
 
+  if (process.env.GC_RENDERER_STATUS_UX_ONLY === '1') {
+    statusUxFixture.verify(check, await executeRenderer(statusUxFixture.drive));
+    if (process.env.GC_RENDERER_STATUS_UX_CAPTURE === '1') {
+      w.setSize(1180,800);w.webContents.setBackgroundThrottling(false);
+      const previewDir=path.join(DESKTOP,'..','.cache');fs.mkdirSync(previewDir,{recursive:true});
+      for (const theme of ['dark','light']) {
+        await executeRenderer(`(async()=>{
+          appCfg={...appCfg,theme:'${theme}',language:'ru',offlineMode:true};document.documentElement.setAttribute('data-theme','${theme}');
+          applyLanguage('ru');applyCoordinationMode();showSettingsPage('integrations');await openSettings();await renderSetupAgents();
+          integrationChecks.clear();paintSetupAgents([
+            {id:'codex',label:'Codex (ChatGPT)',detected:true,configured:true,installed:true},
+            {id:'claude',label:'Claude Code',detected:true,configured:false,installed:false}]);return true;
+        })()`);
+        await executeRenderer(`(()=>{for(const animation of document.getAnimations())if(animation.effect.getTiming().iterations!==Infinity)animation.finish();return true;})()`);
+        await w.webContents.capturePage();await new Promise(resolve=>setTimeout(resolve,180));
+        fs.writeFileSync(path.join(previewDir,'status-integrations-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+        await executeRenderer(`(()=>{closeSettings();setOfflinePopoverOpen(true);return true;})()`);
+        await w.webContents.capturePage();await new Promise(resolve=>setTimeout(resolve,180));
+        fs.writeFileSync(path.join(previewDir,'status-offline-'+theme+'.png'),(await w.webContents.capturePage()).toPNG());
+      }
+      console.log('Status UX previews saved under ignored .cache.');
+    }
+    console.log('STATUS_UX: ' + PASS + ' passed, ' + FAIL + ' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
+  }
   if (process.env.GC_RENDERER_PROGRESS_ONLY === '1') {
     indexProgressFixture.verify(check, await executeRenderer(indexProgressFixture.drive));
     if (process.env.GC_RENDERER_PROGRESS_CAPTURE === '1') {
@@ -3413,6 +3444,7 @@ app.whenReady().then(async () => {
   changeToolsFixture.verify(check, await executeRenderer(changeToolsFixture.drive));
   indexProgressFixture.verify(check, await executeRenderer(indexProgressFixture.drive));
   settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
+  statusUxFixture.verify(check, await executeRenderer(statusUxFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

@@ -223,6 +223,15 @@ textarea { resize: none; }
 .sb-btn:hover { background: var(--hover); color: var(--text); }
 .sb-btn.active { background: var(--sel); color: var(--text); }
 .sb-btn .ti { font-size: calc(11px * var(--fs)); }
+.offline-indicator { position: relative; flex: none; }
+.sb-btn.offline-icon { width: 28px; padding: 4px 5px; color: var(--gold); }
+.offline-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.offline-icon:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
+.offline-popover { position: absolute; right: -5px; bottom: calc(100% + 7px); z-index: 80; width: 260px; max-width: calc(100vw - 24px); padding: 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--tip-bg); color: var(--tip-fg); box-shadow: 0 6px 24px #0004; }
+.offline-popover::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 9px; }
+.offline-popover p { margin: 0 0 10px; font-size: calc(12px * var(--fs)); line-height: 1.4; white-space: normal; }
+button.offline-enable { width: 100%; color: var(--tip-fg); border-color: color-mix(in srgb, var(--tip-fg) 30%, var(--tip-bg)); background: color-mix(in srgb, var(--tip-fg) 8%, var(--tip-bg)); }
+button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, var(--tip-bg)); }
 
 
 /* Original activity indicator, with no implied percentage or completion fill.
@@ -1716,6 +1725,18 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .set-connectors .setup-agent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; opacity: 1; border-color: var(--line-2); }
 .set-connectors .setup-agent .sa-state { color: var(--text-dim); }
 .sa-copy { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.sa-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; position: relative; }
+.sa-connection { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 4px; font-size: calc(10px * var(--fs)); color: var(--text-dim); background: var(--hover); }
+.sa-connection::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.set-connectors .setup-agent { position: relative; overflow: hidden; isolation: isolate; }
+.set-connectors .setup-agent.on { border-color: color-mix(in srgb, var(--green) 55%, var(--line-2)); background: color-mix(in srgb, var(--green) 6%, var(--panel)); }
+.set-connectors .setup-agent.on::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .06; background: linear-gradient(110deg, transparent, var(--green), transparent); }
+[data-settings-panel="integrations"]:not(.hidden) .setup-agent.on::before { animation: integration-connected-glow 6s ease-in-out infinite alternate; }
+@keyframes integration-connected-glow { from { opacity: .03; } to { opacity: .13; } }
+.set-connectors .setup-agent.on .sa-connection { color: var(--green); background: color-mix(in srgb, var(--green) 12%, var(--panel)); }
+.set-connectors .setup-agent.needs-attention .sa-connection { color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--panel)); }
+.sa-actions .sa-disconnect { background: color-mix(in srgb, var(--red) 8%, var(--panel)); }
+.sa-disconnect:disabled { opacity: .5; }
 .sa-usage { color: var(--text-dim); font-size: calc(10.5px * var(--fs)); }
 .sa-actions { display: flex; flex-direction: column; gap: 6px; }
 .sa-check-result { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px; font-size: calc(11px * var(--fs)); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-dim); }
@@ -1902,6 +1923,7 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 }
 /* Somebody who has asked the system for less motion has asked for it here too. */
 @media (prefers-reduced-motion: reduce) {
+  [data-settings-panel="integrations"]:not(.hidden) .setup-agent.on::before { animation: none; }
   .progress.active .bar { animation: none; transform: none; width: 100%; opacity: .55; }
   .wn-ver.major::before { animation: none; background-position: 50% 0; }
   .settings-page { animation: none; }

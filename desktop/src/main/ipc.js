@@ -154,6 +154,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
           failure.transient = err.transient === true;
           failure.aborted = err.aborted === true;
           failure.timedOut = err.timedOut === true;
+          failure.command = String(err.command || 'Git').slice(0,64);
+          failure.stderr = String(err.detail || '').slice(0,3000);
         }
         return failure;
       }

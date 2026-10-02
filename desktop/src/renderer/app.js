@@ -115,12 +115,21 @@ async function invoke(channel, payload) {
     } else logEvent(failed ? 'err' : 'info', line);
   }
   if (!r || !r.ok) {
-    const message = (r && r.error) || 'Operation failed';
+    const modelFailure = r && /^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(r.errorCode || '');
+    const message = modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
     // A read cancelled by the repository write barrier carries no user-actionable failure.
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
     const quietBarrierAbort = !!(r && r.transient && r.aborted && !r.timedOut);
-    if (!quietBarrierAbort && !(r && r._timeoutShown)) toast(message, 'err', null, { critical: true });
+    if (!quietBarrierAbort && !(r && r._timeoutShown)) {
+      if (modelFailure) {
+        const detail = String(r.error || r.stderr || message);
+        const entry = termWrite(detail, 'err');
+        toast(message, 'err', {messageKey:'git.modelReadFailed', logMessage:detail,
+          actions:[{label:t('operation.openConsole'), labelKey:'operation.openConsole',
+            run:() => {openOperationDiagnostic(entry,detail); return KEEP_TOAST_OPEN;}}]}, {critical:true});
+      } else toast(message, 'err', null, {critical:true});
+    }
     const err = new Error(message);
     err.code = r && r.errorCode;
     err.transient = !!(r && r.transient);
@@ -730,6 +739,7 @@ async function loadAppSettings() {
 function applyCoordinationMode() {
   const offline = appCfg.offlineMode === true;
   $('sb-offline').classList.toggle('hidden', !offline);
+  if (!offline) setOfflinePopoverOpen(false);
   for (const button of document.querySelectorAll('[data-act="sync"]')) {
     button.classList.toggle('hidden', offline);
     button.disabled = offline;
@@ -842,6 +852,7 @@ function paintSettingsProject() {
 }
 
 async function openSettings() {
+  setOfflinePopoverOpen(false);
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.classList.toggle('active', b.dataset.theme === (appCfg.theme || 'dark'));
   }
@@ -1413,7 +1424,7 @@ async function selectRepo(r) {
     if (seq !== switchSeq) return; // a newer switch started; drop this result
     setView('changes');
   } catch (e) {
-    if (seq === switchSeq) toast('Failed to load repo: ' + (e.message || e), 'err');
+    if (seq === switchSeq && !/^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(e.code || '')) toast('Failed to load repo: ' + (e.message || e), 'err');
   } finally {
     if (seq === switchSeq) showLoading(false);
   }
@@ -4299,7 +4310,7 @@ function renderChanges() {
   $('btn-commit').disabled = !canCommit;
   $('btn-commit').title = canCommit
     ? (changeFilter === 'all' ? '' : t('filter.commitAll'))
-    : 'Nothing is staged. Stage a file, or tick Amend to change the last commit.';
+    : t('ui.commitEmptyHint');
   $('grp-staged').classList.remove('hidden');
   const emptyS = $('empty-staged');
   const emptyU = $('empty-unstaged');
@@ -8729,14 +8740,15 @@ function paintAgentRows(hostId, list) {
       ? (a.installed ? 'setup.configured' : 'setup.needsAttention')
       : (a.detected ? 'setup.found' : 'setup.notFound');
     const stateLabel = t(stateKey);
+    const connected = configured && a.installed && a.detected;
     const row = document.createElement('div');
-    row.className = 'setup-agent' + (a.installed ? ' on' : '') + (a.detected ? '' : ' absent');
+    row.className = 'setup-agent' + (connected ? ' on' : '') + (configured && !connected ? ' needs-attention' : '') + (a.detected ? '' : ' absent');
     row.innerHTML = '<span class="sa-name">' + esc(a.label) + '</span>' +
       '<span class="sa-state">' +
       esc(stateLabel) +
       '</span>';
     const b = document.createElement('button');
-    b.className = configured ? '' : 'accent';
+    b.className = configured ? 'danger-btn sa-disconnect' : 'accent';
     b.textContent = configured ? t('setup.disconnect') : t('setup.connect');
     b.disabled = !a.detected && !configured;
     b.onclick = () => withBusy(async () => {
@@ -8752,9 +8764,17 @@ function paintAgentRows(hostId, list) {
     if (hostId === 'settings-agents') {
       row.dataset.agentId = a.id;
       row.dataset.stateKey = stateKey;
+      row.dataset.configured = String(configured);
+      row.dataset.connected = String(!!connected);
       const copy = document.createElement('div');
       copy.className = 'sa-copy';
-      copy.append(row.querySelector('.sa-name'), row.querySelector('.sa-state'));
+      const heading = document.createElement('div'); heading.className = 'sa-heading';
+      const connection = document.createElement('span'); connection.className = 'sa-connection';
+      const connectionKey = connected ? 'integration.connected' : configured ? 'integration.attention' : 'integration.disconnected';
+      connection.dataset.i18n = connectionKey; connection.textContent = t(connectionKey);
+      if (connected) { connection.dataset.i18nTitle = 'integration.connectedHint'; connection.title = t('integration.connectedHint'); }
+      heading.append(row.querySelector('.sa-name'), connection);
+      copy.append(heading, row.querySelector('.sa-state'));
       const usage = document.createElement('span'); usage.className = 'sa-usage'; copy.appendChild(usage);
       const actions = document.createElement('div'); actions.className = 'sa-actions'; actions.appendChild(b);
       const check = document.createElement('button'); check.className = 'sa-check';
@@ -8790,6 +8810,15 @@ function paintIntegrationDetails() {
     check.textContent = t(check.disabled ? 'settings.checking' : 'settings.checkConnection');
     const result = integrationChecks.get(id), output = row.querySelector('.sa-check-result');
     const passed = result?.ok === true && result.code === 'ready', failed = !!result && !passed && !check.disabled;
+    const configured = row.dataset.configured === 'true', connected = row.dataset.connected === 'true';
+    // A configured hook is not proof that its program still works. Keep a failed
+    // check in the attention state, including while another check is pending.
+    const problem = !!result && !passed;
+    row.classList.toggle('on', connected && !problem);
+    row.classList.toggle('needs-attention', configured && (!connected || problem));
+    const connection = row.querySelector('.sa-connection');
+    const connectionKey = connected && !problem ? 'integration.connected' : configured ? 'integration.attention' : 'integration.disconnected';
+    connection.dataset.i18n = connectionKey; connection.textContent = t(connectionKey);
     output.classList.toggle('hidden', !failed);
     output.classList.toggle('failed', failed);
     row.classList.toggle('check-failed', failed);
@@ -10163,9 +10192,38 @@ async function toolbar(act) {
 }
 
 // ---- Wiring --------------------------------------------------------------
+function setOfflinePopoverOpen(open) {
+  const visible = !!open && appCfg.offlineMode === true;
+  $('sb-offline-menu').classList.toggle('hidden', !visible);
+  $('sb-offline-toggle').setAttribute('aria-expanded', String(visible));
+}
+
+function wireOfflineStatus() {
+  const host = $('sb-offline'), button = $('sb-offline-toggle');
+  let restoringFocus = false;
+  host.onpointerenter = () => setOfflinePopoverOpen(true);
+  host.onpointerleave = () => { if (!host.contains(document.activeElement)) setOfflinePopoverOpen(false); };
+  host.addEventListener('focusin', () => { if (!restoringFocus) setOfflinePopoverOpen(true); });
+  host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget)) setOfflinePopoverOpen(false); });
+  button.onclick = () => setOfflinePopoverOpen(true);
+  host.onkeydown = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault(); event.stopPropagation(); setOfflinePopoverOpen(false);
+    restoringFocus = true; try { button.focus({preventScroll:true}); } finally { restoringFocus = false; }
+  };
+  document.addEventListener('pointerdown', event => { if (!host.contains(event.target)) setOfflinePopoverOpen(false); });
+  $('sb-offline-enable').onclick = async () => {
+    setOfflinePopoverOpen(false); showSettingsPage('profile');
+    await openSettings();
+    if ($('settings-modal').classList.contains('hidden')) return;
+    const control = $('set-offline-mode');
+    control.scrollIntoView({block:'nearest'}); control.focus({preventScroll:true});
+  };
+}
+
 function wire() {
   wireDiffLineSelection();
-  $('sb-offline').onclick = () => { showSettingsPage('profile'); openSettings(); };
+  wireOfflineStatus();
   $('set-offline-mode').onchange = () => {
     const disabled = $('set-offline-mode').checked || !state.repo;
     $('settings-project-notice').textContent = !state.repo ? t('settings.projectOpenFirst')

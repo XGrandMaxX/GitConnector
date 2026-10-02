@@ -26,6 +26,66 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.5
+
+<!-- short
+- **Original activity indicator restored; no misleading completion fill.**
+- **Clearer branches, offline status and connected AI integrations.**
+- **Git read failures retain their cause and can open the exact console entry.**
+-->
+
+<!-- short-ru
+- **Прежний индикатор работы вместо неточной заполняющейся шкалы.**
+- **Понятнее ветки, офлайн-режим и подключённые AI-интеграции.**
+- **Ошибка чтения Git сохраняет причину и открывается в консоли.**
+-->
+
+<!-- ru
+- **Прежний индикатор работы.** Stage, Unstage и остальные операции снова
+  используют тонкий бегущий индикатор без процента заполнения. Таймер и реальные
+  счётчики этапов сохранены. После завершения или ошибки индикатор сразу
+  отключается; списки файлов и кнопка создания коммита не сдвигаются.
+
+- **Понятные ошибки чтения репозитория.** Когда Git завершается без текста
+  ошибки, сохраняется код завершения, сигнал или причина невозможности запуска.
+  Для временного сбоя процесса предусмотрен один безопасный повтор чтения.
+  Настоящая ошибка не подменяется пустым списком файлов или веток. Уведомление
+  переведено и открывает точную запись в консоли для копирования.
+
+- **Переводы и компактный офлайн-режим.** Локальные и удалённые ветки названы
+  явно в обоих языках; коммит и изменение последнего коммита переведены на русский.
+  Длинную офлайн-надпись заменяет оранжевая иконка. При наведении или фокусе
+  появляются пояснение и переход к настройке синхронизации в профиле.
+  Переход не включает синхронизацию без подтверждения пользователя.
+
+- **Заметные подключённые интеграции.** Подключение обозначено отдельной
+  зелёной меткой и мягким фоном, отключение — красной кнопкой. Локальная проверка
+  показана отдельно: подключение не выдаётся за успешную проверку. Недоступная
+  программа получает статус «Требует внимания», а не зелёную метку подключения.
+  Системное отключение анимаций учитывается.
+-->
+
+- **Original activity indicator.** Stage, Unstage and other operations again use
+  the thin travelling indicator, without a completion percentage. Timers and real
+  phase counts remain. Completion or failure stops the indicator immediately;
+  file lists and the Commit button stay stationary.
+
+- **Clear repository read failures.** Git exits without stderr now retain their
+  exit code, signal or launch failure. Temporary process failures get one safe
+  read retry. Real errors never become fabricated empty file or branch lists.
+  The localized notice opens the exact copyable console entry.
+
+- **Localization and compact offline status.** Local and remote branch headings
+  are explicit in both languages; Commit and Amend are translated into Russian.
+  An orange icon replaces the lengthy offline label. Hover or keyboard focus
+  reveals its explanation and a shortcut to the profile's synchronization setting.
+  Navigation does not silently enable synchronization.
+
+- **Clear connected integrations.** A separate green badge and subtle background
+  identify connected integrations, while Disconnect is red. The local check is
+  independent: connection is not presented as a passed check. Unavailable programs
+  show Needs attention rather than a green connected badge. Reduced motion is respected.
+
 ## 0.38.4
 
 <!-- short
