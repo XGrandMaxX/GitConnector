@@ -261,14 +261,23 @@ function showGitFailure(data, retry = null, { repo = null } = {}) {
   toast(message, 'err', action, { critical: true });
 }
 
-async function gitMut(channel, payload, okMsg, { retry = null } = {}) {
+async function gitMut(channel, payload, okMsg, { retry = null, onSuccess = null, messageKey = '' } = {}) {
   const data = await invoke(channel, payload);
   if (data && data.ok === false) {
     showGitFailure(data, retry, { repo: payload && payload.repo });
     return false;
   }
-  if (okMsg) toast(okMsg, 'ok');
+  if (typeof onSuccess === 'function') onSuccess(data);
+  if (okMsg) toastCompleted(okMsg, data, null, { messageKey });
   return true;
+}
+
+/** Duration belongs to this exact result, never to an unrelated recent command. */
+function toastCompleted(message, result, action = null, options = {}) {
+  return toast(message, 'ok', action, { ...options, durationMs: result && result.durationMs });
+}
+function toastDuration(ms) {
+  return ms >= 0 && ms < 1000 ? t('duration.lessSecond') : formatDuration(ms);
 }
 
 const TOAST_ERROR_MS = 5 * 60 * 1000;
@@ -358,10 +367,12 @@ function toast(msg, type = '', action = null, options = {}) {
   box.setAttribute('aria-atomic', 'true');
   box._messageKey = (options && options.messageKey) || (action && action.messageKey) || '';
   box._messageParams = (options && options.messageParams) || (action && action.messageParams) || null;
+  box._messageText = msg;
+  box._durationMs = Number.isFinite(options.durationMs) && options.durationMs >= 0 ? options.durationMs : null;
 
   const message = document.createElement('span');
   message.className = 'toast-message';
-  message.textContent = msg;
+  message.textContent = msg + (box._durationMs === null ? '' : ` · ${toastDuration(box._durationMs)}`);
   box.appendChild(message);
 
   let visibleMs = critical
@@ -472,11 +483,12 @@ function refreshToastLanguage() {
       close.title = t('toast.close');
       close.setAttribute('aria-label', t('toast.close'));
     }
-    if (box._messageKey) {
+    if (box._messageKey || box._durationMs != null) {
       const message = box.querySelector('.toast-message');
       if (message) {
-        message.textContent = t(box._messageKey, box._messageParams || {});
-        box.dataset.toastKey = JSON.stringify([box.dataset.toastType || '', message.textContent]);
+        const translated = box._messageKey ? t(box._messageKey, box._messageParams || {}) : box._messageText;
+        message.textContent = translated + (box._durationMs == null ? '' : ` · ${toastDuration(box._durationMs)}`);
+        box.dataset.toastKey = JSON.stringify([box.dataset.toastType || '', translated]);
       }
     }
     if (box._actionLabelKey || box.querySelector('.toast-action')) {
@@ -709,11 +721,21 @@ function applyCoordinationMode() {
   const offline = appCfg.offlineMode === true;
   $('sb-offline').classList.toggle('hidden', !offline);
   for (const button of document.querySelectorAll('[data-act="sync"]')) {
+    button.classList.toggle('hidden', offline);
     button.disabled = offline;
     if (offline) button.title = t('offline.detail');
+    else if (button.hasAttribute('data-i18n-title')) button.title = t(button.getAttribute('data-i18n-title'));
     else button.removeAttribute('title');
   }
-  if (offline) stopCoordSync();
+  $('btn-radar').classList.toggle('hidden', offline);
+  if (offline) {
+    stopCoordSync();
+    radarSeq++; radarLoading = false; radarSnapshot = null; radarError = '';
+    if (state.view === 'radar') {
+      setView('changes');
+      if (!state.repo) { $('view-changes').classList.add('hidden'); $('empty').classList.remove('hidden'); }
+    }
+  }
   else if (state.view === 'coord') startCoordSync();
 }
 
@@ -1091,7 +1113,7 @@ function renderTeamRadar() {
 }
 
 async function loadTeamRadar(force = false) {
-  if (radarLoading) return;
+  if (appCfg.offlineMode === true || radarLoading) return;
   const seq = ++radarSeq;
   radarLoading = true;
   radarError = '';
@@ -1733,6 +1755,7 @@ function setPill(id, n, warn) {
 
 // ---- Views ---------------------------------------------------------------
 function setView(view) {
+  if (view === 'radar' && appCfg.offlineMode === true) view = 'changes';
   // Coordination without a connector has nothing to enforce, so the tab refuses rather than
   // opening onto controls that cannot do anything.
   if (view === 'coord' && state.coordOn === false && appCfg.offlineMode !== true) { toast(t('coord.needsConnector'), 'warn'); return; }
@@ -2082,8 +2105,8 @@ function wireHiddenPanel() {
     if (!(await confirmDialog(t('hidden.removeConfirm', { what: p }), { danger: true, ok: t('hidden.remove') }))) return;
     if (!(await confirmDialog(t('hidden.removeConfirm2'), { danger: true, ok: t('hidden.removeYes') }))) return;
     await withBusy(async () => {
-      await invoke('hidden:remove', { repo: state.repo, files: [p] });
-      toast(t('hidden.removed', { n: 1 }), 'ok');
+      const result = await invoke('hidden:remove', { repo: state.repo, files: [p] });
+      toastCompleted(t('hidden.removed', { n: 1 }), result);
       await refreshHidden();
       hfRows = hfRows.filter((r) => r.path !== p);
       hfPicked = (hfRows[0] && hfRows[0].path) || null;
@@ -2098,7 +2121,7 @@ function wireHiddenPanel() {
     if (!(await confirmDialog(t('hidden.removeAllConfirm2', { n: all.length }), { danger: true, ok: t('hidden.removeYes') }))) return;
     await withBusy(async () => {
       const res = await invoke('hidden:remove', { repo: state.repo, files: all });
-      toast(t('hidden.removed', { n: (res && res.deleted ? res.deleted.length : all.length) }), 'ok');
+      toastCompleted(t('hidden.removed', { n: (res && res.deleted ? res.deleted.length : all.length) }), res);
       await refreshHidden();
       hfRows = [];
       hfPicked = null;
@@ -2111,8 +2134,8 @@ function wireHiddenPanel() {
 
 async function unhideFiles(files) {
   await withBusy(async () => {
-    await invoke('hidden:unhide', { repo: state.repo, files });
-    toast(t('hidden.back', { n: files.length }), 'ok');
+    const result = await invoke('hidden:unhide', { repo: state.repo, files });
+    toastCompleted(t('hidden.back', { n: files.length }), result);
     await refreshHidden();
     await refreshActive({ claim: false });
   });
@@ -2159,7 +2182,7 @@ async function stashFiles(files) {
       toast((r && r.stderr) || t('stash.failed'), 'err');
       return;
     }
-    toast(t('stash.done', { n: list.length }), 'ok');
+    toastCompleted(t('stash.done', { n: list.length }), r);
     clearPicked();
     await refreshActive({ claim: false });
     await renderSidebarExtras();
@@ -2197,7 +2220,7 @@ async function stashRestore(e, drop) {
       toast((r && r.stderr) || t('stash.failed'), 'err');
       return;
     }
-    toast(t('stash.restored', { n: files.length }), 'ok');
+    toastCompleted(t('stash.restored', { n: files.length }), r);
     await refreshActive();
     await renderSidebarExtras();
   });
@@ -2214,7 +2237,7 @@ async function stashDrop(e) {
   await withBusy(async () => {
     const r = await invoke('git:stashDrop', { repo: state.repo, sha: e.sha }).catch(() => null);
     if (!r || !r.ok) return toast((r && r.stderr) || t('stash.failed'), 'err');
-    toast(t('stash.dropped'), 'ok');
+    toastCompleted(t('stash.dropped'), r);
     await renderSidebarExtras();
   });
 }
@@ -2263,7 +2286,7 @@ async function doCheckout(branch, localChanges) {
       toast('Switched, but your changes conflict - they are safe in the stash', 'warn');
       termWrite(r.out || '', 'err');
     } else {
-      toast('Checked out ' + branch, 'ok');
+      toastCompleted('Checked out ' + branch, r);
     }
     await refreshActive();
     await renderSidebarBranches();
@@ -2307,7 +2330,7 @@ async function addRemote() {
     return;
   }
   $('remote-modal').classList.add('hidden');
-  toast('Added remote ' + name, 'ok');
+  toastCompleted('Added remote ' + name, r);
   await gitMut('git:fetch', { repo: state.repo });
   await refreshActive();
   await renderSidebarBranches();
@@ -2357,7 +2380,7 @@ async function deleteRemoteBranchFlow(fullName, remoteName, short, url) {
       { repo: state.repo, remote: remoteName, branch: short }).catch(() => null);
     if (!r || r.ok === false) { toast((r && r.stderr) || t('remote.deleteFailed'), 'err'); return; }
     logEvent('info', t('remote.deleted', { name: fullName }));
-    toast(t('remote.deleted', { name: fullName }), 'ok');
+    toastCompleted(t('remote.deleted', { name: fullName }), r);
     await renderSidebarBranches();
   });
 }
@@ -2453,7 +2476,7 @@ async function renameBranchFromDialog() {
   await withBusy(async () => {
     const r = await invoke('git:renameBranch', { repo: state.repo, from, to });
     if (r && r.ok === false) { toast(r.stderr || t('branch.renameFailed'), 'err'); return; }
-    toast(t('branch.renamed', { from, to }), 'ok');
+    toastCompleted(t('branch.renamed', { from, to }), r);
     // The rename may have moved HEAD, so the status bar is stale too, not just the list.
     await refreshActive({ claim: false });
     await renderSidebarBranches();
@@ -2473,7 +2496,7 @@ async function deleteLocalBranch(name) {
       }
       if (r && r.ok === false) { toast(r.stderr || 'delete failed', 'err'); return; }
     }
-    toast('Deleted branch ' + name, 'ok');
+    toastCompleted('Deleted branch ' + name, r);
     await renderSidebarBranches();
   });
 }
@@ -3901,9 +3924,9 @@ async function runStageFiles(files, targetRepo = state.repo) {
     // Keep the file identity while its working-copy editor is open. The status refresh
     // moves its chip to the real side without replacing a dirty editor buffer.
     if (!fileEditorState.open) state.selected = null;
-    toast(t('stage.done', { n: moved.length }), 'ok');
+    toastCompleted(t('stage.done', { n: moved.length }), res, null, { messageKey: 'stage.done', messageParams: { n: moved.length } });
   }
-  else if (!blocked && !(res.skipped || []).length) toast(t((res.unchanged || []).length ? 'stage.alreadyStaged' : 'stage.noChanges'), (res.unchanged || []).length ? 'ok' : 'warn');
+  else if (!blocked && !(res.skipped || []).length) toast(t((res.unchanged || []).length ? 'stage.alreadyStaged' : 'stage.noChanges'), (res.unchanged || []).length ? 'ok' : 'warn', null, { durationMs: res.durationMs });
   return moved.length > 0;
 }
 
@@ -3943,7 +3966,7 @@ async function runUnstageFiles(files, targetRepo = state.repo) {
   paintPendingStageMoveHighlights();
   clearPicked();
   if (!fileEditorState.open) state.selected = null;
-  toast(t('unstage.done', { n: moved.length }), 'ok');
+  toastCompleted(t('unstage.done', { n: moved.length }), res, null, { messageKey: 'unstage.done', messageParams: { n: moved.length } });
   return true;
 }
 
@@ -4224,7 +4247,7 @@ async function undoDiscard(repo, undoToken) {
       toast(res.error || t('discard.undoFailed'), 'err');
       return;
     }
-    toast(t('discard.restored'), 'ok');
+    toastCompleted(t('discard.restored'), res);
     if (repo === state.repo) {
       clearPicked();
       clearFilePreview();
@@ -4243,7 +4266,7 @@ function showDiscardUndo(repo, result, count) {
     expiresAt: result.undoExpiresAt,
     run: () => undoDiscard(repo, token),
   } : null;
-  toast(t('discard.done', { n: count }), 'ok', action, {
+  toastCompleted(t('discard.done', { n: count }), result, action, {
     messageKey: 'discard.done', messageParams: { n: count },
   });
 }
@@ -4254,12 +4277,12 @@ async function rowAction(action, file, opts = {}) {
   const one = files[0];
   const many = files.length > 1 ? ` (${files.length} files)` : '';
   // Lock/Unlock: optimistic + background (feels instant), syncs via origin.
-  if (action === 'claim') { toast('Locked ' + (many ? files.length + ' files' : one), 'ok'); return runClaim(files); }
+  if (action === 'claim') return runClaim(files, undefined, 'Locked ' + (many ? files.length + ' files' : one));
   // Full and Lite are the same claim with one flag flipped, so switching between them is
   // just re-claiming - no release in between, and nobody can slip in during the gap.
-  if (action === 'full') { toast('Full Lock on ' + (many ? files.length + ' files' : one), 'ok'); return runClaim(files, true); }
-  if (action === 'lite') { toast('Back to Lite Lock - others may edit other lines', 'ok'); return runClaim(files, false); }
-  if (action === 'release') { toast('Unlocked ' + (many ? files.length + ' files' : one), 'ok'); return runRelease('lock:release', files); }
+  if (action === 'full') return runClaim(files, true, 'Full Lock on ' + (many ? files.length + ' files' : one));
+  if (action === 'lite') return runClaim(files, false, 'Back to Lite Lock - others may edit other lines');
+  if (action === 'release') return runRelease('lock:release', files);
   if (action === 'wait') return queueAction('lock:enqueue', files);
   if (action === 'leave') return queueAction('lock:dequeue', files);
   if (action === 'handoff') {
@@ -4279,7 +4302,7 @@ async function rowAction(action, file, opts = {}) {
       // already has, so this one is hidden in the app and still in the repository.
       toast(t('hidden.tracked', { n: res.alreadyTracked.length }), 'warn');
     } else {
-      toast(t('hidden.done', { n: files.length }), 'ok');
+      toastCompleted(t('hidden.done', { n: files.length }), res);
     }
     clearPicked();
     await refreshActive({ claim: false });
@@ -4297,7 +4320,7 @@ async function rowAction(action, file, opts = {}) {
     } else if (res.untracked && res.untracked.length) {
       toast(t('gitignore.untracked', { n: res.untracked.length }), 'warn');
     } else {
-      toast(t('gitignore.done', { n: files.length }), 'ok');
+      toastCompleted(t('gitignore.done', { n: files.length }), res);
     }
     clearPicked();
     await refreshActive({ claim: false });
@@ -4913,7 +4936,7 @@ async function saveFileEditor() {
     // M -> M has the same status signature, so force the next diff to be read from the
     // new bytes instead of trusting the status-letter cache.
     shownDiffSig = null;
-    toast(result.written === false ? t('editor.noChanges') : t('editor.saved'), 'ok');
+    toastCompleted(result.written === false ? t('editor.noChanges') : t('editor.saved'), result);
     await refreshActive({ claim: true, statusOnly: true });
   } catch {
     // invoke() already reported transport / filesystem failures.
@@ -5039,7 +5062,7 @@ async function renderConflictPane(file) {
       const r = await invoke('git:resolveConflict', { repo, file, side: which });
       if (!r || r.ok === false) { toast((r && r.error) || t('conflict.failed'), 'err'); return; }
       if (repo !== state.repo || selection !== state.selected) return;
-      toast(t('conflict.resolved', { side: label }), 'ok');
+      toastCompleted(t('conflict.resolved', { side: label }), r);
       clearFilePreview();
       await refreshActive();
     };
@@ -5267,7 +5290,7 @@ async function applySelectedDiffLines(saved = null) {
     if (repo !== state.repo) return;
     if (reportStageBlocked(res)) return;
     const appliedCount = Number(res && res.selectedCount) || count;
-    toast(t(staged ? 'diff.unstagedLines' : 'diff.stagedLines', { n: appliedCount }), 'ok');
+    toastCompleted(t(staged ? 'diff.unstagedLines' : 'diff.stagedLines', { n: appliedCount }), res);
     queueStageMoveHighlight(!staged, [file]);
     clearDiffLineSelection();
     await refreshActive({ claim: false, statusOnly: true });
@@ -5340,7 +5363,7 @@ async function applyHunk(file, staged, idx, targetRepo = state.repo) {
     }
     if (repo !== state.repo) return;
     if (reportStageBlocked(res)) return;
-    toast(t(staged ? 'unstage.hunkDone' : 'stage.hunkDone'), 'ok');
+    toastCompleted(t(staged ? 'unstage.hunkDone' : 'stage.hunkDone'), res);
     queueStageMoveHighlight(!staged, [file]);
     await refreshActive({ claim: false, statusOnly: true });
     if (repo === state.repo && state.selected && state.selected.file === file) {
@@ -6137,8 +6160,9 @@ async function doCommit() {
   await withBusy(async () => {
     overviewFreshness++;
     let committed = false;
+    let committedResult = null;
     try {
-      committed = await gitMut('git:commit', { repo, message: msg, amend }, null);
+      committed = await gitMut('git:commit', { repo, message: msg, amend }, null, { onSuccess: result => { committedResult = result; } });
     } finally {
       // Invalidates reads which began after the first bump but before git released the repo.
       overviewFreshness++;
@@ -6156,7 +6180,7 @@ async function doCommit() {
       invalidateSubjects(repo);
       let refreshed = null;
       try { refreshed = await refreshGitAfterCommit(repo); } catch { /* invoke() reported it */ }
-      toast('Committed', 'ok');
+      toastCompleted(t('git.committed'), committedResult, null, { messageKey: 'git.committed' });
       // Coordination and access state still converge, but never sit on Commit's critical
       // path. If the direct read failed, this also supplies a later full recovery.
       if (state.repo === repo) refreshActive({ claim: false }).catch(() => {});
@@ -7655,7 +7679,7 @@ async function setIntegrationBranch(name) {
   // Either the whole project moved, or nothing did. There is no third outcome worth
   // offering: a branch set on one machine only is the bug this setting exists to prevent.
   if (res && res.ok === false) toast(res.error || 'could not change the integration branch', 'err');
-  else toast(`Locks now resolve against ${name}, for everyone on this project`, 'ok');
+  else toastCompleted(`Locks now resolve against ${name}, for everyone on this project`, res);
   await refreshActive();
   if (state.view === 'coord') renderCoord();
 }
@@ -7670,7 +7694,6 @@ async function unlockAllMine() {
   btn.textContent = `Unlocking ${mine.length}…`;
   try {
     await runRelease('lock:release', mine);
-    toast(`Released ${mine.length} claim${mine.length > 1 ? 's' : ''}`, 'ok');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Unlock all';
@@ -7790,7 +7813,7 @@ async function openReconnect(move) {
     $('reconnect-go').disabled = false;
     if (!r || !r.ok) { toast((r && r.stderr) || t('reconnect.failed'), 'err'); return; }
     logEvent('info', t('reconnect.done', { url: newUrl }));
-    toast(t('reconnect.doneToast'), 'ok');
+    toastCompleted(t('reconnect.doneToast'), r);
     $('reconnect-modal').classList.add('hidden');
     await refreshActive();
   };
@@ -8693,7 +8716,7 @@ function fillLockCol(id, items, emptyText) {
     if (it.release) {
       const btn = document.createElement('button');
       btn.textContent = 'Unlock';
-      btn.onclick = () => { li.remove(); toast('Unlocked ' + it.path, 'ok'); runRelease('lock:release', [it.path]); };
+      btn.onclick = () => { li.remove(); runRelease('lock:release', [it.path]); };
       li.appendChild(btn);
     }
     if (it.force) {
@@ -8711,11 +8734,14 @@ function fillLockCol(id, items, emptyText) {
         const ask = takeOver ? t('force.confirmTake', { file: fpath }) : t('force.confirm', { file: fpath });
         if (!(await confirmDialog(ask, { danger: true }))) return;
         li.remove();
-        toast(takeOver ? t('force.tookOver', { file: fpath }) : t('force.done', { file: fpath }), 'ok');
         // Not awaited, and no busy bar: the registry write is local and instant, while the
         // push behind it is a network round-trip. Blocking the window on that is what made
         // Force unlock feel slow - the work was done long before the spinner stopped.
         invoke('lock:forceRelease', { repo: state.repo, files: [fpath], takeOver })
+          .then(result => {
+            if (result && result.ok === false) { showGitFailure(result); return; }
+            toastCompleted(t(takeOver ? 'force.tookOver' : 'force.done', { file: fpath }), result);
+          })
           .catch(() => toast(t('force.failed'), 'err'))
           .finally(() => refreshActive().catch(() => {}));
       };
@@ -8733,6 +8759,11 @@ function runRelease(channel, files) {
   // Returns the promise so a caller can wait: releasing 35 files one at a time was 35
   // registry writes, 35 pushes and 35 refreshes, with no way to tell when it was done.
   return invoke(channel, { repo: state.repo, files })
+    .then(result => {
+      if (result && result.ok === false) { showGitFailure(result); return result; }
+      toastCompleted('Unlocked ' + (files.length > 1 ? files.length + ' files' : files[0]), result);
+      return result;
+    })
     .catch(() => toast('Sync failed - will retry on next sync', 'err'))
     .finally(async () => {
       setBusy(false);
@@ -8741,7 +8772,7 @@ function runRelease(channel, files) {
     });
 }
 /** Fire a claim in the background; optimistically show the lock badge first. */
-function runClaim(files, full) {
+function runClaim(files, full, okMessage) {
   if (state.overview && state.overview.locks) {
     for (const f of files) {
       // Keep what is already known about this file - the line ranges above all, and
@@ -8760,10 +8791,13 @@ function runClaim(files, full) {
   setBusy(true);
   return invoke('lock:claim', { repo: state.repo, files, note: 'via desktop', full: full === true })
     .then((res) => {
+      if (res && res.ok === false) { showGitFailure(res); return res; }
       const failed = ((res && res.result) || []).filter((row) => row && row.ok === false);
       if (failed.length) {
         const one = failed[0];
         toast(`Lock conflict: ${one.path}${one.reason ? ` (${one.reason})` : ''}`, 'err');
+      } else {
+        toastCompleted(okMessage || 'Locked ' + (files.length > 1 ? files.length + ' files' : files[0]), res);
       }
       return res;
     })
@@ -8779,9 +8813,13 @@ function runClaim(files, full) {
 function queueAction(channel, file) {
   const files = Array.isArray(file) ? file : [file];
   const what = files.length > 1 ? `${files.length} files` : files[0];
-  toast(channel === 'lock:enqueue' ? 'Queued for ' + what : 'Left the queue for ' + what, 'ok');
   setBusy(true);
-  invoke(channel, { repo: state.repo, files })
+  return invoke(channel, { repo: state.repo, files })
+    .then(result => {
+      if (result && result.ok === false) { showGitFailure(result); return result; }
+      toastCompleted(channel === 'lock:enqueue' ? 'Queued for ' + what : 'Left the queue for ' + what, result);
+      return result;
+    })
     .catch(() => toast('Sync failed - will retry on next sync', 'err'))
     .finally(async () => {
       setBusy(false);
@@ -8912,7 +8950,7 @@ async function undoReceivedHandoff(repo, undoToken) {
       toast(t(result && result.conflict ? 'handoff.undoChanged' : 'handoff.undoFailed'), 'err');
       return;
     }
-    toast(t('handoff.undoDone'), 'ok');
+    toastCompleted(t('handoff.undoDone'), result);
     if (repo === state.repo) await refreshActive();
   } catch {
     // invoke() already showed the failure and the spent action is removed by toast().
@@ -8954,7 +8992,7 @@ async function receiveIncomingPreview() {
       run: () => undoReceivedHandoff(repo, result.undoToken),
     } : null;
     const receivedParams = { file: item.path.split('/').pop() };
-    toast(t('handoff.received', receivedParams), 'ok', action, {
+    toastCompleted(t('handoff.received', receivedParams), result, action, {
       messageKey: 'handoff.received', messageParams: receivedParams,
     });
     if (repo === state.repo) await refreshActive();
@@ -9050,10 +9088,12 @@ function renderRoster(members, others) {
       if (!(await confirmDialog(`Release ALL ${o.count} lock(s) held by "${owner}"?\n\nUse when they have left the project or lost access.`,
         { danger: true }))) return;
       li.remove();
-      toast(`Releasing all locks of ${owner}…`, 'ok');
       setBusy(true);
       invoke('lock:forceReleaseOwner', { repo: state.repo, owner })
-        .then((r) => toast(`Released ${r && r.released ? r.released.length : 0} lock(s) of ${owner}`, 'ok'))
+        .then((r) => {
+          if (r && r.ok === false) { showGitFailure(r); return; }
+          toastCompleted(`Released ${r && r.released ? r.released.length : 0} lock(s) of ${owner}`, r);
+        })
         .catch(() => toast('Sync failed - will retry on next sync', 'err'))
         .finally(async () => { setBusy(false); await refreshActive(); if (state.view === 'coord') renderCoord(); });
     };
@@ -9120,7 +9160,7 @@ async function doHandoff() {
       const key = one.changedAfterSend
         ? 'handoff.sentNewerKept'
         : one.kept === 'untracked' ? 'handoff.sentSafetyCopy' : 'handoff.sent';
-      toast(t(key, { file: name, who: shortOwner(toOwner) }), 'ok');
+      toastCompleted(t(key, { file: name, who: shortOwner(toOwner) }), r);
     } else {
       toast((one && one.error) || t('handoff.sendFailed'), 'err');
     }
@@ -9141,12 +9181,14 @@ function relTime(ts) {
 }
 
 async function saveRules() {
-  await invoke('lock:rulesSet', { repo: state.repo, text: $('rules-text').value });
-  toast('Rules saved & queued for sync', 'ok');
+  const result = await invoke('lock:rulesSet', { repo: state.repo, text: $('rules-text').value });
+  if (result && result.ok === false) { showGitFailure(result); return; }
+  toastCompleted('Rules saved & queued for sync', result);
 }
 async function setPolicy() {
-  await invoke('lock:setConfig', { repo: state.repo, key: 'policy', value: $('policy-select').value });
-  toast('Policy updated', 'ok');
+  const result = await invoke('lock:setConfig', { repo: state.repo, key: 'policy', value: $('policy-select').value });
+  if (result && result.ok === false) { showGitFailure(result); return; }
+  toastCompleted('Policy updated', result);
 }
 
 // ---- Updates -------------------------------------------------------------
@@ -9502,10 +9544,11 @@ async function runPullRequest(payload) {
     // A stash that would not reapply is the one outcome the user MUST notice: the pull
     // worked, so a plain "Pulled" would hide the fact that their edits are parked.
     if (r && r.stashConflict) {
-      toast(t('pull.stashedConflict'), 'warn');
+      toast(t('pull.stashedConflict'), 'warn', null, { durationMs: r.durationMs, messageKey: 'pull.stashedConflict' });
       termWrite(r.out || 'git stash pop conflicted', 'err');
     } else {
-      toast(stash ? t('pull.stashedOk') : 'Pulled', 'ok');
+      const key = stash ? 'pull.stashedOk' : 'git.pulled';
+      toastCompleted(t(key), r, null, { messageKey: key });
     }
     if (state.repo === repo) await refreshActive();
     return true;
@@ -9778,6 +9821,7 @@ async function doPush() {
       mergeRequest, mrTarget, mrTitle, mrRemoveSource,
     });
     if (r && r.ok === false) {
+      if (r._timeoutShown) return;
       toast(explainPushFailure(r.stderr || r.error || '', branch, remote, remoteBranch), 'err');
       return;
     }
@@ -9800,7 +9844,8 @@ async function doPush() {
     if (url) {
       const opensForm = /\/merge_requests\/new(?:[/?]|$)/.test(url);
       termWrite(`${opensForm ? 'merge request form' : 'merge request'}: ${url}`, 'ok');
-      toast(t(opensForm ? 'push.mrOpeningForm' : 'push.mrOpening'), 'ok');
+      const key = opensForm ? 'push.mrOpeningForm' : 'push.mrOpening';
+      toastCompleted(t(key), r, null, { messageKey: key });
       try {
         await invoke('app:openExternal', { url });
       } catch {
@@ -9818,16 +9863,18 @@ async function doPush() {
     } else {
       // The link is still worth keeping where it can be found, just not acted on.
       if (r.mrUrl) termWrite(`merge request (if you want one): ${r.mrUrl}`, '');
-      toast('Pushed', 'ok');
+      toastCompleted(t('git.pushed'), r, null, { messageKey: 'git.pushed' });
     }
     // A push is the event that releases claims - pushed means shared. Sync right now,
     // in the background, so the locks let go within seconds of the work going up rather
     // than whenever the next poll or tab visit happens to run. Not awaited: the push
     // already succeeded, and holding the spinner for a lock round-trip would make the
     // push feel slower than it was.
-    invoke('lock:sync', { repo: state.repo })
-      .then(() => refreshActive({ claim: false }))
-      .catch(() => {});
+    if (appCfg.offlineMode !== true) {
+      invoke('lock:sync', { repo: state.repo })
+        .then(() => refreshActive({ claim: false }))
+        .catch(() => {});
+    }
     await refreshActive();
   });
 }
@@ -9850,7 +9897,7 @@ async function openFetchDialog() {
 
 async function runFetch({ remote = '', all = false } = {}) {
   await withBusy(async () => {
-    await gitMut('git:fetch', { repo: state.repo, remote, all }, 'Fetched');
+    if (!await gitMut('git:fetch', { repo: state.repo, remote, all }, t('git.fetched'), { messageKey: 'git.fetched' })) return;
     $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     await refreshActive();
     await renderSidebarBranches();
@@ -9868,7 +9915,7 @@ async function toolbar(act) {
       if (r && r.access && r.access.state === 'denied') {
         toast(t('access.noRepository'), 'err');
       } else {
-        toast(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, 'ok');
+        toastCompleted(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, r);
       }
       // Pressing the button is a fresh start for the interval - otherwise the automatic
       // pass could land seconds later and do the same work twice.

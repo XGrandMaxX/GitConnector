@@ -92,7 +92,7 @@ check('Commit refreshes status and ahead directly without waiting for coordinati
   /async function refreshGitAfterCommit[\s\S]{0,900}?git:statusAndBranch/.test(APP) &&
   /handle\('git:statusAndBranch'[\s\S]{0,100}?statusAndBranchFiltered/.test(IPC) &&
   /POST_COMMIT_READ_ATTEMPTS\s*=\s*3/.test(APP) &&
-  /refreshGitAfterCommit\(repo\)[\s\S]{0,180}?toast\('Committed', 'ok'\)[\s\S]{0,220}?refreshActive\(\{ claim: false \}\)/.test(APP));
+  /refreshGitAfterCommit\(repo\)[\s\S]{0,180}?toastCompleted\(t\('git.committed'\), committedResult[\s\S]{0,260}?refreshActive\(\{ claim: false \}\)/.test(APP));
 check('transient Git model errors are silent, structured and retried',
   /quietBarrierAbort[\s\S]{0,160}?r\.aborted[\s\S]{0,80}?!r\.timedOut/.test(APP) &&
   /if \(!quietBarrierAbort && !\(r && r\._timeoutShown\)\) toast/.test(APP) &&
@@ -105,8 +105,8 @@ check('transient Git model errors are silent, structured and retried',
   check('post-Commit Push count is painted before the coordination follow-up',
     fast.indexOf('state.overview = overview') < fast.indexOf('renderStatus(overview)') &&
       fast.indexOf('renderStatus(overview)') < fast.indexOf('renderSidebarBranches()') &&
-      commit.indexOf('await refreshGitAfterCommit(repo)') < commit.indexOf("toast('Committed', 'ok')") &&
-      commit.indexOf("toast('Committed', 'ok')") < commit.indexOf('refreshActive({ claim: false })'));
+      commit.indexOf('await refreshGitAfterCommit(repo)') < commit.indexOf("toastCompleted(t('git.committed')") &&
+      commit.indexOf("toastCompleted(t('git.committed')") < commit.indexOf('refreshActive({ claim: false })'));
   const branchFetch = APP.slice(APP.indexOf('async function renderSidebarBranches()'),
     APP.indexOf('/** Draw the branch/remote sidebar'));
   const branchPaint = APP.slice(APP.indexOf('function renderSidebarBranchesFrom'),

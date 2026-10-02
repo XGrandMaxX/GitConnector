@@ -20,6 +20,11 @@
 
 const BUNDLES = {
   en: {
+    'duration.lessSecond': '<1s',
+    'git.fetched': 'Fetched',
+    'git.pulled': 'Pulled',
+    'git.pushed': 'Pushed',
+    'git.committed': 'Committed',
     'filter.label': 'File type filters',
     'filter.all': 'All files · reset filter',
     'filter.code': 'Code · scripts and source files in all supported languages (C#, 1C, C++, Java and more)',
@@ -799,6 +804,11 @@ const BUNDLES = {
   },
 
   ru: {
+    'duration.lessSecond': '<1с',
+    'git.fetched': 'Fetch завершён',
+    'git.pulled': 'Pull завершён',
+    'git.pushed': 'Push завершён',
+    'git.committed': 'Коммит создан',
     'filter.label': 'Фильтры типов файлов',
     'filter.all': 'Все файлы · сбросить фильтр',
     'filter.code': 'Код · скрипты и исходники разных языков (C#, 1С, C++, Java и другие)',

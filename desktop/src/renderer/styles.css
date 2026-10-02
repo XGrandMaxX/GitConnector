@@ -351,7 +351,7 @@ textarea { resize: none; }
 /* Changes */
 .split { flex: 1; display: flex; min-height: 0; }
 .pane { display: flex; flex-direction: column; min-height: 0; }
-.pane-left { width: 40%; min-width: 300px; border-right: 1px solid var(--line); }
+.pane-left { width: 40%; min-width: 300px; border-right: 1px solid var(--line); container: change-pane / inline-size; }
 .pane-right { flex: 1; min-width: 0; container: diff-pane / inline-size; }
 /* Fork-style two-pane staging: Unstaged on top, Staged below, each scrolls */
 .stage-panes { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -367,12 +367,17 @@ textarea { resize: none; }
 .list-empty { padding: 7px 12px 9px; font-size: calc(11px * var(--fs)); color: var(--text-faint); }
 .group { border-bottom: 1px solid var(--line); }
 .group-head .link { font-weight: 500; }
-.change-head { gap: 6px; flex-wrap: wrap; }
-.change-head > span { min-width: 0; overflow-wrap: anywhere; }
-.change-head > .hbtn { margin-left: auto; white-space: nowrap; }
-.change-filters { display: flex; gap: 3px; align-items: center; }
-.filter-btn { display: grid; place-items: center; width: 27px; height: 26px; padding: 4px; border: 1px solid transparent; border-radius: 5px; color: var(--text-dim); background: transparent; cursor: pointer; }
-.filter-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+/* Reserve the action's space independently of its label/selection. Narrow panes
+   always use two rows; wide panes always use one. Filtering cannot change height. */
+.change-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'label label' 'filters action'; grid-template-rows: calc(16px * var(--fs)) max(22.1px, calc(20px * var(--fs))); gap: 3.4px 6px; }
+.change-head > span { grid-area: label; min-width: 0; line-height: calc(16px * var(--fs)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.change-head > .hbtn { grid-area: action; justify-self: end; width: calc(124px * var(--fs)); min-width: 0; padding-inline: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.change-filters { grid-area: filters; display: flex; gap: 2.55px; align-items: center; }
+.filter-btn { display: grid; place-items: center; flex: none; width: 22.95px; height: 22.1px; padding: 3.4px; border: 1px solid transparent; border-radius: 4.25px; color: var(--text-dim); background: transparent; cursor: pointer; }
+.filter-btn svg { width: 15.3px; height: 15.3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+@container change-pane (min-width: 500px) {
+  .change-head { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'label filters action'; grid-template-rows: max(22.1px, calc(20px * var(--fs))); }
+}
 .filter-btn:hover, .filter-btn:focus-visible { color: var(--text); border-color: var(--line); background: var(--hover); }
 .filter-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--sel); }
 #sb-operation { font-variant-numeric: tabular-nums; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

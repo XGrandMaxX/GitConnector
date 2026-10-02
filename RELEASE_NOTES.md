@@ -26,6 +26,58 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.37.1
+
+<!-- short
+- **Completion notifications show operation time, including Fetch, Pull, Push and Commit.**
+- **Filter buttons are 15% smaller; Stage and Unstage no longer jump.**
+- **Offline mode hides Sync and Team Radar while keeping manual Git operations available.**
+-->
+
+<!-- short-ru
+- **Уведомления показывают время Stage, Unstage, Fetch, Pull, Push и Commit.**
+- **Фильтры меньше на 15%; Stage и Unstage больше не сдвигаются.**
+- **Офлайн-режим скрывает синхронизацию и радар, сохраняя ручные операции Git.**
+-->
+
+<!-- ru
+- **Время в уведомлении о завершении.** Stage, Unstage, Fetch, Pull, Push, Commit
+  и другие явные операции показывают собственную измеренную длительность прямо
+  в уведомлении: секунды, минуты и часы. Быстрые действия отмечаются «<1с».
+  Время сохраняется при смене языка; уведомление не использует результат другой
+  команды. Для подсчёта не добавляются новые фоновые таймеры.
+
+- **Компактные фильтры без скачков интерфейса.** Кнопки и иконки уменьшены на 15%.
+  Для Stage и Unstage выделено постоянное место: узкая панель всегда использует
+  две строки, широкая — одну. Фильтр, счётчик, выделение файлов и более длинная
+  надпись не перемещают кнопки и не меняют высоту заголовка. Проверены оба языка,
+  светлая и тёмная темы, разные размеры панели и текста.
+
+- **Офлайн-интерфейс без лишних командных кнопок.** При отключённой синхронизации
+  скрыты обе кнопки синхронизации замков и радар команды. Открытый радар закрывается,
+  его запоздавший ответ не возвращает старые данные; Push не запускает последующую
+  синхронизацию замков. Fetch, Pull, Push и локальная работа остаются доступны вручную.
+  При возвращении в онлайн командные кнопки снова появляются.
+-->
+
+- **Time in completion notifications.** Stage, Unstage, Fetch, Pull, Push, Commit
+  and other explicit operations show their own measured duration directly in the
+  notification: seconds, minutes and hours. Fast actions display "<1s".
+  Time survives language changes and never comes from an unrelated command.
+  No additional background timers are introduced.
+
+- **Compact filters without layout jumps.** Buttons and icons are 15% smaller.
+  Stage and Unstage have reserved space: narrow panes always use two rows and
+  wide panes use one. Filtering, counts, selection and longer labels do not move
+  buttons or change header height. Both languages, light and dark themes,
+  different pane widths and text sizes are covered by layout checks.
+
+- **Offline UI without unnecessary team controls.** Disabling synchronization
+  hides both lock-sync buttons and Team Radar. An open radar closes, late responses
+  cannot restore stale data, and Push no longer starts a follow-up lock sync offline.
+  Fetch, Pull, Push and local work remain manually available. Team controls return
+  when online mode is restored.
+
 ## 0.37.0
 
 <!-- short

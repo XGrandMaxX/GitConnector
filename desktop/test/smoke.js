@@ -159,6 +159,8 @@ const CANNED = {
   'git:unstage': { ok: true },
   'git:push': { ok: true, mrUrl: '' },
   'git:pull': { ok: true },
+  'git:fetch': { ok: true },
+  'git:commit': { ok: true },
   'git:branches': {
     local: [{ name: 'dev', current: true, upstream: 'origin/dev' }],
     remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
@@ -1415,6 +1417,7 @@ const DRIVE_FOCUS = `(async () => {
     staged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], unstaged: [], untracked: [], conflicted: [],
   }, branch: {branch: 'dev'} });
   var stageConfirmed = await runStageFiles(['Assets/Scripts/Boot.cs']);
+  seen.stageCompletionTimed = [...$('toast-stack').children].some(box => box._messageKey === 'stage.done' && Number.isFinite(box._durationMs) && box.textContent.includes(' · '));
   window.probe.setLocalOverview({ status: {
     staged: [], unstaged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], untracked: [], conflicted: [],
   } });
@@ -1423,6 +1426,7 @@ const DRIVE_FOCUS = `(async () => {
   }, branch: {branch: 'dev'} });
   var unstageConfirmed = await runUnstageFiles(['Assets/Scripts/Boot.cs']);
   seen.stageMovesConfirmedByStatus = stageConfirmed === true && unstageConfirmed === true;
+  seen.unstageCompletionTimed = [...$('toast-stack').children].some(box => box._messageKey === 'unstage.done' && Number.isFinite(box._durationMs) && box.textContent.includes(' · '));
   window.probe.setLocalOverview(null);
   window.probe.setStatusAndBranch(null);
   clearPicked();
@@ -2932,7 +2936,7 @@ app.whenReady().then(async () => {
   check('cleanup after automatic stash retries with the original stash options', focusSeen.pullStashCleanupRetainsOptions === true);
   check('the stash offer cannot follow a tab switch into another repository', focusSeen.pullStashConfirmationBoundToRepo === true);
   check('green Stage/Unstage feedback requires the fresh status to confirm the move',
-    focusSeen.stageSuccessNeedsFreshStatus === true && focusSeen.stageMovesConfirmedByStatus === true,
+    focusSeen.stageSuccessNeedsFreshStatus === true && focusSeen.stageMovesConfirmedByStatus === true && focusSeen.stageCompletionTimed && focusSeen.unstageCompletionTimed,
     JSON.stringify({ rejectsStale: focusSeen.stageSuccessNeedsFreshStatus, confirmsMove: focusSeen.stageMovesConfirmedByStatus }));
   check('a beta build is drawn in red', /rgb\(229/.test(focusSeen.betaIsRed || ''), focusSeen.betaIsRed);
   check('installing a beta warns first, and cancelling it installs nothing',
