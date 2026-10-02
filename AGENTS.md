@@ -1,0 +1,31 @@
+# Public repository privacy
+
+This repository is public. Treat every tracked file, commit message, author/committer,
+tag, branch, CI log, and uploaded artifact as public information.
+
+- Never commit or print real credentials, personal email addresses, full personal
+  names, home/workspace paths, private project names, local settings, session history,
+  screenshots, database dumps, certificates, backups, installers, or build caches.
+- Use neutral examples: `D:/Projects/DemoGame`, `C:/Users/DemoUser`, reserved
+  `example.com` / `.invalid` / `.test` domains, and explicit placeholders.
+- Use the owner's public GitLab alias and GitLab's private `noreply` commit email,
+  configured for this checkout. Never copy a private address into instructions.
+- Do not remove upstream copyright/licence attribution. A licence holder's identity
+  is an explicit owner decision, not a scanner exemption for arbitrary documents.
+- `.gitignore` does not protect already-tracked files or Git history. Never bypass a
+  privacy failure with force-add, `--no-verify`, a skip flag, or a broad allowlist.
+- Run `npm run privacy:check` and `npm run test:privacy` before committing or publishing.
+  Install this checkout's hooks with `npm run privacy:install`. Releases must also
+  pass the mandatory privacy gate even when authentication isolates Git hooks.
+- A new root directory, binary format, large file, or scanner exception requires a
+  deliberate review. Scanner output must contain only rule IDs and safe locations,
+  never matched values. Keep audit evidence only under ignored `.cache/`.
+- If a real secret is exposed, revoke/rotate it first, then use GitLab's server-side
+  removal/redaction and housekeeping. A deletion commit or force-push alone does not
+  erase server caches, forks, or downloaded clones. Report remaining limits honestly.
+
+# Disk and output hygiene
+
+- Keep terminal/tool output bounded; report counts, hashes and short filtered excerpts.
+- Prefer disposable build/test caches on D:. Remove only verified task-owned temporary
+  directories after release builds. Preserve unrelated user files and changes.

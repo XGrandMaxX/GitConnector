@@ -598,6 +598,11 @@ async function main() {
   if (!version) die('usage: npm run ship -- <version>    e.g. npm run ship -- 0.12.0');
 
   step(1, 'Preflight');
+  // Authentication deliberately isolates Git hooks. Privacy must therefore be
+  // enforced here as well, before build tools or any external publication.
+  run(process.execPath, [path.join(ROOT, 'tools', 'repository-privacy.cjs'), '--tracked', '--identity', '--history', 'HEAD'], {
+    cwd: ROOT, env: sanitizedChildEnv(),
+  });
   assertReleaseLicense();
   const token = process.env.GITLAB_DIST_TOKEN;
   const readToken = process.env.GITLAB_DIST_READ_TOKEN;

@@ -44,3 +44,51 @@ desktop.ini
 
 # --- Ready-to-send installer, recreated by every release ---
 SEND-TO-DEVS/
+
+# --- Private credentials and local user/agent state (never public source) ---
+.env
+.env.*
+.npmrc
+.pypirc
+.netrc
+.git-credentials
+credentials*
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.crt
+*.cer
+id_rsa*
+id_ed25519*
+.claude/
+.codex/
+.agents/
+.gitconnector-desktop/
+myhooks/
+.npm/
+
+# --- Personal exports, backups, dumps and screenshots ---
+*.bak
+*.backup
+*.dmp
+*.db
+*.sqlite
+*.sqlite3
+*.exe
+*.dll
+*.msi
+*.7z
+*.rar
+*.tar
+*.gz
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.mp4
+*.pdf
+*.docx
+*.xlsx

@@ -9,7 +9,10 @@
   },
   "scripts": {
     "test": "node scripts/selftest.js && node scripts/hook-codex.test.js",
-    "test:codex-hooks": "node scripts/hook-codex.test.js"
+    "test:codex-hooks": "node scripts/hook-codex.test.js",
+    "privacy:check": "node tools/repository-privacy.cjs --tracked --identity --commits HEAD",
+    "privacy:install": "node tools/repository-privacy.cjs --install-hooks",
+    "test:privacy": "node tools/repository-privacy.test.cjs"
   },
   "engines": {
     "node": ">=18"

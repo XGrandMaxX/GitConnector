@@ -97,7 +97,7 @@ if (process.argv.includes('--nsis-guards') && process.platform === 'win32') {
     ['\\\\?\\C:\\', 0], ['\\\\.\\C:\\', 0],
     ['C:\\Users\\*', 0], ['C:\\Users\\?', 0], ['C:\\Users\\"bad"', 0],
     ['C:\\Users\\DemoUser', 0], ['C:\\Users\\DemoUser', 0],
-    ['C:\\Users\\DemoUser\\tname', 0], ['C:\\Users\\DemoUser\\rname', 0], ['C:\\Users\\DemoUser\\nname', 0],
+    ['C:\\Users\\DemoUser\\bad$\\tname', 0], ['C:\\Users\\DemoUser\\bad$\\rname', 0], ['C:\\Users\\DemoUser\\bad$\\nname', 0],
     ['$PROFILE', 0], ['$PROFILE\\..', 0], ['$PROFILE\\AppData', 0],
     ['$DESKTOP', 0], ['$DOCUMENTS', 0], ['$DOCUMENTS\\child\\..\\', 0],
     ['$WINDIR', 0], ['$WINDIR\\.', 0], ['$WINDIR\\child\\..\\', 0],

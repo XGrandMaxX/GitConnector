@@ -2149,7 +2149,7 @@ const DRIVE = `(() => {
     // explain itself, naming the folder it looked in. Vanishing reads as "it is broken".
     paintUsageChips([{ id: 'claude', label: 'Claude Code', ok: true, files: 0,
       week: { fresh: 0, cached: 0 }, five: { fresh: 0, cached: 0 },
-      searched: 'C:/Users/DemoUser/.claude/projects/D--UnityWork-DemoGame',
+      searched: 'C:/Users/DemoUser/.claude/projects/D--Projects-DemoGame',
       resetAt: 0, now: 0, nextResetAt: HOUR }]);
     var emptyChip = document.querySelector('#usage-chips [data-id="claude"]');
     out.usageEmptyChipShown = !!emptyChip;
@@ -2158,7 +2158,7 @@ const DRIVE = `(() => {
     toggleUsagePop('claude');
     var ep = document.getElementById('usage-pop');
     out.usageEmptyExplains = !!ep.querySelector('.up-empty');
-    out.usageEmptyNamesPath = /D--UnityWork-DemoGame/.test(ep.textContent || '');
+    out.usageEmptyNamesPath = /D--Projects-DemoGame/.test(ep.textContent || '');
     toggleUsagePop('claude'); // close
 
     paintUsageChips(U);
