@@ -26,6 +26,40 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.37.2
+
+<!-- short
+- **Offline mode also hides Coordination in the sidebar.**
+- **An open Coordination panel returns to Local Changes when going offline.**
+-->
+
+<!-- short-ru
+- **Офлайн-режим скрывает и пункт «Координация» слева.**
+- **При отключении синхронизации открытая координация возвращает к файлам.**
+-->
+
+<!-- ru
+- **Полностью скрытая координация офлайн.** При отключённой синхронизации пункт
+  «Координация» больше не остаётся в боковом меню рядом с локальными изменениями
+  и историей. Он скрыт и при запуске, пока не загружены настройки. В онлайн-режиме
+  пункт снова доступен; работа с файлами и ручные Fetch, Pull и Push сохранены.
+
+- **Без открытой командной панели после перехода офлайн.** Если при отключении
+  синхронизации открыты координация или радар, приложение возвращается к локальным
+  изменениям. Повторная попытка открыть эти панели офлайн не запускает их загрузку.
+  Поведение проверено в настоящем Electron вместе с остальными операциями интерфейса.
+-->
+
+- **Coordination fully hidden offline.** Disabling synchronization also hides
+  Coordination from the sidebar alongside Local Changes and history. It is hidden
+  during startup until settings have loaded. The entry returns online; file operations
+  and manual Fetch, Pull and Push remain available.
+
+- **No open team panel after switching offline.** If Coordination or Team Radar
+  is open when synchronization is disabled, the app returns to Local Changes.
+  Attempts to reopen either panel offline do not start loading it. This behavior
+  is covered in real Electron checks alongside the other interface operations.
+
 ## 0.37.1
 
 <!-- short

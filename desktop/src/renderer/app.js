@@ -728,10 +728,11 @@ function applyCoordinationMode() {
     else button.removeAttribute('title');
   }
   $('btn-radar').classList.toggle('hidden', offline);
+  for (const item of document.querySelectorAll('.nav-item[data-view="coord"]')) item.classList.toggle('hidden', offline);
   if (offline) {
     stopCoordSync();
     radarSeq++; radarLoading = false; radarSnapshot = null; radarError = '';
-    if (state.view === 'radar') {
+    if (state.view === 'radar' || state.view === 'coord') {
       setView('changes');
       if (!state.repo) { $('view-changes').classList.add('hidden'); $('empty').classList.remove('hidden'); }
     }
@@ -1755,7 +1756,7 @@ function setPill(id, n, warn) {
 
 // ---- Views ---------------------------------------------------------------
 function setView(view) {
-  if (view === 'radar' && appCfg.offlineMode === true) view = 'changes';
+  if ((view === 'radar' || view === 'coord') && appCfg.offlineMode === true) view = 'changes';
   // Coordination without a connector has nothing to enforce, so the tab refuses rather than
   // opening onto controls that cannot do anything.
   if (view === 'coord' && state.coordOn === false && appCfg.offlineMode !== true) { toast(t('coord.needsConnector'), 'warn'); return; }

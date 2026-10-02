@@ -70,7 +70,8 @@ const drive = String.raw`(async () => {
     out.quick = quick.textContent.includes(' · <1с');
     // Hide all team controls and reject a late radar response, not just its visible tab.
     appCfg.offlineMode = false; applyCoordinationMode();
-    out.online = !$('btn-radar').classList.contains('hidden') && [...document.querySelectorAll('[data-act="sync"]')].every(button => !button.classList.contains('hidden'));
+    const coordinationNav = document.querySelector('.nav-item[data-view="coord"]');
+    out.online = !$('btn-radar').classList.contains('hidden') && !coordinationNav.classList.contains('hidden') && [...document.querySelectorAll('[data-act="sync"]')].every(button => !button.classList.contains('hidden'));
     let radarCalls = 0, resolveRadar;
     invoke = async (channel, payload) => {
       if (channel === 'repos:radar') { radarCalls++; return new Promise(resolve => { resolveRadar = resolve; }); }
@@ -79,7 +80,9 @@ const drive = String.raw`(async () => {
     const pendingRadar = loadTeamRadar(true); state.view = 'radar';
     appCfg.offlineMode = true; applyCoordinationMode();
     resolveRadar([{repo: state.repo}]); await pendingRadar; await loadTeamRadar(true); setView('radar');
-    out.offline = $('btn-radar').classList.contains('hidden') && [...document.querySelectorAll('[data-act="sync"]')].every(button => button.classList.contains('hidden')) && radarCalls === 1 && radarSnapshot === null && state.view === 'changes';
+    out.offline = $('btn-radar').classList.contains('hidden') && coordinationNav.classList.contains('hidden') && [...document.querySelectorAll('[data-act="sync"]')].every(button => button.classList.contains('hidden')) && radarCalls === 1 && radarSnapshot === null && state.view === 'changes';
+    setView('coord'); out.offlineCoordNavigation = state.view === 'changes' && $('view-coord').classList.contains('hidden');
+    state.view = 'coord'; applyCoordinationMode(); out.leavesOpenCoordination = state.view === 'changes';
     invoke = saved.invoke;
     // These are the real UI handlers through the test preload, not calls to the toast helper.
     const timed = key => [...$('toast-stack').children].some(box => box._messageKey === key && Number.isFinite(box._durationMs) && box.textContent.includes(' · '));
@@ -139,7 +142,7 @@ function verify(check, out) {
   check('filter and Stage/Unstage toolbar geometry stays fixed across widths, languages, themes and font sizes', out.stableLayout, JSON.stringify(out));
   check('completion duration formats subsecond, minutes and hours and survives language changes', out.completedFormat && out.languageDuration && out.quick);
   check('real Fetch/Pull/Push/Commit completion handlers show their own measured duration', out.fetchTimed && out.pullTimed && out.pushTimed && out.commitTimed, JSON.stringify(out));
-  check('offline hides all Sync/Radar controls and ignores late radar results; online restores them', out.offline && out.online && out.offlinePush, JSON.stringify(out));
+  check('offline hides Sync, Radar and Coordination and ignores late radar results; online restores them', out.offline && out.online && out.offlinePush && out.offlineCoordNavigation && out.leavesOpenCoordination, JSON.stringify(out));
   check('live operation timer formats minutes/hours and releases its interval when idle', out.live && out.timerCleanup && out.format);
   check('timeout creates one durable card and links to the exact highlighted console error', out.timeoutOnce && out.consoleLink);
   check('one-click Console and Log copying includes the exact error and repository', out.copyConsole && out.copyLog);
