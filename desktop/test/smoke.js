@@ -2565,12 +2565,12 @@ app.whenReady().then(async () => {
       const previewDir = path.join(DESKTOP, '..', '.cache'); fs.mkdirSync(previewDir, {recursive:true});
       for (const theme of ['dark', 'light']) {
         await executeRenderer(`(() => {appCfg.theme = '${theme}'; document.documentElement.setAttribute('data-theme','${theme}'); return true;})()`);
-        await executeRenderer(`(() => {$('progress-fill').getAnimations().forEach(animation => animation.finish()); return true;})()`);
+        await executeRenderer(`(() => {$('progress').querySelector('.bar').getAnimations().forEach(animation => {animation.pause(); animation.currentTime = 550;}); return true;})()`);
         // A hidden BrowserWindow may retain its last composited frame. Prime capture
         // once before waiting for the new theme/transform to be painted.
         await w.webContents.capturePage();
         await new Promise(resolve => setTimeout(resolve, 400));
-        console.log('PROGRESS_CAPTURE ' + JSON.stringify(await executeRenderer(`(() => {const bar=$('progress'),fill=$('progress-fill');return {theme:document.documentElement.getAttribute('data-theme'),background:getComputedStyle(document.body).backgroundColor,fraction:bar.getAttribute('aria-valuenow'),transform:getComputedStyle(fill).transform};})()`)));
+        console.log('PROGRESS_CAPTURE ' + JSON.stringify(await executeRenderer(`(() => {const bar=$('progress');return {theme:document.documentElement.getAttribute('data-theme'),background:getComputedStyle(document.body).backgroundColor,busy:bar.getAttribute('aria-busy'),animation:getComputedStyle(bar.querySelector('.bar')).animationName};})()`)));
         fs.writeFileSync(path.join(previewDir, 'index-progress-' + theme + '-preview.png'), (await w.webContents.capturePage()).toPNG());
       }
       await executeRenderer('(async () => {await window.progressCapture; return true;})()');

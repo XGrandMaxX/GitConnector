@@ -6,94 +6,102 @@ let passed = 0;
 function check(name, fn) {fn(); passed++; console.log('  ✓ ' + name);}
 function node() {
   const attributes = new Map();
-  const el = {className: '', textContent: '', title: '', style: {removeProperty(key) {delete this[key];}},
+  const el = {className: '', title: '',
     setAttribute(k, v) {attributes.set(k, String(v));}, removeAttribute(k) {attributes.delete(k);},
     getAttribute(k) {return attributes.get(k) ?? null;}};
-  el.classList = {
-    add(name) {el.className = [...new Set([...el.className.split(' ').filter(Boolean), name])].join(' ');},
-    remove(name) {el.className = el.className.split(' ').filter(n => n !== name).join(' ');},
-    contains(name) {return el.className.split(' ').includes(name);},
-  };
+  el.classList = {contains(name) {return el.className.split(' ').includes(name);}};
   return el;
 }
-const elements = new Map([['progress',node()],['progress-fill',node()]]);
-let clock = 0, next = 1, peak = 0;
-const pending = new Map();
-const ui = create({element: id => elements.get(id), now: () => clock,
-  translate: (key, args) => key + (args ? JSON.stringify(args) : ''), duration: ms => ms + 'ms',
-  schedule: (fn, delay) => {const id = next++; pending.set(id, {fn, delay}); peak = Math.max(peak, pending.size); return id;},
-  cancel: id => {pending.delete(id);},
-});
+const track = node();
+let clock = 0;
+const ui = create({element: id => id === 'progress' ? track : null, now: () => clock,
+  translate: (key, args) => key + (args ? JSON.stringify(args) : ''), duration: ms => ms + 'ms'});
 const stage = {id: 1, channel: 'git:stage', repo: 'D:/repo', started: 0, total: 512};
-const track = elements.get('progress'), fill = elements.get('progress-fill');
-check('the sole top rail starts quietly waiting; exact preparation counts produce real fill', () => {
-  ui.sync(stage.repo, [stage]); assert(track.classList.contains('waiting'));
+check('the indicator is inactive when no operation is running', () => {
+  ui.sync(stage.repo, []); assert.strictEqual(track.className, 'progress');
+  assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
+});
+check('Stage starts the original activity indicator immediately, without any percentage', () => {
+  assert.strictEqual(ui.sync(stage.repo, [stage]), stage);
+  assert.strictEqual(track.className, 'progress active');
+  assert.strictEqual(track.getAttribute('aria-busy'), 'true');
   assert.strictEqual(track.getAttribute('aria-valuenow'), null);
-  assert.strictEqual(fill.style.transform, 'scaleX(0)');
-  stage.bulk = {phase: 'prepare', completed: 256, total: 512}; clock = 1500; ui.sync(stage.repo, [stage]);
-  assert.strictEqual(track.getAttribute('aria-valuenow'), '50'); assert.strictEqual(fill.style.transform, 'scaleX(0.5)');
-  assert(track.title.includes('256') && track.title.includes('1500ms'));
 });
-check('unknown Git phases retain the last real fill and never invent percentages or reset it', () => {
-  for (const bulk of [{phase: 'pack', completed: 512, total: 512}, {phase: 'index', completed: 512, total: 512},
-    {phase: 'prepare', completed: 2, total: 1}, {phase: 'prepare', completed: 0, total: 0}, {phase: 'prepare', completed: NaN, total: 512}]) {
-    stage.bulk = bulk; ui.sync(stage.repo, [stage]); assert(track.classList.contains('waiting'));
-    assert.strictEqual(track.getAttribute('aria-valuenow'), null); assert.strictEqual(fill.style.transform, 'scaleX(0.5)');
+check('every phase keeps the same indicator; real counts and elapsed time remain textual', () => {
+  clock = 1500;
+  for (const phase of ['prepare', 'pack', 'index']) {
+    stage.bulk = {phase, completed: 256, total: 512}; ui.sync(stage.repo, [stage]);
+    assert.strictEqual(track.className, 'progress active');
+    assert(track.title.includes('256') && track.title.includes('1500ms'));
+    assert.strictEqual(track.getAttribute('aria-label'), track.title);
+    assert.strictEqual(track.getAttribute('aria-valuenow'), null);
   }
 });
-check('out-of-order preparation updates cannot make the slider move backwards', () => {
-  stage.bulk = {phase:'prepare',completed:32,total:512}; ui.sync(stage.repo,[stage]);
-  assert.strictEqual(fill.style.transform,'scaleX(0.5)'); assert.strictEqual(track.getAttribute('aria-valuenow'),'50');
+check('invalid counters never create a percentage or misleading phase text', () => {
+  for (const bulk of [{phase:'prepare',completed:2,total:1}, {phase:'prepare',completed:NaN,total:512},
+    {phase:'unknown',completed:1,total:1}]) {
+    stage.bulk = bulk; ui.sync(stage.repo, [stage]);
+    assert(track.title.startsWith('indexProgress.stage'));
+    assert.strictEqual(track.className, 'progress active');
+  }
 });
-check('Only successful completion is green/100%; elapsed time freezes and duplicate finishes create no extra timer', () => {
-  ui.finish(stage, true); assert(track.classList.contains('complete')); assert.strictEqual(track.getAttribute('aria-valuenow'), '100');
-  const frozen = track.title; clock = 3000; ui.sync(stage.repo, []); assert.strictEqual(track.title, frozen);
-  assert.strictEqual(pending.size, 1); ui.finish(stage, true); assert.strictEqual(pending.size, 1);
+check('completion stops immediately instead of filling to 100% or delaying cleanup', () => {
+  ui.finish(stage); assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
+  assert.strictEqual(track.className, 'progress'); assert.strictEqual(track.title, '');
+  ui.finish(stage); assert.strictEqual(track.className, 'progress');
 });
-check('A cancelled old completion timer cannot hide a newer job', () => {
-  const oldTimer = [...pending.values()][0];
-  const newer = {...stage, id: 3, bulk:null}; ui.sync(stage.repo, [newer]);
-  oldTimer.fn(); assert.strictEqual(track.getAttribute('aria-hidden'), 'false');
-  ui.finish(newer, false); assert(track.classList.contains('failed')); assert.strictEqual(track.getAttribute('aria-valuenow'), null);
+check('late completion cannot hide a newer job or another repository', () => {
+  const newer = {...stage, id: 2, bulk: null}; ui.sync(newer.repo, [newer]);
+  ui.finish(stage); assert(track.classList.contains('active'));
+  ui.finish({...newer, repo:'D:/wrong'}); assert(track.classList.contains('active'));
+  ui.sync('D:/other', []); ui.finish(newer);
+  assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
 });
-check('Repo switching and late completion cannot resurrect progress from the old tab', () => {
-  ui.sync('D:/other', []); assert.strictEqual(track.getAttribute('aria-hidden'), 'true'); assert.strictEqual(pending.size, 0);
-  ui.finish(stage, true); assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
+check('Unstage, Fetch, Pull, Push and Commit all use the same immediate busy state', () => {
+  for (const name of ['unstage','fetch','pull','push','commit']) {
+    const op = {id:3,name,channel:'git:'+name,repo:stage.repo,started:clock,total:15129};
+    ui.sync(op.repo, [op]); assert(track.classList.contains('active'));
+    assert.strictEqual(track.getAttribute('aria-valuenow'), null);
+    ui.finish(op); assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
+  }
 });
-check('Unstage shares the same rail and succeeds only when its command completes', () => {
-  const op = {id: 5, channel: 'git:unstage', repo: 'D:/repo', started: clock, total: 15129};
-  ui.sync(op.repo, [op]);
-  assert(track.classList.contains('waiting')); assert.strictEqual(track.getAttribute('aria-valuenow'), null);
-  ui.finish(op, true); assert.strictEqual(track.getAttribute('aria-valuenow'), '100');
+check('anonymous busy work remains visible until its wrapper ends', () => {
+  ui.sync(stage.repo, [], true); assert(track.classList.contains('active'));
+  ui.sync(stage.repo, [stage], true); ui.finish(stage);
+  assert(track.classList.contains('active')); assert(track.title.startsWith('indexProgress.waiting'));
+  ui.sync(stage.repo, [], false); assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
 });
-check('Fetch and anonymous busy work use the same rail without a second animation or percentage', () => {
-  const op = {id:6,name:'fetch',channel:'git:fetch',repo:stage.repo,started:clock};
-  ui.sync(op.repo,[op]); assert(track.classList.contains('waiting'));
-  assert(track.title.startsWith('fetch')); assert.strictEqual(fill.style.transform,'scaleX(0)');
-  ui.finish(op,true); ui.sync('D:/another',[],true); assert(track.classList.contains('waiting'));
-  assert.strictEqual(track.getAttribute('aria-valuenow'),null); ui.sync('D:/another',[],false);
-  assert.strictEqual(track.getAttribute('aria-hidden'),'true');
-});
-check('the rail and status select the same index job rather than an unrelated parallel fetch', () => {
+check('activity and status text prioritize the same index job over a parallel Fetch', () => {
   const op = {...stage,id:8,bulk:null}, fetch = {...op,id:9,channel:'git:fetch',name:'fetch'};
-  assert.strictEqual(ui.sync(stage.repo,[op,fetch]),op); ui.finish(fetch,true);
-  assert(track.classList.contains('waiting')); ui.finish(op,true);
+  assert.strictEqual(ui.sync(stage.repo,[op,fetch]),op); ui.finish(fetch);
+  assert(track.classList.contains('active')); ui.finish(op);
+  assert.strictEqual(ui.sync(stage.repo,[fetch]),fetch);
 });
-check('Repeated operations keep one cleanup timer; disposing clears the rail and rejects late work', () => {
+check('global operations are visible while jobs from another tab do not leak into the indicator', () => {
+  const global = {id:10,name:'update',channel:'app:update',started:clock};
+  assert.strictEqual(ui.sync(stage.repo,[{...stage,repo:'D:/other'},global]),global);
+  ui.finish(global); assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
+});
+check('repeated jobs and disposal need no timers and reject late work', () => {
   for (let i = 0; i < 1000; i++) {
-    const a = {...stage, id: 10 + i * 2}, b = {...a, channel: 'git:unstage', id: a.id + 1};
-    ui.sync(a.repo, [a, b]); ui.finish(a, true); ui.sync(b.repo,[b]); ui.finish(b, true);
-    assert(pending.size <= 1);
+    const op = {...stage,id:20+i}; ui.sync(op.repo,[op]); ui.finish(op);
+    assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
   }
-  assert(peak <= 1); ui.dispose(); assert.strictEqual(pending.size, 0);
-  assert.strictEqual(track.getAttribute('aria-busy'), null);
-  ui.sync(stage.repo, [stage]); ui.finish(stage, true); assert.strictEqual(pending.size, 0);
+  ui.dispose(); assert.strictEqual(track.getAttribute('aria-busy'), null);
+  ui.sync(stage.repo,[stage],true); ui.finish(stage);
+  assert.strictEqual(track.getAttribute('aria-hidden'), 'true');
+  assert.strictEqual(create({element:()=>null,translate:()=>'',duration:()=>''}).sync(stage.repo,[stage]),stage);
 });
-check('the only rail is fixed-height, respects reduced motion, and has no racing/moving animations', () => {
+check('the original thin indicator preserves layout, respects reduced motion, and never fills', () => {
   const css = fs.readFileSync(path.resolve(__dirname, '../src/renderer/styles.css'), 'utf8');
+  const html = fs.readFileSync(path.resolve(__dirname, '../src/renderer/index.html'), 'utf8');
   const source = fs.readFileSync(path.resolve(__dirname, '../src/renderer/index-progress.js'), 'utf8');
-  assert(css.includes('.progress { height: 4px;') && css.includes('.progress .bar { transition: none; }'));
-  assert(!/@keyframes (?:prog|index-progress-)/.test(css));
-  assert(!/setInterval|requestAnimationFrame|addEventListener/.test(source));
+  assert(css.includes('.progress { height: 3px; flex: none;'));
+  assert(css.includes('.progress.active .bar { opacity: 1; animation: prog 1.1s ease-in-out infinite; }'));
+  assert(css.includes('.progress.active .bar { animation: none; transform: none;'));
+  const railCss = css.slice(css.indexOf('.progress {'), css.indexOf('#body {'));
+  assert(!railCss.includes('.progress.complete') && !railCss.includes('.progress.waiting') && !railCss.includes('scaleX('));
+  assert(!html.includes('id="progress-fill"') && !html.includes('role="progressbar"'));
+  assert(!/setTimeout|setInterval|requestAnimationFrame|addEventListener|aria-valuenow|\.style/.test(source));
 });
-console.log('INDEX PROGRESS: ' + passed + ' checks passed');
+console.log('INDEX ACTIVITY: ' + passed + ' checks passed');

@@ -32,7 +32,7 @@
       <!-- The detail behind a chip. Opened on click, not hover: it carries fields you have to
            be able to reach with the mouse. Contents are drawn per connector. -->
       <div id="usage-pop" class="usage-pop hidden" role="dialog"></div>
-      <div id="progress" class="progress" role="progressbar" aria-hidden="true" aria-valuemin="0" aria-valuemax="100" data-i18n-aria-label="indexProgress.label"><div id="progress-fill" class="bar"></div></div>
+      <div id="progress" class="progress" role="status" aria-live="off" aria-hidden="true"><div class="bar" aria-hidden="true"></div></div>
 
       <!-- The repo owner announced that origin moved. Shown on every view so a teammate
            never stares at a broken git - they see where it went and reconnect on a click.

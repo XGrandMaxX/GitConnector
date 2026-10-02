@@ -89,8 +89,7 @@ async function invoke(channel, payload) {
     if (tracked) {
       const operation = activeOperations.get(id);
       activeOperations.delete(id);
-      const result = r?.ok ? r.data : r;
-      indexOperationProgress.finish(operation, !!r?.ok && result?.ok !== false);
+      indexOperationProgress.finish(operation);
       if (channel === 'git:stage' || channel === 'git:unstage') paintChangeActionLabels();
       if (activeOperations.size) paintOperationTime();
       else {

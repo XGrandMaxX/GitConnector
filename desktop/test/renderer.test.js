@@ -52,8 +52,9 @@ check('bulk Stage progress is bounded, localised and detached when the window cl
 check('the shared progress module loads before app and releases its slot when the window closes',
   HTML.indexOf('src="index-progress.js"') < HTML.indexOf('src="app.js"') &&
   HTML.includes('src="index-progress.js"') && APP.includes('indexOperationProgress.dispose()'));
-check('all busy wrappers share one accessible top rail and do not replace file panel headings',
-  (HTML.match(/role="progressbar"/g) || []).length === 1 && HTML.includes('id="progress-fill"') &&
+check('all busy wrappers use the original activity indicator, with no filling bar or replaced panel headings',
+  HTML.includes('id="progress" class="progress" role="status"') &&
+  !HTML.includes('role="progressbar"') && !HTML.includes('id="progress-fill"') &&
   !HTML.includes('index-progress-unstaged') && !HTML.includes('index-progress-label-') &&
   !APP.includes("$('progress').classList.toggle('hidden'") && APP.includes('busyCount > 0'));
 check('header bulk actions have natural localized labels, always cover the full list, and expose their exact scope',
