@@ -14,6 +14,9 @@ const { execFile, spawn } = require('child_process');
 const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security');
 
 const fsp = fs.promises;
+const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
+  readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
+});
 
 function gitEnvironment(overrides = {}) {
   const env = { ...process.env, ...overrides };
@@ -318,6 +321,10 @@ function runGit(repo, args, {
         child.stdin.end(input);
       } catch { /* the process may already be gone */ }
       child.stdin.on('error', () => { /* EPIPE when git exits early */ });
+    } else if (!interactive && child.stdin) {
+      // Headless hooks/filters must see EOF, not an open pipe they can read forever.
+      child.stdin.on('error', () => {});
+      child.stdin.end();
     }
   });
 }
@@ -2576,7 +2583,8 @@ async function writeWorkingFile(repo, file, {
 async function runSelectedPathsMut(repo, args, files, opts = {}) {
   const selected = [...new Set(files.map(normalizeRepoRelative))];
   if (!selected.length) return { ok: true, code: 0, stdout: '', stderr: '' };
-  return runGitMut(repo, [...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
+  const policy = args[0] === 'add' ? await bulkWritePolicy.argsForStage(repo, selected.length) : [];
+  return runGitMut(repo, [...policy, ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
     ...opts,
     input: selected.join(NUL) + NUL,
     env: {
@@ -2587,7 +2595,30 @@ async function runSelectedPathsMut(repo, args, files, opts = {}) {
   });
 }
 
-const stage = (repo, files, opts = {}) => runSelectedPathsMut(repo, ['add'], files, opts);
+async function stage(repo, files, opts = {}) {
+  const selected = [...new Set(files.map(normalizeRepoRelative))];
+  const result = await runSelectedPathsMut(repo, ['add'], selected, opts);
+  if (result.ok || result.aborted || result.timedOut ||
+      !/pathspec [^\r\n]*did not match any files/i.test(result.stderr || '')) return result;
+  // Unity/generators can remove untracked files after the UI painted its list.
+  // Reconcile only this failure; preserve tracked deletions and exact selection.
+  const current = await status(repo).catch(() => null);
+  if (!current) return { ...result, errorCode: 'GIT_STALE_SELECTION' };
+  const known = new Set([
+    ...current.staged.map(f => f.path), ...current.unstaged.map(f => f.path),
+    ...current.untracked, ...current.conflicted,
+  ]);
+  const kept = [], skipped = [];
+  for (const file of selected) {
+    const exists = known.has(file) || await fsp.lstat(path.join(repo, file)).then(
+      () => true, error => !['ENOENT', 'ENOTDIR'].includes(error.code));
+    (exists ? kept : skipped).push(file);
+  }
+  if (!skipped.length) return { ...result, errorCode: 'GIT_STALE_SELECTION' };
+  const retried = kept.length ? await runSelectedPathsMut(repo, ['add'], kept, opts)
+    : { ok: true, code: 0, stdout: '', stderr: '' };
+  return { ...retried, skipped, ...(retried.ok ? {} : { errorCode: 'GIT_STALE_SELECTION' }) };
+}
 
 /**
  * Take paths out of the index - including the half of a rename that has no row of its own.

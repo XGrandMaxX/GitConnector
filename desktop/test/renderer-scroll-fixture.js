@@ -53,6 +53,7 @@ const drive = String.raw`(async () => {
     invoke = async (channel, payload) => {
       if (payload && payload.repo === repo) {
         if (channel === 'repo:overview' || channel === 'repo:localOverview') return model;
+        if (channel === 'git:statusAndBranch') return {status: model.status, branch: model.branch};
         if (channel === 'git:stage' || channel === 'git:unstage') {
           const toStage = channel === 'git:stage';
           const from = toStage ? 'unstaged' : 'staged', to = toStage ? 'staged' : 'unstaged';

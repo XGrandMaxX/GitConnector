@@ -31,12 +31,14 @@ const repoB = process.platform === 'win32' ? 'd:/team/repo' : '/tmp/team/repo';
 
 const originals = {
   stage: gitSvc.stage,
+  commit: gitSvc.commit,
   unstage: gitSvc.unstage,
   recoverIndexLock: gitSvc.recoverIndexLock,
   runUserGit: gitSvc.runUserGit,
   statusAndBranch: gitSvc.statusAndBranch,
   hiddenList: hidden.list,
   lockMap: LockService.lockMap,
+  autoClaimChanges: LockService.autoClaimChanges,
   lockReceive: LockService.receive,
   lockIsInitialized: LockService.isInitialized,
   lockInit: LockService.init,
@@ -133,6 +135,37 @@ const originals = {
       partial.data.blocked.length === 1 && partial.data.blocked[0].path === 'held.cs');
 
     LockService.lockMap = async () => ({});
+    let stageCalledWithoutRegistry = false;
+    repoManager.repos.push({ path: repoA, name: 'background claim fixture' });
+    LockService.lockMap = async () => { throw new Error('registry read timed out'); };
+    gitSvc.stage = async () => { stageCalledWithoutRegistry = true; return { ok: true }; };
+    const unchecked = await invoke('git:stage', { repo: repoA, files: ['held.asset'] });
+    check('unavailable coordination cannot silently bypass a teammate lock',
+      unchecked.data.ok === false && unchecked.data.errorCode === 'COORDINATION_UNAVAILABLE' &&
+      unchecked.data.staged === 0 && !stageCalledWithoutRegistry);
+    const uncheckedHunk = await invoke('git:apply', {repo: repoA, patch: '+++ b/held.asset\n', reverse: false});
+    const uncheckedLines = await invoke('git:applyLines', {repo: repoA, file: 'held.asset', diff: '', selections: [], reverse: false});
+    check('hunk and selected-line Stage also fail closed on unreadable coordination',
+      uncheckedHunk.data.errorCode === 'COORDINATION_UNAVAILABLE' && uncheckedLines.data.errorCode === 'COORDINATION_UNAVAILABLE');
+    LockService.lockMap = async () => ({});
+    gitSvc.stage = async () => ({ ok: true, skipped: ['vanished.meta'] });
+    const reconciled = await invoke('git:stage', { repo: repoA, files: ['live.asset', 'vanished.meta'] });
+    check('vanished paths are excluded from the successful Stage count', reconciled.data.staged === 1);
+    let finishAutoClaim;
+    LockService.autoClaimChanges = async () => new Promise(resolve => { finishAutoClaim = resolve; });
+    const backgroundClaim = invoke('lock:autoClaim', { repo: repoA, changedPaths: ['live.asset'] });
+    await tick();
+    let indexEntered = 0;
+    gitSvc.stage = async () => { indexEntered++; return { ok: true }; };
+    gitSvc.commit = async () => { indexEntered++; return { ok: true }; };
+    const quickStage = invoke('git:stage', { repo: repoA, files: ['live.asset'] });
+    const quickCommit = invoke('git:commit', { repo: repoA, message: 'fixture commit' });
+    await tick(); await tick();
+    check('Stage and Commit do not queue behind background network auto-claims', indexEntered === 2);
+    check('background registry writes still block unsafe updater shutdown', reserveMutationShutdown() === null);
+    finishAutoClaim({ ok: true });
+    await Promise.all([backgroundClaim, quickStage, quickCommit]);
+    check('both mutation lanes release their activity counters', mutationsInFlight() === 0);
     gitSvc.unstage = async () => ({ ...fatal });
     const failedUnstage = await invoke('git:unstage', { repo: 'D:/repo', files: ['a.cs'] });
     check('Unstage transports the same structured lock failure',
@@ -321,12 +354,14 @@ const originals = {
       releaseMutationShutdown(reservation) === true && !mutationShutdownReserved());
   } finally {
     gitSvc.stage = originals.stage;
+    gitSvc.commit = originals.commit;
     gitSvc.unstage = originals.unstage;
     gitSvc.recoverIndexLock = originals.recoverIndexLock;
     gitSvc.runUserGit = originals.runUserGit;
     gitSvc.statusAndBranch = originals.statusAndBranch;
     hidden.list = originals.hiddenList;
     LockService.lockMap = originals.lockMap;
+    LockService.autoClaimChanges = originals.autoClaimChanges;
     LockService.receive = originals.lockReceive;
     LockService.isInitialized = originals.lockIsInitialized;
     LockService.init = originals.lockInit;

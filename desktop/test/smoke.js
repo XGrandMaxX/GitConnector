@@ -25,6 +25,7 @@ const DESKTOP = path.join(__dirname, '..');
 const STAGE = path.join(DESKTOP, 'build', 'stage', 'src', 'renderer');
 const SRC = path.join(DESKTOP, 'src', 'renderer');
 const scrollFixture = require('./renderer-scroll-fixture');
+const bulkFixture = require('./renderer-bulk-fixture');
 const toastFixture = require('./renderer-toast-fixture');
 
 // ---------------------------------------------------------------------------
@@ -254,6 +255,7 @@ contextBridge.exposeInMainWorld('probe', {
   indexLockRecoveryCalls: () => indexLockRecoveryCalls.slice(),
   resetIndexLockRecovery: () => { indexLockRecoveryCalls = []; },
   setLocalOverview: (result) => { CANNED['repo:localOverview'] = result; },
+  setStatusAndBranch: (result) => { CANNED['git:statusAndBranch'] = result; },
   setFullFile: (d) => { CANNED['git:fullFile'] = d; },
   // window.api is an immutable contextBridge proxy, so a test cannot spy on it - the stub
   // records what it needs and hands it back through here.
@@ -1394,6 +1396,7 @@ const DRIVE_FOCUS = `(async () => {
   };
   window.probe.setLocalOverview(null);
   picked.unstaged.add('Assets/Scripts/Boot.cs');
+  window.probe.setStatusAndBranch({ status: state.overview.status, branch: {branch: 'dev'} });
   var stageNoMove = await runStageFiles(['Assets/Scripts/Boot.cs']);
   seen.stageSuccessNeedsFreshStatus = stageNoMove === false && picked.unstaged.has('Assets/Scripts/Boot.cs');
   var noMoveCard = document.querySelector('#toast-stack .toast:last-child');
@@ -1402,13 +1405,20 @@ const DRIVE_FOCUS = `(async () => {
   window.probe.setLocalOverview({ status: {
     staged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], unstaged: [], untracked: [], conflicted: [],
   } });
+  window.probe.setStatusAndBranch({ status: {
+    staged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], unstaged: [], untracked: [], conflicted: [],
+  }, branch: {branch: 'dev'} });
   var stageConfirmed = await runStageFiles(['Assets/Scripts/Boot.cs']);
   window.probe.setLocalOverview({ status: {
     staged: [], unstaged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], untracked: [], conflicted: [],
   } });
+  window.probe.setStatusAndBranch({ status: {
+    staged: [], unstaged: [{ path: 'Assets/Scripts/Boot.cs', code: 'M' }], untracked: [], conflicted: [],
+  }, branch: {branch: 'dev'} });
   var unstageConfirmed = await runUnstageFiles(['Assets/Scripts/Boot.cs']);
   seen.stageMovesConfirmedByStatus = stageConfirmed === true && unstageConfirmed === true;
   window.probe.setLocalOverview(null);
+  window.probe.setStatusAndBranch(null);
   clearPicked();
   state.overview.status = {
     staged: [], conflicted: [], untracked: [],
@@ -2461,7 +2471,7 @@ app.whenReady().then(async () => {
 
   const w = new BrowserWindow({
     width: 1280, height: 800, show: false,
-    webPreferences: { preload: preloadFile, contextIsolation: true, nodeIntegration: false, sandbox: false },
+    webPreferences: { preload: preloadFile, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
   });
 
   const consoleErrors = [];
@@ -2551,6 +2561,7 @@ app.whenReady().then(async () => {
 
   if (process.env.GC_RENDERER_AUDIT_ONLY === '1') {
     try {
+      bulkFixture.verify(check, await executeRenderer(bulkFixture.drive));
       const audit = await executeRenderer(DRIVE_AUDIT);
       checkRendererAudit(audit);
       console.log('RENDERER_AUDIT ' + JSON.stringify(audit));
@@ -3317,6 +3328,7 @@ app.whenReady().then(async () => {
     (out.settingsCellSpill || 0) + ' control(s) past their own cell');
 
   check('no uncaught errors in the renderer', (out.errors || []).length === 0, JSON.stringify(out.errors));
+  bulkFixture.verify(check, await executeRenderer(bulkFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

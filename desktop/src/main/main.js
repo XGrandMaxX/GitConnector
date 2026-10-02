@@ -17,6 +17,7 @@ const {
 const { LockService, dispose: disposeLockWorkers } = require('./lock-service');
 const gitSvc = require('./git-service');
 const repoAccess = require('./repo-access');
+const { createCoordinationPushTracker } = require('./coordination-publish-state');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
@@ -398,17 +399,12 @@ function noteNetResult(repo, r) {
  * Said once per repository per run, not once per poll: a warning repeated every eight
  * seconds is one people learn to click away.
  */
-const pushRefused = new Set();
+const pushRefused = createCoordinationPushTracker();
 function notePushRefused(repo, r) {
-  const p = r && r.pushed;
-  const refused = p && p.ok === false && (p.reason === 'rejected' || p.reason === 'exhausted-retries');
-  if (!refused) { pushRefused.delete(repo); return; }
-  if (pushRefused.has(repo)) return;
-  pushRefused.add(repo);
-  const detail = String((p && p.detail) || '');
-  const protectedBranch = /protected branch|pre-receive hook declined/i.test(detail);
+  const notice = pushRefused.note(repo, r);
+  if (!notice) return;
   if (win && !win.isDestroyed()) {
-    win.webContents.send('coord:pushRefused', { repo, protectedBranch, detail: detail.slice(0, 400) });
+    win.webContents.send('coord:pushRefused', notice);
   }
 }
 

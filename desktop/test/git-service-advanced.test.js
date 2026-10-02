@@ -135,7 +135,12 @@ async function testLargeDiffIsCappedBeforeIpc(repo) {
 
 async function testDeadlinesAndCancellation(repo) {
   let started = Date.now();
-  let result = await gitService.runGit(repo, ['hash-object', '--stdin'], { timeoutMs: 120 });
+  let result = await gitService.runGit(repo, ['hash-object', '--stdin'], {timeoutMs: 5000});
+  assert.strictEqual(result.ok, true, JSON.stringify(result));
+  assert.strictEqual(result.stdout, 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391', 'headless stdin must deliver EOF');
+  // Interactive stdin deliberately remains open; it still must obey its deadline.
+  started = Date.now();
+  result = await gitService.runGit(repo, ['hash-object', '--stdin'], { timeoutMs: 120, interactive: true });
   assert.strictEqual(result.ok, false);
   assert.strictEqual(result.timedOut, true, JSON.stringify(result));
   assert(Date.now() - started < 5000, 'runGit timeout did not stop promptly');
@@ -152,6 +157,7 @@ async function testDeadlinesAndCancellation(repo) {
 
   const controller = new AbortController();
   const pending = gitService.runGit(repo, ['hash-object', '--stdin'], {
+    interactive: true,
     timeoutMs: 5000,
     signal: controller.signal,
   });
@@ -182,7 +188,7 @@ async function testDeadlinesAndCancellation(repo) {
   result = await staleRaw;
   assert.strictEqual(result.aborted, true, JSON.stringify(result));
 
-  const mutation = gitService.runGit(repo, ['hash-object', '--stdin'], { timeoutMs: 120 });
+  const mutation = gitService.runGit(repo, ['hash-object', '--stdin'], { timeoutMs: 120, interactive: true });
   assert.strictEqual(gitService.cancelRepoReads(repo), 0);
   result = await mutation;
   assert.strictEqual(result.timedOut, true, JSON.stringify(result));
@@ -236,8 +242,7 @@ async function testIndexWriterPreemptsReads(repo) {
     fs.rmSync(lockPath, { force: true });
   }
 
-  const readAfterWriter = await gitService.runGit(repo, ['hash-object', '--stdin'], {
-    readOnly: true,
+  const readAfterWriter = await gitService.runGitRaw(repo, ['cat-file', '--batch'], {
     timeoutMs: 120,
   });
   assert.strictEqual(readAfterWriter.timedOut, true, JSON.stringify(readAfterWriter));

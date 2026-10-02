@@ -31,7 +31,7 @@ if (!process.versions.electron) {
   try {
     const result = cp.spawnSync(require('electron'), ['--disable-gpu', __filename, '--autostart'], {
       cwd: path.resolve(__dirname, '..'), env, windowsHide: true,
-      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 60000,
+      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 180000,
     });
     // Chromium diagnostics can be noisy on CI. Retain the meaningful smoke report and
     // only a short diagnostic tail on failure, never an unbounded renderer console.
@@ -42,7 +42,8 @@ if (!process.versions.electron) {
   } finally {
     const resolved = path.resolve(temporary);
     assert(resolved.startsWith(scratch + path.sep));
-    fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+    try { fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }); }
+    catch (error) { console.error(`main smoke: fixture retained after cleanup failure (${error.code})`); status = 1; }
   }
   process.exit(status);
 }
@@ -77,6 +78,10 @@ function git(args) {
 git(['init', '-q', '-b', 'main']);
 git(['config', 'user.name', 'Main Smoke']);
 git(['config', 'user.email', 'main-smoke@example.invalid']);
+// Match the Git for Windows installer's filesystem cache while keeping system
+// credentials and hooks isolated. Disabling the whole system config otherwise
+// accidentally measures a deliberately uncached Git, not the installed app.
+if (process.platform === 'win32') git(['config', 'core.fscache', 'true']);
 fs.writeFileSync(path.join(repo, 'script.cs'), 'class Fixture {}\n');
 git(['add', '--', 'script.cs']);
 git(['commit', '-qm', 'fixture base']);
@@ -183,6 +188,70 @@ Module._load = originalLoad;
   check(bulkUnstage.ok && bulkUnstage.data.ok, 'large real IPC Unstage failed');
   check(git(['diff', '--cached', '--name-only']) === '', 'large Unstage left files in the index');
   check(fs.readFileSync(path.join(repo, bulkFiles[1]), 'utf8') === 'bulk fixture\n', 'large Unstage changed a working .meta file');
+  // Match the field report: 525 Unity files / ~147,000 YAML lines, real Stage and
+  // Commit through the actual renderer, preload, IPC and installed pre-commit hook.
+  const unityFolder = 'Assets/Project/Materials';
+  fs.mkdirSync(path.join(repo, unityFolder), { recursive: true });
+  const extensions = ['mat', 'asset', 'prefab', 'unity', 'meta'];
+  const unityFiles = Array.from({ length: 525 }, (_, i) => `${unityFolder}/Stone_${i}.${extensions[i % extensions.length]}`);
+  for (const [i, file] of unityFiles.entries()) {
+    fs.writeFileSync(path.join(repo, file), '%YAML 1.1\n' +
+      Array.from({ length: 280 }, (_, n) => `  m_Value_${n}: {x: ${i}, y: ${n}, z: 1}`).join('\n') + '\n');
+  }
+  const hook = fs.readFileSync(path.resolve(__dirname, '../../scripts/hooks/pre-commit'), 'utf8');
+  fs.writeFileSync(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\nread -r input || true\n' + hook.replace(/^#![^\n]*\n/, ''), { mode: 0o755 });
+  const unitySnapshot = await invoke('git:statusAndBranch', { repo });
+  const backendTimings = [];
+  const backendWrappers = [
+    [require(path.join(path.dirname(mainFile), 'git-service')), 'stage'],
+    [require(path.join(path.dirname(mainFile), 'lock-service')).LockService, 'lockMap'],
+    [require(path.join(path.dirname(mainFile), 'hidden')), 'list'],
+  ].map(([object, key]) => {
+    const original = object[key];
+    object[key] = async (...args) => {
+      const started = performance.now();
+      try {
+        if (key === 'stage' && process.env.GC_MAIN_SMOKE_PROFILE) {
+          const result = await original(args[0], args[1], {env: {GIT_TRACE_PERFORMANCE: '1'}});
+          console.log('main smoke: stage Git profile ' + String(result.stderr || '').split(/\r?\n/).filter(line => /performance:/.test(line)).slice(-10).join(' | '));
+          return result;
+        }
+        return await original(...args);
+      }
+      finally { backendTimings.push({key, ms: Math.round(performance.now() - started)}); }
+    };
+    return () => { object[key] = original; };
+  });
+  const unityResult = await evaluate(`(async () => {
+    state.repo = ${JSON.stringify(repo)};
+    state.view = 'changes'; state.selected = null;
+    state.overview = { ...${JSON.stringify(unitySnapshot.data)}, locks: {}, coordination: { initialized: false } };
+    cacheModel(state.repo, {overview: state.overview});
+    renderChanges();
+    const originalInvoke = invoke, timings = [];
+    invoke = async (channel, payload) => {
+      const started = performance.now();
+      try { return await originalInvoke(channel, payload); }
+      finally { timings.push({channel, ms: Math.round(performance.now() - started)}); }
+    };
+    try {
+    const start = performance.now();
+    const staged = await runStageFiles(${JSON.stringify(unityFiles)});
+    const stageMs = Math.round(performance.now() - start);
+    const stagedCount = state.overview.status.staged.length;
+    $('commit-subject').value = 'Unity bulk fixture'; $('commit-msg').value = '';
+    const commitStarted = performance.now();
+    await doCommit();
+    return { staged, stageMs, stagedCount, commitMs: Math.round(performance.now()-commitStarted), remaining: state.overview.status.staged.length, timings };
+    } finally { invoke = originalInvoke; }
+  })()`);
+  check(unityResult.staged && unityResult.stagedCount === 525, '525-file Unity Stage was not confirmed in the real renderer');
+  check(unityResult.remaining === 0 && git(['log', '-1', '--format=%s']) === 'Unity bulk fixture', '525-file Unity Commit did not finish/update the renderer');
+  check(git(['show', '--format=', '--name-only', '-z', 'HEAD']).split('\0').filter(Boolean).length === 525, 'Unity commit changed files outside the explicit selection');
+  console.log(`main smoke: 525 Unity files / 147000 lines; Stage+UI ${unityResult.stageMs} ms; Commit+UI ${unityResult.commitMs} ms; hook stdin EOF verified`);
+  console.log(`main smoke: bulk operation timings ${JSON.stringify(unityResult.timings.filter(entry => entry.ms > 50).slice(0, 12))}`);
+  backendWrappers.forEach(restore => restore());
+  console.log(`main smoke: bulk backend timings ${JSON.stringify(backendTimings.slice(0, 12))}`);
   check(!(await invoke('git:statusAndBranch', {})).ok, 'omitted repository gained workspace access');
   check(!(await invoke('git:statusAndBranch', { repo: temporary })).ok, 'unregistered repository gained access');
   const unsafe = await invoke('git:run', { repo, argv: ['-c', 'alias.bad=!echo unsafe', 'bad'] });

@@ -26,6 +26,80 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.12
+
+<!-- short
+- **Stage/Unstage feedback no longer waits for slow background coordination.**
+- **Missing generated files no longer break the whole selection; headless commit hooks receive EOF.**
+- **Large Unity diffs render progressively, with resource cleanup and clearer diagnostics.**
+-->
+
+<!-- short-ru
+- **Stage/Unstage не ждёт медленное фоновое обновление интерфейса.**
+- **Исчезнувшие файлы не ломают весь выбор; устранено ожидание ввода в фоновом Git.**
+- **Большие Unity-diff рисуются порциями; улучшены очистка памяти и диагностика.**
+-->
+
+<!-- ru
+- ⚡ **Stage, Unstage и Commit не стоят в очереди за фоновым автоматическим захватом.**
+  Операции индекса отделены от сетевой координации. После Stage/Unstage результат
+  подтверждается быстрым локальным статусом, не дожидаясь уже запущенного обзора
+  замков. Запоздавший ответ обзора не может вернуть старые файлы или стереть ветки.
+  Для массового Stage на подтверждённых локальных NTFS/ReFS объекты Git
+  сбрасываются на диск пакетом с сохранением надёжности fsync. Явные настройки
+  пользователя не меняются; неизвестные и сетевые диски используют прежний режим.
+
+- **Исчезнувшие с диска файлы не срывают весь Stage.** После ошибки устаревшего
+  пути выбор сверяется с Git и повторяется один раз без исчезнувших файлов.
+  Отслеживаемые удаления остаются в выборе; другие файлы не добавляются.
+  Пропущенные пути не учитываются как успешно добавленные.
+
+- **Фоновый Git не оставляет открытый ввод для хуков.** Неинтерактивные команды
+  получают конец входного потока, чтобы хук, ожидающий ввод, не держал Commit
+  бесконечно. Проверены настоящий Commit и обновление интерфейса на 525 Unity-файлах.
+  Проверки хуков, таймауты и безопасное завершение процессов сохраняются.
+
+- ⚡ **Большие Unity-diff отрисовываются небольшими порциями.** Интерфейс получает
+  время для ввода и действий между порциями; сохраняются подсветка, номера строк
+  и выбор строк для Stage. Закрытие или замена файла отменяет незавершённую работу
+  и освобождает ссылки на старую панель. Добавлена подсветка материалов и анимаций.
+
+- **Понятная диагностика координации и скорости на русском и английском.** Ошибка
+  входа больше не описывается как запрет ветки: предлагается выполнить Fetch и
+  проверить авторизацию. Повторные одинаковые предупреждения не засоряют журнал;
+  паузы интерфейса обозначаются как диагностика, а не ошибка Git. Если реестр
+  замков недоступен, Stage файлов, блоков и строк не обходит защиту коллег.
+-->
+
+- ⚡ **Stage, Unstage and Commit no longer queue behind background auto-claims.**
+  Index operations use a separate lane from network coordination. Stage/Unstage
+  feedback uses a fresh local Git snapshot instead of joining an in-flight lock
+  overview. Late overview replies cannot restore old files or erase branch state.
+  Bulk Stage batches Git object flushes on confirmed local NTFS/ReFS volumes
+  while preserving fsync durability. Explicit user policies remain unchanged;
+  unknown and network filesystems retain the existing write mode.
+
+- **Vanished generated files do not break the entire Stage selection.** A stale
+  path failure reconciles the exact selection and retries once without vanished
+  files. Tracked deletions remain selected; unrelated files stay untouched and
+  skipped paths are not counted as successfully staged.
+
+- **Headless Git closes stdin for hooks.** Noninteractive commands deliver EOF,
+  preventing a hook waiting for input from holding Commit indefinitely. Real
+  Commit and renderer feedback are tested with 525 Unity files. Hook checks,
+  timeouts and safe process termination remain enabled.
+
+- ⚡ **Large Unity diffs render in small batches.** Input can be handled between
+  batches without changing syntax colors, line numbers or selected-line Stage.
+  Replacing or closing a preview cancels pending work and releases the old pane.
+  Materials and animation files now use the data syntax colors too.
+
+- **Clearer coordination and performance diagnostics in both languages.** Auth
+  failures no longer masquerade as protected-branch failures, and suggest Fetch
+  to check sign-in. Repeated identical warnings are deduplicated; UI pauses are
+  diagnostics, not failed Git commands. Unreadable lock registries fail closed
+  for file, hunk and selected-line Stage instead of bypassing teammate protection.
+
 ## 0.36.11
 
 <!-- short

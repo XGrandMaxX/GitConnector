@@ -9,7 +9,7 @@ const path = require('path');
 const allTests = [
   'usage-service', 'agent-setup', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
-  'git-service-advanced', 'bulk-index', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
+  'git-service-advanced', 'bulk-index', 'git-bulk-write', 'coordination-publish-state', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
   'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
   'subject-search', 'renderer', 'update-integrity', 'updater-reservation', 'updater-lazy', 'updater-bundle',
   'renderer-lifecycle', 'release-manifest', 'third-party-notices', 'worker-cache', 'build-compatibility', 'obfuscation',

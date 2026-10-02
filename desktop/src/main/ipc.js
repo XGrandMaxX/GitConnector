@@ -67,6 +67,11 @@ async function hiddenSet(repo) {
   try { return new Set(await hidden.list(repo, gitSvc.out)); } catch { return new Set(); }
 }
 
+function coordinationCheckFailure() {
+  return {ok: false, staged: 0, errorCode: 'COORDINATION_UNAVAILABLE',
+    error: 'Local coordination could not be checked. Retry Stage after the registry becomes available.'};
+}
+
 /**
  * The working-tree status with hidden files taken out.
  *
@@ -165,6 +170,9 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   // repository keeps index/ref mutations ordered where they can collide and lets unrelated
   // repositories make progress independently.
   const repoGates = new Map();
+  // Background auto-claims write only registry metadata, never the working index.
+  // Both lanes still participate in the updater's atomic shutdown reservation.
+  const coordinationGates = new Map();
   const repoGateKey = (value) => {
     let resolved;
     try { resolved = value ? path.resolve(value) : '__app__'; }
@@ -174,7 +182,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     // index and therefore must still be one mutation queue.
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   };
-  const enqueueMutation = (payload, fn) => {
+  const enqueueMutation = (payload, fn, gates = repoGates) => {
       if (shutdownReservation) {
         return Promise.reject(new Error('the application is restarting for an update'));
       }
@@ -185,17 +193,20 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
           .then(() => fn(payload))
           .finally(() => { inFlight--; });
       };
-      const before = repoGates.get(repo) || Promise.resolve();
+      const before = gates.get(repo) || Promise.resolve();
       const current = before.then(run, run); // a rejection must not wedge the queue
-      repoGates.set(repo, current);
+      gates.set(repo, current);
       current.finally(() => {
         // Do not delete a newer operation that joined while this one was running.
-        if (repoGates.get(repo) === current) repoGates.delete(repo);
+        if (gates.get(repo) === current) gates.delete(repo);
       }).catch(() => {}); // cleanup's derived Promise must not become unhandled
       return current;
   };
   const handleMut = (channel, fn) => {
     handle(channel, (payload) => enqueueMutation(payload, fn));
+  };
+  const handleCoordinationMut = (channel, fn) => {
+    handle(channel, (payload) => enqueueMutation(payload, fn, coordinationGates));
   };
 
   /**
@@ -518,10 +529,13 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     // path that would otherwise sweep one back in without anybody choosing it.
     // These checks are independent. Running them serially made every Stage pay both costs,
     // which is particularly visible on Windows where each helper can start git.exe.
-    const [lockMap, hide] = await Promise.all([
-      LockService.lockMap(repo).catch(() => ({})),
-      hiddenSet(repo),
-    ]);
+    let lockMap, hide;
+    try {
+      [lockMap, hide] = await Promise.all([LockService.lockMap(repo), hiddenSet(repo)]);
+    } catch {
+      // An unreadable registry is not proof that teammates released every file.
+      return coordinationCheckFailure();
+    }
     const map = lockMap || {};
     const held = (f) => (map[f] && map[f].state === 'busy') || hide.has(f);
     const blocked = list.filter(held);
@@ -542,7 +556,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     return {
       ...result,
       ok: true,
-      staged: allowed.length,
+      staged: allowed.length - (Array.isArray(result.skipped) ? result.skipped.length : 0),
       blocked: blockedDetails,
     };
   });
@@ -681,7 +695,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
       const files = new Set();
       for (const m of String(patch || '').matchAll(/^\+\+\+ b\/(.+)$/gm)) files.add(m[1].trim());
       let map = {};
-      try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
+      try { map = (await LockService.lockMap(repo)) || {}; } catch { return coordinationCheckFailure(); }
       // Staging a hunk is staging. It reaches the index by a different door, so it needs the
       // same two guards - somebody else's lock, and our own hidden list.
       const hide = await hiddenSet(repo);
@@ -700,7 +714,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   handleMut('git:applyLines', async ({ repo, file, diff, selections, reverse }) => {
     if (!reverse) {
       let map = {};
-      try { map = (await LockService.lockMap(repo)) || {}; } catch { map = {}; }
+      try { map = (await LockService.lockMap(repo)) || {}; } catch { return coordinationCheckFailure(); }
       const hide = await hiddenSet(repo);
       const blocked = (map[file] && map[file].state === 'busy') || hide.has(file);
       if (blocked) {
@@ -724,7 +738,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   // reserved shutdown reopened the exact mid-write quit race the reservation exists for.
   handleMut('lock:init', ({ repo, opts }) => LockService.init(repo, opts));
   handleMut('lock:claim', ({ repo, files, note, full }) => LockService.claim(repo, files, note, { full: full === true }));
-  handleMut('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
+  handleCoordinationMut('lock:autoClaim', ({ repo, changedPaths }) => LockService.autoClaimChanges(repo, changedPaths));
   handleMut('lock:release', ({ repo, files }) => LockService.release(repo, files));
   handleMut('lock:enqueue', async ({ repo, files, note }) => {
     await ensureCoordinationInitialized(repo);

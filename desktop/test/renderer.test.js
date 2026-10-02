@@ -143,11 +143,11 @@ check('opening commit search deepens the local window without slowing ordinary h
   /wantedLimit = commitSearch\.open \? 2000 : 300/.test(APP) &&
   /loadHistoryInner\(wantedLimit\)/.test(APP));
 check('Stage / Unstage move feedback survives the list refresh',
-  /runStageFiles[\s\S]{0,1800}?refreshActive[\s\S]{0,1000}?queueStageMoveHighlight\(true,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
-  /runUnstageFiles[\s\S]{0,1500}?refreshActive[\s\S]{0,900}?queueStageMoveHighlight\(false,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
+  /runStageFiles[\s\S]{0,1800}?refreshGitAfterCommit[\s\S]{0,1200}?queueStageMoveHighlight\(true,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
+  /runUnstageFiles[\s\S]{0,1500}?refreshGitAfterCommit[\s\S]{0,900}?queueStageMoveHighlight\(false,[\s\S]{0,180}?paintPendingStageMoveHighlights/.test(APP) &&
   /paintPendingStageMoveHighlights\(\);/.test(APP));
-check('Stage / Unstage uses the status-only refresh path',
-  (APP.match(/statusOnly:\s*true/g) || []).length >= 4 &&
+check('Stage / Unstage confirms the real status without joining the coordination refresh queue',
+  (APP.match(/await refreshGitAfterCommit\(repo\)/g) || []).length >= 3 &&
   /repo:localOverview[\s\S]{0,180}?statusOnly/.test(APP));
 check('move feedback does not force layout or animate an unbounded bulk operation',
   !/\.scrollIntoView\s*\(/.test(APP) &&

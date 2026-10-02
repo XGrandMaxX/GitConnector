@@ -1,0 +1,16 @@
+'use strict';
+const assert = require('assert');
+const { createCoordinationPushTracker } = require('../src/main/coordination-publish-state');
+const tracker = createCoordinationPushTracker(3);
+const denied = detail => ({ pushed: { ok: false, reason: 'rejected', detail } });
+const auth = denied('fatal: Cannot prompt because terminal prompts have been disabled.');
+assert.strictEqual(tracker.note('repo', auth).authRequired, true);
+assert.strictEqual(tracker.note('repo', { pushed: { ok: true, skipped: true } }), null);
+assert.strictEqual(tracker.note('repo', {}), null);
+assert.strictEqual(tracker.note('repo', auth), null);
+assert.strictEqual(tracker.note('repo', { pushed: { ok: true } }), null);
+assert.strictEqual(tracker.note('repo', auth).authRequired, true);
+assert.strictEqual(tracker.note('repo', denied('protected branch pre-receive hook declined')).protectedBranch, true);
+for (let i = 0; i < 10; i++) tracker.note('repo-' + i, auth);
+assert.strictEqual(tracker.size, 3);
+console.log('coordination publish state: 8 tests ok');

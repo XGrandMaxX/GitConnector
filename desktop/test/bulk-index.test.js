@@ -109,6 +109,17 @@ async function main() {
     check('empty operations spawn no Git processes', launches.length === count);
 
     // Retry must replay the same input without affecting unselected paths.
+    const missing = 'Assets/removed __pycache__/inspect.cpython-313.pyc';
+    const survived = 'new file.asset';
+    const withMissing = await gitService.stage(repo, [missing, survived, originals[2880]]);
+    check('a vanished untracked file does not abort surviving selections', withMissing.ok && withMissing.skipped.includes(missing));
+    check('tracked deletions are still staged during stale-selection recovery', names(repo, true).includes(originals[2880]));
+    check('stale-selection recovery never stages an unselected file', !names(repo, true).includes('unselected.txt'));
+    const beforeMissingOnly = names(repo, true);
+    const vanishedOnly = await gitService.stage(repo, [missing]);
+    check('an entirely vanished selection is a truthful no-op', vanishedOnly.ok && vanishedOnly.skipped.length === 1);
+    assert.deepStrictEqual(names(repo, true), beforeMissingOnly); passed++;
+    await gitService.unstage(repo, [survived, originals[2880]], { renameSources: [] });
     const lock = path.join(repo, '.git', 'index.lock');
     fs.writeFileSync(lock, 'fixture lock');
     let retry;

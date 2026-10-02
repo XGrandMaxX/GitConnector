@@ -51,6 +51,12 @@ function isIndexLockError(data) {
 
 /** A short, translated recovery path instead of Git's multi-line fatal paragraph. */
 function gitFailureNotice(data) {
+  if (data && data.errorCode === 'COORDINATION_UNAVAILABLE') {
+    return { key: 'git.coordinationUnavailable', params: null, text: t('git.coordinationUnavailable') };
+  }
+  if (data && data.errorCode === 'GIT_STALE_SELECTION') {
+    return { key: 'git.staleSelection', params: null, text: t('git.staleSelection') };
+  }
   if (isIndexLockError(data)) {
     const canOfferCleanup = data && data.cleanupEligible === true &&
       typeof data.lockToken === 'string' && !!data.lockToken;
@@ -1089,6 +1095,7 @@ async function reorderTabs(from, to) {
   await loadRepos();
 }
 function resetToEmpty() {
+  for (const container of progressiveDiffRenders.keys()) cancelProgressiveDiff(container);
   cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
   state.repo = null;
@@ -3028,16 +3035,29 @@ function showTipFor(el) {
 function wireStallWatch() {
   if (typeof PerformanceObserver === 'undefined') return;
   try {
+    let timer = null, count = 0, longest = 0;
+    const report = () => {
+      timer = null;
+      if (!count) return;
+      const line = t('perf.uiStall', {ms: Math.round(longest), n: count});
+      count = 0; longest = 0;
+      console.warn('[stall] ' + line);
+      // A performance diagnostic is not a failed Git command. Coalesce bursts
+      // without growing the console for every long task in a large preview.
+      try { termWrite('· ' + line, 'out'); } catch { /* console not ready */ }
+    };
     const obs = new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         if (e.duration < 250) continue;
-        const line = `UI blocked for ${Math.round(e.duration)}ms`;
-        console.warn('[stall] ' + line);
-        // Into the git console too, where it is visible without opening devtools.
-        try { termWrite('· ' + line + ' - if typing felt stuck just now, this is why', 'err'); } catch { /* console not ready */ }
+        count++; longest = Math.max(longest, e.duration);
       }
+      if (count && timer === null) timer = setTimeout(report, 4000);
     });
     obs.observe({ entryTypes: ['longtask'] });
+    window.addEventListener('pagehide', () => {
+      obs.disconnect(); clearTimeout(timer); timer = null;
+      count = 0; longest = 0;
+    }, {once: true});
   } catch { /* not supported here */ }
 }
 
@@ -3725,11 +3745,14 @@ async function runStageFiles(files, targetRepo = state.repo) {
   const beforeStatus = ((state.overview || {}).status) || {};
   const beforeSource = stageSourcePathSet(beforeStatus);
   let res;
+  overviewFreshness++;
   try {
     res = await invoke('git:stage', { repo, files: requested });
   } catch {
     // invoke() already showed a transport/main-process error. Keep the selection intact.
     return false;
+  } finally {
+    overviewFreshness++;
   }
   if (!res || res.ok === false) {
     showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runStageFiles(files, repo))), { repo });
@@ -3737,7 +3760,7 @@ async function runStageFiles(files, targetRepo = state.repo) {
   }
   if (state.repo !== repo) return Number(res.staged) > 0;
   const blocked = reportStageBlocked(res);
-  const refreshed = await refreshActive({ claim: false, statusOnly: true, waitForResult: true });
+  const refreshed = await refreshGitAfterCommit(repo);
   // The command was already sent to the captured repository. If the user changed tabs
   // while Git was waiting for index.lock, never clear or repaint the new repository.
   if (state.repo !== repo) return Number(res.staged) > 0;
@@ -3747,6 +3770,7 @@ async function runStageFiles(files, targetRepo = state.repo) {
   const blockedPaths = new Set(((res && res.blocked) || []).map((item) => item.path));
   const moved = requested.filter((path) => beforeSource.has(path) && !blockedPaths.has(path) &&
     afterStaged.has(path) && !afterSource.has(path));
+  if (Array.isArray(res.skipped) && res.skipped.length) toast(t('stage.skippedMissing', { n: res.skipped.length }), 'warn');
   if (moved.length) {
     queueStageMoveHighlight(true, moved);
     paintPendingStageMoveHighlights();
@@ -3756,7 +3780,7 @@ async function runStageFiles(files, targetRepo = state.repo) {
     if (!fileEditorState.open) state.selected = null;
     toast(t('stage.done', { n: moved.length }), 'ok');
   }
-  else if (!blocked) toast(t('stage.noChanges'), 'warn');
+  else if (!blocked && !(res.skipped || []).length) toast(t('stage.noChanges'), 'warn');
   return moved.length > 0;
 }
 
@@ -3770,17 +3794,20 @@ async function runUnstageFiles(files, targetRepo = state.repo) {
   const beforeStaged = statusPathSet(beforeStatus.staged);
   const renameSources = stagedRenameSources(requested, beforeStatus);
   let res;
+  overviewFreshness++;
   try {
     res = await invoke('git:unstage', { repo, files: requested, renameSources });
   } catch {
     return false;
+  } finally {
+    overviewFreshness++;
   }
   if (!res || res.ok === false) {
     showGitFailure(res, () => retryInRepository(repo, () => withBusy(() => runUnstageFiles(requested, repo))), { repo });
     return false;
   }
   if (state.repo !== repo) return true;
-  const refreshed = await refreshActive({ claim: false, statusOnly: true, waitForResult: true });
+  const refreshed = await refreshGitAfterCommit(repo);
   if (state.repo !== repo) return true;
   const afterStatus = (refreshed && refreshed.status) || ((state.overview || {}).status) || {};
   const afterStaged = statusPathSet(afterStatus.staged);
@@ -3982,6 +4009,7 @@ function clearFilePreview() {
   previewSeq++;   // cancel any preview still reading from disk
   painted = null; // and drop the "this file is already shown" memo
   const pane = $('diff');
+  if (pane) cancelProgressiveDiff(pane);
   if (pane) pane.innerHTML = '';
   const head = $('diff-head');
   if (head) { head.textContent = ''; head.title = ''; }
@@ -5181,6 +5209,7 @@ function diffCodeTokens(line, lang, budget) {
 }
 /** File contents, NOT a diff: no +/- colouring, and honest wording when truncated. */
 function renderPlain(container, text) {
+  cancelProgressiveDiff(container);
   container.innerHTML = '';
   const { lines, omitted } = previewLines(text);
   const frag = document.createDocumentFragment();
@@ -5277,7 +5306,7 @@ const KEYWORDS = new Set((
 function langOf(file) {
   const ext = String(file || '').toLowerCase().split('.').pop();
   if (['cs', 'js', 'ts', 'tsx', 'jsx', 'java', 'cpp', 'c', 'h', 'hpp', 'shader', 'hlsl', 'glsl', 'go', 'rs'].includes(ext)) return 'c';
-  if (['json', 'asset', 'unity', 'prefab', 'meta', 'yaml', 'yml'].includes(ext)) return 'data';
+  if (['json', 'asset', 'unity', 'prefab', 'meta', 'mat', 'anim', 'controller', 'overridecontroller', 'yaml', 'yml'].includes(ext)) return 'data';
   return '';
 }
 
@@ -5684,13 +5713,32 @@ async function navigateEditorSymbol(event) {
   });
 }
 
+const progressiveDiffRenders = new Map();
+const DIFF_BATCH_LINES = 120;
+const DIFF_BATCH_MS = 6;
+function cancelProgressiveDiff(container) {
+  const job = progressiveDiffRenders.get(container);
+  if (!job) return;
+  if (job.timer) clearTimeout(job.timer);
+  progressiveDiffRenders.delete(container);
+}
+window.addEventListener('pagehide', () => {
+  for (const container of progressiveDiffRenders.keys()) cancelProgressiveDiff(container);
+});
+
 function renderDiff(container, text, hunkAction, claim) {
+  // Removed panes and superseded selections must not remain in the registry
+  // while a hidden/background window has its animation frames throttled.
+  for (const [pane, job] of progressiveDiffRenders) {
+    if (!pane.isConnected || job.repo !== state.repo || job.selection !== fileSelectionSeq) cancelProgressiveDiff(pane);
+  }
+  cancelProgressiveDiff(container);
   if (container === $('diff')) configureDiffLineSelection(hunkAction && hunkAction.lineSelection);
   container.innerHTML = '';
   if (!text) { container.innerHTML = '<span class="ln meta">(no changes)</span>'; return; }
   const held = claimMatcher(claim);
   let clashes = 0;
-  const frag = document.createDocumentFragment();
+  let frag;
   let hunkIdx = -1;
   let hunkBodyIdx = -1;
   // One <span> per line with no ceiling: a regenerated Unity scene or a vendored bundle
@@ -5704,12 +5752,22 @@ function renderDiff(container, text, hunkAction, claim) {
   let oldNo = 0;
   let newNo = 0;
   let widest = 0;
+  let claimOld = 0, claimNew = 0, totalClashes = 0;
   for (const l of lines) {
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?/.exec(l);
     if (m) {
       widest = Math.max(widest,
         Number(m[1]) + Number(m[2] || 1), Number(m[3]) + Number(m[4] || 1));
+      claimOld = Number(m[1]); claimNew = Number(m[3]);
+      continue;
     }
+    if (!held) continue;
+    const meta = /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(l);
+    let oldLine = null;
+    if (!meta && l.startsWith('+')) claimNew++;
+    else if (!meta && l.startsWith('-')) oldLine = claimOld++;
+    else if (!meta && (claimOld || claimNew)) { oldLine = claimOld++; claimNew++; }
+    if (!meta && /^[+-]/.test(l) && held(oldLine == null ? claimOld : oldLine)) totalClashes++;
   }
   const gutter = Math.max(2, String(Math.max(1, widest)).length);
   container.style.setProperty('--gut', gutter + 'ch');
@@ -5726,81 +5784,106 @@ function renderDiff(container, text, hunkAction, claim) {
     i.textContent = v == null ? '' : String(v);
     return i;
   };
-  for (const line of lines) {
-    const span = document.createElement('span');
-    let cls = 'ln';
-    let o = null;
-    let n = null;
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/.exec(line);
-    if (hunk) {
-      cls += ' hunk';
-      hunkIdx++;
-      hunkBodyIdx = -1;
-      oldNo = Number(hunk[1]);
-      newNo = Number(hunk[2]);
+  const progressive = container.isConnected && lines.length > DIFF_BATCH_LINES;
+  const job = { timer: 0, repo: state.repo, selection: fileSelectionSeq };
+  let at = 0;
+  if (progressive) progressiveDiffRenders.set(container, job);
+  const paintBatch = () => {
+    if (progressive && (progressiveDiffRenders.get(container) !== job || !container.isConnected ||
+        job.repo !== state.repo || job.selection !== fileSelectionSeq)) {
+      if (progressiveDiffRenders.get(container) === job) cancelProgressiveDiff(container);
+      return;
+    }
+    job.timer = 0;
+    frag = document.createDocumentFragment();
+    const batchStarted = performance.now();
+    let paintedLines = 0;
+    while (at < lines.length && (!progressive || (paintedLines < DIFF_BATCH_LINES &&
+        (!paintedLines || performance.now() - batchStarted < DIFF_BATCH_MS)))) {
+      const line = lines[at++];
+      paintedLines++;
+      const span = document.createElement('span');
+      let cls = 'ln';
+      let o = null;
+      let n = null;
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/.exec(line);
+      if (hunk) {
+        cls += ' hunk';
+        hunkIdx++;
+        hunkBodyIdx = -1;
+        oldNo = Number(hunk[1]);
+        newNo = Number(hunk[2]);
+        span.className = cls;
+        span.appendChild(num('lno', null));
+        span.appendChild(num('lnn', null));
+        const body = document.createElement('span');
+        body.className = 'lc';
+        body.textContent = line + (hunkAction ? '  ' : '');
+        span.appendChild(body);
+        if (hunkAction) {
+          const btn = document.createElement('button');
+          btn.className = 'hunk-btn';
+          btn.textContent = hunkAction.label;
+          if (hunkAction.i18nKey) btn.dataset.i18n = hunkAction.i18nKey;
+          const idx = hunkIdx;
+          btn.onclick = (e) => { e.stopPropagation(); hunkAction.fn(idx); };
+          body.appendChild(btn);
+        }
+        frag.appendChild(span);
+        continue;
+      }
+      if (hunkIdx >= 0) hunkBodyIdx++;
+      const meta = /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(line);
+      if (!meta && line.startsWith('+')) { cls += ' add'; n = newNo++; }
+      else if (!meta && line.startsWith('-')) { cls += ' del'; o = oldNo++; }
+      else if (meta) cls += ' meta';
+      else if (oldNo || newNo) { o = oldNo++; n = newNo++; } // context, once a hunk has begun
+      // An added line carries no old number, so it is judged where it lands.
+      if (held && !meta && held(o != null ? o : oldNo)) {
+        const changed = / add| del/.test(cls);
+        cls += changed ? ' clash' : ' claimed';
+        if (changed) clashes++;
+      }
+      const selectable = !!(hunkAction && hunkAction.lineSelection && !meta && /^[+-]/.test(line));
+      if (selectable) cls += ' diff-selectable';
       span.className = cls;
-      span.appendChild(num('lno', null));
-      span.appendChild(num('lnn', null));
+      if (selectable) span.dataset.selectionKey = `${hunkIdx}:${hunkBodyIdx}`;
+      span.appendChild(num('lno', o));
+      span.appendChild(num('lnn', n));
       const body = document.createElement('span');
       body.className = 'lc';
-      body.textContent = line + (hunkAction ? '  ' : '');
+      if (meta || !lang) body.textContent = line || ' ';
+      else paintCode(body, line, lang, syntaxBudget);
       span.appendChild(body);
-      if (hunkAction) {
-        const btn = document.createElement('button');
-        btn.className = 'hunk-btn';
-        btn.textContent = hunkAction.label;
-        if (hunkAction.i18nKey) btn.dataset.i18n = hunkAction.i18nKey;
-        const idx = hunkIdx;
-        btn.onclick = (e) => { e.stopPropagation(); hunkAction.fn(idx); };
-        body.appendChild(btn);
-      }
       frag.appendChild(span);
-      continue;
     }
-    if (hunkIdx >= 0) hunkBodyIdx++;
-    const meta = /^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(line);
-    if (!meta && line.startsWith('+')) { cls += ' add'; n = newNo++; }
-    else if (!meta && line.startsWith('-')) { cls += ' del'; o = oldNo++; }
-    else if (meta) cls += ' meta';
-    else if (oldNo || newNo) { o = oldNo++; n = newNo++; } // context, once a hunk has begun
-    // An added line carries no old number, so it is judged where it lands.
-    if (held && !meta && held(o != null ? o : oldNo)) {
-      const changed = / add| del/.test(cls);
-      cls += changed ? ' clash' : ' claimed';
-      if (changed) clashes++;
+    container.appendChild(frag);
+    if (at < lines.length) {
+      // Hidden/minimized Chromium windows can pause animation frames entirely.
+      // A bounded task yields to input but cannot strand a half-rendered preview.
+      job.timer = setTimeout(paintBatch, 0);
+      return;
     }
-    const selectable = !!(hunkAction && hunkAction.lineSelection && !meta && /^[+-]/.test(line));
-    if (selectable) cls += ' diff-selectable';
-    span.className = cls;
-    if (selectable) span.dataset.selectionKey = `${hunkIdx}:${hunkBodyIdx}`;
-    span.appendChild(num('lno', o));
-    span.appendChild(num('lnn', n));
-    const body = document.createElement('span');
-    body.className = 'lc';
-    if (meta || !lang) body.textContent = line || ' ';
-    else paintCode(body, line, lang, syntaxBudget);
-    span.appendChild(body);
-    frag.appendChild(span);
-  }
-  if (omitted) {
-    const more = document.createElement('span');
-    more.className = 'ln meta';
-    more.textContent = t('preview.omittedLines', { n: omitted });
-    frag.appendChild(more);
-  }
-  // Said once, at the top, where it is read before the scrolling starts. A marked line is
-  // easy to miss in a long diff; the count is not, and it names who to talk to.
-  if (clashes) {
-    const warn = document.createElement('div');
-    warn.className = 'clash-note';
-    warn.textContent = t('diff.clash')
-      .replace('{n}', String(clashes))
-      .replace('{who}', claim.owner || '')
-      .replace('{where}', fmtRegionsShort(claim.regions));
-    container.appendChild(warn);
-  }
-  container.appendChild(frag);
-  return { shown: lines.length, total: lines.length + omitted, clashes };
+    progressiveDiffRenders.delete(container);
+    if (omitted) {
+      const more = document.createElement('span');
+      more.className = 'ln meta';
+      more.textContent = t('preview.omittedLines', { n: omitted });
+      container.appendChild(more);
+    }
+    // Said once, at the top, where it is read before the scrolling starts.
+    if (clashes) {
+      const warn = document.createElement('div');
+      warn.className = 'clash-note';
+      warn.textContent = t('diff.clash')
+        .replace('{n}', String(clashes))
+        .replace('{who}', claim.owner || '')
+        .replace('{where}', fmtRegionsShort(claim.regions));
+      container.prepend(warn);
+    }
+  };
+  paintBatch();
+  return { shown: lines.length, total: lines.length + omitted, clashes: totalClashes };
 }
 
 // ---- Commit --------------------------------------------------------------
@@ -5819,7 +5902,7 @@ function postCommitSnapshotValid(status, branch) {
 }
 
 /**
- * Refresh the two facts Commit changes without entering the coordination overview queue.
+ * Refresh index mutation facts without entering the coordination overview queue.
  * A slow/offline lock worker must never delay `Push 1` or leave committed paths in Stage.
  */
 async function refreshGitAfterCommit(repo) {
@@ -7572,6 +7655,7 @@ async function openReconnect(move) {
  * so it stays obvious that the two columns are not the whole file.
  */
 function renderSplitDiff(host, text, file) {
+  cancelProgressiveDiff(host);
   // The same colours as the ordinary diff. Reading a teammate's file is still reading code,
   // and it was the one place left in monochrome.
   const lang = langOf(file || (state.selected && state.selected.file) || '');
@@ -10046,8 +10130,8 @@ function wire() {
   };
   // The server refused to take our claims. Loud, because the failure mode is silence: locks
   // stop reaching anybody and the screen still looks like a working coordination tool.
-  window.api.on('coord:pushRefused', ({ protectedBranch, detail } = {}) => {
-    const msg = protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
+  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, detail } = {}) => {
+    const msg = authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
     toast(msg, 'err');
     logEvent('err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
