@@ -20,6 +20,7 @@ const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
 
 function gitEnvironment(overrides = {}) {
   const env = { ...process.env, ...overrides };
+  env.GITCONNECTOR_OFFLINE_MODE = require('./engine').coordinationMode.isOffline() ? '1' : '0';
   // A development launch may inherit the publisher's environment. Repository hooks
   // and Git helpers never need distribution credentials; keep normal SSH/GCM auth.
   for (const key of Object.keys(env)) {
@@ -2604,20 +2605,26 @@ async function stage(repo, files, opts = {}) {
   // Reconcile only this failure; preserve tracked deletions and exact selection.
   const current = await status(repo).catch(() => null);
   if (!current) return { ...result, errorCode: 'GIT_STALE_SELECTION' };
+  const pending = new Set(current.unstaged.map(f => f.path));
+  const alreadyDeleted = new Set(current.staged.filter(f => f.code === 'D' && !pending.has(f.path)).map(f => f.path));
   const known = new Set([
-    ...current.staged.map(f => f.path), ...current.unstaged.map(f => f.path),
+    ...current.staged.filter(f => !alreadyDeleted.has(f.path)).map(f => f.path), ...current.unstaged.map(f => f.path),
     ...current.untracked, ...current.conflicted,
   ]);
-  const kept = [], skipped = [];
+  const kept = [], skipped = [], unchanged = [];
   for (const file of selected) {
+    if (alreadyDeleted.has(file) && !(await fsp.lstat(path.join(repo, file)).then(() => true, error => !['ENOENT', 'ENOTDIR'].includes(error.code)))) {
+      unchanged.push(file);
+      continue;
+    }
     const exists = known.has(file) || await fsp.lstat(path.join(repo, file)).then(
       () => true, error => !['ENOENT', 'ENOTDIR'].includes(error.code));
     (exists ? kept : skipped).push(file);
   }
-  if (!skipped.length) return { ...result, errorCode: 'GIT_STALE_SELECTION' };
+  if (!skipped.length && !unchanged.length) return { ...result, errorCode: 'GIT_STALE_SELECTION' };
   const retried = kept.length ? await runSelectedPathsMut(repo, ['add'], kept, opts)
     : { ok: true, code: 0, stdout: '', stderr: '' };
-  return { ...retried, skipped, ...(retried.ok ? {} : { errorCode: 'GIT_STALE_SELECTION' }) };
+  return { ...retried, skipped, unchanged, ...(retried.ok ? {} : { errorCode: 'GIT_STALE_SELECTION' }) };
 }
 
 /**

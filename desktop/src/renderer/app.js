@@ -621,6 +621,19 @@ async function loadAppSettings() {
   applyTheme(appCfg.theme);
   applyTextScale(appCfg.textScale);
   applyLanguage(appCfg.language);
+  applyCoordinationMode();
+}
+
+function applyCoordinationMode() {
+  const offline = appCfg.offlineMode === true;
+  $('sb-offline').classList.toggle('hidden', !offline);
+  for (const button of document.querySelectorAll('[data-act="sync"]')) {
+    button.disabled = offline;
+    if (offline) button.title = t('offline.detail');
+    else button.removeAttribute('title');
+  }
+  if (offline) stopCoordSync();
+  else if (state.view === 'coord') startCoordSync();
 }
 
 /**
@@ -707,7 +720,7 @@ function paintSettingsProject() {
   label.parentElement.classList.toggle('empty', !repo);
 }
 
-function openSettings() {
+async function openSettings() {
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.classList.toggle('active', b.dataset.theme === (appCfg.theme || 'dark'));
   }
@@ -732,15 +745,18 @@ function openSettings() {
   $('set-avatars').checked = appCfg.avatarsEnabled === true;
   $('set-autostart').checked = appCfg.autoStart !== false;
   $('set-stage-move-highlight').checked = appCfg.stageMoveHighlight !== false;
+  $('set-offline-mode').checked = appCfg.offlineMode === true;
   // Per-project, so it is only meaningful with a repo open.
   const ign = $('ignore-text');
-  const cur = state.overview && state.overview.coordination;
+  const cur = appCfg.offlineMode === true && state.repo
+    ? await invoke('lock:getConfig', { repo: state.repo }).catch(() => null)
+    : state.overview && state.overview.coordination;
   ign.value = cur && cur.lockIgnore ? cur.lockIgnore.join('\n') : '';
-  ign.disabled = !state.repo;
+  ign.disabled = !state.repo || appCfg.offlineMode === true;
   $('set-autoclaim-local').checked = !!(cur && cur.autoClaimLocalChanges === true);
   $('set-share-wip').checked = !!(cur && cur.publishWorkingCopy === true);
-  $('set-autoclaim-local').disabled = !state.repo;
-  $('set-share-wip').disabled = !state.repo;
+  $('set-autoclaim-local').disabled = !state.repo || appCfg.offlineMode === true;
+  $('set-share-wip').disabled = !state.repo || appCfg.offlineMode === true;
   showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
   refreshVersionRow();
@@ -823,6 +839,9 @@ async function saveSettings() {
   const avatarsEnabled = $('set-avatars').checked;
   const autoStart = $('set-autostart').checked;
   const stageMoveHighlight = $('set-stage-move-highlight').checked;
+  const offlineMode = $('set-offline-mode').checked;
+  const modeChanged = offlineMode !== (appCfg.offlineMode === true);
+  const identityChanged = username !== (appCfg.username || '');
   // Saving writes to disk, can rename the lock owner in the registry and push - none of
   // that is instant. The dialog used to vanish the moment the button was pressed, so a
   // slow save looked like a dialog that closed without doing anything.
@@ -832,13 +851,20 @@ async function saveSettings() {
   btn.textContent = 'Saving…';
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, textScale, language, updateChannel });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, textScale, language, updateChannel, offlineMode });
+    if (modeChanged) {
+      overviewFreshness++;
+      repoModels.clear();
+      forecastCache.clear();
+      if (state.overview) state.overview = { ...state.overview, locks: {}, coordination: { initialized: false, offline: offlineMode } };
+    }
+    applyCoordinationMode();
     if (!stageMoveHighlight) clearStageMoveHighlights();
     // Identity is also first-run coordination bootstrap. It must happen before the
     // project-local privacy writes, otherwise a fresh repository can reject all five
     // settings while the dialog still appears to save successfully.
-    const changed = await applyIdentity();
-    if (state.repo) await saveProjectPrivacy({ quiet: true });
+    const changed = modeChanged && !identityChanged ? false : await applyIdentity();
+    if (state.repo && !offlineMode) await saveProjectPrivacy({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
     applyLanguage(language);
@@ -854,7 +880,10 @@ async function saveSettings() {
     } else {
       toast('Settings saved', 'ok');
     }
-    if (changed) await refreshActive();
+    if (changed || modeChanged) {
+      if (state.view === 'radar') await loadTeamRadar(true);
+      else await refreshActive();
+    }
   } finally {
     // Restore even on failure, or a failed save leaves a dead button behind.
     btn.disabled = false;
@@ -871,7 +900,7 @@ async function saveSettings() {
  * background sync was doing - which is what made switching projects take seconds.
  */
 async function applyIdentity() {
-  if (!state.repo || !appCfg.username) return false;
+  if (appCfg.offlineMode === true || !state.repo || !appCfg.username) return false;
   const owner = `${appCfg.username}#${appCfg.installId || 'gc'}`;
   const cfg = await invoke('lock:getConfig', { repo: state.repo });
   if (cfg && cfg.owner === owner) return false; // already correct: nothing to do
@@ -898,7 +927,7 @@ let radarError = '';
 let radarSeq = 0;
 
 function radarNeedsAttention(repo) {
-  return !!(repo.missing || repo.error || (repo.access && repo.access.state === 'denied') ||
+  return !!(repo.missing || repo.error || (appCfg.offlineMode !== true && repo.access && repo.access.state === 'denied') ||
     Number(repo.changes) || Number(repo.conflicts) || Number(repo.others) || Number(repo.waiting) ||
     Number(repo.branch && repo.branch.ahead) || Number(repo.branch && repo.branch.behind));
 }
@@ -937,7 +966,7 @@ function renderTeamRadar() {
   }
 
   for (const repo of repos) {
-    const denied = repo.access && repo.access.state === 'denied';
+    const denied = appCfg.offlineMode !== true && repo.access && repo.access.state === 'denied';
     const critical = !!(repo.missing || repo.error || denied || Number(repo.conflicts));
     const attentionCard = radarNeedsAttention(repo);
     const card = document.createElement('article');
@@ -948,7 +977,7 @@ function renderTeamRadar() {
     if (denied) statuses.push(`<span class="radar-flag critical">${esc(t('radar.accessDenied'))}</span>`);
     if (repo.error) statuses.push(`<span class="radar-flag critical">${esc(t('radar.failed'))}</span>`);
     if (!critical && !attentionCard) statuses.push(`<span class="radar-flag ok">${esc(t('radar.clean'))}</span>`);
-    if (!repo.initialized && !repo.missing && !repo.error) statuses.push(`<span class="radar-flag">${esc(t('radar.noCoord'))}</span>`);
+    if (!repo.initialized && !repo.missing && !repo.error) statuses.push(`<span class="radar-flag">${esc(t(appCfg.offlineMode === true ? 'offline.label' : 'radar.noCoord'))}</span>`);
     card.innerHTML =
       `<div class="radar-card-head"><div class="radar-card-title"><strong>${esc(repo.name || repo.path)}</strong>` +
         `<span title="${esc(repo.path)}">${esc(repo.path)}</span></div><div class="radar-flags">${statuses.join('')}</div></div>` +
@@ -1182,7 +1211,7 @@ function dropRepoCaches(repo) {
 }
 
 function repositoryAccessDenied(overview = state.overview) {
-  return !!(overview && overview.repositoryAccess && overview.repositoryAccess.state === 'denied');
+  return appCfg.offlineMode !== true && !!(overview && overview.repositoryAccess && overview.repositoryAccess.state === 'denied');
 }
 
 async function selectRepo(r) {
@@ -1468,7 +1497,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
 
 /** Auto-claim every changed file that isn't ignored or already locked, in one batch. */
 function maybeAutoClaim() {
-  if (autoClaiming || !state.overview) return;
+  if (appCfg.offlineMode === true || autoClaiming || !state.overview) return;
   // A denied client must not keep minting local-only claims under a repository it can no
   // longer coordinate with. Existing working-tree changes remain visible and untouched.
   if (repositoryAccessDenied()) return;
@@ -1597,7 +1626,9 @@ function renderStatus(ov) {
   $('sb-branch').innerHTML = b.branch ? BRANCH_SVG + '<span>' + esc(b.branch) + '</span>' : '';
   $('sb-branch').title = b.upstream ? `tracking ${b.upstream}` : 'no upstream set';
 
-  if (!c.initialized) {
+  if (appCfg.offlineMode === true) {
+    $('sb-sync').textContent = '';
+  } else if (!c.initialized) {
     $('sb-sync').textContent = '';
   } else {
     const others = (c.others || []).length;
@@ -1621,7 +1652,7 @@ function setPill(id, n, warn) {
 function setView(view) {
   // Coordination without a connector has nothing to enforce, so the tab refuses rather than
   // opening onto controls that cannot do anything.
-  if (view === 'coord' && state.coordOn === false) { toast(t('coord.needsConnector'), 'warn'); return; }
+  if (view === 'coord' && state.coordOn === false && appCfg.offlineMode !== true) { toast(t('coord.needsConnector'), 'warn'); return; }
   const wasRadar = state.view === 'radar';
   const isRadar = view === 'radar';
   state.view = view;
@@ -1671,7 +1702,7 @@ let coordTimer = null;
 let coordSyncing = false;
 
 async function coordSyncNow() {
-  if (coordSyncing || !state.repo) return;
+  if (appCfg.offlineMode === true || coordSyncing || !state.repo) return;
   coordSyncing = true;
   try {
     await invoke('lock:sync', { repo: state.repo });
@@ -1688,6 +1719,8 @@ async function coordSyncNow() {
 /** The repeating half on its own, so a manual sync can restart the countdown. */
 function restartCoordInterval() {
   if (coordTimer) clearInterval(coordTimer);
+  coordTimer = null;
+  if (appCfg.offlineMode === true) return;
   coordTimer = setInterval(() => {
     if (state.view !== 'coord') { stopCoordSync(); return; }
     coordSyncNow();
@@ -3780,7 +3813,7 @@ async function runStageFiles(files, targetRepo = state.repo) {
     if (!fileEditorState.open) state.selected = null;
     toast(t('stage.done', { n: moved.length }), 'ok');
   }
-  else if (!blocked && !(res.skipped || []).length) toast(t('stage.noChanges'), 'warn');
+  else if (!blocked && !(res.skipped || []).length) toast(t((res.unchanged || []).length ? 'stage.alreadyStaged' : 'stage.noChanges'), (res.unchanged || []).length ? 'ok' : 'warn');
   return moved.length > 0;
 }
 
@@ -8123,7 +8156,7 @@ function renderConflictForecast(repo = state.repo) {
 
 function ensureConflictForecast(force = false) {
   const repo = state.repo;
-  if (!repo || repositoryAccessDenied()) return Promise.resolve(null);
+  if (appCfg.offlineMode === true || !repo || repositoryAccessDenied()) return Promise.resolve(null);
   if (!force && forecastCache.has(repo)) {
     renderConflictForecast(repo);
     return forecastJobs.get(repo) || Promise.resolve(forecastCache.get(repo).data || null);
@@ -8160,7 +8193,8 @@ const MERGEABLE_EXT = ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py',
 
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
-  const denied = repositoryAccessDenied();
+  const offline = appCfg.offlineMode === true;
+  const denied = offline || repositoryAccessDenied();
   $('integration-select').disabled = denied;
   $('policy-select').disabled = denied;
   $('rules-text').disabled = denied;
@@ -8170,10 +8204,10 @@ async function renderCoord() {
     if (el) el.classList.toggle('hidden', denied);
   }
   if (denied) {
-    const msg = t('access.noRepository');
+    const msg = t(offline ? 'offline.label' : 'access.noRepository');
     $('coord-meta').textContent = msg;
     $('coord-warn').classList.remove('hidden');
-    $('coord-warn-text').textContent = t('access.noRepositoryDetail');
+    $('coord-warn-text').textContent = t(offline ? 'offline.detail' : 'access.noRepositoryDetail');
     $('btn-fix-integration').classList.add('hidden');
     $('stale-section').classList.add('hidden');
     $('transfers-section').classList.add('hidden');
@@ -9684,6 +9718,7 @@ async function runFetch({ remote = '', all = false } = {}) {
 }
 
 async function toolbar(act) {
+  if (act === 'sync' && appCfg.offlineMode === true) { toast(t('offline.detail'), 'warn'); return; }
   if (act === 'push') return openPushDialog();
   if (act === 'pull') return openPullDialog();
   if (act === 'fetch') return openFetchDialog();
@@ -9707,6 +9742,11 @@ async function toolbar(act) {
 // ---- Wiring --------------------------------------------------------------
 function wire() {
   wireDiffLineSelection();
+  $('sb-offline').onclick = () => { showSettingsPage('profile'); openSettings(); };
+  $('set-offline-mode').onchange = () => {
+    const disabled = $('set-offline-mode').checked || !state.repo;
+    for (const id of ['set-autoclaim-local', 'set-share-wip', 'ignore-text']) $(id).disabled = disabled;
+  };
   $('btn-radar').onclick = () => setView('radar');
   $('radar-refresh').onclick = () => { loadTeamRadar(true); };
   $('forecast-refresh').onclick = () => { ensureConflictForecast(true); };
@@ -10131,6 +10171,7 @@ function wire() {
   // The server refused to take our claims. Loud, because the failure mode is silence: locks
   // stop reaching anybody and the screen still looks like a working coordination tool.
   window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, detail } = {}) => {
+    if (appCfg.offlineMode === true) return;
     const msg = authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
     toast(msg, 'err');
     logEvent('err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));

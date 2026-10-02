@@ -34,6 +34,7 @@ function maybeAutoInit(root) {
 
 function main() {
   const input = H.readInput();
+  if (require('./coordination-mode').isOffline()) H.emitContext('GitConnector is in Offline mode. Team locks are not checked or published. Local Git remains available.');
   maybeAutoInit(H.resolveRoot(input));
   const ctx = H.activeContext(input);
   if (!ctx) H.emitContext('');

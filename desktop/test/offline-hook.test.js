@@ -1,0 +1,56 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const cp = require('child_process');
+const mode = require('../../scripts/coordination-mode');
+const hooks = require('../src/main/git-hooks');
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-offline-hook-'));
+const repo = path.join(temporary, 'repo'), home = path.join(temporary, 'home');
+fs.mkdirSync(repo); fs.mkdirSync(home);
+const local = mode.createMode(path.join(home, '.gitconnector-desktop'));
+let passed = 0;
+function check(condition, message) { assert(condition, message); passed++; }
+function run(args, input, overrides = {}) {
+  return cp.spawnSync('git', args, { cwd: repo, input, encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 65536,
+    env: { ...process.env, USERPROFILE: home, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, 'empty'), ...overrides } });
+}
+function git(args, input, overrides) {
+  const result = run(args, input, overrides); assert.strictEqual(result.status, 0, result.stderr); return result.stdout.trim();
+}
+(async () => {
+  git(['init', '-q', '-b', 'main']); git(['config', 'user.name', 'Offline hook fixture']); git(['config', 'user.email', 'offline@example.invalid']);
+  fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n'); git(['add','file.txt']); git(['commit','-qm','initial']);
+  const body = fs.readFileSync(path.resolve(__dirname, '../../scripts/hooks/pre-commit'), 'utf8').replace(/\r\n/g, '\n');
+  const legacy = body.replace(/\n# The app sets an explicit mode[\s\S]*?\nfi\n/, '');
+  const hookFile = path.join(repo, '.git/hooks/pre-commit'); fs.writeFileSync(hookFile, legacy, { mode: 0o755 });
+  check((await hooks.status(repo)).outdated === true, 'The exact shipped legacy hook must be eligible for refresh');
+  fs.appendFileSync(hookFile, '\n# local customization\n');
+  const customized = fs.readFileSync(hookFile, 'utf8');
+  check(!(await hooks.status(repo)).outdated, 'A customized hook must not be eligible for automatic overwrite');
+  check(!(await hooks.install(repo, { refreshOnly: true })).ok && fs.readFileSync(hookFile, 'utf8') === customized, 'Automatic refresh must preserve customized hooks');
+  fs.writeFileSync(hookFile, legacy);
+  const linkedHook = path.join(temporary, 'linked-hook'); fs.linkSync(hookFile, linkedHook);
+  check(!(await hooks.install(repo, { refreshOnly: true })).ok && fs.readFileSync(linkedHook, 'utf8') === legacy, 'Automatic refresh must not overwrite hard-linked hook targets');
+  fs.unlinkSync(linkedHook);
+  check((await hooks.install(repo, { refreshOnly: true })).ok && fs.readFileSync(hookFile, 'utf8').replace(/\r\n/g,'\n') === body, 'Legacy hook must be updated to the offline-aware version');
+  const blob = git(['hash-object','-w','--stdin'], 'file.txt\tteammate\tfile\tmain\t0\t0\n');
+  const index = git(['mktree'], `100644 blob ${blob}\tlocks.tsv\n`);
+  const tree = git(['mktree'], `040000 tree ${index}\tindex\n`);
+  const tip = git(['commit-tree',tree,'-m','cached coordination fixture']); git(['update-ref','refs/remotes/origin/claude-connector',tip]);
+  fs.writeFileSync(path.join(repo, 'file.txt'), 'edited\n'); git(['add','file.txt']);
+  const guarded = run(['commit','-qm','must be guarded'], undefined, { GITCONNECTOR_OFFLINE_MODE: '0' });
+  check(guarded.status !== 0 && (guarded.stdout + guarded.stderr).includes('claimed by someone else'), 'Online mode must retain pre-commit team protection: ' + JSON.stringify({code:guarded.status,stdout:guarded.stdout.slice(0,600),stderr:guarded.stderr.slice(0,600)}));
+  local.setOffline(true);
+  git(['commit','-qm','external offline commit'], undefined, { GITCONNECTOR_OFFLINE_MODE: '' });
+  check(git(['log','-1','--format=%s']) === 'external offline commit', 'External Git clients must honor the persisted offline preference');
+  fs.writeFileSync(path.join(repo, 'file.txt'), 'edited again\n'); git(['add','file.txt']);
+  local.setOffline(false);
+  git(['commit','-qm','desktop offline commit'], undefined, { GITCONNECTOR_OFFLINE_MODE: '1' });
+  check(git(['log','-1','--format=%s']) === 'desktop offline commit', 'Desktop commits must honor the explicit offline environment');
+  console.log(`OFFLINE HOOK: ${passed} passed; online guards retained; customized hooks preserved`);
+})().catch(error => { console.error(error.stack); process.exitCode = 1; }).finally(() => {
+  assert(path.resolve(temporary).startsWith(path.resolve(os.tmpdir()) + path.sep));
+  fs.rmSync(temporary, { recursive: true, force: true });
+});

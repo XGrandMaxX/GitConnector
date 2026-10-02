@@ -268,7 +268,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   const RADAR_TTL_MS = 15000;
   const radarOne = async (entry, force) => {
     const cached = radarCache.get(entry.path);
-    if (!force && cached && Date.now() - cached.at < RADAR_TTL_MS) return cached.value;
+    const offline = require('./engine').coordinationMode.isOffline();
+    if (!force && cached && cached.value.offline === offline && Date.now() - cached.at < RADAR_TTL_MS) return cached.value;
     if (entry.exists === false) {
       const value = { ...entry, missing: true, refreshedAt: Date.now() };
       radarCache.set(entry.path, { at: Date.now(), value });
@@ -291,6 +292,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
         others: (coordination.others || []).length,
         waiting: (coordination.queue || []).length,
         initialized: coordination.initialized === true,
+        offline,
         access: repoAccess.get(entry.path),
         refreshedAt: Date.now(),
       };
@@ -556,7 +558,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     return {
       ...result,
       ok: true,
-      staged: allowed.length - (Array.isArray(result.skipped) ? result.skipped.length : 0),
+      staged: allowed.length - (Array.isArray(result.skipped) ? result.skipped.length : 0) - (Array.isArray(result.unchanged) ? result.unchanged.length : 0),
       blocked: blockedDetails,
     };
   });
@@ -639,8 +641,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     const optOut = appSettings.get().hookOptOut || [];
     if (optOut.includes(path.resolve(repo))) return { skipped: 'opted-out' };
     const st = await gitHooks.status(repo);
-    if (!st.ok || st.state !== 'absent') return { skipped: st.state || 'unknown' };
-    const res = await gitHooks.install(repo);
+    if (!st.ok || (st.state !== 'absent' && !st.outdated)) return { skipped: st.state || 'unknown' };
+    const res = await gitHooks.install(repo, { refreshOnly: st.outdated === true });
     return res.ok ? { installed: true, path: res.path } : { skipped: 'failed', error: res.error };
   });
   handle('hooks:optOut', ({ repo }) => {
@@ -767,6 +769,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   handleMut('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
   // Bounded: an unreachable remote must not wedge the coordination worker forever.
   handleMut('lock:sync', async ({ repo }) => {
+    if (require('./engine').coordinationMode.isOffline()) return LockService.sync(repo, 20000);
     // The Coordination panel promises that the first explicit Sync starts setup. Do that
     // on the network worker, then run the ordinary bounded sync.
     await ensureCoordinationInitialized(repo);

@@ -120,7 +120,7 @@ check('a repository switch can only fall back to that repository\'s cached overv
   /state\.repo = r\.path;[\s\S]{0,180}?const cached = repoModels\.get\(r\.path\);[\s\S]{0,180}?state\.overview = \(cached && cached\.overview\) \|\| null/.test(APP) &&
   /const cachedOverview = \(repoModels\.get\(forRepo\) \|\| \{\}\)\.overview \|\| null/.test(APP));
 check('first-run identity is established before project privacy settings are saved',
-  /const changed = await applyIdentity\(\);[\s\S]{0,120}?await saveProjectPrivacy/.test(APP) &&
+  /const changed = (?:modeChanged && !identityChanged \? false : )?await applyIdentity\(\);[\s\S]{0,120}?await saveProjectPrivacy/.test(APP) &&
   /handleMut\('lock:setConfig'[\s\S]{0,420}?ensureCoordinationInitialized/.test(IPC) &&
   /key === 'owner' \? \{ owner: value \} : \{\}/.test(IPC));
 check('history loads are deduplicated by source refs',

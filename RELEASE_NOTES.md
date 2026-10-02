@@ -26,6 +26,68 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.36.13
+
+<!-- short
+- **Offline mode in Profile pauses background team sync and AI claims, not local Git.**
+- **Already-staged deletions no longer break Stage for other selected files.**
+- **Offline status is explicit; online team guards and custom hooks stay protected.**
+-->
+
+<!-- short-ru
+- **Офлайн-режим в профиле отключает фоновую синхронизацию команды и AI-замки, но не локальный Git.**
+- **Уже добавленные в Stage удаления больше не срывают добавление других файлов.**
+- **Режим явно обозначен; онлайн-защита и пользовательские хуки сохранены.**
+-->
+
+<!-- ru
+- ⚡ **Офлайн-режим в Настройках → Профиль.** По умолчанию синхронизация команды
+  включена. Переключатель приостанавливает фоновые запросы координации, присутствие,
+  автоматический захват и публикацию предпросмотров во всех проектах, включая
+  установленные AI-хуки. Локальные Stage/Unstage, Commit и редактор остаются доступны;
+  Fetch/Pull/Push можно запускать вручную. Настройка сохраняется между запусками.
+
+- **Понятное состояние вместо устаревшей команды.** Индикатор режима постоянно
+  виден в строке состояния. Координация и радар сообщают, что актуальные замки
+  не проверяются, а локальные ветки остаются видимыми даже при прошлой ошибке входа.
+  Уже опубликованные замки переключатель не удаляет на сервере: их стоит освободить
+  перед отключением. Возврат онлайн возобновляет обычную проверку и синхронизацию.
+
+- **Повторный Stage удаления не срывает всю операцию.** Если файл уже удалён и
+  удаление находится в индексе, повторный выбор сохраняет его и добавляет остальные
+  выбранные файлы. Уже проиндексированные удаления не считаются новыми перемещениями.
+
+- **Безопасное переключение и сохранение онлайн-защиты.** Новые и ожидающие
+  запросы координации не начинают работу офлайн; начатые операции не обрываются
+  посреди записи. Точное прежнее штатное содержимое pre-commit-хука обновляется
+  автоматически, а изменённые пользователем и командные хуки не перезаписываются.
+  Онлайн-предупреждения о чужих замках сохраняются. Проверены настоящие Stage/Commit,
+  AI-хуки, массовая работа с Unity-файлами и повторные чтения без роста таймеров.
+-->
+
+- ⚡ **Offline mode in Settings → Profile.** Team synchronization stays enabled by
+  default. The switch pauses background coordination, presence, auto-claims and
+  working-copy publication in every project, including installed AI hooks. Local
+  Stage/Unstage, Commit and editing remain available; Fetch/Pull/Push can still be
+  launched manually. The preference survives restarts.
+
+- **Explicit status instead of a stale team.** A persistent status-bar indicator,
+  Coordination and Team Radar explain that current team locks are not checked.
+  Local branches remain visible despite a previous sign-in failure. Previously
+  published locks are not removed from the server by this switch: release them
+  before disconnecting. Returning online resumes normal checks and synchronization.
+
+- **Repeated Stage of a deletion no longer aborts the selection.** An absent file
+  whose deletion is already staged is preserved while other selected files are
+  staged. Already-indexed deletions are not counted as newly moved files.
+
+- **Safe switching with online protection retained.** New and queued coordination
+  requests do not start offline; operations in progress are not interrupted during
+  writes. Only the exact previously shipped pre-commit hook is refreshed
+  automatically; customized or team-managed hooks are not overwritten. Online
+  teammate-lock warnings remain active. Real Stage/Commit, AI hooks, Unity bulk
+  workflows and repeated reads without timer growth are covered by tests.
+
 ## 0.36.12
 
 <!-- short

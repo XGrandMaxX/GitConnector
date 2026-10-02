@@ -22,6 +22,17 @@
 REF="refs/remotes/origin/claude-connector"
 INDEX="index/locks.tsv"
 
+# The app sets an explicit mode for commits; other clients use the same machine-local
+# preference as the AI hooks. Read at most 1 KiB and never evaluate file contents.
+if [ "$GITCONNECTOR_OFFLINE_MODE" = "1" ]; then exit 0; fi
+if [ "$GITCONNECTOR_OFFLINE_MODE" != "0" ]; then
+  MODE_FILE="${USERPROFILE:-$HOME}/.gitconnector-desktop/coordination-mode.json"
+  if [ -f "$MODE_FILE" ] && [ ! -L "$MODE_FILE" ]; then
+    MODE=$(head -c 1024 "$MODE_FILE" 2>/dev/null)
+    if printf '%s' "$MODE" | grep -Eq '^\{"offline":true\}[[:space:]]*$'; then exit 0; fi
+  fi
+fi
+
 # A merge, cherry-pick or revert commit lists every file the incoming side touched - which
 # is precisely the set of files its author has claimed. Blocking here would mean nobody
 # could ever merge a teammate's asset work, so these commits are left alone: they are not

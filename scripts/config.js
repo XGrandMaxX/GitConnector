@@ -365,6 +365,11 @@ function saveConfig(root, cfg) {
   return cfg;
 }
 
+// Offline preferences must not resolve the registry ref, remote owner or branch.
+function loadLocalConfig(root) {
+  return { ...defaults(root, { lazy: true }), ...(readJson(configPath(root), {}) || {}) };
+}
+
 function isInitialized(root) {
   return fs.existsSync(configPath(root));
 }
@@ -386,6 +391,7 @@ module.exports = {
   defaults,
   defaultOwner,
   loadConfig,
+  loadLocalConfig,
   saveConfig,
   isInitialized,
 };

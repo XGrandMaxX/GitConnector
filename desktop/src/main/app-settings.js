@@ -22,6 +22,8 @@ function defaults() {
     theme: 'dark',
     username: '',
     notifications: true,
+    // Default online; pausing coordination never disables manual repository Git.
+    offlineMode: false,
     // Looking up a commit avatar discloses its author email to the repository's GitLab
     // host. Keep initials unless the user explicitly enables that network lookup.
     avatarsEnabled: false,
@@ -96,6 +98,7 @@ function get() {
 
 function set(patch) {
   cache = { ...get(), ...(patch || {}) };
+  cache.offlineMode = cache.offlineMode === true;
   // Clamped here as well as in the renderer, because this value is persisted and read
   // back at startup: a bad one written by an older build, a hand edit, or a future caller
   // would otherwise leave a window whose text is too small to reach this setting again.

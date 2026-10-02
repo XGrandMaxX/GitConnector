@@ -76,6 +76,10 @@ function ensureWorker(lane) {
 }
 
 function call(lane, op, ...args) {
+  if (require('./engine').coordinationMode.isOffline()) {
+    try { return Promise.resolve(require('./coordination-offline').result(op, args)); }
+    catch (error) { return Promise.reject(error); }
+  }
   const w = ensureWorker(lane);
   return new Promise((resolve, reject) => {
     const id = ++seq;

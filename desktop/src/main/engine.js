@@ -30,6 +30,7 @@ const base = resolveBase();
 
 module.exports = {
   base,
+  coordinationMode: require(path.join(base, 'coordination-mode')),
   connector: require(path.join(base, 'connector')),
   config: require(path.join(base, 'config')),
   gitstore: require(path.join(base, 'gitstore')),

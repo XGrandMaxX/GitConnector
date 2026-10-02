@@ -151,6 +151,9 @@ const originals = {
     gitSvc.stage = async () => ({ ok: true, skipped: ['vanished.meta'] });
     const reconciled = await invoke('git:stage', { repo: repoA, files: ['live.asset', 'vanished.meta'] });
     check('vanished paths are excluded from the successful Stage count', reconciled.data.staged === 1);
+    gitSvc.stage = async () => ({ ok: true, skipped: [], unchanged: ['deleted.asset'] });
+    const repeatedDeletion = await invoke('git:stage', { repo: repoA, files: ['live.asset', 'deleted.asset'] });
+    check('already-staged deletions are not counted as newly staged files', repeatedDeletion.data.staged === 1 && repeatedDeletion.data.unchanged[0] === 'deleted.asset');
     let finishAutoClaim;
     LockService.autoClaimChanges = async () => new Promise(resolve => { finishAutoClaim = resolve; });
     const backgroundClaim = invoke('lock:autoClaim', { repo: repoA, changedPaths: ['live.asset'] });

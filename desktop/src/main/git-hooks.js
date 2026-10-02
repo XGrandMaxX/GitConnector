@@ -111,7 +111,13 @@ async function status(repo) {
   if (fs.existsSync(target)) {
     let body = '';
     try { body = fs.readFileSync(target, 'utf8'); } catch { /* unreadable */ }
-    if (body.includes(MARKER)) return { ok: true, state: 'installed', path: target };
+    if (body.includes(MARKER)) {
+      // Only an exact shipped legacy hook may be refreshed automatically. A user-edited
+      // hook (or a team's configured hooks directory) is never overwritten on startup.
+      const hash = require('crypto').createHash('sha256').update(body.replace(/\r\n/g, '\n')).digest('hex');
+      const outdated = !h.configured && hash === '56cb23c7fb3d1ff569a378507e923eb05cab7f44c5540c4ad42e64d2718b5c45';
+      return { ok: true, state: 'installed', path: target, outdated };
+    }
   }
   if (h.configured) {
     return {
@@ -134,11 +140,12 @@ async function status(repo) {
  * Write the hook. An existing hook that is not ours is never overwritten - it might be
  * the thing that runs their tests - and is reported instead.
  */
-async function install(repo) {
+async function install(repo, { refreshOnly = false } = {}) {
   const src = sourceHookPath();
   if (!src) return { ok: false, error: 'the hook file is missing from this build' };
   const st = await status(repo);
   if (!st.ok) return st;
+  if (refreshOnly && !st.outdated) return { ok: false, error: 'The hook changed since it was checked; automatic refresh was skipped.' };
   if (st.state === 'elsewhere') return { ok: false, error: st.error };
   if (st.state === 'foreign') {
     return { ok: false, error: 'this repository already has its own pre-commit hook. ' +
@@ -146,6 +153,11 @@ async function install(repo) {
   }
   try {
     fs.mkdirSync(path.dirname(st.path), { recursive: true });
+    let existing = null;
+    try { existing = fs.lstatSync(st.path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) {
+      return { ok: false, error: 'Linked or non-file hooks are never overwritten.' };
+    }
     // 0o755: git will not run a hook that is not executable, and on a POSIX checkout
     // this is the difference between working and silently doing nothing.
     fs.writeFileSync(st.path, fs.readFileSync(src, 'utf8'), { mode: 0o755 });

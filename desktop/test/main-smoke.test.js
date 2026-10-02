@@ -13,7 +13,7 @@ if (!process.versions.electron) {
   fs.mkdirSync(scratch, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(scratch, 'main-smoke-'));
   const env = { ...process.env, GC_MAIN_SMOKE_ROOT: temporary,
-    USERPROFILE: path.join(temporary, 'home'), APPDATA: path.join(temporary, 'app-data'),
+    USERPROFILE: path.join(temporary, 'home'), HOME: path.join(temporary, 'home'), APPDATA: path.join(temporary, 'app-data'),
     LOCALAPPDATA: path.join(temporary, 'app-data'), TEMP: temporary, TMP: temporary,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temporary, 'empty-gitconfig'),
     GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never', GIT_CEILING_DIRECTORIES: temporary };
@@ -166,6 +166,43 @@ Module._load = originalLoad;
     'real Git status must survive sender validation, preload serialization and sandbox');
   check(branches.ok && branches.data.local.some((entry) => entry.name === 'main' && entry.current),
     'real branches must be visible through IPC');
+  check((await invoke('app:getSettings', {})).data.offlineMode === false, 'Team synchronization must be enabled by default');
+  const offlineSettings = await invoke('app:setSettings', { offlineMode: true });
+  check(offlineSettings.ok && offlineSettings.data.offlineMode === true, 'Offline preference did not save through real IPC');
+  const modeFile = path.join(os.homedir(), '.gitconnector-desktop', 'coordination-mode.json');
+  check(JSON.parse(fs.readFileSync(modeFile, 'utf8')).offline === true, 'Offline preference was not shared with installed AI hooks');
+  const configDir = path.join(repo, '.claude-connector');
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ owner: 'fixture', autoClaimLocalChanges: true, publishWorkingCopy: true }));
+  const offlineUi = await evaluate(`(async () => {
+    await loadAppSettings(); state.repo = ${JSON.stringify(repo)};
+    await openSettings();
+    const result = { visible: !$('sb-offline').classList.contains('hidden'), checked: $('set-offline-mode').checked,
+      privacy: $('set-share-wip').checked && $('set-share-wip').disabled,
+      localBranches: !repositoryAccessDenied({repositoryAccess:{state:'denied'}}),
+      timerStopped: coordTimer === null, syncDisabled: [...document.querySelectorAll('[data-act="sync"]')].every(button => button.disabled),
+      manualGit: ['fetch','pull','push'].every(action => !document.querySelector('[data-act="'+action+'"]')?.disabled) };
+    closeSettings(); await renderCoord(); result.warning = $('coord-warn-text').textContent.includes('not checked');
+    return result;
+  })()`);
+  check(Object.values(offlineUi).every(Boolean), 'Offline renderer state is misleading: ' + JSON.stringify(offlineUi));
+  const syncOffline = await invoke('lock:sync', { repo });
+  check(syncOffline.ok && syncOffline.data.ok === false && syncOffline.data.errorCode === 'COORDINATION_OFFLINE', 'Offline sync reported false success');
+  fs.writeFileSync(path.join(repo, 'offline-proof.txt'), 'offline commit proof\n');
+  const proofStage = await invoke('git:stage', { repo, files: ['offline-proof.txt'] });
+  check(proofStage.ok && proofStage.data.staged === 1, 'Stage was blocked in Offline mode');
+  const proofCommit = await invoke('git:commit', { repo, message: 'Offline mode commit proof' });
+  check(proofCommit.ok && proofCommit.data.ok && git(['log','-1','--format=%s']) === 'Offline mode commit proof', 'Commit was blocked in Offline mode');
+  fs.unlinkSync(path.join(repo, 'offline-proof.txt'));
+  await invoke('git:stage', { repo, files: ['offline-proof.txt'] });
+  const repeatedDeletion = await invoke('git:stage', { repo, files: ['offline-proof.txt'] });
+  check(repeatedDeletion.ok && repeatedDeletion.data.ok && repeatedDeletion.data.staged === 0 && repeatedDeletion.data.unchanged.length === 1, 'Repeated staged deletion broke real IPC Stage');
+  await invoke('git:unstage', { repo, files: ['offline-proof.txt'] });
+  fs.writeFileSync(path.join(repo, 'offline-proof.txt'), 'offline commit proof\n');
+  fs.unlinkSync(path.join(configDir, 'config.json'));
+  const resumed = await invoke('app:setSettings', { offlineMode: false });
+  check(resumed.ok && !resumed.data.offlineMode && !JSON.parse(fs.readFileSync(modeFile, 'utf8')).offline, 'Returning online did not resume persisted mode');
+  check(await evaluate('(async () => { await loadAppSettings(); return $("sb-offline").classList.contains("hidden") && !document.querySelector("[data-act=sync]").disabled; })()'), 'Online renderer did not reenable synchronization');
   const staged = await invoke('git:stage', { repo, files: ['script.cs'] });
   check(staged.ok && staged.data.ok && staged.data.staged === 1, 'real IPC Stage failed');
   check(git(['diff', '--cached', '--name-only']) === 'script.cs', 'Stage did not modify the real fixture index');

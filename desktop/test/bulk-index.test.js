@@ -115,6 +115,12 @@ async function main() {
     check('a vanished untracked file does not abort surviving selections', withMissing.ok && withMissing.skipped.includes(missing));
     check('tracked deletions are still staged during stale-selection recovery', names(repo, true).includes(originals[2880]));
     check('stale-selection recovery never stages an unselected file', !names(repo, true).includes('unselected.txt'));
+    const repeatedDeletion = await gitService.stage(repo, [originals[2880], '-leading-dash.txt']);
+    check('an already-staged deletion does not abort another selected file', repeatedDeletion.ok && repeatedDeletion.unchanged.includes(originals[2880]) && names(repo, true).includes('-leading-dash.txt'));
+    const repeatedDeletionOnly = await gitService.stage(repo, [originals[2880]]);
+    check('staging an already-staged deletion is an accurate no-op', repeatedDeletionOnly.ok && repeatedDeletionOnly.unchanged.length === 1 && !repeatedDeletionOnly.skipped.length);
+    check('the staged deletion is preserved without staging other files', names(repo, true).includes(originals[2880]) && !names(repo, true).includes('unselected.txt'));
+    await gitService.unstage(repo, ['-leading-dash.txt'], { renameSources: [] });
     const beforeMissingOnly = names(repo, true);
     const vanishedOnly = await gitService.stage(repo, [missing]);
     check('an entirely vanished selection is a truthful no-op', vanishedOnly.ok && vanishedOnly.skipped.length === 1);

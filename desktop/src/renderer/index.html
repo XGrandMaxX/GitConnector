@@ -446,6 +446,7 @@
         <span id="sb-branch" class="sb-item" title="Current branch" data-i18n-title="tip.currentBranch"></span>
         <span id="sb-sync" class="sb-item" title="File coordination at a glance: how many files you have claimed and how many teammates or Claude are holding elsewhere. A claim is advisory - it warns before two people edit the same file, it does not block git. Click to open Coordination." data-i18n-title="tip.statusLocks"></span>
         <span class="spacer"></span>
+        <button id="sb-offline" class="sb-btn hidden" data-i18n="offline.label" data-i18n-title="offline.detail">Offline · team sync paused</button>
         <span id="sb-updated" class="sb-item sb-quiet"></span>
         <button id="btn-term" class="sb-btn" title="Show or hide the git console (Ctrl+`)" data-i18n-title="tip.console">
           <span class="ti">▸_</span> <span data-i18n="ui.console">Console</span>
@@ -765,6 +766,10 @@
                     <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
                   </div>
                   <div class="settings-card">
+                    <label class="settings-toggle-row">
+                      <span class="settings-toggle-copy"><b data-i18n="offline.setting">Offline mode</b><small data-i18n="offline.hint">Pauses team sync and AI claims in every project. Local Stage/Commit and manual Fetch/Pull/Push still work. Team locks are not checked. Release published locks before going offline: they are not removed remotely by this switch.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-offline-mode" /><span aria-hidden="true"></span></span>
+                    </label>
                     <label class="settings-toggle-row">
                       <span class="settings-toggle-copy"><b data-i18n="ui.autoClaimLocal">Auto-claim tracked local changes</b><small data-i18n="ui.autoClaimLocalHint">Off by default. Shares file paths and ownership, but never file contents.</small></span>
                       <span class="settings-switch"><input type="checkbox" id="set-autoclaim-local" /><span aria-hidden="true"></span></span>

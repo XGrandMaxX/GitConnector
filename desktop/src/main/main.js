@@ -428,7 +428,7 @@ function watchActiveRepo() {
 }
 
 async function pollActiveRepo() {
-  if (!activeRepo) return;
+  if (!activeRepo || require('./engine').coordinationMode.isOffline()) return;
   // A poll asked for while one is running is remembered, not dropped. Opening the
   // Coordination tab asks for one, and landing on an in-flight poll meant the tab showed
   // whatever the previous round had found - occasionally minutes old, with nothing to say
@@ -439,6 +439,7 @@ async function pollActiveRepo() {
   try {
     let granted = [];
     const initialized = await LockService.isInitialized(repo);
+    if (require('./engine').coordinationMode.isOffline()) return;
     if (initialized && netReady(repo)) {
       // fetch+gc+push on the NET worker (reads use a separate one, so this can never
       // delay the UI). gc is also where the queue promotes us, so `granted` is
@@ -452,6 +453,7 @@ async function pollActiveRepo() {
       // Probe once on the existing poll cadence so cached remote-tracking branches cannot
       // impersonate live access forever. Bounded and async: it never blocks local status.
       const remotes = await gitSvc.remotes(repo).catch(() => []);
+      if (require('./engine').coordinationMode.isOffline()) return;
       const remote = remotes.includes('origin') ? 'origin' : remotes[0];
       if (remote) {
         const probe = await gitSvc.probeRemoteAccess(repo, remote, 4000);
@@ -459,7 +461,9 @@ async function pollActiveRepo() {
         noteNetResult(repo, { hasRemote: true, fetched: !!(probe && probe.ok), pushed: null });
       }
     }
+    if (require('./engine').coordinationMode.isOffline()) return;
     const summary = await LockService.summary(repo);
+    if (require('./engine').coordinationMode.isOffline()) return;
     // Sharing working-copy bytes is independent from sharing claims and requires an explicit
     // project opt-in.  While off, reconcile/withdraw only refs this installation owns; this
     // also cleans up a former opt-in after a restart without uploading any content.
@@ -514,6 +518,9 @@ async function pollActiveRepo() {
 
 app.whenReady().then(() => {
   appSettings.init(app.getPath('userData'));
+  // The atomically saved shared preference is authoritative even if the app-only
+  // settings file could not be saved last time. A fresh installation defaults online.
+  appSettings.set({ offlineMode: require('./engine').coordinationMode.isOffline() });
   require('./avatars').init(app.getPath('userData'));
   // Keep the OS "launch at login" entry in step with the setting on every start, so the
   // default-on takes effect on the first packaged run and a later change is honoured.
@@ -591,7 +598,19 @@ app.whenReady().then(() => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
     // by getPublic, and a bulk patch must not be able to put one back.
     const { gitlabTokens, gitlabHosts, ...safe } = patch || {};
+    const wasOffline = appSettings.get().offlineMode === true;
+    if (Object.prototype.hasOwnProperty.call(safe, 'offlineMode')) {
+      require('./engine').coordinationMode.setOffline(safe.offlineMode);
+    }
     appSettings.set(safe);
+    if (wasOffline !== (appSettings.get().offlineMode === true)) {
+      waitingOnSomething = false;
+      knownOthers.clear();
+      netHealth.clear();
+      pollAgain = false;
+      if (!appSettings.get().offlineMode) pollActiveRepo();
+      if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo: activeRepo });
+    }
     // The OS entry is the truth for "launch at login"; the setting mirrors it, so a
     // change here is pushed straight to Windows rather than waiting for the next start.
     let autoStart = null;

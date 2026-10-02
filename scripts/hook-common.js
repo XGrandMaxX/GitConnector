@@ -36,6 +36,7 @@ function resolveRoot(input) {
 
 /** Load an active context: {root, cfg, store} or null if the plugin is inactive here. */
 function activeContext(input, { ensure = true } = {}) {
+  if (require('./coordination-mode').isOffline()) return null;
   const root = resolveRoot(input);
   if (!root) return null;
   if (!isInitialized(root)) return null;

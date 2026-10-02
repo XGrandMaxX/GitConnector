@@ -45,6 +45,11 @@ function localReadArgs(op, args) {
 parentPort.on('message', (msg) => {
   const { id, op, args } = msg;
   try {
+    // Recheck at dispatch: an older queued request must not start after switching off.
+    if (eng.coordinationMode.isOffline()) {
+      parentPort.postMessage({ id, ok: true, data: require('./coordination-offline').result(op, args) });
+      return;
+    }
     if (isReadLane && !READ_LANE_OPS.has(op)) {
       throw new Error(`operation ${op} is not allowed on the local read lane`);
     }

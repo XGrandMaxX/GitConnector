@@ -112,7 +112,23 @@ function throwTimedOut(args, out, timeoutMs) {
   throw err;
 }
 
+function networkPaused(args) {
+  // Only engine networking is paused. Desktop/manual Fetch and Push use their own
+  // async runner and remain available to renew credentials or publish a commit.
+  let i = 0;
+  while (i < args.length && String(args[i]).startsWith('-')) {
+    if (['-c', '-C', '--git-dir', '--work-tree'].includes(args[i])) i += 2;
+    else i++;
+  }
+  return ['fetch', 'push', 'pull', 'ls-remote', 'clone'].includes(args[i]) && require('./coordination-mode').isOffline();
+}
+
 function runGit(args, opts = {}) {
+  if (networkPaused(args)) {
+    const out = { code: -1, ok: false, stdout: '', stderr: 'Team coordination is paused in Offline mode.', errorCode: 'COORDINATION_OFFLINE' };
+    if (opts.mustSucceed) { const error = new Error(out.stderr); error.gitResult = out; throw error; }
+    return out;
+  }
   const {
     cwd = process.cwd(),
     input = undefined,
@@ -161,6 +177,7 @@ function runGit(args, opts = {}) {
  * a record contains a non-ASCII character (e.g. a Cyrillic path).
  */
 function runGitBuffer(args, opts = {}) {
+  if (networkPaused(args)) return { code: -1, ok: false, stdout: Buffer.alloc(0), stderr: Buffer.from('Team coordination is paused in Offline mode.'), errorCode: 'COORDINATION_OFFLINE' };
   const { cwd = process.cwd(), input = undefined, env = undefined, timeoutMs = 0,
     maxBuffer = 64 * 1024 * 1024 } = opts;
   const processTimeoutMs = processTimeout(args, timeoutMs);
