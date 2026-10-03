@@ -8,7 +8,9 @@ const { execFileSync, spawnSync } = require('child_process');
 const MAX_FILE = 2 * 1024 * 1024;
 const MAX_GIT = 16 * 1024 * 1024;
 const SAFE_EMAIL = /@(?:users\.noreply\.(?:gitlab|github)\.com|noreply\.(?:gitlab|github)\.com|[^@]+\.(?:invalid|test)|example\.(?:com|org|net))$/i;
-const ROOT_FILES = new Set(['AGENTS.md','SECURITY.md','.gitignore','.gitlab-ci.yml','package.json','package-lock.json','README.md','INSTALL.md','CONTRIBUTING.md','LICENSE','RELEASE.md','RELEASE_NOTES.md','ГАЙД.md','build.bat','ship.bat','check-token.bat','set-read-token.bat']);
+// Historical installer/release launchers were reviewed as source scripts, not
+// generated installers. They remain subject to every content/privacy rule.
+const ROOT_FILES = new Set(['AGENTS.md','SECURITY.md','.gitignore','.gitlab-ci.yml','package.json','package-lock.json','README.md','INSTALL.md','CONTRIBUTING.md','LICENSE','RELEASE.md','RELEASE_NOTES.md','ГАЙД.md','build.bat','ship.bat','installer.bat','release.bat','check-token.bat','set-read-token.bat']);
 const ROOT_DIRS = new Set(['.claude-plugin','commands','hooks','skills','scripts','desktop','docs','tools','.githooks']);
 const rules = [
   ['gitlab-token', /\b(?:glpat|gldt|glrt|glcbt|glptt)-[A-Za-z0-9_-]{20,}\b/g],
