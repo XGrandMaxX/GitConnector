@@ -25,7 +25,7 @@ const INVOKE_CHANNELS = new Set([
   'git:resolveConflict', 'git:run', 'git:setRemoteUrl', 'git:stage', 'git:stashConflicts',
   'git:stashDrop', 'git:stashList', 'git:stashPush', 'git:stashRestore', 'git:stashes',
   'git:status', 'git:statusAndBranch', 'git:subjects', 'git:tags', 'git:testRemote', 'git:treeFiles',
-  'git:undoDiscard', 'git:unstage', 'git:wipRead', 'git:writeWorkingFile',
+  'git:undoDiscard', 'git:unstage', 'git:wipRead', 'git:writeWorkingFile', 'git:stopOperation',
   'hidden:hide', 'hidden:ignore', 'hidden:info', 'hidden:list', 'hidden:read',
   'hidden:remove', 'hidden:unhide',
   'hooks:autoInstall', 'hooks:install', 'hooks:optOut', 'hooks:status', 'hooks:uninstall',
@@ -42,7 +42,7 @@ const INVOKE_CHANNELS = new Set([
   'update:installBuild', 'update:state',
 ]);
 const EVENT_CHANNELS = new Set([
-  'coord:pushRefused', 'git:stageProgress', 'repo:changed', 'update:available', 'update:downloaded',
+  'coord:pushRefused', 'git:stageProgress', 'git:operationState', 'repo:changed', 'update:available', 'update:downloaded',
   'update:progress', 'update:state', 'update:waiting',
 ]);
 

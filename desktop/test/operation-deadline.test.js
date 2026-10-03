@@ -28,6 +28,29 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     await wait(50); cleaned = true;
   }, 20), e => e.timedOut);
   assert(cleaned, 'a running operation is awaited through cleanup, not raced');
+  let stopControl, releaseWrite, enteredWrite=false, laterStep=false;
+  const writing=deadline.run('commit',async()=>{
+    enteredWrite=true; await new Promise(resolve=>releaseWrite=resolve);
+    return {ok:true};
+  },1000,{onControl:control=>stopControl=control});
+  while(!enteredWrite) await wait(1);
+  stopControl.requestStop();
+  assert.strictEqual(deadline.budget(100),100,'stop does not affect another request');
+  releaseWrite(); assert((await writing).ok,'completed command cannot be reported as cancelled');
+  await assert.rejects(deadline.run('steps',async()=>{
+    stopControl.requestStop(); deadline.check(); laterStep=true;
+  },1000,{onControl:control=>stopControl=control}),e=>e.code==='OPERATION_STOPPED'&&!e.timedOut);
+  assert.strictEqual(laterStep,false);
+  let queueStarted=false;
+  await assert.rejects(deadline.run('queue-stop',()=>deadline.finishSafely(async()=>{
+    const before=wait(50);
+    const queued=before.then(()=>{deadline.checkQueued();queueStarted=true;}); queued.catch(()=>{});
+    stopControl.requestStop(); await deadline.waitQueued(before); return queued;
+  }),1000,{onControl:control=>stopControl=control}),e=>e.code==='OPERATION_STOPPED');
+  await wait(70); assert(!queueStarted,'stopped queued critical operations must never run later');
+  assert(await deadline.run('pull',()=>deadline.finishSafely(async()=>{
+    stopControl.requestStop(); deadline.check(); return true;
+  }),1000,{onControl:control=>stopControl=control}),'critical stash/merge/reapply sequence finishes safely');
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'operation-deadline-'));
   try {
     const started = Date.now();

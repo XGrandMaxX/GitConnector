@@ -42,6 +42,14 @@ const SHIP = fs.readFileSync(path.join(R, '..', '..', 'build', 'ship.js'), 'utf8
 // Comments are stripped first: a note like `/* darker than --red: 4.5:1 */` otherwise
 // parses as a declaration and swallows the real one that follows it.
 const CSS = fs.readFileSync(path.join(R, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+check('Amend warning is a separate localized red tooltip line, not HTML from repository data',
+  HTML.includes('data-tip-danger="tip.amendDanger"') && APP.includes("warning.textContent = t(danger)") &&
+  /\.tip-danger\s*\{[^}]*display:\s*block[^}]*color:\s*var\(--red\)/.test(CSS) &&
+  (I18N.match(/'tip.amendDanger':/g)||[]).length===2);
+check('disk warnings and real Git phase progress are scoped to active operation identifiers',
+  APP.includes("window.api.on('git:operationState', handleOperationState)") &&
+  APP.includes('activeOperations.get(data.operationId)') && APP.includes("window.api.invoke('git:stopOperation'") &&
+  APP.includes('dismissToast(operation?.diskToast)') && !APP.includes('loaded by another process'));
 
 check('bulk Stage progress is bounded, localised and detached when the window closes',
   APP.includes("window.api.on('git:stageProgress'") && APP.includes('completed > total || total > 100000') &&

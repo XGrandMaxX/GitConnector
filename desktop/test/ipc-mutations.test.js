@@ -84,6 +84,27 @@ const originals = {
       JSON.stringify(transientRead));
     gitSvc.statusAndBranch = originals.statusAndBranch;
 
+    // Stop is a capability of the requesting window, never an arbitrary PID/command.
+    const ownerWindow={send:()=>{}}, otherWindow={send:()=>{}};
+    const ownerEvent={sender:ownerWindow}, foreignEvent={sender:otherWindow};
+    let releaseCommit, enteredCommit=false, commitCalls=0;
+    gitSvc.commit=async()=>{commitCalls++;enteredCommit=true;await new Promise(resolve=>releaseCommit=resolve);return {ok:true};};
+    const runningCommit=handlers.get('git:commit')(ownerEvent,{repo:'D:/repo',message:'fixture',operationId:501});
+    while(!enteredCommit)await tick();
+    const queuedCommit=handlers.get('git:commit')(ownerEvent,{repo:'D:/repo',message:'queued fixture',operationId:502});
+    await tick();
+    const foreignStop=await handlers.get('git:stopOperation')(foreignEvent,{repo:'D:/repo',operationId:501});
+    check('another window cannot stop an operation', foreignStop.ok && !foreignStop.data.ok);
+    const queuedStop=await handlers.get('git:stopOperation')(ownerEvent,{repo:'D:/repo',operationId:502});
+    const stopped=await queuedCommit;
+    check('queued operation stops promptly and retains its structured result',queuedStop.data.ok &&
+      !stopped.ok && stopped.stopped && stopped.errorCode==='OPERATION_STOPPED');
+    const currentStop=await handlers.get('git:stopOperation')(ownerEvent,{repo:'D:/repo',operationId:501});
+    check('safe stop leaves the running mutation/updater gate held',currentStop.data.mode==='safe-boundary' && mutationsInFlight()===1);
+    releaseCommit();const completed=await runningCommit;await tick();
+    check('already-running commit reports success; stopped queued commit never runs',completed.ok && completed.data.ok && commitCalls===1);
+    gitSvc.commit=originals.commit;
+
     // First-use setup belongs on the network lane, never as a hidden fetch in the read
     // worker. Prove every public action that historically bootstrapped still does so.
     let coordinationReady = false;

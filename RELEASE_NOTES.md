@@ -26,6 +26,43 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.7
+
+<!-- short
+- Measured disk-load warning after 20 seconds; safe-boundary Stop.
+- Real Push/Fetch phases, Git step timings and a separate red Amend warning.
+-->
+<!-- short-ru
+- Предупреждение о нагрузке диска после 20 секунд и безопасная остановка между шагами.
+- Этапы Push/Fetch, длительность шагов Git и отдельное красное предупреждение Amend.
+-->
+<!-- ru
+- **Нагрузка диска без догадок.** Долгая операция показывает красное предупреждение
+  только после двух свежих измерений высокой загрузки и очереди диска. Источник нагрузки
+  не приписывается другому процессу без подтверждения. Короткие операции не запускают
+  помощник измерений. Проверка работает локально в Windows, без отправки телеметрии.
+- **Остановка на безопасной границе.** Кнопка отменяет ожидающую операцию или запрещает
+  следующие шаги после завершения текущего. Запись Git не обрывается посередине;
+  Pull со stash завершает связанную последовательность. Выполненные изменения не
+  откатываются. Остановка не означает мгновенного завершения текущей команды Git.
+- **Понятнее длительные операции.** Push и Fetch показывают реальные этапы сжатия,
+  передачи и получения. В копируемой консоли сохраняется время отдельных команд,
+  включая ожидание закрытия вывода вспомогательных процессов. Предупреждение Amend
+  о коммите, который коллега мог забрать, вынесено в отдельную красную строку.
+-->
+
+- **Measured disk pressure.** A long operation shows a red warning only after two
+  fresh high-utilization/queue measurements. Another process is not blamed without
+  evidence. Short operations do not launch the probe. Windows measurements stay local;
+  no telemetry is sent.
+- **Safe-boundary Stop.** Stop cancels a queued operation or prevents later steps once
+  the current step completes. Git writes are not interrupted midway; Pull with stash
+  completes its linked sequence. Completed changes are not rolled back. Stop does not
+  promise immediate termination of an already-running Git command.
+- **Clearer long operations.** Push and Fetch show actual compression, transfer and
+  reception phases. Copyable Console diagnostics include individual Git command timings
+  and waits for helper output to close. Amend's teammate warning is a separate red line.
+
 ## 0.38.6
 
 <!-- short

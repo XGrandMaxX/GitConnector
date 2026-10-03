@@ -440,6 +440,7 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
    a handle you have to aim at is worse than no handle. */
 /* Tooltip. Positioned by script; must sit above modals and never catch the mouse -
    a tooltip that steals hover flickers as the pointer crosses it. */
+.tip-danger { display: block; margin-top: 8px; color: var(--red); font-weight: 600; }
 .tip {
   position: fixed; z-index: 9999; pointer-events: none; max-width: 340px;
   padding: 7px 10px; border-radius: 6px; font-size: calc(11.5px * var(--fs)); line-height: 1.45;

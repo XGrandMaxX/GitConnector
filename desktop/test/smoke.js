@@ -1322,7 +1322,7 @@ const DRIVE_FOCUS = `(async () => {
   var pullFailed = await runPull();
   var pullCard = document.querySelector('#toast-stack .toast:last-child');
   var pullActions = pullCard ? Array.from(pullCard.querySelectorAll('.toast-action')) : [];
-  var capturedPull = window.probe.pullCalls()[0];
+  var {operationId:capturedPullId, ...capturedPull} = window.probe.pullCalls()[0];
   seen.pullIndexLockHumanized = pullFailed === false && pullActions.length === 2 &&
     pullActions[0].textContent === 'Повторить' && pullActions[1].classList.contains('danger') &&
     /Удалить зависший index.lock/.test(pullActions[1].textContent) &&
@@ -1340,10 +1340,14 @@ const DRIVE_FOCUS = `(async () => {
   answer(true);
   await frames(16);
   var pullRecovery = window.probe.indexLockRecoveryCalls()[0] || {};
+  var pullRetry = window.probe.pullCalls()[1] || {};
+  var {operationId:pullRetryId, ...pullRetryOptions} = pullRetry;
+  var {operationId:pullRecoveryId, ...pullRecoveryOptions} = pullRecovery;
   seen.pullCleanupRetriesCapturedRequest = window.probe.pullCalls().length === 2 &&
-    JSON.stringify(window.probe.pullCalls()[1]) === JSON.stringify(capturedPull) &&
+    JSON.stringify(pullRetryOptions) === JSON.stringify(capturedPull) && Number.isSafeInteger(pullRetryId) &&
+    pullRetryId !== capturedPullId &&
     pullRecovery.repo === capturedPull.repo && pullRecovery.expectedToken === lockFailure.lockToken &&
-    Object.keys(pullRecovery).length === 2 && !pullCard.isConnected;
+    Object.keys(pullRecoveryOptions).length === 2 && Number.isSafeInteger(pullRecoveryId) && !pullCard.isConnected;
 
   window.probe.setPullResults([pullLockFailure]);
   await runPullRequest(capturedPull);
@@ -1393,8 +1397,10 @@ const DRIVE_FOCUS = `(async () => {
   answer(true);
   await frames(16);
   var finalStashPull = window.probe.pullCalls()[2] || {};
+  var {operationId:finalStashPullId, ...finalStashPullOptions} = finalStashPull;
   seen.pullStashCleanupRetainsOptions = window.probe.pullCalls().length === 3 &&
-    JSON.stringify(finalStashPull) === JSON.stringify({ ...capturedPull, stash: true });
+    JSON.stringify(finalStashPullOptions) === JSON.stringify({ ...capturedPull, stash: true }) &&
+    Number.isSafeInteger(finalStashPullId);
   // Nor may accepting the stash offer after changing tabs invoke Git in either repo.
   window.probe.setPullResults([{ ok: false, stderr: 'Local changes would be overwritten by merge' }]);
   stashPullPromise = runPullRequest(capturedPull);

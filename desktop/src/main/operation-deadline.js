@@ -14,9 +14,25 @@ function timeoutError(scope) {
   error.timeoutMs = scope.limitMs;
   return error;
 }
+function stoppedError(scope) {
+  const error = new Error(`${scope.command}: stopped before the next Git step; completed steps were kept`);
+  error.code = 'OPERATION_STOPPED';
+  error.command = scope.command;
+  error.stopped = true;
+  return error;
+}
+function checkTimeout(scope = storage.getStore()) {
+  if (scope && (scope.signal.aborted || Date.now() >= scope.deadlineAt)) throw timeoutError(scope);
+}
 function check() {
   const scope = storage.getStore();
-  if (scope && (scope.signal.aborted || Date.now() >= scope.deadlineAt)) throw timeoutError(scope);
+  checkTimeout(scope);
+  if (scope?.stop.requested && !scope.deferStop) throw stoppedError(scope);
+}
+function checkQueued() {
+  checkTimeout();
+  const scope = storage.getStore();
+  if (scope?.stop.requested) throw stoppedError(scope);
 }
 function budget(requested = MAX_OPERATION_MS) {
   check();
@@ -29,17 +45,24 @@ function signal(prior) {
   const scope = storage.getStore();
   return scope ? (prior ? AbortSignal.any([prior, scope.signal]) : scope.signal) : prior;
 }
-async function run(command, work, limitMs = MAX_OPERATION_MS) {
+async function run(command, work, limitMs = MAX_OPERATION_MS, options = {}) {
   const started = Date.now();
   const controller = new AbortController();
   const scope = { command, limitMs: Math.min(MAX_OPERATION_MS, Math.max(1, limitMs)),
-    signal: controller.signal, deadlineAt: started + Math.min(MAX_OPERATION_MS, Math.max(1, limitMs)) };
+    signal: controller.signal, deadlineAt: started + Math.min(MAX_OPERATION_MS, Math.max(1, limitMs)),
+    stop: {requested: false, controller: new AbortController()}, step: options.onStep };
+  options.onControl?.({requestStop() {
+    scope.stop.requested = true;
+    scope.stop.controller.abort(); // wakes ONLY a queued waiter, never a running write
+  }});
   const timer = setTimeout(() => controller.abort(), scope.limitMs);
   timer.unref?.();
   try {
     return await storage.run(scope, async () => {
-      try { const value = await work(); check(); return value; }
-      catch (error) { check(); throw error; }
+      // A command may finish successfully while Stop is being clicked. Never report a
+      // completed commit/push as cancelled and invite the user to duplicate it.
+      try { check(); const value = await work(); checkTimeout(); return value; }
+      catch (error) { checkTimeout(); throw error; }
     });
   } finally { clearTimeout(timer); }
 }
@@ -47,11 +70,25 @@ function waitQueued(promise) {
   const scope = storage.getStore();
   if (!scope) return promise;
   return new Promise((resolve, reject) => {
-    const abort = () => reject(timeoutError(scope));
+    const abort = () => reject(scope.signal.aborted ? timeoutError(scope) : stoppedError(scope));
     scope.signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => scope.signal.removeEventListener('abort', abort));
-    if (scope.signal.aborted) abort();
+    scope.stop.controller.signal.addEventListener('abort', abort, {once: true});
+    promise.then(resolve, reject).finally(() => {
+      scope.signal.removeEventListener('abort', abort);
+      scope.stop.controller.signal.removeEventListener('abort', abort);
+    });
+    if (scope.signal.aborted || scope.stop.requested) abort();
   });
 }
-module.exports = { MAX_OPERATION_MS, run, check, budget, signal, waitQueued,
+// Pull's stash/merge/reapply sequence must finish together. Cancellation is not a
+// hard kill and never performs reset/checkout to pretend a rollback was harmless.
+function finishSafely(work) {
+  check();
+  const scope = storage.getStore();
+  return scope ? storage.run({...scope, deferStop: true}, work) : work();
+}
+function processStep(command, state, detail = {}) {
+  try { storage.getStore()?.step?.({command, state, ...detail}); } catch { /* diagnostics cannot fail Git */ }
+}
+module.exports = { MAX_OPERATION_MS, run, check, checkQueued, budget, signal, waitQueued, finishSafely, processStep,
   deadlineAt: () => storage.getStore()?.deadlineAt || Date.now() + MAX_OPERATION_MS };

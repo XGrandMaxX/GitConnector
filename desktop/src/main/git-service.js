@@ -15,6 +15,7 @@ const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security')
 
 const fsp = fs.promises;
 const operationDeadline = require('./operation-deadline');
+const {stepOf} = require('./operation-observer');
 const {processFailure, createModelReader} = require('./git-model-read');
 const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
@@ -86,7 +87,7 @@ function cancelledResult(reason, timeoutMs, raw = false) {
  * has acknowledged the tree kill.  `ChildProcess.kill()` and execFile's timeout only
  * reach git.exe on Windows; git-remote-https and credential helpers otherwise survive.
  */
-function killTree(pid) {
+function killTree(pid, child) {
   if (!pid) return Promise.resolve();
   if (process.platform !== 'win32') {
     try { process.kill(-pid, 'SIGKILL'); }
@@ -103,7 +104,7 @@ function killTree(pid) {
       done = true;
       clearTimeout(guard);
       // Fallback for the very small race where taskkill could not inspect the tree.
-      try { process.kill(pid, 'SIGKILL'); } catch { /* taskkill already did it */ }
+      try { child?.kill('SIGKILL'); } catch { /* use the owned process handle, not a reused PID */ }
       resolve();
     };
     const guard = setTimeout(() => {
@@ -132,7 +133,12 @@ function controlProcess(child, { timeoutMs, signal } = {}) {
   const stop = (why) => {
     if (reason) return killing || Promise.resolve();
     reason = why;
-    killing = killTree(child && child.pid);
+    if (child && (child.exitCode != null || child.signalCode != null)) {
+      // The native parent exited but a helper may still hold its pipes. Its numeric PID
+      // can already belong to another application; never taskkill that reused PID.
+      child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy();
+      killing = Promise.resolve();
+    } else killing = killTree(child && child.pid, child);
     return killing;
   };
   const onAbort = () => { stop('abort'); };
@@ -267,6 +273,9 @@ function runGit(repo, args, {
   // Callers may need their own variables - probing an unknown URL must set
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
   const env = gitEnvironment(envOverride ? { ...base, ...envOverride } : base);
+  if (interactive && ['fetch','push','pull'].includes(args[0])) {
+    env.LC_ALL = 'C'; env.LANG = 'C'; // stable machine progress, localized by the renderer
+  }
   const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive });
   signal = operationDeadline.signal(signal);
   // Do not start a disposable preview behind an index writer. This is intentionally an
@@ -279,9 +288,14 @@ function runGit(repo, args, {
   return new Promise((resolve) => {
     let control;
     let untrack = null;
+    let exitedAt = null;
+    const step = stepOf(args), token = {};
+    operationDeadline.processStep(step, 'start', {token});
+    const progressArgs = interactive && ['fetch','push','pull'].includes(args[0]) && !args.includes('--quiet')
+      ? [args[0], '--progress', ...args.slice(1)] : args;
     const child = execFile(
       'git',
-      ['-c', 'protocol.ext.allow=never', ...args],
+      ['-c', 'protocol.ext.allow=never', ...progressArgs],
       {
         cwd: repo, env,
         // Large previews opt into a much smaller cap. Applying the cap in execFile means
@@ -300,6 +314,8 @@ function runGit(repo, args, {
         control.cleanup();
         if (untrack) untrack();
         await control.waitForKill();
+        operationDeadline.processStep(step, 'end', {token,
+          outputWaitMs:exitedAt == null ? 0 : Math.max(0,Date.now()-exitedAt)});
         const reason = control.reason();
         const failure = processFailure(err, stderr, reason, deadline);
         const tooLarge = !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
@@ -315,6 +331,27 @@ function runGit(repo, args, {
       }
     );
     control = controlProcess(child, { timeoutMs: deadline, signal });
+    child.once('exit', () => {
+      exitedAt = Date.now();
+      operationDeadline.processStep(step, 'exited', {token});
+    });
+    if (interactive && isNetworkGit(args) && child.stderr) {
+      let carry = '', last = '';
+      const phases = {'Compressing objects':'compress','Writing objects':'send','Receiving objects':'receive',
+        'Resolving deltas':'resolve','Counting objects':'count'};
+      child.stderr.on('data', chunk => {
+        const lines = (carry + String(chunk)).split(/[\r\n]/);
+        carry = lines.pop().slice(-512);
+        for (const line of lines) {
+          const match = /(Compressing objects|Writing objects|Receiving objects|Resolving deltas|Counting objects):\s*(\d{1,3})%/.exec(line);
+          if (!match || Number(match[2]) > 100) continue;
+          const key = match[1] + ':' + match[2];
+          if (key === last) continue;
+          last = key;
+          operationDeadline.processStep(step, 'progress', {phase:phases[match[1]], percent:Number(match[2])});
+        }
+      });
+    }
     if (readOnly && !interactive) untrack = trackRepoRead(repo, control);
     // Commands that read their work from stdin - cat-file --batch-check, update-index
     // --index-info - sit there forever if nobody closes it. execFile leaves the pipe open,

@@ -58,6 +58,28 @@ const drive = String.raw`(async () => {
       for (let i = 0; i < 10; i++) toast('Уведомление ' + i, 'warn');
       await tick();
       result.stackBounded = rect(stack).height <= 361 && rect(stack).bottom <= footer.top - 6;
+      clear();
+      const operation={id:987654, name:'commit', channel:'git:commit', repo:'D:/Projects/DemoGame', started:performance.now()-21000};
+      activeOperations.set(operation.id,operation);
+      try {
+        handleOperationState({operationId:operation.id,state:'progress',phase:'compress',percent:41});
+        result.realPhase=operation.networkProgress.percent===41 && $('sb-operation').textContent.includes('41%');
+        handleOperationState({operationId:operation.id,state:'disk-busy',drive:'D:',busyPercent:97});
+        await tick();
+        const warning=operation.diskToast, wr=rect(warning);
+        result.diskWarningCompact=wr.width<=321 && wr.bottom<=footer.top-6 &&
+          warning.querySelector('.toast-action').textContent.includes('commit') && !!warning._dismissTimer;
+        const commitHit=document.elementFromPoint(cr.left+cr.width/2,cr.top+cr.height/2);
+        result.diskWarningLeavesCommit=commitHit===commit || commit.contains(commitHit);
+        result.diskWarningHonest=warning.querySelector('.toast-message').textContent===t('operation.diskBusy',{drive:'D:',command:'commit'});
+        handleOperationState({operationId:987655,state:'progress',phase:'send',percent:99});
+        result.lateEventsIgnored=operation.networkProgress.percent===41;
+        const amendInfo=document.querySelector('[data-tip-danger="tip.amendDanger"]');
+        amendInfo.setAttribute('data-tip',t('tip.amend'));showTipFor(amendInfo);
+        const danger=tipEl.querySelector('.tip-danger');
+        result.amendRedLine=!!danger && danger.textContent===t('tip.amendDanger') &&
+          getComputedStyle(danger).display==='block' && getComputedStyle(danger).color!==getComputedStyle(tipEl).color;
+      } finally {hideTip();dismissToast(operation.diskToast);activeOperations.delete(operation.id);}
       out.push(result);
     }
     return out;
@@ -79,7 +101,8 @@ async function run(check, window, executeRenderer) {
       await new Promise(resolve => setTimeout(resolve, 100));
       const results = await executeRenderer(drive);
       for (const key of ['compact', 'leftBottom', 'commitReachable', 'errorBounded', 'fullText',
-        'controlsFit', 'noHorizontalOverflow', 'errorLeavesCommit', 'messageScrolls', 'actionWorks', 'dismissWorks', 'stackBounded']) {
+        'controlsFit', 'noHorizontalOverflow', 'errorLeavesCommit', 'messageScrolls', 'actionWorks', 'dismissWorks', 'stackBounded',
+        'realPhase','diskWarningCompact','diskWarningLeavesCommit','diskWarningHonest','lateEventsIgnored','amendRedLine']) {
         check('compact notifications ' + width + ': ' + key, results.every(result => result[key]),
           JSON.stringify(results.filter(result => !result[key])));
       }

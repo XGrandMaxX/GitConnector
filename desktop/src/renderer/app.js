@@ -22,6 +22,8 @@ const state = {
 let changeFilter = 'all';
 const activeOperations = new Map();
 const stageProgressLabels = {prepare: 'operation.stage.prepare', pack: 'operation.stage.pack', index: 'operation.stage.index'};
+const networkProgressLabels = {count:'operation.phase.count', compress:'operation.phase.compress',
+  send:'operation.phase.send', receive:'operation.phase.receive', resolve:'operation.phase.resolve'};
 const indexOperationProgress = window.indexProgress.create({element: $, translate: (key, params) => t(key, params), duration: formatDuration});
 let operationSeq = 0, operationTicker = null, operationHideTimer = null, operationPageClosed = false;
 let busyCount = 0;
@@ -37,8 +39,39 @@ function paintOperationTime() {
   badge.classList.remove('hidden');
   badge.textContent = `${operation.name} · ${formatDuration(performance.now() - operation.started)}` +
     (operation.bulk ? ` · ${t(stageProgressLabels[operation.bulk.phase], operation.bulk)}` : '') +
+    (operation.outputWait ? ` · ${t('operation.outputWait')}` : operation.networkProgress ? ` · ${t(networkProgressLabels[operation.networkProgress.phase])} ${operation.networkProgress.percent}%` :
+      operation.step ? ` · Git ${operation.step}` : '') +
     (activeOperations.size > 1 ? ` (+${activeOperations.size - 1})` : '');
   badge.title = [...activeOperations.values()].map(x => `${x.name} · ${x.repo || ''} · ${formatDuration(performance.now() - x.started)}`).join('\n');
+}
+function handleOperationState(data = {}) {
+  const operation = Number.isSafeInteger(data.operationId) && activeOperations.get(data.operationId);
+  if (!operation) return; // late events must never affect the next command or another pane
+  if (data.state === 'step' && /^[a-z-]{1,24}$/.test(data.step || '')) {
+    operation.step = data.step; operation.networkProgress = null; operation.outputWait = false;
+  } else if (data.state === 'output-wait') {
+    operation.outputWait = true;
+  } else if (data.state === 'progress' && ['compress','send','receive','resolve','count'].includes(data.phase) &&
+      Number.isInteger(data.percent) && data.percent >= 0 && data.percent <= 100) {
+    operation.networkProgress = {phase:data.phase, percent:data.percent};
+  } else if (data.state === 'disk-busy' && /^[A-Z]:$/.test(data.drive || '') &&
+      Number.isFinite(data.busyPercent) && data.busyPercent >= 85 && data.busyPercent <= 100 && !operation.diskToast) {
+    const params = {drive:data.drive, command:operation.name};
+    operation.diskToast = toast(t('operation.diskBusy', params), 'err', {
+      messageKey:'operation.diskBusy', messageParams:params,
+      actions:[{label:t('operation.stop', {command:operation.name}), labelKey:'operation.stop', labelParams:{command:operation.name},
+        run:async () => {
+          if (!activeOperations.has(operation.id) || operation.stopping) return KEEP_TOAST_OPEN;
+          operation.stopping = true;
+          const reply = await window.api.invoke('git:stopOperation', {repo:operation.repo, operationId:operation.id});
+          if (!reply?.ok || !reply.data?.ok) {operation.stopping = false; return KEEP_TOAST_OPEN;}
+          dismissToast(operation.diskToast);
+          operation.diskToast = toast(t('operation.stopping', {command:operation.name}), 'warn', null, {critical:true});
+          return KEEP_TOAST_OPEN;
+        }}],
+    }, {critical:true, scope:operation.id});
+  } else if (data.state === 'stopping') operation.stopping = true;
+  paintOperationTime();
 }
 function openOperationDiagnostic(entry, text) {
   toggleTerminal(true);
@@ -63,7 +96,9 @@ function showOperationTimeout(data) {
 window.addEventListener('pagehide', () => {
   operationPageClosed = true;
   clearInterval(operationTicker); clearTimeout(operationHideTimer);
-  operationTicker = null; activeOperations.clear();
+  operationTicker = null;
+  for (const operation of activeOperations.values()) dismissToast(operation.diskToast);
+  activeOperations.clear();
   indexOperationProgress.dispose();
 });
 
@@ -83,11 +118,13 @@ async function invoke(channel, payload) {
     if (channel === 'git:stage' || channel === 'git:unstage') paintChangeActionLabels();
   }
   let r;
-  try { r = await window.api.invoke(channel, channel === 'git:stage' ? {...payload, progressId: id} : payload); }
+  try { r = await window.api.invoke(channel, tracked ? {...payload, operationId:id,
+    ...(channel === 'git:stage' ? {progressId:id} : {})} : payload); }
   catch (error) { r = { ok: false, error: String(error && error.message || error) }; }
   finally {
     if (tracked) {
       const operation = activeOperations.get(id);
+      dismissToast(operation?.diskToast);
       activeOperations.delete(id);
       indexOperationProgress.finish(operation);
       if (channel === 'git:stage' || channel === 'git:unstage') paintChangeActionLabels();
@@ -105,9 +142,13 @@ async function invoke(channel, payload) {
   if (tracked) {
     const result = r && r.ok ? r.data : r;
     const durationMs = performance.now() - started;
-    if (result && typeof result === 'object') Object.assign(result, { durationMs, operationName: name });
+    if (result && typeof result === 'object') Object.assign(result, { durationMs, operationName: name,
+      ...(Array.isArray(r.steps) ? {steps:r.steps.slice(-32)} : {}) });
     const failed = !r || !r.ok || (result && result.ok === false);
-    const line = `${new Date().toISOString()} · ${payload && payload.repo || ''}\n${name} · ${formatDuration(durationMs)} · ${t(failed ? 'operation.failed' : 'operation.done')}`;
+    const steps = (r?.steps || []).filter(x => /^[a-z-]{1,24}$/.test(x.command) && Number.isFinite(x.durationMs) && x.durationMs >= 0);
+    const line = `${new Date().toISOString()} · ${payload && payload.repo || ''}\n${name} · ${formatDuration(durationMs)} · ${t(failed ? 'operation.failed' : 'operation.done')}` +
+      steps.map(x => `\n  Git ${x.command} · ${formatDuration(x.durationMs)}` +
+        (Number.isFinite(x.outputWaitMs) && x.outputWaitMs >= 1000 ? ` · ${t('operation.outputWait')}: ${formatDuration(x.outputWaitMs)}` : '')).join('');
     termWrite(line, failed ? 'err' : 'ok');
     if (result && (result.timedOut || /timed out|deadline expired/i.test(rawGitError(result)))) {
       result.timedOut = true;
@@ -115,6 +156,12 @@ async function invoke(channel, payload) {
     } else logEvent(failed ? 'err' : 'info', line);
   }
   if (!r || !r.ok) {
+    if (r?.stopped) {
+      toast(t('operation.stopped', {command:name}), 'warn');
+      const error = new Error(t('operation.stopped', {command:name}));
+      error.code = 'OPERATION_STOPPED'; error.stopped = true;
+      throw error;
+    }
     const modelFailure = r && /^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(r.errorCode || '');
     const message = modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
     // A read cancelled by the repository write barrier carries no user-actionable failure.
@@ -338,7 +385,7 @@ function toast(msg, type = '', action = null, options = {}) {
   const critical = options.problem === true
     ? false
     : (type === 'err' || options.critical === true || !!(action && action.critical));
-  const key = JSON.stringify([type, String(msg || '')]);
+  const key = JSON.stringify([type, String(msg || ''), options.scope ?? null]);
   for (const old of [...stack.children]) {
     if (old.dataset.toastKey === key) dismissToast(old);
   }
@@ -377,6 +424,7 @@ function toast(msg, type = '', action = null, options = {}) {
   box.className = 'toast ' + type;
   box.dataset.toastKey = key;
   box.dataset.toastType = type;
+  if (options.scope != null) box.dataset.toastScope = String(options.scope);
   box.dataset.toastCritical = critical ? '1' : '';
   if (options.overflow) {
     box.dataset.toastOverflow = '1';
@@ -412,6 +460,7 @@ function toast(msg, type = '', action = null, options = {}) {
     if (spec.danger) button.classList.add('danger');
     button.textContent = spec.label;
     button._actionLabelKey = spec.labelKey || '';
+    button._actionLabelParams = spec.labelParams || {};
     button._actionExpired = false;
     button.classList.remove('hidden');
     actionButtons.push(button);
@@ -508,12 +557,13 @@ function refreshToastLanguage() {
       if (message) {
         const translated = box._messageKey ? t(box._messageKey, box._messageParams || {}) : box._messageText;
         message.textContent = translated + (box._durationMs == null ? '' : ` · ${toastDuration(box._durationMs)}`);
-        box.dataset.toastKey = JSON.stringify([box.dataset.toastType || '', translated]);
+        box.dataset.toastKey = JSON.stringify([box.dataset.toastType || '', translated,
+          box.dataset.toastScope == null ? null : Number(box.dataset.toastScope)]);
       }
     }
     if (box._actionLabelKey || box.querySelector('.toast-action')) {
       for (const button of box.querySelectorAll('.toast-action')) {
-        if (button._actionLabelKey) button.textContent = t(button._actionLabelKey);
+        if (button._actionLabelKey) button.textContent = t(button._actionLabelKey, button._actionLabelParams);
       }
     }
   }
@@ -3318,13 +3368,19 @@ function showTipFor(el) {
   if (!text) return;
   const tip = tipNode();
   tip.textContent = text;
+  const danger = el.getAttribute('data-tip-danger');
+  if (danger === 'tip.amendDanger') {
+    const warning = document.createElement('span');
+    warning.className = 'tip-danger'; warning.textContent = t(danger);
+    tip.appendChild(warning);
+  }
   tip.classList.remove('hidden');
   const r = el.getBoundingClientRect();
-  const t = tip.getBoundingClientRect();
+  const tipBounds = tip.getBoundingClientRect();
   // Prefer below; flip above when there is no room. Always clamp horizontally.
   let top = r.bottom + 6;
-  if (top + t.height > window.innerHeight - 4) top = Math.max(4, r.top - t.height - 6);
-  const left = Math.max(6, Math.min(r.left, window.innerWidth - t.width - 6));
+  if (top + tipBounds.height > window.innerHeight - 4) top = Math.max(4, r.top - tipBounds.height - 6);
+  const left = Math.max(6, Math.min(r.left, window.innerWidth - tipBounds.width - 6));
   tip.style.left = left + 'px';
   tip.style.top = top + 'px';
 }
@@ -10651,6 +10707,8 @@ function wire() {
   };
   // The server refused to take our claims. Loud, because the failure mode is silence: locks
   // stop reaching anybody and the screen still looks like a working coordination tool.
+  const removeOperationState = window.api.on('git:operationState', handleOperationState);
+  window.addEventListener('beforeunload', () => removeOperationState?.(), {once:true});
   const removeStageProgress = window.api.on('git:stageProgress', ({repo, progressId, phase, completed, total} = {}) => {
     if (operationPageClosed || !['prepare', 'pack', 'index'].includes(phase) ||
         !Number.isSafeInteger(completed) || !Number.isSafeInteger(total) ||
