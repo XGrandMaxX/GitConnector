@@ -137,6 +137,13 @@ Module._load = originalLoad;
 
 (async () => {
   const window = await windowReady;
+  if (process.env.GC_MAIN_SMOKE_PACKAGE && process.platform === 'win32') {
+    const pin = JSON.parse(fs.readFileSync(path.join(process.env.GC_MAIN_SMOKE_PACKAGE,
+      'resources', 'app.asar', 'src', 'main', 'git-runtime-release.json'), 'utf8'));
+    check(git(['--version']) === 'git version ' + pin.version, 'packaged IPC still inherits the system Git');
+    const expectedExec = path.join(process.env.GC_MAIN_SMOKE_PACKAGE, 'resources', 'git', 'ucrt64', 'libexec', 'git-core');
+    check(path.resolve(git(['--exec-path'])).toLowerCase() === expectedExec.toLowerCase(), 'packaged Git helpers are not isolated to the verified runtime');
+  }
   const firstPaintMs = Math.round(performance.now() - started);
   if (process.env.GC_MAIN_SMOKE_PROFILE) {
     console.log(`main smoke: profile main modules ${mainLoadedMs} ms; window created ${windowCreatedMs} ms; loaded ${firstPaintMs} ms`);

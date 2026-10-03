@@ -52,6 +52,10 @@
     ],
     "extraResources": [
       {
+        "from": "build/git-runtime",
+        "to": "git"
+      },
+      {
         "from": "build/stage/scripts",
         "to": "scripts",
         "filter": [

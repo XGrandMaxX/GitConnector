@@ -19,6 +19,7 @@ desktop/assets/
 
 # --- Staging tree built before packaging (obfuscated copy of src + scripts) ---
 desktop/build/stage/
+desktop/build/git-runtime/
 
 # --- Never commit the update feed token (injected at build time from the env) ---
 desktop/src/main/update-config.json

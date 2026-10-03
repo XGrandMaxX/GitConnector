@@ -517,6 +517,13 @@ async function pollActiveRepo() {
 }
 
 app.whenReady().then(() => {
+  try {
+    require('./git-runtime').activateBundledGit({ packaged: app.isPackaged });
+  } catch (error) {
+    dialog.showErrorBox('GitConnector', String(error.message));
+    app.quit();
+    return;
+  }
   appSettings.init(app.getPath('userData'));
   // The atomically saved shared preference is authoritative even if the app-only
   // settings file could not be saved last time. A fresh installation defaults online.

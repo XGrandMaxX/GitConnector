@@ -10,7 +10,7 @@ const allTests = [
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
-  'git-model-read', 'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
+  'git-model-read', 'git-runtime', 'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
   'subject-search', 'renderer', 'index-progress', 'commit-performance', 'update-integrity', 'updater-reservation', 'updater-lazy', 'updater-bundle',
   'renderer-lifecycle', 'release-manifest', 'third-party-notices', 'worker-cache', 'build-compatibility', 'obfuscation',
 ];

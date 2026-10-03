@@ -164,3 +164,12 @@ folder; the regular NSIS installer remains the supported auto-update installatio
 **Build runtime and cache.** Use Node.js 24 LTS (minimum 22.12); CI uses Node 24 too.
 Set `ELECTRON_BUILDER_CACHE` to an absolute directory on D: to keep builder downloads and
 legacy winCodeSign cache checks there instead of the default cache under LocalAppData.
+
+**Bundled Windows Git.** Installed x64 builds use a pinned, unmodified official MinGit
+runtime instead of the system Git. `desktop/build/git-runtime.js` verifies the official
+archive SHA-256 and both executable hashes before staging; it preserves all vendor
+licences. Pins live in `desktop/src/main/git-runtime-release.json` and require deliberate
+review when updated. Binary downloads and generated vendor files stay ignored, never in
+public Git history. Startup verifies the pinned launcher and native executable and refuses
+a damaged runtime instead of silently using a different Git. Only the app's child-process
+environment changes; the system installation, user Git settings and credentials do not.

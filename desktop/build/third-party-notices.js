@@ -97,6 +97,12 @@ function build(root = DESKTOP) {
     'Electron and Chromium carry their own notices next to the executable',
     '(LICENSE.electron.txt and LICENSES.chromium.html).',
     '',
+    'Windows builds also include the unmodified official Git for Windows MinGit runtime.',
+    'Its GPL licence and component licences are preserved under resources/git/',
+    '(LICENSE.txt and the bundled licence directories).',
+    'Git source: https://github.com/git-for-windows/git/tree/v' + require('../src/main/git-runtime-release.json').version,
+    'Build and component sources: https://github.com/git-for-windows/build-extra',
+    '',
     '='.repeat(78),
     '',
   ];

@@ -14,6 +14,22 @@ function fixture(results, {writing=false, cancelled=false}={}) {
   await check('silent Windows process crashes retain code and hexadecimal diagnosis',()=>{
     assert(crash.stderr.includes('-1073741819') && crash.stderr.includes('0xC0000005')); assert(crash.retryable);
   });
+  await check('Windows crashes after line-ending warnings show the crash before intact warnings',()=>{
+    const warning='warning: in the working copy of example.txt, CRLF will be replaced by LF';
+    for (const code of [-1073741819, 0xC0000005]) {
+      const failure=processFailure({code},warning+'\n',null,1000);
+      assert(failure.stderr.startsWith(`Git exited with code ${code} (0xC0000005).\n\n`));
+      assert(failure.stderr.endsWith(warning));assert.equal(failure.exitCode,code);assert(failure.retryable);
+      const error=modelReadError(['status'],{ok:false,...failure});
+      assert(error.detail.startsWith('Git exited with code '));assert(error.transient);
+    }
+  });
+  await check('successful line-ending warnings remain warnings, not a process failure',()=>{
+    const warning='warning: line-ending normalization';
+    const result=processFailure(null,warning+'\n',null,1000);
+    assert.equal(result.stderr,warning);assert.equal(result.exitCode,null);assert(!result.retryable);
+    assert.equal(processFailure(null,'',null,1000).stderr,'');
+  });
   await check('failed spawn and signals have concrete diagnoses without echoing command arguments',()=>{
     assert.equal(processFailure({code:'ENOENT',message:'private command arguments'},'',null,100).stderr,'Git could not run (ENOENT).');
     assert.equal(processFailure({signal:'SIGKILL'},'',null,100).stderr,'Git was terminated by SIGKILL.');
@@ -27,6 +43,22 @@ function fixture(results, {writing=false, cancelled=false}={}) {
   await check('deadlines, deliberate cancellation and buffer caps never get retried',()=>{
     for(const reason of ['timeout','abort','maxBuffer'])assert(!processFailure({code:-1073741819},'',reason,100).retryable);
     assert.equal(processFailure({code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'},'',null,100).stderr,'Git output exceeded the configured buffer limit.');
+  });
+  await check('warnings cannot hide termination, launch failure, timeout or buffer limits',()=>{
+    const warning='warning: line-ending normalization';
+    for (const [error,reason,prefix] of [
+      [{signal:'SIGKILL'},null,'Git was terminated by SIGKILL.'],
+      [{code:'ENOENT',message:'private command arguments'},null,'Git could not run (ENOENT).'],
+      [{code:-1073741819},'timeout','git command timed out after 100 ms'],
+      [{code:-1073741819},'abort','git command cancelled'],
+      [{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'},null,'Git output exceeded the configured buffer limit.'],
+      [{code:-1073741819},'maxBuffer','Git output exceeded the configured buffer limit.'],
+    ]) {
+      const failure=processFailure(error,warning,reason,100);
+      assert.equal(failure.stderr,`${prefix}\n\n${warning}`);
+      assert(!failure.stderr.includes('private command arguments'));
+      if(reason)assert(!failure.retryable);
+    }
   });
   await check('a successful empty output remains a real empty model',async()=>{
     const f=fixture([{ok:true,stdout:''}]);assert.equal(await f.reader('repo',['status']), '');assert.equal(f.calls.length,1);

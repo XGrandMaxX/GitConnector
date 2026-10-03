@@ -269,6 +269,12 @@ function writeThirdPartyNotices() {
 }
 
 function main() {
+  // A reviewed binary dependency, independently checksum-verified before packaging.
+  if (process.platform === 'win32') {
+    execFileSync(process.execPath, [path.join(__dirname, 'git-runtime.js')], {
+      env: gitEnv(), stdio: ['ignore', 'inherit', 'inherit'],
+    });
+  }
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(STAGE, { recursive: true });
 

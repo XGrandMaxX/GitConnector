@@ -1,0 +1,11 @@
+{
+  "version": "2.56.0.windows.1",
+  "architecture": "x64",
+  "archive": "MinGit-2.56.0-64-bit.zip",
+  "url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.1/MinGit-2.56.0-64-bit.zip",
+  "sha256": "064b440ff870ed5198527e8f3a92cdf5bd2fd0fedf5e718af95e3fdaddeff718",
+  "executables": {
+    "cmd/git.exe": { "bytes": 29696, "sha256": "7cd588850959546663c81077af076835558c6a6af33506a64a65784743df92a1" },
+    "ucrt64/bin/git.exe": { "bytes": 4398592, "sha256": "b9df456be0fe7d16a6dc20d02095e2f3c4b3bcee11db4fd166f9481bf4f732ae" }
+  }
+}

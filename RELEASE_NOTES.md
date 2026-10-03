@@ -26,6 +26,40 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.6
+
+<!-- short
+- **Verified Git runtime included; no dependency on the crashing system Git.**
+- **Crashes and timeouts stay visible even after line-ending warnings.**
+-->
+
+<!-- short-ru
+- **Проверенный Git внутри приложения вместо падающей системной версии.**
+- **Предупреждения о переносах строк больше не скрывают сбой или таймаут.**
+-->
+
+<!-- ru
+- **Проверенный Git внутри приложения.** Установленная Windows x64-сборка использует
+  официальный Git for Windows 2.56.0. Архив проверяется по опубликованной SHA-256,
+  а исполняемые файлы — дополнительно при запуске. Системный Git, пользовательские
+  настройки и учётные данные других программ не изменяются. Повреждённый компонент
+  вызывает понятное сообщение о переустановке, а не незаметный переход к другой версии.
+- **Настоящая причина сбоя.** Падение процесса Git, остановка, превышение времени
+  или лимита вывода показываются перед исходными предупреждениями. Сообщения CRLF/LF
+  сохраняются для диагностики, но не подменяют код падения. Автоматического повторения
+  записи в индекс или удаления блокировки нет: восстановление остаётся явным и проверяемым.
+-->
+
+- **Verified Git included.** Installed Windows x64 builds use official Git for Windows
+  2.56.0. The archive is checked against its published SHA-256, with executable integrity
+  checked again at startup. System Git, user settings and other applications' credentials
+  remain unchanged. A damaged runtime prompts reinstallation instead of silently switching
+  to a different Git version.
+- **Actual failure preserved.** Git process crashes, termination, deadlines and output
+  limits appear before the original warnings. CRLF/LF messages remain available without
+  hiding the crash code. Index writes are not automatically retried and locks are not
+  silently removed; recovery remains explicit and checked.
+
 ## 0.38.5
 
 <!-- short
