@@ -6,6 +6,12 @@ own licence, reproduced in full below, and remains the property of its owners.
 Electron and Chromium carry their own notices next to the executable
 (LICENSE.electron.txt and LICENSES.chromium.html).
 
+Windows builds also include the unmodified official Git for Windows MinGit runtime.
+Its GPL licence and component licences are preserved under resources/git/
+(LICENSE.txt and the bundled licence directories).
+Git source: https://github.com/git-for-windows/git/tree/v2.56.0.windows.1
+Build and component sources: https://github.com/git-for-windows/build-extra
+
 ==============================================================================
 
 argparse@2.0.1 - Python-2.0
