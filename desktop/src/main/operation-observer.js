@@ -2,7 +2,7 @@
 
 const disk = require('./disk-pressure');
 const CHANNELS = new Set(['git:stage','git:unstage','git:commit','git:push','git:pull','git:fetch',
-  'git:run','git:checkout','git:checkoutRemote','git:createBranch','git:deleteBranch','git:renameBranch',
+  'git:run','git:inspectLargePush','git:prepareLargePush','git:checkout','git:checkoutRemote','git:createBranch','git:deleteBranch','git:renameBranch',
   'git:stashPush','git:stashRestore','git:stashDrop','git:apply','git:applyLines','git:resolveConflict',
   'git:discard','git:undoDiscard','git:deleteRemoteBranch','git:addRemote','git:setRemoteUrl',
   'git:recoverIndexLock','git:writeWorkingFile','git:testRemote',
@@ -12,7 +12,7 @@ const CHANNELS = new Set(['git:stage','git:unstage','git:commit','git:push','git
   'hidden:hide','hidden:unhide','hidden:remove','hidden:ignore','hooks:install','hooks:uninstall','hooks:optOut']);
 const STEPS = new Set(['add','reset','restore','commit','fetch','push','pull','checkout','switch','merge',
   'rebase','stash','apply','update-index','read-tree','write-tree','pack-objects','index-pack','check-attr',
-  'status','config','rev-parse','cat-file','branch','remote','log','rev-list','diff','diff-tree']);
+  'status','config','rev-parse','cat-file','branch','remote','log','rev-list','diff','diff-tree','lfs','ls-remote','update-ref','clone']);
 function stepOf(args) {return Array.isArray(args) ? args.find(arg => STEPS.has(arg)) || 'git' : 'git';}
 function createObserver({sampler = disk.createSampler(), now = Date.now, platform = process.platform} = {}) {
   const active = new Set();

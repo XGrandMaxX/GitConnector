@@ -1,0 +1,13 @@
+{
+  "version": "3.8.0",
+  "architecture": "x64",
+  "archive": "git-lfs-windows-amd64-v3.8.0.zip",
+  "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.0/git-lfs-windows-amd64-v3.8.0.zip",
+  "bytes": 5862396,
+  "sha256": "b62e7b8ceddee635f691233d77de8eaa4b213e9209e0173811d8cfa77f7882c1",
+  "licensesSha256": "2f959ce4e4204e10fcdd5ea38565271d16e43451153f658c66494373fec1c133",
+  "executable": {
+    "bytes": 13708064,
+    "sha256": "d1a2b2a90a3b8d57e68db6a6d0daefc7c96e12a1abd1c0849f41d13839252857"
+  }
+}

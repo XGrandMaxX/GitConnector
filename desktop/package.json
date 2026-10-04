@@ -52,6 +52,10 @@
     ],
     "extraResources": [
       {
+        "from": "build/git-lfs-runtime",
+        "to": "git-lfs"
+      },
+      {
         "from": "build/git-runtime",
         "to": "git"
       },

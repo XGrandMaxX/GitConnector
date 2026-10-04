@@ -21,7 +21,7 @@
     return (seconds >= 3600 ? `${Math.floor(seconds / 3600)}${units[2]} ` : '') + `${minutes}${units[1]} ${seconds % 60}${units[0]}`;
   }
   // Explicit actions only. Polling/model reads must not flood the status bar/log.
-  const actions = set('stage unstage commit fetch pull push run apply applyLines discard undoDiscard recoverIndexLock writeWorkingFile stashPush stashRestore stashDrop checkout checkoutRemote createBranch deleteBranch renameBranch addRemote setRemoteUrl deleteRemoteBranch resolveConflict testRemote');
+  const actions = set('stage unstage commit fetch pull push inspectLargePush prepareLargePush run apply applyLines discard undoDiscard recoverIndexLock writeWorkingFile stashPush stashRestore stashDrop checkout checkoutRemote createBranch deleteBranch renameBranch addRemote setRemoteUrl deleteRemoteBranch resolveConflict testRemote');
   const locks = set('init claim release enqueue dequeue handoff handoffSend receive undoReceive sync forceRelease forceReleaseOwner renameOwner rulesSet setConfig setIntegrationBranch announceRemoteMove clearRemoteMove');
   function action(channel) {
     const [family, name] = String(channel).split(':');

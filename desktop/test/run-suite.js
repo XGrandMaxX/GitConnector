@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
+  'large-files', 'git-lfs-runtime',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',

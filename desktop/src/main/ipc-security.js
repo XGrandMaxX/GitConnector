@@ -306,7 +306,7 @@ const IPC_GIT_REF_FIELDS = {
   'git:treeFiles': ['sha'], 'git:fileAtCommit': ['sha'], 'git:blobBase64': ['rev'],
   'git:commitFileDiff': ['sha'], 'git:stashConflicts': ['sha'], 'git:stashRestore': ['sha'],
   'git:stashDrop': ['sha'], 'git:fetch': ['remote'], 'git:pull': ['remote', 'branch'],
-  'git:push': ['remote', 'branch', 'remoteBranch'], 'git:addRemote': ['name'],
+  'git:push': ['remote', 'branch', 'remoteBranch'], 'git:inspectLargePush': ['remote', 'branch', 'remoteBranch'], 'git:addRemote': ['name'],
   'git:setRemoteUrl': ['name'], 'git:deleteRemoteBranch': ['remote', 'branch'],
   'git:remoteBranches': ['remote'], 'git:checkout': ['branch'], 'git:checkoutRemote': ['remoteRef'],
   'git:createBranch': ['name', 'from'], 'git:deleteBranch': ['name'], 'git:renameBranch': ['from', 'to'],

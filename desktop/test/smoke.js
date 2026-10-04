@@ -165,6 +165,8 @@ const CANNED = {
   'git:stage': { ok: true, staged: 1, blocked: [] },
   'git:unstage': { ok: true },
   'git:push': { ok: true, mrUrl: '' },
+  'git:inspectLargePush': {ok:true,count:0},
+  'git:prepareLargePush': {ok:true,prepared:true},
   'git:pull': { ok: true },
   'git:fetch': { ok: true },
   'git:commit': { ok: true },
@@ -283,6 +285,7 @@ contextBridge.exposeInMainWorld('probe', {
   openExternalCalls: () => openExternalCalls.slice(),
   resetPushProbe: () => { pushCalls = []; openExternalCalls = []; openExternalFailure = false; },
   setPushResult: (result) => { CANNED['git:push'] = result; },
+  setLargePushPlan: (result) => { CANNED['git:inspectLargePush'] = result; },
   pullCalls: () => pullCalls.slice(),
   setPullResults: (results) => { pullResults = results.slice(); },
   resetPullProbe: () => { pullCalls = []; pullResults = []; },
@@ -930,6 +933,29 @@ const DRIVE_FOCUS = `(async () => {
     errors: (window.__errors || []).slice(errorsBeforeMrBrowser),
   };
   window.probe.setOpenExternalFailure(false);
+
+  // Generic server hook rejection is not proof of branch protection.
+  await configurePush(false);
+  window.probe.setPushResult({ok:false,stderr:'remote: Demo server push rule rejected this commit\\nremote rejected: pre-receive hook declined'});
+  await doPush();
+  const pushErrorToast=document.querySelector('#toast-stack .toast:last-child');
+  seen.pushDiagnostic={text:pushErrorToast?.textContent||'',console:$('term-out').textContent,
+    journal:eventLog.some(x=>x.message.includes('Demo server push rule')),action:!!pushErrorToast?.querySelector('.toast-action')};
+  window.probe.setPushResult({ok:true,mrUrl:''});
+
+  await configurePush(false);
+  window.probe.resetPushProbe();
+  window.probe.setLargePushPlan({ok:true,count:2,largestBytes:113000000,token:'Demo-plan'});
+  const cancelledLarge=doPush();
+  await frames(4);
+  seen.largePushWarning=$('confirm-text').textContent;
+  seen.largePushDanger=$('confirm-yes').classList.contains('danger');
+  $('confirm-no').click();await cancelledLarge;
+  seen.largePushCancelled=window.probe.pushCalls().length===0;
+  await configurePush(false);
+  const acceptedLarge=doPush();await frames(4);$('confirm-yes').click();await acceptedLarge;
+  seen.largePushConfirmed=window.probe.pushCalls().length===1;
+  window.probe.setLargePushPlan({ok:true,count:0});
 
   document.getElementById('branch-modal').classList.add('hidden');
   openBranchDialog();
@@ -3154,6 +3180,14 @@ app.whenReady().then(async () => {
       (focusSeen.plainOpenCalls || []).length === 0,
       JSON.stringify({ push: plainCalls, opens: focusSeen.plainOpenCalls }));
 
+    const pushDiag = focusSeen?.pushDiagnostic || {};
+    check('large Push warns about the real size, rewritten IDs and local backup before confirmation',
+      /100/.test(focusSeen?.largePushWarning||'') && /backup|резервн/.test(focusSeen?.largePushWarning||'') && focusSeen?.largePushDanger);
+    check('declining large-file preparation never starts Push',focusSeen?.largePushCancelled);
+    check('confirming LFS preparation starts exactly one Push',focusSeen?.largePushConfirmed);
+    check('generic Push refusal keeps its real console/journal reply and a console action',
+      pushDiag.journal && pushDiag.action && pushDiag.console?.includes('Demo server push rule') &&
+      !/is protected|защищённую ветку/.test(pushDiag.text));
     const failedOpen = (focusSeen && focusSeen.mrBrowserFailure) || {};
     const failedMrUrl = (failedOpen.opens || [])[0] || '';
     check('a rejected browser launch offers Copy MR link without crashing',

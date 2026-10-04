@@ -1,0 +1,230 @@
+'use strict';
+
+// Inspect metadata only. Migration happens in a disposable bare repository, never in
+// the user's worktree. Adoption keeps the old commits reachable and never force-pushes.
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+const deadline = require('./operation-deadline');
+const LIMIT = 100 * 1024 * 1024;
+const MAX_METADATA = 32 * 1024 * 1024;
+const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+function failure(code, stderr) { return {ok:false, code, stderr}; }
+function createLargeFiles({runGit, limit = LIMIT}) {
+  const plans = new Map();
+  async function git(repo, args, opts = {}) {
+    const r = await runGit(repo, args, {maxBuffer:MAX_METADATA, env:{GIT_OPTIONAL_LOCKS:'0'}, ...opts});
+    if (!r.ok) {const e = new Error(r.stderr || 'Git LFS preparation failed'); e.result = r; throw e;}
+    return r.stdout.trim();
+  }
+  async function scan(repo, head, excluded) {
+    const ids = await git(repo, ['rev-list','--objects','--no-object-names','--stdin'],
+      {input:(Array.isArray(head) ? head.join('\n') : head) + '\n' + excluded.map(x => '^' + x).join('\n') + '\n'});
+    if (!ids) return [];
+    if (ids.length > 16 * 1024 * 1024 || ids.split('\n').some(x => !oidPattern.test(x))) throw new Error('Push metadata exceeds its safe inspection budget');
+    const data = await git(repo, ['cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)'], {input:ids+'\n'});
+    const blobs=[];
+    for (const line of data.split('\n')) {
+      const m=/^([a-f0-9]+) blob (\d+)$/.exec(line);
+      if (m && Number(m[2]) >= limit) blobs.push({oid:m[1], bytes:Number(m[2])});
+    }
+    return blobs;
+  }
+  async function refs(repo, opts) {
+    for (const name of [opts.branch, opts.remoteBranch]) await git(repo, ['check-ref-format','refs/heads/'+name]);
+    const remote = String(opts.remote || 'origin');
+    if (!remote || /^-|[\x00-\x20]/.test(remote)) throw new Error('Invalid push remote');
+    const urls=(await git(repo,['remote','get-url','--push','--all',remote])).split('\n');
+    if (urls.length !== 1) throw new Error('Large-file preparation requires one push destination');
+    const head = await git(repo,['rev-parse','--verify','refs/heads/'+opts.branch]);
+    const raw = await git(repo,['ls-remote','--heads','--tags','--',urls[0]],{interactive:true});
+    const advertised=raw.split('\n').filter(Boolean).map(x=>x.split(/\s+/));
+    if (advertised.length > 4096 || advertised.some(x=>!oidPattern.test(x[0]) || !/^refs\/(heads|tags)\//.test(x[1]))) throw new Error('Remote reference inspection exceeds its safe budget');
+    const target=advertised.find(x=>x[1]==='refs/heads/'+opts.remoteBranch)?.[0] || null;
+    const candidates=[...new Set(advertised.map(x=>x[0]))];
+    const present=candidates.length ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype)'],{input:candidates.join('\n')+'\n'}) : '';
+    const excluded=present.split('\n').filter(x=>/ (?:commit|tag)$/.test(x)).map(x=>x.split(' ')[0]);
+    return {head,target,excluded,remote,url:urls[0]};
+  }
+  async function inspect(repo, opts, owner) {
+    try {
+      const r = await refs(repo,opts);
+      const tags=opts.tags ? (await git(repo,['for-each-ref','--format=%(objectname)','refs/tags'])).split('\n').filter(Boolean) : [];
+      if(tags.length>4096 || tags.some(x=>!oidPattern.test(x)))throw new Error('LFS_TOO_MANY_REFS');
+      const large = await scan(repo,[r.head,...tags],r.excluded);
+      if (!large.length) return {ok:true, count:0};
+      for (const [token,plan] of plans) if (plan.expires < Date.now()) plans.delete(token);
+      if (plans.size >= 32) throw new Error('Too many pending large-file confirmations');
+      const token=crypto.randomUUID();
+      plans.set(token,{...r,repo,opts:{...opts},owner,expires:Date.now()+10*60*1000});
+      return {ok:true,count:large.length,largestBytes:Math.max(...large.map(x=>x.bytes)),totalBytes:large.reduce((n,x)=>n+x.bytes,0),token};
+    } catch (e) {return e.result || failure('LFS_INSPECTION_FAILED',e.message);}
+  }
+  async function noCustomEndpoint(repo, remote) {
+    // A tracked .lfsconfig must not silently redirect asset uploads to another host.
+    const config=await runGit(repo,['config','--get-regexp','^(lfs\.(url|pushurl|storage|customtransfer\..*|extension\..*)|remote\..*\.lfs(push)?url)$'],{env:{GIT_OPTIONAL_LOCKS:'0'}});
+    const file=await git(repo,['ls-files','--','.lfsconfig']);
+    if ((config.ok && config.stdout.trim()) || file || fs.existsSync(path.join(repo,'.lfsconfig'))) throw new Error('LFS_CUSTOM_ENDPOINT');
+    const env=await git(repo,['lfs','env']);
+    const remoteURL=await git(repo,['remote','get-url','--push',remote]);
+    const host=s=>{try{return new URL(s).hostname.toLowerCase();}catch{const m=/^(?:[^@\s]+@)?([^:\s/]+):/.exec(s);return m?.[1].toLowerCase();}};
+    const remoteHost=host(remoteURL);
+    for (const line of env.split('\n').filter(x=>/^Endpoint(?: \([^)]*\))?=/.test(x))) {
+      const endpoint=line.replace(/^Endpoint(?: \([^)]*\))?=/,'').replace(/ \(auth=.*$/,'');
+      if (remoteHost && host(endpoint) !== remoteHost) throw new Error('LFS_CUSTOM_ENDPOINT');
+    }
+  }
+  async function upload(repo, opts) {
+    try {
+      // Explicit upload also works with repositories that use a custom pre-push hook;
+      // that hook is preserved and will still execute during the ordinary Git push.
+      // Include historical pointers even if the file was deleted from the tip.
+      // --all is scoped to this explicit branch, never all repository refs/backups.
+      const ref=opts.branch ? 'refs/heads/'+opts.branch : 'HEAD';
+      const tagRefs=opts.tags ? (await git(repo,['for-each-ref','--format=%(refname)','refs/tags'])).split('\n').filter(Boolean) : [];
+      if(tagRefs.length>256)throw new Error('LFS_TOO_MANY_REFS');
+      const refs=[ref,...tagRefs];
+      let hasFiles=false;
+      for(const selected of refs)if(await git(repo,['lfs','ls-files','--deleted',selected])){hasFiles=true;break;}
+      if (!hasFiles) return {ok:true};
+      await noCustomEndpoint(repo,opts.remote || 'origin');
+      return await runGit(repo,['lfs','push','--all','--stdin',opts.remote || 'origin'],
+        {input:refs.join('\n')+'\n',interactive:true,timeoutMs:300000});
+    } catch(e) {return e.result || failure(e.message==='LFS_CUSTOM_ENDPOINT'?'LFS_CUSTOM_ENDPOINT':'LFS_UPLOAD_FAILED',e.message);}
+  }
+  async function prepare(repo, token, owner) {
+    const plan=plans.get(token); plans.delete(token);
+    if (!plan || plan.owner !== owner || plan.repo !== repo || plan.expires < Date.now()) return failure('LFS_PLAN_EXPIRED','LFS_PLAN_EXPIRED');
+    let temporary=null, adopted=false;
+    try {
+      const opts=plan.opts;
+      if (opts.force || opts.tags) throw new Error('LFS_NO_FORCE_OR_TAGS');
+      if (await git(repo,['symbolic-ref','--short','HEAD']) !== opts.branch) throw new Error('LFS_CURRENT_BRANCH_REQUIRED');
+      const sparse=await runGit(repo,['config','--bool','core.sparseCheckout']);
+      if(sparse.ok && sparse.stdout.trim()==='true')throw new Error('LFS_UNSAFE_GIT_PATH');
+      if ((await git(repo,['rev-parse','--is-shallow-repository'])) !== 'false') throw new Error('LFS_SHALLOW');
+      const fresh=await refs(repo,opts);
+      if (fresh.head !== plan.head || fresh.target !== plan.target || fresh.url !== plan.url) throw new Error('LFS_PLAN_CHANGED');
+      if (fresh.target && (!fresh.excluded.includes(fresh.target) || !(await runGit(repo,['merge-base','--is-ancestor',fresh.target,fresh.head])).ok)) throw new Error('LFS_FETCH_FIRST');
+      // Refuse unknown published history: importing it would risk rewriting a commit
+      // someone else already has. A normal Fetch supplies the missing objects.
+      const remoteKnown=await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true});
+      if (remoteKnown.split('\n').filter(Boolean).some(x=>!fresh.excluded.includes(x.split(/\s+/)[0]))) throw new Error('LFS_FETCH_FIRST');
+      await noCustomEndpoint(repo,fresh.remote);
+      await git(repo,['lfs','version']);
+      if (await git(repo,['status','--porcelain=v1','-z','--untracked-files=no'])) throw new Error('LFS_CLEAN_REQUIRED');
+      const common=path.resolve(repo,await git(repo,['rev-parse','--git-common-dir']));
+      const index=path.resolve(repo,await git(repo,['rev-parse','--git-path','index']));
+      if ((await fsp.lstat(common)).isSymbolicLink() || (await fsp.lstat(index)).isSymbolicLink()) throw new Error('LFS_UNSAFE_GIT_PATH');
+      if ((await fsp.stat(index)).size > 64*1024*1024) throw new Error('LFS_INDEX_TOO_LARGE');
+      const originalIndex=await fsp.readFile(index);
+      temporary=await fsp.mkdtemp(path.join(common,'gitconnector-lfs-'));
+      const bare=path.join(temporary,'prepared.git');
+      await git(repo,['clone','--bare','--shared','--single-branch','--branch',opts.branch,'--',repo,bare],{timeoutMs:300000});
+      await git(bare,['config','--local','lfs.storage',path.join(common,'lfs')]);
+      await git(bare,['lfs','install','--local','--skip-repo']);
+      // Exclusions arrive via refs, not a shell or an unbounded command line.
+      const exclude=fresh.excluded.map((_,i)=>`--exclude-ref=refs/gitconnector/published/${i}`);
+      if (exclude.join(' ').length > 20000) throw new Error('LFS_TOO_MANY_REFS');
+      if (fresh.excluded.length) await git(bare,['update-ref','--stdin'],{input:fresh.excluded.map((oid,i)=>`create refs/gitconnector/published/${i} ${oid}`).join('\n')+'\n'});
+      await git(bare,['lfs','migrate','import',`--above=${limit-1}B`,`--include-ref=refs/heads/${opts.branch}`,...exclude,'--skip-fetch','--yes'],{timeoutMs:300000});
+      const next=await git(bare,['rev-parse','HEAD']);
+      if (next===fresh.head || (await scan(bare,next,fresh.excluded)).length) throw new Error('LFS_VERIFICATION_FAILED');
+      if (fresh.target && !(await runGit(bare,['merge-base','--is-ancestor',fresh.target,next])).ok) throw new Error('LFS_PUBLISHED_HISTORY_CHANGED');
+      const changed=(await git(bare,['diff','--name-only','-z',fresh.head,next])).split('\0').filter(Boolean);
+      const attributes=[];
+      for (const file of changed.filter(x=>/(^|\/)\.gitattributes$/.test(x))) {
+        if (file.split('/').some(x=>!x || x==='..' || x==='.' || /[:\\\x00-\x1f]/.test(x))) throw new Error('LFS_UNSAFE_ATTRIBUTES');
+        let parent=repo;
+        for(const part of file.split('/').slice(0,-1)) {parent=path.join(parent,part); const st=await fsp.lstat(parent); if(!st.isDirectory()||st.isSymbolicLink())throw new Error('LFS_UNSAFE_ATTRIBUTES');}
+        const full=path.join(repo,...file.split('/'));
+        let old=null;
+        try {const st=await fsp.lstat(full); if(!st.isFile()||st.isSymbolicLink()||st.size>1024*1024)throw new Error('LFS_UNSAFE_ATTRIBUTES'); old=await fsp.readFile(full);} catch(e){if(e.code!=='ENOENT')throw e;}
+        if (old!==null && !(await git(repo,['ls-files','--',file]))) throw new Error('LFS_UNTRACKED_ATTRIBUTES');
+        const text=await runGit(bare,['show',next+':'+file],{maxBuffer:1024*1024});
+        if(!text.ok)throw new Error('LFS_VERIFICATION_FAILED');
+        attributes.push({file,full,old,next:Buffer.from(text.stdout)});
+      }
+      // Copy only new Git objects; no worktree checkout, no remotes or tags changed.
+      await git(repo,['-c','gc.auto=0','fetch','--no-tags','--no-write-fetch-head',bare,'refs/heads/'+opts.branch],{timeoutMs:300000});
+      const newIndex=path.join(temporary,'next-index');
+      await git(repo,['read-tree',next],{env:{GIT_INDEX_FILE:newIndex,GIT_OPTIONAL_LOCKS:'0'}});
+      const data=await fsp.readFile(newIndex);
+      const lastRemote=await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true});
+      const signature=text=>text.split('\n').filter(Boolean).sort().join('\n');
+      if(signature(lastRemote)!==signature(remoteKnown))throw new Error('LFS_PLAN_CHANGED');
+      if (await git(repo,['rev-parse','HEAD'])!==fresh.head || digest(await fsp.readFile(index))!==digest(originalIndex) ||
+          await git(repo,['status','--porcelain=v1','-z','--untracked-files=no'])) throw new Error('LFS_PLAN_CHANGED');
+      for(const a of attributes) {
+        let now=null; try{now=await fsp.readFile(a.full);}catch(e){if(e.code!=='ENOENT')throw e;}
+        if ((now===null)!==(a.old===null) || (now && digest(now)!==digest(a.old))) throw new Error('LFS_PLAN_CHANGED');
+      }
+      // Recovery evidence is private Git metadata, never a tracked file. The old
+      // commits and original index remain reachable even after an app/OS crash.
+      const backup='refs/gitconnector/lfs-backups/'+crypto.randomUUID();
+      const recovery=path.join(temporary,'recovery.json');
+      await fsp.writeFile(path.join(temporary,'original-index'),originalIndex,{flag:'wx'});
+      for(let i=0;i<attributes.length;i++) if(attributes[i].old) await fsp.writeFile(path.join(temporary,'attributes-'+i),attributes[i].old,{flag:'wx'});
+      await fsp.writeFile(recovery,JSON.stringify({branch:opts.branch,old:fresh.head,next,index,backup,attributes:attributes.map((a,i)=>({file:a.file,existed:a.old!==null,backup:'attributes-'+i})),state:'prepared'}),{flag:'wx'});
+      await git(repo,['update-ref',backup,fresh.head,'0'.repeat(fresh.head.length)]);
+      deadline.check();
+      // Acquire the real Git index lock. Native Git/other clients cannot Stage in
+      // the middle of adoption. Critical operations below do not run subprocesses.
+      const lock=index+'.lock';
+      const h=await fsp.open(lock,'wx');
+      let switched=false, written=[];
+      async function replaceAttribute(a, value) {
+        if(value===null){await fsp.unlink(a.full);return;}
+        if(a.old===null && value===a.next){await fsp.writeFile(a.full,value,{flag:'wx'});return;}
+        const temp=a.full+'.gitconnector-'+crypto.randomUUID();
+        try {const file=await fsp.open(temp,'wx');try{await file.writeFile(value);await file.sync();}finally{await file.close();}await fsp.rename(temp,a.full);}
+        finally{await fsp.unlink(temp).catch(()=>{});}
+      }
+      try {
+        if(digest(await fsp.readFile(index))!==digest(originalIndex))throw new Error('LFS_PLAN_CHANGED');
+        await h.writeFile(data); await h.sync();
+        // Preserve existing hooks; never install/replace a user's pre-push script.
+        await git(repo,['lfs','install','--local','--skip-repo']);
+        deadline.check();
+        await deadline.settleLocalChange(async()=>{
+          await git(repo,['update-ref','refs/heads/'+opts.branch,next,fresh.head]); switched=true;
+          for(const a of attributes){
+            let now=null;try{now=await fsp.readFile(a.full);}catch(e){if(e.code!=='ENOENT')throw e;}
+            if((now===null)!==(a.old===null)||(now && digest(now)!==digest(a.old)))throw new Error('LFS_PLAN_CHANGED');
+            await replaceAttribute(a,a.next); written.push(a);
+          }
+          await h.close(); await fsp.rename(lock,index); adopted=true;
+        });
+      } catch(e) {
+        // Never reset/checkout asset files. Roll back only our CAS branch and the
+        // attribute files we wrote, leaving unrelated external work untouched.
+        await deadline.settleLocalChange(async()=>{
+          // A subprocess may have written its ref just before timing out. Re-read
+          // rather than assuming a reported failure means no write occurred.
+          const current=await git(repo,['rev-parse','refs/heads/'+opts.branch]);
+          if(!switched && current===next)switched=true;
+          for(const a of written.reverse()) {
+            if(digest(await fsp.readFile(a.full))!==digest(a.next))throw new Error('LFS_RECOVERY_REQUIRED');
+            await replaceAttribute(a,a.old);
+          }
+          if(switched) {
+            const rollback=await runGit(repo,['update-ref','refs/heads/'+opts.branch,fresh.head,next]);
+            if(!rollback.ok)throw new Error('LFS_RECOVERY_REQUIRED');
+          }
+        });
+        throw e;
+      } finally {await h.close().catch(()=>{}); if(!adopted)await fsp.unlink(lock).catch(()=>{});}
+      await fsp.writeFile(recovery,JSON.stringify({branch:opts.branch,old:fresh.head,next,index,backup,state:'completed'}));
+      return {ok:true,prepared:true,backupRef:backup};
+    } catch(e) {return e.result || failure(e.code==='EEXIST'?'LFS_INDEX_BUSY':e.message,e.message);}
+    finally {
+      // Keep the recovery record/index after adoption or uncertain failure. It is
+      // small; the bare clone shares original objects and only contains new ones.
+      if(temporary && !fs.existsSync(path.join(temporary,'recovery.json')))await fsp.rm(temporary,{recursive:true,force:true}).catch(()=>{});
+    }
+  }
+  return {inspect,prepare,upload,scan};
+}
+module.exports={createLargeFiles,LIMIT};

@@ -1,5 +1,28 @@
 # Public-source privacy
 
+## Large-file transfer safety
+
+Files at least 100 MiB in unpublished branch history are inspected by object metadata,
+not by loading asset contents into the UI. Git LFS preparation requires a separate
+confirmation, a clean tracked worktree, the current branch, and fetched published refs.
+It does not disable server push rules, force-push, delete assets, replace user hooks,
+rewrite published commits, or change unrelated branches and tags. Server LFS support,
+authentication and available storage/transfer quota are still required.
+
+Preparation rewrites unpublished commit IDs in an isolated bare repository. Original
+commits remain under `refs/gitconnector/lfs-backups/`; the private Git metadata directory
+also retains the original index and a recovery record. Never publish those private refs
+with a mirror push. Do not delete recovery records during an interrupted preparation.
+Worktree asset bytes are never replaced by migration. Index/ref adoption uses Git's
+index lock and compare-and-swap, with rollback of only the application's own changes.
+An unexpected OS interruption may require recovery from the retained local records.
+
+LFS objects are uploaded before the normal Git Push, including when an existing
+custom pre-push hook is present. Unverified custom LFS endpoints/transfers are not
+used automatically. Failed uploads keep local content and do not publish new pointers.
+Push failures retain bounded original server diagnostics with credential redaction;
+a generic server-hook rejection is never classified as branch protection by itself.
+
 GitConnector's source repository is public. Local credentials and personal files
 belong outside its tracked set, never in source, tests, examples, commit messages or
 author/committer metadata. Release credentials remain in local environment variables.

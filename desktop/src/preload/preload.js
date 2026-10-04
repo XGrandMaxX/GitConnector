@@ -20,7 +20,7 @@ const INVOKE_CHANNELS = new Set([
   'git:commitFiles', 'git:conflictInfo', 'git:createBranch', 'git:deleteBranch',
   'git:deleteRemoteBranch', 'git:diff', 'git:discard', 'git:fetch', 'git:fileAtCommit',
   'git:findWorkingSymbol', 'git:fullFile', 'git:lockedFileDiff', 'git:log', 'git:pull',
-  'git:push', 'git:readWorkingFile', 'git:recoverIndexLock', 'git:remoteBranches',
+  'git:push', 'git:inspectLargePush', 'git:prepareLargePush', 'git:readWorkingFile', 'git:recoverIndexLock', 'git:remoteBranches',
   'git:remoteHasRegistry', 'git:remoteInfo', 'git:remotes', 'git:renameBranch',
   'git:resolveConflict', 'git:run', 'git:setRemoteUrl', 'git:stage', 'git:stashConflicts',
   'git:stashDrop', 'git:stashList', 'git:stashPush', 'git:stashRestore', 'git:stashes',

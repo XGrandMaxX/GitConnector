@@ -26,6 +26,38 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.8
+
+<!-- short
+- Large-file warnings and confirmed Git LFS preparation for unpublished commits.
+- Real Push rejection diagnostics, console links and corrected branch-protection messages.
+-->
+<!-- short-ru
+- Предупреждения о крупных файлах и подготовка неопубликованных коммитов через Git LFS с подтверждением.
+- Точный ответ сервера при отказе Push, ссылка на консоль и исправленная диагностика защиты веток.
+-->
+<!-- ru
+- **Крупные файлы через Git LFS.** Перед Push проверяются версии файлов от 100 МиБ,
+  включая старые версии в неопубликованных коммитах. Подготовка требует подтверждения,
+  сохраняет исходные коммиты локально и не удаляет ассеты. Опубликованная история,
+  другие ветки и теги не изменяются. Нужны поддержка LFS и свободная квота на сервере.
+- **Правдивая диагностика Push.** Общий отказ серверного обработчика больше не выдаётся
+  за защиту ветки. Исходный ответ Git и сервера сохраняется в консоли и журнале;
+  уведомление открывает соответствующую запись. Данные авторизации скрываются.
+- **Готовый компонент LFS.** Установщик Windows включает официальный Git LFS 3.8.0
+  с проверкой архива и исполняемого файла. Сохраняются лицензии компонента и зависимостей.
+-->
+
+- **Large files through Git LFS.** Push inspects file versions of at least 100 MiB,
+  including old versions in unpublished commits. Preparation requires confirmation,
+  keeps original commits locally and does not delete assets. Published history,
+  other branches and tags stay unchanged. Server LFS support and quota are required.
+- **Truthful Push diagnostics.** A generic server-hook rejection is no longer called
+  branch protection. Original Git/server replies are retained in the console and journal;
+  the notification opens the relevant entry. Authentication data is redacted.
+- **Ready-to-use LFS component.** The Windows installer includes official Git LFS 3.8.0
+  with verified archive and executable checksums. Component and dependency licences are preserved.
+
 ## 0.38.7
 
 <!-- short

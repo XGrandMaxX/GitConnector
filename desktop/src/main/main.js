@@ -519,6 +519,7 @@ async function pollActiveRepo() {
 app.whenReady().then(() => {
   try {
     require('./git-runtime').activateBundledGit({ packaged: app.isPackaged });
+    require('./git-lfs-runtime').activateBundledLfs({ packaged: app.isPackaged });
   } catch (error) {
     dialog.showErrorBox('GitConnector', String(error.message));
     app.quit();

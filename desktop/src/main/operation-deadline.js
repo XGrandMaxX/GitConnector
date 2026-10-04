@@ -87,8 +87,19 @@ function finishSafely(work) {
   const scope = storage.getStore();
   return scope ? storage.run({...scope, deferStop: true}, work) : work();
 }
+// A short local ref/index adoption must be allowed to settle or roll back after a
+// deadline, while its mutation gate remains held. Never use this for network work.
+// Timeout is still reported by the outer scope after recovery has actually finished.
+function settleLocalChange(work) {
+  const scope=storage.getStore();
+  if(!scope)return work();
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),30000);timer.unref?.();
+  return storage.run({...scope,signal:controller.signal,deadlineAt:Date.now()+30000,
+    deferStop:true},work).finally(()=>clearTimeout(timer));
+}
 function processStep(command, state, detail = {}) {
   try { storage.getStore()?.step?.({command, state, ...detail}); } catch { /* diagnostics cannot fail Git */ }
 }
-module.exports = { MAX_OPERATION_MS, run, check, checkQueued, budget, signal, waitQueued, finishSafely, processStep,
+module.exports = { MAX_OPERATION_MS, run, check, checkQueued, budget, signal, waitQueued, finishSafely, settleLocalChange, processStep,
   deadlineAt: () => storage.getStore()?.deadlineAt || Date.now() + MAX_OPERATION_MS };

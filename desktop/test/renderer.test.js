@@ -731,6 +731,10 @@ console.log('\n[renderer: translations]');
     missEn.length === 0, missEn.slice(0, 8).join(', '));
   check('every key the code asks for exists in Russian',
     missRu.length === 0, missRu.slice(0, 8).join(', '));
+  const lfsSource=fs.readFileSync(path.join(__dirname,'../src/main/git-large-files.js'),'utf8');
+  const pushKeys=[...new Set([...lfsSource.matchAll(/'(LFS_[A-Z_]+)'/g)].map(x=>'push.'+x[1])),
+    ...['large','lfsQuota','behind','auth','protected','rejected','failed'].map(x=>'push.failure.'+x)];
+  check('every dynamic LFS and Push diagnosis is translated',pushKeys.every(k=>B.en[k]&&B.ru[k]),pushKeys.filter(k=>!B.en[k]||!B.ru[k]).join(', '));
   // These keys are assembled from backend enum values at runtime, so the static t('key')
   // scan above cannot see them. Keep the contract explicit here.
   const forecastKinds = ['gitConflict', 'incomingLocal', 'incomingBranch', 'unityPairClaim',

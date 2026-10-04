@@ -79,7 +79,7 @@ function noticeFor(name, dir) {
       pkg.repository === 'develar/lazy-val') {
     text = fs.readFileSync(path.join(__dirname, 'licenses', 'lazy-val-1.0.5.txt'), 'utf8').trim();
   }
-  return { name, version: pkg.version || '', licenseName, text, homepage: pkg.homepage || '' };
+  return { name, version: pkg.version || '', licenseName, text:text.replace(/\r\n/g,'\n'), homepage: pkg.homepage || '' };
 }
 
 function build(root = DESKTOP) {
@@ -102,6 +102,10 @@ function build(root = DESKTOP) {
     '(LICENSE.txt and the bundled licence directories).',
     'Git source: https://github.com/git-for-windows/git/tree/v' + require('../src/main/git-runtime-release.json').version,
     'Build and component sources: https://github.com/git-for-windows/build-extra',
+    '',
+    'Windows builds include the unmodified official Git LFS runtime. Its MIT/BSD and',
+    'dependency licences are reproduced under resources/git-lfs/LICENSE.txt.',
+    'Git LFS source: https://github.com/git-lfs/git-lfs/tree/v' + require('../src/main/git-lfs-release.json').version,
     '',
     '='.repeat(78),
     '',

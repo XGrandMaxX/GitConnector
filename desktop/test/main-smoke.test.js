@@ -141,6 +141,9 @@ Module._load = originalLoad;
     const pin = JSON.parse(fs.readFileSync(path.join(process.env.GC_MAIN_SMOKE_PACKAGE,
       'resources', 'app.asar', 'src', 'main', 'git-runtime-release.json'), 'utf8'));
     check(git(['--version']) === 'git version ' + pin.version, 'packaged IPC still inherits the system Git');
+    const lfsPin=JSON.parse(fs.readFileSync(path.join(process.env.GC_MAIN_SMOKE_PACKAGE,
+      'resources','app.asar','src','main','git-lfs-release.json'),'utf8'));
+    check(git(['lfs','version']).startsWith('git-lfs/'+lfsPin.version+' ('),'packaged Git LFS is not the verified bundled version');
     const expectedExec = path.join(process.env.GC_MAIN_SMOKE_PACKAGE, 'resources', 'git', 'ucrt64', 'libexec', 'git-core');
     check(path.resolve(git(['--exec-path'])).toLowerCase() === expectedExec.toLowerCase(), 'packaged Git helpers are not isolated to the verified runtime');
   }

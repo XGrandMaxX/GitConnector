@@ -274,6 +274,9 @@ function main() {
     execFileSync(process.execPath, [path.join(__dirname, 'git-runtime.js')], {
       env: gitEnv(), stdio: ['ignore', 'inherit', 'inherit'],
     });
+    execFileSync(process.execPath, [path.join(__dirname, 'git-lfs-runtime.js')], {
+      env: gitEnv(), stdio: ['ignore', 'inherit', 'inherit'],
+    });
   }
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(STAGE, { recursive: true });

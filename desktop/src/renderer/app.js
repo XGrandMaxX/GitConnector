@@ -149,11 +149,14 @@ async function invoke(channel, payload) {
     const line = `${new Date().toISOString()} · ${payload && payload.repo || ''}\n${name} · ${formatDuration(durationMs)} · ${t(failed ? 'operation.failed' : 'operation.done')}` +
       steps.map(x => `\n  Git ${x.command} · ${formatDuration(x.durationMs)}` +
         (Number.isFinite(x.outputWaitMs) && x.outputWaitMs >= 1000 ? ` · ${t('operation.outputWait')}: ${formatDuration(x.outputWaitMs)}` : '')).join('');
-    termWrite(line, failed ? 'err' : 'ok');
+    const rawDetail = failed ? window.pushDiagnostics.detail(result) : '';
+    const fullLine = line + (rawDetail ? '\n' + rawDetail : '');
+    const diagnosticEntry = termWrite(fullLine, failed ? 'err' : 'ok');
+    if (failed && result && typeof result === 'object') result._diagnosticEntry = diagnosticEntry;
     if (result && (result.timedOut || /timed out|deadline expired/i.test(rawGitError(result)))) {
       result.timedOut = true;
       showOperationTimeout(result);
-    } else logEvent(failed ? 'err' : 'info', line);
+    } else logEvent(failed ? 'err' : 'info', fullLine);
   }
   if (!r || !r.ok) {
     if (r?.stopped) {
@@ -10016,21 +10019,20 @@ function fillPushTargets() {
  * read at all.
  */
 function explainPushFailure(stderr, branch, remote, remoteBranch) {
-  const s = String(stderr);
-  if (/non-fast-forward|fetch first|behind its remote/i.test(s)) {
-    return remoteBranch !== branch
-      ? `${remote}/${remoteBranch} has commits ${branch} does not. Pushing would overwrite them - ` +
-        `if you meant to merge into ${remoteBranch}, open a merge request instead.`
-      : `${remote}/${remoteBranch} has moved on since you last fetched. Pull, then push again.`;
-  }
-  if (/could not read Username|Authentication failed|terminal prompts disabled/i.test(s)) {
-    return `${remote} did not accept your sign-in. Run Fetch to sign in again, then retry.`;
-  }
-  if (/protected branch|pre-receive hook declined/i.test(s)) {
-    return `${remote} refused: ${remoteBranch} is protected, so it only takes merge requests.`;
-  }
-  // Anything unrecognised keeps git's own words - a wrong guess is worse than a wall.
-  return s.split('\n').filter((l) => !/^hint:/i.test(l)).join(' ').trim() || 'Push failed';
+  const key = 'push.failure.' + window.pushDiagnostics.category(stderr);
+  return t(key, {remote, branch:remoteBranch});
+}
+function showPushFailure(result, branch, remote, remoteBranch) {
+  if (result?._timeoutShown) return;
+  const detail = window.pushDiagnostics.detail(result);
+  const code = result?.code;
+  const key = 'push.' + code;
+  const message = typeof code === 'string' && /^LFS_[A-Z_]+$/.test(code)
+    ? t(key) : explainPushFailure(detail, branch, remote, remoteBranch);
+  const entry = result?._diagnosticEntry || termWrite(detail || message, 'err');
+  toast(message, 'err', {logMessage:detail || message,
+    actions:[{label:t('operation.openConsole'), labelKey:'operation.openConsole',
+      run:() => {openOperationDiagnostic(entry, detail || message); return KEEP_TOAST_OPEN;}}]}, {critical:true});
 }
 
 /** Show the custom remote+name row only for "Custom…", and explain the target. */
@@ -10137,13 +10139,24 @@ async function doPush() {
   const setUpstream = !pushUpstream();
   closePush();
   await withBusy(async () => {
+    const repo = state.repo;
+    const plan = await invoke('git:inspectLargePush', {repo, remote, branch, remoteBranch, force, tags});
+    if (!plan?.ok) {showPushFailure(plan, branch, remote, remoteBranch); return;}
+    if (plan.count) {
+      const accepted = await confirmDialog(t('push.largeConfirm', {count:plan.count,
+        size:(plan.largestBytes / (1024 * 1024)).toFixed(1)}),
+        {title:t('push.largeTitle'), ok:t('push.prepareLfs'), danger:true});
+      if (!accepted) return;
+      const prepared = await invoke('git:prepareLargePush', {repo, token:plan.token});
+      if (!prepared?.ok) {showPushFailure(prepared, branch, remote, remoteBranch); return;}
+      toast(t('push.lfsPrepared'), 'ok');
+    }
     const r = await invoke('git:push', {
-      repo: state.repo, remote, branch, remoteBranch, force, tags, setUpstream,
+      repo, remote, branch, remoteBranch, force, tags, setUpstream,
       mergeRequest, mrTarget, mrTitle, mrRemoveSource,
     });
     if (r && r.ok === false) {
-      if (r._timeoutShown) return;
-      toast(explainPushFailure(r.stderr || r.error || '', branch, remote, remoteBranch), 'err');
+      showPushFailure(r, branch, remote, remoteBranch);
       return;
     }
     // The merge request is the point of the checkbox, and GitLab hands back its link. A

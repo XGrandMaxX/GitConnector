@@ -9,11 +9,12 @@ const path = require('path');
 const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
+const largeFiles = require('./git-large-files').createLargeFiles({runGit:gitSvc.runGit});
 const discardUndo = require('./discard-undo');
 const conflictForecast = require('./conflict-forecast');
 const operationDeadline = require('./operation-deadline');
 const operationObserver = require('./operation-observer').createObserver();
-const STOP_BETWEEN_STEPS = new Set(['git:stage','git:unstage','git:commit','git:fetch','git:push']);
+const STOP_BETWEEN_STEPS = new Set(['git:stage','git:unstage','git:commit','git:fetch','git:push','git:inspectLargePush','git:prepareLargePush']);
 const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const claudeSetup = require('./claude-setup');
@@ -644,7 +645,15 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     if (r && r.ok) repoAccess.grant(repo);
     return r;
   });
-  handle('git:push', async ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) => {
+  handle('git:inspectLargePush', (payload, evt) => largeFiles.inspect(payload.repo, payload, evt.sender));
+  handleMut('git:prepareLargePush', ({repo, token}, evt) =>
+    gitSvc.withRepoWriteBarrier(repo, () => largeFiles.prepare(repo, token, evt.sender)));
+  handleMut('git:push', async ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) => {
+    const source = await gitSvc.out(repo, ['rev-parse','--verify',branch ? 'refs/heads/'+branch : 'HEAD']);
+    const lfs = await largeFiles.upload(repo, {remote, branch, tags});
+    if (!lfs.ok) return {...lfs, lfsFailed:true};
+    if (source !== await gitSvc.out(repo, ['rev-parse','--verify',branch ? 'refs/heads/'+branch : 'HEAD']))
+      return {ok:false,code:'LFS_PLAN_CHANGED',stderr:'LFS_PLAN_CHANGED'};
     const r = await gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource });
     // Success proves access. A push-only 403 can be branch protection rather than loss of
     // repository access, so failures are left for Fetch/Sync to classify.

@@ -63,7 +63,8 @@ const NETWORK_GIT_COMMANDS = new Set([
 ]);
 
 function isNetworkGit(args) {
-  return Array.isArray(args) && NETWORK_GIT_COMMANDS.has(String(args[0] || '').toLowerCase());
+  return Array.isArray(args) && (NETWORK_GIT_COMMANDS.has(String(args[0] || '').toLowerCase()) ||
+    (args[0] === 'lfs' && ['push','pull','fetch'].includes(args[1])));
 }
 
 function commandTimeout(args, { timeoutMs, readOnly = false, interactive = false } = {}) {
@@ -4077,6 +4078,7 @@ function isRepo(dir) {
 }
 
 module.exports = {
+  withRepoWriteBarrier,
   // Exposed so the hidden-files store can ask git things without a second git layer.
   out,
   runGit,
