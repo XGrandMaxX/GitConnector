@@ -1,0 +1,23 @@
+'use strict';
+const assert=require('assert/strict');
+const {scaleTransition}=require('../src/renderer/appearance');
+let clock=0,id=0,reduced=false,count=0;
+const frames=new Map(),values=[];
+const check=(value,label)=>{assert(value,label);count++;};
+const animation=scaleTransition({apply:n=>values.push(n),request:cb=>{frames.set(++id,cb);return id;},cancel:id=>frames.delete(id),now:()=>clock,reduced:()=>reduced});
+function step(ms){clock+=ms;const batch=[...frames.values()];frames.clear();batch.forEach(cb=>cb(clock));}
+animation.set(100);check(values.at(-1)===100&&!animation.active,'initial scale is immediate');
+animation.set(200);check(values.at(-1)===100&&frames.size===1,'one queued frame, no instant jump');
+step(65);check(values.at(-1)>100&&values.at(-1)<125,'smooth ease in');
+animation.set(200);check(frames.size===1,'same target does not restart animation');
+step(65);check(values.at(-1)===150,'halfway is interpolated');
+animation.set(75);check(frames.size===1&&values.at(-1)===150,'retarget starts at displayed scale');
+step(130);check(values.at(-1)===112.5,'reverse transition is continuous');
+step(130);check(values.at(-1)===75&&!animation.active&&frames.size===0,'exact final value, no lingering work');
+animation.set(200);animation.set(100,{instant:true});step(300);
+check(values.at(-1)===100&&!animation.active,'instant reset cancels stale frames');
+reduced=true;animation.set(15);check(values.at(-1)===15&&!animation.active,'reduced motion is respected');
+animation.set(400);check(values.at(-1)===200,'old saved values clamp to new maximum');
+reduced=false;animation.set(85);animation.stop();step(300);
+check(!animation.active&&values.at(-1)===200,'closing frame cancels work');
+console.log(`ALL PASS: text scale ${count} checks`);

@@ -26,6 +26,22 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.1
+
+<!-- short
+Smooth interface resizing from 15% to 200%. Theme choices use a brief text gleam instead of a decorative dot.
+-->
+<!-- short-ru
+Плавная смена размера интерфейса от 15% до 200%. Короткий блик текста у выбора темы вместо декоративной точки.
+-->
+<!-- ru
+- **Плавная смена размера.** Ползунок и пресеты мягко меняют масштаб без рассинхронизации окна и интерфейса. Настройки сохраняют удобный размер, а панели не пересчитываются на каждом промежуточном шаге. Максимум уменьшен до 200%; прежние большие значения безопасно ограничиваются. Сброс, отмена и режим уменьшенного движения поддерживаются.
+- **Аккуратный выбор темы.** Розовая точка убрана. При наведении или фокусе клавиатуры текст невыбранной темы получает короткий блик соответствующего цвета; уже выбранная тема не анимируется.
+-->
+
+- **Smooth interface resizing.** The slider and presets ease between scales without window/interface timing mismatches. Settings retains a usable size and panels are not repeatedly recalculated at intermediate steps. The maximum is now 200%; older larger values are safely clamped. Reset, Cancel and reduced motion remain supported.
+- **Cleaner theme choices.** The Rose dot is removed. Hover or keyboard focus gives an unselected theme a brief matching text gleam; the selected theme does not animate.
+
 ## 0.39.0
 
 <!-- short

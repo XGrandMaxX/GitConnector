@@ -1318,7 +1318,22 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .settings-option-row .seg { flex: none; }
 .settings-option-row .seg button { padding: 5px 11px; }
 .settings-option-list { overflow: visible; }
-.theme-choices button[data-theme="pink"]::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: #c83a83; }
+.theme-choices button { --theme-gleam: #c83a83; }
+:root[data-theme="dark"] .theme-choices button[data-theme="pink"] { --theme-gleam: #f29ac9; }
+.theme-choices button[data-theme="dark"] { --theme-gleam: #303541; }
+.theme-choices button[data-theme="light"] { --theme-gleam: #f4f5f8; }
+:root[data-theme="dark"] .theme-choices button[data-theme="dark"] { --theme-gleam: #b9bed0; }
+:root:not([data-theme="dark"]) .theme-choices button[data-theme="light"] { --theme-gleam: #5d6476; }
+.theme-choices button:not(.active):is(:hover,:focus-visible) span {
+  animation: theme-text-gleam 1s ease-out 1;
+}
+@keyframes theme-text-gleam {
+  0%, 100% { color: var(--text-dim); text-shadow: none; }
+  35% { color: var(--theme-gleam); text-shadow: 0 0 10px color-mix(in srgb,var(--theme-gleam) 45%,transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-choices button:not(.active):is(:hover,:focus-visible) span { animation: none; color: var(--theme-gleam); }
+}
 .scale-controls { display: flex; flex-direction: column; gap: 12px; min-width: 0; width: min(310px,100%); flex: none; }
 .scale-controls .seg { display: flex; flex-wrap: wrap; }
 .scale-custom { border-top: 1px solid var(--line); padding-top: 10px; }

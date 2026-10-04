@@ -20,6 +20,7 @@ async function testPreloadAllowlist() {
   const calls = [];
   const listeners = [];
   let api;
+  const zooms=[],styles=[];
   const ipcRenderer = {
     invoke: async (channel, payload) => { calls.push({ channel, payload }); return { ok: true }; },
     send: (channel, payload) => calls.push({ channel, payload, send: true }),
@@ -33,6 +34,7 @@ async function testPreloadAllowlist() {
       return {
         contextBridge: { exposeInMainWorld(name, value) { assert.strictEqual(name, 'api'); api = value; } },
         ipcRenderer,
+        webFrame: {setZoomFactor(value){zooms.push(value);}},
       };
     },
     console,
@@ -41,6 +43,7 @@ async function testPreloadAllowlist() {
     Object,
     Error,
     String,
+    document: {documentElement:{style:{setProperty(key,value){styles.push([key,value]);}}}},
   }, { filename: 'preload.js' });
 
   await api.invoke('git:status', { repo: '/saved' });
@@ -54,6 +57,11 @@ async function testPreloadAllowlist() {
   assert.strictEqual(listeners.length, 0, 'denied subscription reached ipcRenderer');
   api.on('coord:pushRefused', () => {});
   assert.strictEqual(listeners.length, 1);
+  for(const value of [null,undefined,NaN,Infinity,'200',{},true])assert.strictEqual(api.setTextScale(value),false);
+  assert.strictEqual(zooms.length,0,'invalid zoom capability payloads must have no effect');
+  for(const value of [15,175.5,400,-1])assert.strictEqual(api.setTextScale(value),true);
+  assert.deepStrictEqual(zooms,[.25,1.755,2,.25]);
+  assert.strictEqual(styles.length,16,'zoom compensation stays limited to four CSS properties');
 
   // Every literal invoke used by the renderer must remain in the explicit capability list.
   const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');

@@ -5,7 +5,7 @@
  * Exposes a minimal, explicit API over contextBridge (no Node in the renderer).
  */
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 // This is a capability list, not a channel pass-through. A compromised renderer cannot
 // reach a newly added or Electron-internal handler merely by knowing its string name.
@@ -56,6 +56,21 @@ function invoke(channel, payload) {
 contextBridge.exposeInMainWorld('api', Object.freeze({
   // Request/response to an explicitly allowed main-process handler.
   invoke,
+
+  // Renderer-local, synchronous zoom: CSS compensation and Chromium scale change
+  // in the same frame, rather than in two separate main-process IPC turns.
+  setTextScale: (percent) => {
+    if (typeof percent !== 'number' || !Number.isFinite(percent)) return false;
+    const n = Math.max(15, Math.min(200, percent));
+    const zoom = Math.max(25, n) / 100;
+    const style = document.documentElement.style;
+    style.setProperty('--fs', '1');
+    style.setProperty('--ui-scale', String(zoom));
+    style.setProperty('--zoom-inverse', String(100 / n));
+    style.setProperty('--shell-scale', String(n / 100 / zoom));
+    webFrame.setZoomFactor(zoom);
+    return true;
+  },
 
   // Pick a folder via the native dialog.
   pickFolder: () => ipcRenderer.invoke('app:pickFolder'),

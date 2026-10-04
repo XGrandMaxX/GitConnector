@@ -41,8 +41,8 @@ const drive=String.raw`(async()=>{
     search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));out.keyboardLanguage=window.i18n.getLanguage()==='ja'&&$('language-menu').classList.contains('hidden');
     $('language-current').click();search.value='unmatched_language';search.dispatchEvent(new Event('input'));out.emptySearch=languageMatches.length===0&&$('language-options').textContent===t('language.empty');
     search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));out.escapeMenu=$('language-menu').classList.contains('hidden');
-    $('textsize-seg').querySelector('[data-scale="custom"]').click();const slider=$('text-scale-slider');out.scaleRange=slider.min==='15'&&slider.max==='400'&&!$('scale-custom').classList.contains('hidden');
-    slider.value='217';slider.dispatchEvent(new Event('input'));out.liveScale=settingsTextScale===217&&$('text-scale-value').textContent==='217%';
+    $('textsize-seg').querySelector('[data-scale="custom"]').click();const slider=$('text-scale-slider');out.scaleRange=slider.min==='15'&&slider.max==='200'&&!$('scale-custom').classList.contains('hidden');
+    slider.value='187';slider.dispatchEvent(new Event('input'));out.liveScale=settingsTextScale===187&&$('text-scale-value').textContent==='187%';
     $('text-scale-reset').click();out.reset100=settingsTextScale===100&&slider.value==='100';
     closeSettings();out.cancelRestores=settingsTextScale===100&&window.i18n.getLanguage()==='en'&&document.documentElement.dataset.theme===appCfg.theme;
     await openSettings();showSettingsPage('appearance');chooseLanguage('fr');$('theme-seg').querySelector('[data-theme="pink"]').click();
@@ -62,9 +62,8 @@ async function run(check,win,execute){
   for(const [key,value]of Object.entries(out))check('appearance: '+key,value===true,JSON.stringify(value));
   const saved=await execute(`({scale:appCfg.textScale,lang:window.i18n.getLanguage(),theme:document.documentElement.dataset.theme})`);
   try{
-    for(const percent of [15,100,400]){
-      win.webContents.setZoomFactor(Math.max(25,percent)/100);
-      await execute(`(async()=>{await openSettings();showSettingsPage('appearance');applyTextScale(${percent});$('textsize-seg').querySelector('[data-scale="custom"]').click();return true;})()`);
+    for(const percent of [15,100,200]){
+      await execute(`(async()=>{await openSettings();showSettingsPage('appearance');applyTextScale(${percent},{instant:true});$('textsize-seg').querySelector('[data-scale="custom"]').click();return true;})()`);
       await new Promise(r=>setTimeout(r,100));
       const geometry=await execute(`(()=>{
         const dialog=document.querySelector('.settings-window'),reset=$('text-scale-reset'),r=reset.getBoundingClientRect(),d=dialog.getBoundingClientRect();
@@ -73,8 +72,41 @@ async function run(check,win,execute){
       })()`);
       check('appearance: recoverable at '+percent+'%',geometry.fits&&geometry.reachable,JSON.stringify(geometry));
     }
-    win.webContents.setZoomFactor(1);
-    await execute(`(()=>{applyTextScale(100);$('theme-seg').querySelector('[data-theme="pink"]').click();chooseLanguage('ru');showSettingsPage('appearance');return true;})()`);
+    // Hidden Windows windows may produce one compositor frame per second, which
+    // cannot measure a visible 260ms transition. Show without stealing focus.
+    win.showInactive();
+    const frames=await execute(`(async()=>{
+      applyTextScale(100,{instant:true});const samples=[];
+      const physicalWidth=innerWidth;
+      applyTextScale(200);
+      await new Promise(resolve=>{const sample=()=>{
+        const d=document.querySelector('.settings-window').getBoundingClientRect();
+        samples.push({scale:Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')),width:d.width*physicalWidth/innerWidth});
+        if(textScaleTransition.active)requestAnimationFrame(sample);else resolve();
+      };requestAnimationFrame(sample);});
+      return samples;
+    })()`);
+    check('appearance: scale eases through multiple frames without jumping',frames.length>=4&&frames.some(x=>x.scale>1&&x.scale<2)&&frames.every((x,i)=>!i||x.scale>=frames[i-1].scale)&&Math.abs(frames.at(-1).scale-2)<.001,JSON.stringify({frames:frames.length}));
+    check('appearance: Settings stays stationary throughout zoom',frames.every(x=>Math.abs(x.width-880)<4),JSON.stringify({min:Math.min(...frames.map(x=>x.width)),max:Math.max(...frames.map(x=>x.width))}));
+    win.hide();
+    await execute(`(()=>{applyTextScale(100,{instant:true});$('theme-seg').querySelector('[data-theme="pink"]').click();chooseLanguage('ru');showSettingsPage('appearance');return true;})()`);
+    check('appearance: Rose choice has no decorative dot',await execute(`getComputedStyle($('theme-seg').querySelector('[data-theme="pink"]'),'::before').content==='none'`));
+    win.webContents.debugger.attach('1.3');
+    try {
+      await win.webContents.debugger.sendCommand('DOM.enable');
+      await win.webContents.debugger.sendCommand('CSS.enable');
+      const {root}=await win.webContents.debugger.sendCommand('DOM.getDocument');
+      for(const theme of ['dark','light','pink']){
+        const {nodeId}=await win.webContents.debugger.sendCommand('DOM.querySelector',{nodeId:root.nodeId,selector:'#theme-seg button[data-theme="'+theme+'"]'});
+        await execute(`$('theme-seg').querySelector('[data-theme="${theme==='pink'?'dark':'pink'}"]').click()`);
+        await win.webContents.debugger.sendCommand('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:['hover']});
+        check('appearance: '+theme+' has a single one-second text gleam',await execute(`(()=>{const s=getComputedStyle($('theme-seg').querySelector('[data-theme="${theme}"] span'));return s.animationName==='theme-text-gleam'&&s.animationDuration==='1s'&&s.animationIterationCount==='1';})()`));
+        await execute(`$('theme-seg').querySelector('[data-theme="${theme}"]').click()`);
+        check('appearance: selected '+theme+' does not animate',await execute(`getComputedStyle($('theme-seg').querySelector('[data-theme="${theme}"] span')).animationName==='none'`));
+        await win.webContents.debugger.sendCommand('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:[]});
+      }
+    }finally{win.webContents.debugger.detach();}
+    await execute(`$('theme-seg').querySelector('[data-theme="pink"]').click()`);
     const contrast=await execute(`(()=>{
       const luminance=s=>{const rgb=s.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;};
       const root=getComputedStyle(document.documentElement),panel=root.getPropertyValue('--panel').trim(),ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
@@ -95,7 +127,7 @@ async function run(check,win,execute){
     }
   }finally{
     win.webContents.setZoomFactor(Math.max(25,saved.scale||100)/100);
-    await execute(`(()=>{closeSettings();applyTheme(${JSON.stringify(saved.theme)});applyTextScale(${JSON.stringify(saved.scale)});applyLanguage(${JSON.stringify(saved.lang)});return true;})()`);
+    await execute(`(()=>{closeSettings();applyTheme(${JSON.stringify(saved.theme)});applyTextScale(${JSON.stringify(saved.scale)},{instant:true});applyLanguage(${JSON.stringify(saved.lang)});return true;})()`);
   }
 }
 module.exports={drive,run};

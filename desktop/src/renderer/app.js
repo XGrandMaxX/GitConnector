@@ -804,25 +804,16 @@ function applyTheme(theme) {
   // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
   invoke('app:titleBarTheme', { theme }).catch(() => {});
 }
-/**
- * Text size for the whole interface, as a percentage of the designed sizes.
- *
- * Every font-size in the stylesheet is calc(Npx * var(--fs)), so this one value moves all
- * of them together and nothing has to be re-measured rule by rule. Bounded because the
- * value is persisted: a stored 5 or 500 would leave a window nobody can read their way
- * back out of, including out of this setting.
- */
-function applyTextScale(pct) {
+const textScaleTransition = window.appearance.scaleTransition({
+  apply: n => window.api.setTextScale(n),
+  request: cb => requestAnimationFrame(cb), cancel: id => cancelAnimationFrame(id),
+  now: () => performance.now(),
+  reduced: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+});
+window.addEventListener('pagehide', () => textScaleTransition.stop(), {once:true});
+function applyTextScale(pct, options) {
   const n = window.appearance.scale(pct);settingsTextScale=n;
-  // Browser zoom keeps controls, text, hit-testing and viewport coordinates together.
-  document.documentElement.style.setProperty('--fs','1');
-  // Chromium's viewport zoom bottoms out at 25%. A small residual layout zoom
-  // on the application shell supplies the requested 15–24% without shrinking Settings.
-  const browserScale=Math.max(25,n)/100;
-  document.documentElement.style.setProperty('--ui-scale',String(browserScale));
-  document.documentElement.style.setProperty('--zoom-inverse',String(100/n));
-  document.documentElement.style.setProperty('--shell-scale',String(n/100/browserScale));
-  invoke('app:textScale',{percent:n}).catch(()=>{});
+  textScaleTransition.set(n, options);
   paintScaleControls();
   if (fileEditorState.open) scheduleFileEditorHighlight();
 }
@@ -863,7 +854,7 @@ function chooseLanguage(code) {
 async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
   applyTheme(appCfg.theme);
-  applyTextScale(appCfg.textScale);
+  applyTextScale(appCfg.textScale, {instant:true});
   applyLanguage(appCfg.language);
   applyCoordinationMode();
 }
@@ -3234,7 +3225,20 @@ function wireSplitters() {
   apply();
 
   // Shrinking the window can put a saved size out of range; pull it back.
-  window.addEventListener('resize', () => { closeSuggestions(); apply(); save(); });
+  // Zoom animation also emits viewport resize events. Do not repeatedly clamp and
+  // persist splitters while a scale preview is moving through intermediate sizes.
+  let resizeFrame=null;
+  window.addEventListener('resize', () => {
+    closeSuggestions();
+    if(resizeFrame!==null)cancelAnimationFrame(resizeFrame);
+    if(!textScaleTransition.active){resizeFrame=null;apply();save();return;}
+    const settle=()=>{
+      if(textScaleTransition.active){resizeFrame=requestAnimationFrame(settle);return;}
+      resizeFrame=null;apply();save();
+    };
+    resizeFrame=requestAnimationFrame(settle);
+  });
+  window.addEventListener('pagehide',()=>{if(resizeFrame!==null)cancelAnimationFrame(resizeFrame);},{once:true});
 }
 
 function wireCommitDock(layout, save, fitLayout) {

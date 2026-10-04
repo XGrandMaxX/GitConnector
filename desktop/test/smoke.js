@@ -146,7 +146,7 @@ function check(name, cond, detail) {
  */
 const PRELOAD = `
 'use strict';
-const { contextBridge } = require('electron');
+const { contextBridge, webFrame } = require('electron');
 const CANNED = {
   'app:getSettings': { theme: 'dark', username: 'dev', notifications: true, autoStart: true, stageMoveHighlight: true, installId: 'x', layout: ${JSON.stringify(process.env.GC_RENDERER_COMMIT_DOCK === 'right' ? {commitDock:'right',commitOrder:'description-first'} : {})} },
   'repos:list': [],
@@ -307,6 +307,12 @@ contextBridge.exposeInMainWorld('probe', {
   ),
 });
 contextBridge.exposeInMainWorld('api', {
+  setTextScale: percent => {
+    const n=Math.max(15,Math.min(200,percent)),zoom=Math.max(25,n)/100,style=document.documentElement.style;
+    style.setProperty('--fs','1');style.setProperty('--ui-scale',String(zoom));
+    style.setProperty('--zoom-inverse',String(100/n));style.setProperty('--shell-scale',String(n/100/zoom));
+    webFrame.setZoomFactor(zoom);return true;
+  },
   invoke: (ch, payload) => {
     if ((ch==='repo:overview'&&overviewDelay) || (ch==='git:log'&&historyDelay)) {
       const reply=CANNED[ch],delay=ch==='repo:overview'?overviewDelay:historyDelay;

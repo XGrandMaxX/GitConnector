@@ -191,12 +191,19 @@ Module._load = originalLoad;
     !(await invoke('repo:fileTimes',{repo,paths:['../outside.txt']})).ok,
     'Metadata reads must stay inside a registered repository');
   await invoke('app:setSettings',{recentFileIndicators:false});
-  for(const percent of [15,100,400]){
+  for(const percent of [15,100,200]){
     const result=await invoke('app:textScale',{percent});
     check(result.ok&&result.data.percent===percent&&Math.abs(window.webContents.getZoomFactor()-Math.max(25,percent)/100)<.001,
       'Actual window zoom must follow validated scale '+percent);
   }
   await invoke('app:textScale',{percent:100});
+  check(await window.webContents.executeJavaScript(`window.api.setTextScale(175.5)`)===true&&
+    Math.abs(window.webContents.getZoomFactor()-1.755)<.001,
+    'Real sandboxed preload must synchronously apply fractional animation scale');
+  check(await window.webContents.executeJavaScript(`window.api.setTextScale(400)`)===true&&
+    Math.abs(window.webContents.getZoomFactor()-2)<.001,
+    'Real preload must clamp former 400% values to 200%');
+  await window.webContents.executeJavaScript(`window.api.setTextScale(100)`);
   const savedDock = await invoke('app:setSettings', { layout: { ...initialSettings.layout, commitDock: 'right' } });
   check(savedDock.ok && savedDock.data.layout.commitDock === 'right' &&
     JSON.parse(fs.readFileSync(path.join(userData, 'app-settings.json'), 'utf8')).layout.commitDock === 'right',

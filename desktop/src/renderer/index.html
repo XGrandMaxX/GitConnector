@@ -766,7 +766,7 @@
                   <div class="settings-card settings-option-list">
                     <div class="settings-option-row">
                       <span class="settings-option-copy"><b data-i18n="ui.theme">Theme</b><small data-i18n="ui.themeHint">Applies to GitConnector only - Fork and other apps are not affected.</small></span>
-                      <div class="seg theme-choices" id="theme-seg"><button data-theme="dark" data-i18n="ui.dark">Dark</button><button data-theme="light" data-i18n="ui.light">Light</button><button data-theme="pink" data-i18n="ui.pink">Rose</button></div>
+                      <div class="seg theme-choices" id="theme-seg"><button data-theme="dark"><span data-i18n="ui.dark">Dark</span></button><button data-theme="light"><span data-i18n="ui.light">Light</span></button><button data-theme="pink"><span data-i18n="ui.pink">Rose</span></button></div>
                     </div>
                     <div class="settings-option-row">
                       <span class="settings-option-copy"><b data-i18n="ui.language">Language</b><small data-i18n="ui.languageHint">Preview is live; Cancel puts it back. Untranslated text stays in English.</small></span>
@@ -782,7 +782,7 @@
                       <span class="settings-option-copy"><b data-i18n="ui.interfaceText">Interface text</b><small data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</small></span>
                       <div class="scale-controls">
                         <div class="seg" id="textsize-seg"><button data-scale="100" data-i18n="ui.sizeNormal">Normal</button><button data-scale="85" data-i18n="ui.sizeCompact">Compact</button><button data-scale="75" data-i18n="ui.sizeSmall">Small</button><button data-scale="custom" data-i18n="scale.custom">Custom</button></div>
-                        <div id="scale-custom" class="scale-custom hidden"><div class="scale-value-row"><label for="text-scale-slider" data-i18n="scale.value">Interface scale</label><output id="text-scale-value" for="text-scale-slider">100%</output></div><input id="text-scale-slider" type="range" min="15" max="400" step="1" value="100" /><div class="scale-limits"><span>15%</span><button type="button" id="text-scale-reset" data-i18n="scale.reset">Reset to 100%</button><span>400%</span></div></div>
+                        <div id="scale-custom" class="scale-custom hidden"><div class="scale-value-row"><label for="text-scale-slider" data-i18n="scale.value">Interface scale</label><output id="text-scale-value" for="text-scale-slider">100%</output></div><input id="text-scale-slider" type="range" min="15" max="200" step="1" value="100" /><div class="scale-limits"><span>15%</span><button type="button" id="text-scale-reset" data-i18n="scale.reset">Reset to 100%</button><span>200%</span></div></div>
                       </div>
                     </div>
                     <label class="settings-toggle-row"><span class="settings-toggle-copy"><b data-i18n="recent.setting">Recent file indicators</b><small data-i18n="recent.hint">Only in Unstaged: flash 0–60s, clock 1–3m, fading dot 3–6m; then hidden. Hover for the file time. No file contents are read.</small></span><span class="settings-switch"><input type="checkbox" id="set-recent-files" /><span aria-hidden="true"></span></span></label>

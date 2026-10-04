@@ -3,7 +3,7 @@ const assert=require('assert/strict'),fs=require('fs'),path=require('path'),os=r
 const api=require('../src/renderer/appearance'),locales=require('../src/renderer/locales');
 let count=0;
 function check(value,message){assert(value,message);count++;}
-for(const [input,expected] of [[15,15],[400,400],[-100,15],[999,400],[85.6,86],['75',75],[null,100],[true,100],['',100],[undefined,100],[Infinity,100],['bad',100]])check(api.scale(input)===expected,'scale is bounded and invalid settings recover');
+for(const [input,expected] of [[15,15],[200,200],[400,200],[-100,15],[999,200],[85.6,86],['75',75],[null,100],[true,100],['',100],[undefined,100],[Infinity,100],['bad',100]])check(api.scale(input)===expected,'scale is bounded and old 400% preferences recover');
 check(api.languages.length===30&&new Set(api.languages.map(x=>x.code)).size===30,'30 distinct searchable languages');
 check(api.language('bad')==='en'&&api.language('en')==='en'&&api.theme('pink')==='pink','safe language and theme defaults');
 for(const [query,locale,code] of [['French','en','fr'],['Français','en','fr'],['Francais','en','fr'],['француз','ru','fr'],['日本','en','ja'],['Қазақ','en','kk'],['zh-TW','en','zh-TW']])check(api.search(query,locale).some(x=>x.code===code),'search matches native, English, localized and accent-folded names');
@@ -32,6 +32,6 @@ try{
   settings.set({language:'ru',textScale:85,theme:'pink',recentFileIndicators:true,changeSort:'recent'});
   d=load().get();check(d.language==='ru'&&d.textScale===85&&d.theme==='pink'&&d.changeSort==='recent','saved choices survive restart');
   settings=load();d=settings.set({language:'unknown',theme:'invalid',textScale:500,recentFileIndicators:false,changeSort:'recent'});
-  check(d.language==='en'&&d.theme==='dark'&&d.textScale===400&&d.changeSort==='path','persisted values use the same validated rules');
+  check(d.language==='en'&&d.theme==='dark'&&d.textScale===200&&d.changeSort==='path','persisted values use the same validated rules');
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
 console.log(`ALL PASS: appearance ${count} checks`);
