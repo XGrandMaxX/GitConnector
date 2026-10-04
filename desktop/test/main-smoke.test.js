@@ -309,20 +309,21 @@ Module._load = originalLoad;
     // The real ASAR, preload and IPC must prepare/upload large files, not just
     // readable source fixtures. All refs/data remain in this disposable test root.
     const remote=path.join(temporary,'lfs-server.git'),clone=path.join(temporary,'lfs-clone');
+    git(['add','--all']);git(['commit','--allow-empty','-m','LFS fixture base']);
     git(['init','--bare',remote]);git(['remote','add','origin',remote]);git(['push','-u','origin','main']);
     const asset=path.join(repo,'large.bin'),bytes=100*1024*1024+1,chunk=Buffer.alloc(1024*1024,13);
     const file=fs.openSync(asset,'wx');try{let written=0;while(written<bytes){const n=Math.min(chunk.length,bytes-written);fs.writeSync(file,chunk,0,n);written+=n;}}finally{fs.closeSync(file);}
     const hashFile=async target=>{const h=require('crypto').createHash('sha256');for await(const b of fs.createReadStream(target))h.update(b);return h.digest('hex');};
     const originalHash=await hashFile(asset);
     git(['add','--','large.bin']);git(['commit','-m','LFS IPC fixture']);
-    await evaluate('window.__lfsEvents=[];window.api.on("git:operationState",e=>{if(e.state==="progress")window.__lfsEvents.push({phase:e.phase,percent:e.percent,unit:e.unit});});');
+    await evaluate('window.__lfsEvents=[];window.api.on("git:operationState",e=>{if(e.state==="progress")window.__lfsEvents.push({phase:e.phase,percent:e.percent,unit:e.unit});});true;');
     const inspected=await invoke('git:inspectLargePush',{repo,remote:'origin',branch:'main',remoteBranch:'main',operationId:8101});
     check(inspected.ok&&inspected.data.ok&&inspected.data.count===1,'packaged LFS inspection failed');
     const preparing=invoke('git:prepareLargePush',{repo,token:inspected.data.token,operationId:8102});
     const historyDuring=await invoke('git:log',{repo});
     check(historyDuring.ok&&Array.isArray(historyDuring.data),'packaged History blocked during preparation');
     const prepared=await preparing;
-    check(prepared.ok&&prepared.data.ok,'packaged LFS preparation failed');
+    check(prepared.ok&&prepared.data.ok,'packaged LFS preparation failed: '+String(prepared.data?.code||prepared.code||'UNKNOWN'));
     check(await hashFile(asset)===originalHash,'packaged preparation changed worktree data');
     const historyAfter=await invoke('git:log',{repo});
     check(historyAfter.ok&&historyAfter.data.filter(x=>x.subject==='LFS IPC fixture').length===1,'packaged History contains LFS backup duplicates');
@@ -330,6 +331,10 @@ Module._load = originalLoad;
     check(pushed.ok&&pushed.data.ok&&pushed.data.verified,'packaged Push result was not confirmed');
     const tracking=await invoke('git:statusAndBranch',{repo});
     check(tracking.ok&&tracking.data.branch.ahead===0,'packaged Push counter remains stale');
+    // The smoke disables all machine/global Git configuration. Install the LFS
+    // download filters into its disposable global config before cloning, just as
+    // a fresh LFS client does. Never borrow the user's installed configuration.
+    git(['lfs','install','--skip-repo']);
     git(['clone','--branch','main',remote,clone]);
     check(await hashFile(path.join(clone,'large.bin'))===originalHash,'packaged LFS content was not available to a fresh clone');
     check(await evaluate('window.__lfsEvents.some(x=>x.phase==="lfsPrepareFile"&&x.unit==="bytes"&&x.percent===100)'), 'packaged LFS preparation has no real byte progress');
