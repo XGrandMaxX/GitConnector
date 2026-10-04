@@ -33,17 +33,20 @@ async function main(){
   fs.writeFileSync(path.join(repo,'README.md'),'Demo fixture\n'); await git(repo,['add','.']);await git(repo,['commit','-m','Initial']);
   const base=await git(repo,['rev-parse','HEAD']);
   await git(temp,['init','--bare',remote]);await git(repo,['remote','add','origin',remote]);await git(repo,['push','-u','origin','main']);
+  // These incompressible, non-LFS blobs exist only in unpublished commits. A
+  // revision-difference pack used to include them again after history rewriting.
+  for(let i=0;i<64;i++)fs.writeFileSync(path.join(repo,'part-'+i+'.bin'),require('crypto').randomBytes(1800));
   const asset=Buffer.alloc(3500,7);fs.writeFileSync(path.join(repo,'mesh.asset'),asset); await git(repo,['add','.']);await git(repo,['commit','-m','Add asset']);
   asset[4]=9;fs.writeFileSync(path.join(repo,'mesh.asset'),asset);await git(repo,['add','.']);await git(repo,['commit','-m','Update asset']);
   const old=await git(repo,['rev-parse','HEAD']); await git(repo,['branch','other',old]);await git(repo,['tag','local-tag',old]);
   let barrierActive=false, readDuringPreparation=false;
   const boundedRunner=async(cwd,args,options)=>{
     if(args[0]==='pack-objects') {
-      check(!barrierActive,'history is not blocked during isolated preparation');
-      check((await git(repo,['log','-1','--format=%H']))===old,'original history remains readable');
+      assert(!barrierActive,'history is not blocked during isolated preparation');
+      assert((await git(repo,['log','-1','--format=%H']))===old,'original history remains readable');
       readDuringPreparation=true;
     }
-    if(cwd===repo&&args[0]==='update-ref'&&args[1]==='refs/heads/main')check(barrierActive,'short adoption has a write barrier');
+    if(cwd===repo&&args[0]==='update-ref'&&args[1]==='refs/heads/main')assert(barrierActive,'short adoption has a write barrier');
     return runGit(cwd,args,options);
   };
   const service=createLargeFiles({runGit:boundedRunner,writeBarrier:async(_repo,work)=>{
@@ -91,7 +94,7 @@ async function main(){
   check(fullResult.ok,JSON.stringify(fullResult));
   // Older system LFS builds do not emit clean counters during migration. Releases
   // always run this assertion with the pinned bundled runtime as well.
-  const version=git(repo,['lfs','version']).match(/^git-lfs\/(\d+)\.(\d+)/);
+  const version=(await git(repo,['lfs','version'])).match(/^git-lfs\/(\d+)\.(\d+)/);
   if(Number(version?.[1])>3 || (Number(version?.[1])===3&&Number(version?.[2])>=8))
     check(preparationEvents.some(x=>x.phase==='lfsPrepareFile'&&x.unit==='bytes'&&x.totalBytes===bigBytes),'real migration byte counters');
   check(await originalHash(big)===beforeHash,'large worktree content unchanged');

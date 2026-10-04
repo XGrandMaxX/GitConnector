@@ -10181,8 +10181,8 @@ async function doPush() {
         {title:t('push.largeTitle'), ok:t('push.prepareLfs'), danger:true});
       if (!accepted) return;
       const prepared = await invoke('git:prepareLargePush', {repo, token:plan.token});
-      if (!prepared?.ok) {showPushFailure(prepared, branch, remote, remoteBranch); return;}
       await refreshPushModel(repo);
+      if (!prepared?.ok) {showPushFailure(prepared, branch, remote, remoteBranch); return;}
       toast(t('push.lfsPrepared'), 'ok');
     }
     const r = await invoke('git:push', {

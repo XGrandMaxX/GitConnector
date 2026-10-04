@@ -150,16 +150,28 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
         attributes.push({file,full,old,next:Buffer.from(text.stdout)});
       }
       // A fetch between rewritten histories repacks every unchanged unpublished blob.
-      // Excluding the ORIGINAL tip by object reachability transfers only new commits,
-      // trees, attributes and LFS pointers. Native index-pack validates and installs it
+      // Only missing commits, trees, attributes and pointers need importing.
+      // Native index-pack validates and installs the resulting metadata pack
       // atomically; no handwritten object-store copying or large binary buffers.
-      const packPrefix=path.join(temporary,'new-objects');
-      const packHash=await git(bare,['pack-objects','--revs','--delta-base-offset','--no-reuse-delta','--progress',packPrefix],
-        {input:next+'\n'+[fresh.head,...fresh.excluded].map(x=>'^'+x).join('\n')+'\n',progressPhase:'lfsImport',timeoutMs:300000});
-      if(!oidPattern.test(packHash))throw new Error('LFS_VERIFICATION_FAILED');
-      const packFile=packPrefix+'-'+packHash+'.pack';
-      const packBytes=(await fsp.stat(packFile)).size;
-      await git(repo,['index-pack','--stdin','--strict'],{inputFile:packFile,timeoutMs:300000});
+      // Negative revision walks may retain common blobs when rewritten commits share
+      // trees. Check actual object availability, not inferred commit reachability.
+      const ids=await git(bare,['rev-list','--objects','--no-object-names',next]);
+      const objects=ids.split('\n').filter(Boolean);
+      if(ids.length>16*1024*1024 || objects.some(x=>!oidPattern.test(x)))throw new Error('LFS_VERIFICATION_FAILED');
+      const present=(await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype)'],
+        {input:ids+'\n',env:{GIT_NO_LAZY_FETCH:'1'}})).split('\n');
+      if(present.length!==objects.length || present.some((line,i)=>!line.startsWith(objects[i]+' ')||!/(?: missing| commit| tree| blob| tag)$/.test(line)))throw new Error('LFS_VERIFICATION_FAILED');
+      const missing=objects.filter((_,i)=>present[i].endsWith(' missing'));
+      let packBytes=0;
+      if(missing.length) {
+        const packPrefix=path.join(temporary,'new-objects');
+        const packHash=await git(bare,['pack-objects','--delta-base-offset','--no-reuse-delta','--progress',packPrefix],
+          {input:missing.join('\n')+'\n',progressPhase:'lfsImport',timeoutMs:300000});
+        if(!oidPattern.test(packHash))throw new Error('LFS_VERIFICATION_FAILED');
+        const packFile=packPrefix+'-'+packHash+'.pack';
+        packBytes=(await fsp.stat(packFile)).size;
+        await git(repo,['index-pack','--stdin','--strict'],{inputFile:packFile,timeoutMs:300000});
+      }
       const newIndex=path.join(temporary,'next-index');
       await git(repo,['read-tree',next],{env:{GIT_INDEX_FILE:newIndex,GIT_OPTIONAL_LOCKS:'0'}});
       const data=await fsp.readFile(newIndex);
