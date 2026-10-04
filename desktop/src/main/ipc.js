@@ -9,7 +9,7 @@ const path = require('path');
 const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const gitSvc = require('./git-service');
-const largeFiles = require('./git-large-files').createLargeFiles({runGit:gitSvc.runGit});
+const largeFiles = require('./git-large-files').createLargeFiles({runGit:gitSvc.runGit, writeBarrier:gitSvc.withRepoWriteBarrier});
 const discardUndo = require('./discard-undo');
 const conflictForecast = require('./conflict-forecast');
 const operationDeadline = require('./operation-deadline');
@@ -646,8 +646,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     return r;
   });
   handle('git:inspectLargePush', (payload, evt) => largeFiles.inspect(payload.repo, payload, evt.sender));
-  handleMut('git:prepareLargePush', ({repo, token}, evt) =>
-    gitSvc.withRepoWriteBarrier(repo, () => largeFiles.prepare(repo, token, evt.sender)));
+  handleMut('git:prepareLargePush', ({repo, token}, evt) => largeFiles.prepare(repo, token, evt.sender));
   handleMut('git:push', async ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) => {
     const source = await gitSvc.out(repo, ['rev-parse','--verify',branch ? 'refs/heads/'+branch : 'HEAD']);
     const lfs = await largeFiles.upload(repo, {remote, branch, tags});

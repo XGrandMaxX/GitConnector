@@ -26,6 +26,29 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.38.9
+
+<!-- short
+- Faster LFS preparation without repacking existing assets.
+- Real LFS percentages, readable history during upload and server-verified Push results.
+-->
+<!-- short-ru
+- Быстрее подготовка LFS без повторной упаковки имеющихся ассетов.
+- Реальные проценты LFS, доступная история во время отправки и проверка результата Push на сервере.
+-->
+<!-- ru
+- ⚡ **Подготовка LFS без лишнего копирования.** В основной репозиторий переносятся только новые коммиты, деревья и указатели LFS, а не повторно упакованные ассеты. Исходные коммиты сохраняются в локальной резервной ссылке.
+- **Понятная отправка LFS.** Отдельный компактный статус показывает этап, настоящие проценты, номер передаваемого файла и объём данных. Процент файла и счётчик завершённых объектов различаются; предполагаемый общий процент не выдумывается.
+- **История остаётся доступной.** Просмотр коммитов не блокируется на время изолированной подготовки или отправки LFS. Короткая блокировка используется только для безопасного применения подготовленной истории.
+- **Достоверный результат Push.** Успех подтверждается сравнением выбранной серверной ветки и тегов с отправленными данными. История и счётчик обновляются до уведомления; запоздавшие ответы не возвращают старые значения. Если проверка не удалась, предлагается Fetch вместо ложного сообщения об успехе.
+- **Без дублей из резервной истории.** Служебные резервные ссылки LFS исключены из списка коммитов, общего количества и подсказок заголовка. Сами резервные данные не удаляются.
+-->
+- ⚡ **LFS preparation without redundant copies.** Only new commits, trees and LFS pointers are imported into the original repository, rather than repacked existing assets. Original commits remain reachable through a local recovery ref.
+- **Clear LFS transfers.** A compact status shows the phase, real percentages, current file and transferred bytes. Per-file percentages and completed-object counters are distinct; no overall percentage is fabricated.
+- **History stays available.** Commit browsing is not blocked during isolated preparation or LFS upload. The short write barrier covers only safe adoption of the prepared history.
+- **Trustworthy Push results.** Success is confirmed against the intended server branch and tags. History and counters refresh before the notification; late responses cannot restore stale values. Unconfirmed results recommend Fetch instead of claiming success.
+- **No recovery-history duplicates.** Private LFS backup refs are excluded from commit history, counts and title suggestions. Recovery data itself is retained.
+
 ## 0.38.8
 
 <!-- short

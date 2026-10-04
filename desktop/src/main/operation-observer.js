@@ -42,14 +42,18 @@ function createObserver({sampler = disk.createSampler(), now = Date.now, platfor
       return record;
     },
     control(record, control) {if (record) record.control = control;},
-    step(record, {command, state, token, phase, percent, outputWaitMs}) {
+    step(record, {command, state, token, phase, percent, unit, current, completed, total, bytes, totalBytes, outputWaitMs}) {
       if (!record || !active.has(record)) return;
       command = STEPS.has(command) ? command : 'git';
       if (state === 'start') {record.running.set(token, {command, at:now()}); send(record, {state:'step', step:command});}
       else if (state === 'exited' && record.running.has(token)) send(record, {state:'output-wait', step:command});
-      else if (state === 'progress' && ['compress','send','receive','resolve','count'].includes(phase) &&
+      else if (state === 'progress' && ['compress','send','receive','resolve','count','lfsPrepare','lfsPrepareFile','lfsUpload','lfsImport'].includes(phase) &&
           Number.isInteger(percent) && percent >= 0 && percent <= 100) {
-        send(record, {state:'progress', phase, percent});
+        const detail = {};
+        if (unit==='file' || unit==='objects' || unit==='bytes') detail.unit=unit;
+        for (const [key,value] of Object.entries({current,completed,total,bytes,totalBytes}))
+          if(Number.isSafeInteger(value)&&value>=0)detail[key]=value;
+        send(record, {state:'progress', phase, percent, ...detail});
       } else if (state === 'end' && record.running.get(token)?.command === command) {
         record.steps.push({command, durationMs:Math.max(0,now()-record.running.get(token).at),
           ...(Number.isFinite(outputWaitMs) && outputWaitMs >= 1000 ? {outputWaitMs:Math.round(outputWaitMs)} : {})});

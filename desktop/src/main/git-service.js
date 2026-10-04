@@ -63,6 +63,7 @@ const NETWORK_GIT_COMMANDS = new Set([
 ]);
 
 function isNetworkGit(args) {
+  if (Array.isArray(args)) {args=args.slice(); while(args[0]==='-c')args.splice(0,2);}
   return Array.isArray(args) && (NETWORK_GIT_COMMANDS.has(String(args[0] || '').toLowerCase()) ||
     (args[0] === 'lfs' && ['push','pull','fetch'].includes(args[1])));
 }
@@ -249,7 +250,7 @@ async function withRepoWriteBarrier(repo, work) {
 
 function runGit(repo, args, {
   timeoutMs, readOnly = false, interactive = false, env: envOverride = null,
-  input = null, signal = null, maxBuffer = 128 * 1024 * 1024,
+  input = null, inputFile = null, progressPhase = null, signal = null, maxBuffer = 128 * 1024 * 1024,
 } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
@@ -289,7 +290,7 @@ function runGit(repo, args, {
   return new Promise((resolve) => {
     let control;
     let untrack = null;
-    let exitedAt = null;
+    let exitedAt = null, inputError = false, sourceStream = null;
     const step = stepOf(args), token = {};
     operationDeadline.processStep(step, 'start', {token});
     const progressArgs = interactive && ['fetch','push','pull'].includes(args[0]) && !args.includes('--quiet')
@@ -313,6 +314,7 @@ function runGit(repo, args, {
           await control.stop('maxBuffer');
         }
         control.cleanup();
+        sourceStream?.destroy();
         if (untrack) untrack();
         await control.waitForKill();
         operationDeadline.processStep(step, 'end', {token,
@@ -321,7 +323,7 @@ function runGit(repo, args, {
         const failure = processFailure(err, stderr, reason, deadline);
         const tooLarge = !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
         resolve({
-          ok: !err && !reason,
+          ok: !err && !reason && !inputError,
           code: reason ? 1 : err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
           stdout: (stdout || '').replace(/\s+$/, ''),
           ...failure,
@@ -336,28 +338,19 @@ function runGit(repo, args, {
       exitedAt = Date.now();
       operationDeadline.processStep(step, 'exited', {token});
     });
-    if (interactive && isNetworkGit(args) && child.stderr) {
-      let carry = '', last = '';
-      const phases = {'Compressing objects':'compress','Writing objects':'send','Receiving objects':'receive',
-        'Resolving deltas':'resolve','Counting objects':'count'};
-      child.stderr.on('data', chunk => {
-        const lines = (carry + String(chunk)).split(/[\r\n]/);
-        carry = lines.pop().slice(-512);
-        for (const line of lines) {
-          const match = /(Compressing objects|Writing objects|Receiving objects|Resolving deltas|Counting objects):\s*(\d{1,3})%/.exec(line);
-          if (!match || Number(match[2]) > 100) continue;
-          const key = match[1] + ':' + match[2];
-          if (key === last) continue;
-          last = key;
-          operationDeadline.processStep(step, 'progress', {phase:phases[match[1]], percent:Number(match[2])});
-        }
-      });
-    }
+    if ((interactive && isNetworkGit(args)) || step === 'lfs' || progressPhase)
+      require('./git-progress').attach(child, step, progressPhase);
     if (readOnly && !interactive) untrack = trackRepoRead(repo, control);
     // Commands that read their work from stdin - cat-file --batch-check, update-index
     // --index-info - sit there forever if nobody closes it. execFile leaves the pipe open,
     // so the caller's input is written here and the stream ended.
-    if (input != null && child.stdin) {
+    if (inputFile != null && child.stdin) {
+      // Trusted backend-owned pack only. Stream binary input without retaining or logging it.
+      sourceStream = fs.createReadStream(inputFile);
+      sourceStream.on('error', () => {inputError = true; control.stop('abort');});
+      child.stdin.on('error', () => sourceStream.destroy());
+      sourceStream.pipe(child.stdin);
+    } else if (input != null && child.stdin) {
       try {
         child.stdin.end(input);
       } catch { /* the process may already be gone */ }
@@ -1085,7 +1078,7 @@ async function commitCount(repo) {
   // to gain commits forever.
   const raw = await modelOut(repo, ['rev-list', '--count',
     '--exclude=refs/remotes/*/claude-connector', '--exclude=refs/claude-connector/*',
-    '--exclude=refs/heads/claude-connector', '--exclude=refs/remotes/*/HEAD', '--all']);
+    '--exclude=refs/heads/claude-connector', '--exclude=refs/remotes/*/HEAD', '--exclude=refs/gitconnector/*', '--all']);
   const n = parseInt(raw, 10);
   return Number.isFinite(n) ? n : 0;
 }
@@ -1104,6 +1097,7 @@ async function subjects(repo, limit = 2000) {
     `--max-count=${limit}`,
     '--exclude=refs/remotes/*/claude-connector',
     '--exclude=refs/claude-connector/*',
+    '--exclude=refs/gitconnector/*',
     '--exclude=refs/heads/claude-connector',
     '--exclude=refs/remotes/*/HEAD',
     '--all',
@@ -1126,6 +1120,7 @@ async function log(repo, limit = 200) {
     `--max-count=${limit}`,
     '--exclude=refs/remotes/*/claude-connector',
     '--exclude=refs/claude-connector/*',
+    '--exclude=refs/gitconnector/*',
     '--exclude=refs/heads/claude-connector',
     '--exclude=refs/remotes/*/HEAD',
     '--all',
@@ -1154,7 +1149,7 @@ async function log(repo, limit = 200) {
         // dropped - a second name for a branch already on this row.
         refs: refs
           ? refs.split(',').map((s) => s.trim()).filter(Boolean)
-            .filter((r) => !/(^|\/)claude-connector$/.test(r) && !/\/HEAD$/.test(r))
+            .filter((r) => !/(^|\/)claude-connector$/.test(r) && !/\/HEAD$/.test(r) && !/^refs\/gitconnector\//.test(r))
           : [],
         // Which side of the sync line this commit sits on.
         unpushed: sync.unpushed.has(sha),
@@ -3130,8 +3125,27 @@ function mergeRequestCreateUrl(remoteUrl, sourceBranch, targetBranch, title = ''
 }
 
 async function push(repo, opts = {}) {
+  const sourceRef = opts.branch ? 'refs/heads/'+opts.branch : 'HEAD';
+  const source = await out(repo, ['rev-parse','--verify',sourceRef]);
+  const destination = opts.mergeRequest ? opts.branch : opts.remoteBranch || opts.branch;
+  const remote = opts.remote || 'origin';
+  const urls = (await out(repo, ['remote','get-url','--push','--all',remote])).split('\n').filter(Boolean);
+  const expectedTags = opts.tags ? await out(repo, ['for-each-ref','--format=%(objectname) %(refname)','refs/tags']) : '';
+  if (!destination || urls.length !== 1 || expectedTags.length > 1024*1024)
+    return {ok:false,code:'PUSH_UNCONFIRMED',stderr:'Cannot identify a single push destination for server verification.'};
   // Started by a click, so a credential window is help rather than a hang.
   const r = await runGit(repo, buildPushArgs(opts), { interactive: true });
+  if (r.ok) {
+    // Exit code 0 is not enough: verify the intended server branch/tags, not a stale
+    // tracking ref or an unrelated remote. Do not publish a success toast if uncertain.
+    const advertised = await runGit(repo, ['ls-remote','--heads','--tags','--',urls[0]], {interactive:true, maxBuffer:2*1024*1024});
+    const refs = new Map((advertised.stdout || '').split('\n').filter(Boolean).map(line=>line.trim().split(/\s+/).reverse()));
+    const tagsMatch = expectedTags.split('\n').filter(Boolean).every(line=>{const [oid,ref]=line.split(' ');return refs.get(ref)===oid;});
+    if (!advertised.ok || refs.get('refs/heads/'+destination)!==source || !tagsMatch)
+      return {...r,ok:false,code:'PUSH_UNCONFIRMED',pushAccepted:true,
+        stderr:[r.stderr,advertised.stderr,'Push completed, but the intended server tip could not be confirmed. Fetch before retrying.'].filter(Boolean).join('\n')};
+    r.verified = true;
+  }
   const pushOutput = `${r.stdout}\n${r.stderr}`;
   let mrUrl = mergeRequestUrl(pushOutput);
   let mrUrlFallback = false;

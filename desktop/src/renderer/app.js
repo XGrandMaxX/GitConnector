@@ -23,7 +23,16 @@ let changeFilter = 'all';
 const activeOperations = new Map();
 const stageProgressLabels = {prepare: 'operation.stage.prepare', pack: 'operation.stage.pack', index: 'operation.stage.index'};
 const networkProgressLabels = {count:'operation.phase.count', compress:'operation.phase.compress',
-  send:'operation.phase.send', receive:'operation.phase.receive', resolve:'operation.phase.resolve'};
+  send:'operation.phase.send', receive:'operation.phase.receive', resolve:'operation.phase.resolve',
+  lfsPrepare:'operation.phase.lfsPrepare', lfsPrepareFile:'operation.phase.lfsPrepareFile',
+  lfsUpload:'operation.phase.lfsUpload', lfsImport:'operation.phase.lfsImport'};
+function progressText(progress) {
+  const label=t(networkProgressLabels[progress.phase]);
+  if(progress.unit==='file' || progress.unit==='bytes') return `${label}${progress.unit==='file'?` · ${t('operation.lfsFile',{current:progress.current,total:progress.total})}`:''} · ${progress.percent}%` +
+    (Number.isFinite(progress.totalBytes) ? ` (${(progress.bytes/1048576).toFixed(1)}/${(progress.totalBytes/1048576).toFixed(1)} ${t('operation.mib')})` : '');
+  if(progress.unit==='objects') return `${label} · ${t('operation.lfsObjects',{completed:progress.completed,total:progress.total})} · ${progress.percent}%`;
+  return `${label} ${progress.percent}%`;
+}
 const indexOperationProgress = window.indexProgress.create({element: $, translate: (key, params) => t(key, params), duration: formatDuration});
 let operationSeq = 0, operationTicker = null, operationHideTimer = null, operationPageClosed = false;
 let busyCount = 0;
@@ -32,6 +41,7 @@ function formatDuration(ms) {
 }
 function paintOperationTime() {
   const displayed = indexOperationProgress.sync(state.repo, [...activeOperations.values()], busyCount > 0);
+  paintLfsProgress();
   const badge = $('sb-operation');
   if (!badge || operationPageClosed) return;
   const operation = displayed || [...activeOperations.values()].at(-1);
@@ -39,10 +49,22 @@ function paintOperationTime() {
   badge.classList.remove('hidden');
   badge.textContent = `${operation.name} · ${formatDuration(performance.now() - operation.started)}` +
     (operation.bulk ? ` · ${t(stageProgressLabels[operation.bulk.phase], operation.bulk)}` : '') +
-    (operation.outputWait ? ` · ${t('operation.outputWait')}` : operation.networkProgress ? ` · ${t(networkProgressLabels[operation.networkProgress.phase])} ${operation.networkProgress.percent}%` :
+    (operation.outputWait ? ` · ${t('operation.outputWait')}` : operation.networkProgress ? ` · ${progressText(operation.networkProgress)}` :
       operation.step ? ` · Git ${operation.step}` : '') +
     (activeOperations.size > 1 ? ` (+${activeOperations.size - 1})` : '');
   badge.title = [...activeOperations.values()].map(x => `${x.name} · ${x.repo || ''} · ${formatDuration(performance.now() - x.started)}`).join('\n');
+}
+function paintLfsProgress() {
+  const card=$('lfs-progress');
+  if(!card)return;
+  const operation=[...activeOperations.values()].reverse().find(x=>x.repo===state.repo &&
+    (x.channel==='git:prepareLargePush' || x.networkProgress?.phase?.startsWith('lfs')));
+  card.classList.toggle('hidden',!operation);
+  if(!operation)return;
+  const progress=operation.networkProgress;
+  const text=progress ? progressText(progress) : t('operation.prepareLfs');
+  card.textContent=`${text} · ${formatDuration(performance.now()-operation.started)}`;
+  card.title=card.textContent;
 }
 function handleOperationState(data = {}) {
   const operation = Number.isSafeInteger(data.operationId) && activeOperations.get(data.operationId);
@@ -51,9 +73,12 @@ function handleOperationState(data = {}) {
     operation.step = data.step; operation.networkProgress = null; operation.outputWait = false;
   } else if (data.state === 'output-wait') {
     operation.outputWait = true;
-  } else if (data.state === 'progress' && ['compress','send','receive','resolve','count'].includes(data.phase) &&
+  } else if (data.state === 'progress' && Object.hasOwn(networkProgressLabels,data.phase) &&
       Number.isInteger(data.percent) && data.percent >= 0 && data.percent <= 100) {
-    operation.networkProgress = {phase:data.phase, percent:data.percent};
+    // Object-count progress must not overwrite byte progress for a large active file.
+    if (!(data.unit==='objects' && operation.networkProgress?.unit==='file' && operation.networkProgress.percent < 100))
+      operation.networkProgress = {phase:data.phase, percent:data.percent, unit:data.unit,
+        current:data.current, completed:data.completed, total:data.total, bytes:data.bytes, totalBytes:data.totalBytes};
   } else if (data.state === 'disk-busy' && /^[A-Z]:$/.test(data.drive || '') &&
       Number.isFinite(data.busyPercent) && data.busyPercent >= 85 && data.busyPercent <= 100 && !operation.diskToast) {
     const params = {drive:data.drive, command:operation.name};
@@ -105,7 +130,8 @@ window.addEventListener('pagehide', () => {
 // ---- IPC helpers ---------------------------------------------------------
 async function invoke(channel, payload) {
   const tracked = window.changeTools.action(channel);
-  const name = channel === 'git:run' ? `git ${(payload && payload.argv && payload.argv[0]) || 'run'}` : channel.split(':')[1];
+  const name = channel === 'git:inspectLargePush' ? t('operation.inspectLfs') : channel === 'git:prepareLargePush' ? t('operation.prepareLfs') :
+    channel === 'git:run' ? `git ${(payload && payload.argv && payload.argv[0]) || 'run'}` : channel.split(':')[1];
   const id = ++operationSeq;
   const started = performance.now();
   if (tracked) {
@@ -126,6 +152,7 @@ async function invoke(channel, payload) {
       const operation = activeOperations.get(id);
       dismissToast(operation?.diskToast);
       activeOperations.delete(id);
+      paintLfsProgress();
       indexOperationProgress.finish(operation);
       if (channel === 'git:stage' || channel === 'git:unstage') paintChangeActionLabels();
       if (activeOperations.size) paintOperationTime();
@@ -1395,6 +1422,7 @@ function dropRepoCaches(repo) {
   if (typeof historyLoadedLimit !== 'undefined') historyLoadedLimit.delete(repo);
   if (typeof historyJobs !== 'undefined') historyJobs.delete(repo);
   if (typeof historyJobLimits !== 'undefined') historyJobLimits.delete(repo);
+  if (typeof historyJobSignatures !== 'undefined') historyJobSignatures.delete(repo);
   if (typeof subjectCache !== 'undefined') subjectCache.delete(repo);
   if (typeof subjectJobs !== 'undefined') subjectJobs.delete(repo);
   const avatarPrefix = String(repo || '') + '\0';
@@ -6684,7 +6712,8 @@ async function loadHistory(showLoad) {
   // If opening search races the ordinary 300-row history load, let that single Git process
   // finish and then deepen it. Starting 300 and 2000 simultaneously costs more and lets the
   // smaller response win the screen by timing alone.
-  if (job && (historyJobLimits.get(repo) || 0) < wantedLimit) {
+  if (job && ((historyJobLimits.get(repo) || 0) < wantedLimit || historyJobSignatures.get(repo) !== refsSig)) {
+    historySeq++; // an older graph cannot paint after its source refs moved
     try { await job; } catch { /* the retry below reports its own error */ }
     return loadHistory(showLoad);
   }
@@ -6697,10 +6726,12 @@ async function loadHistory(showLoad) {
       if (historyJobs.get(repo) === job) {
         historyJobs.delete(repo);
         historyJobLimits.delete(repo);
+        historyJobSignatures.delete(repo);
       }
     });
     historyJobs.set(repo, job);
     historyJobLimits.set(repo, wantedLimit);
+    historyJobSignatures.set(repo, refsSig);
   }
   if (showLoad && ownsJob) showLoading(true, 'Loading history…');
   try {
@@ -6731,6 +6762,7 @@ let historyStateRepo = null;
 const historyLoadedSig = new Map();
 const historyLoadedLimit = new Map();
 const historyJobs = new Map();
+const historyJobSignatures = new Map();
 const historyJobLimits = new Map();
 const MAX_HISTORY_REPOS = 24;
 
@@ -7207,10 +7239,11 @@ async function renderSubjectHint() {
 async function loadHistoryInner(limit = 300) {
   const seq = ++historySeq;
   const forRepo = state.repo;
+  const freshness = overviewFreshness, refsSig = state.overview?.refsSig;
   const commits = await invoke('git:log', { repo: forRepo, limit });
   // Two loads can interleave (setView does not await). Whoever started last owns the
   // table - and a load started before a repo switch must never paint into the new one.
-  if (seq !== historySeq || state.repo !== forRepo) return false;
+  if (seq !== historySeq || state.repo !== forRepo || freshness !== overviewFreshness || refsSig !== state.overview?.refsSig) return false;
   // A repository git cannot read yet - mid-clone, a bad path, no commits at all - answers
   // with something that is not a list. Storing it turned the next step into "commits is
   // not iterable" and left History showing the previous repository's rows.
@@ -10027,7 +10060,7 @@ function showPushFailure(result, branch, remote, remoteBranch) {
   const detail = window.pushDiagnostics.detail(result);
   const code = result?.code;
   const key = 'push.' + code;
-  const message = typeof code === 'string' && /^LFS_[A-Z_]+$/.test(code)
+  const message = typeof code === 'string' && /^(?:LFS_[A-Z_]+|PUSH_UNCONFIRMED)$/.test(code)
     ? t(key) : explainPushFailure(detail, branch, remote, remoteBranch);
   const entry = result?._diagnosticEntry || termWrite(detail || message, 'err');
   toast(message, 'err', {logMessage:detail || message,
@@ -10149,6 +10182,7 @@ async function doPush() {
       if (!accepted) return;
       const prepared = await invoke('git:prepareLargePush', {repo, token:plan.token});
       if (!prepared?.ok) {showPushFailure(prepared, branch, remote, remoteBranch); return;}
+      await refreshPushModel(repo);
       toast(t('push.lfsPrepared'), 'ok');
     }
     const r = await invoke('git:push', {
@@ -10157,8 +10191,10 @@ async function doPush() {
     });
     if (r && r.ok === false) {
       showPushFailure(r, branch, remote, remoteBranch);
+      await refreshPushModel(repo);
       return;
     }
+    await refreshPushModel(repo); // fresh counters/graph BEFORE reporting success
     // The merge request is the point of the checkbox, and GitLab hands back its link. A
     // toast you cannot click is a link you have to retype - so it opens. The pattern used
     // to match only "merge_requests/<number>", which is the link to an EXISTING one;
@@ -10205,12 +10241,23 @@ async function doPush() {
     // already succeeded, and holding the spinner for a lock round-trip would make the
     // push feel slower than it was.
     if (appCfg.offlineMode !== true) {
-      invoke('lock:sync', { repo: state.repo })
-        .then(() => refreshActive({ claim: false }))
+      invoke('lock:sync', { repo })
+        .then(() => state.repo === repo && refreshActive({ claim: false }))
         .catch(() => {});
     }
-    await refreshActive();
+    if (state.repo === repo) await refreshActive({waitForResult:true,claim:false});
   });
+}
+
+async function refreshPushModel(repo) {
+  historyLoadedSig.delete(repo); historyLoadedLimit.delete(repo);
+  historyJobs.delete(repo); historyJobLimits.delete(repo); historyJobSignatures.delete(repo);
+  invalidateSubjects(repo);
+  repoModels.delete(repo);
+  if (state.repo !== repo) return;
+  overviewFreshness++; historySeq++; lastRefsSig=null;
+  await refreshActive({waitForResult:true,claim:false});
+  if (state.repo===repo && state.view==='history') await loadHistory(false);
 }
 
 /**

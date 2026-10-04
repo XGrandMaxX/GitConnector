@@ -251,6 +251,7 @@ const eventListeners = new Map();
 let stageDelay = 0;
 let unstageDelay = 0;
 let modelReadFailure = null;
+let overviewDelay = 0, historyDelay = 0;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
@@ -286,6 +287,9 @@ contextBridge.exposeInMainWorld('probe', {
   resetPushProbe: () => { pushCalls = []; openExternalCalls = []; openExternalFailure = false; },
   setPushResult: (result) => { CANNED['git:push'] = result; },
   setLargePushPlan: (result) => { CANNED['git:inspectLargePush'] = result; },
+  graphReplies: () => ({overview:CANNED['repo:overview'],history:CANNED['git:log']}),
+  setOverviewReply: (reply,ms) => { CANNED['repo:overview']=reply;overviewDelay=ms||0; },
+  setHistoryReply: (reply,ms) => { CANNED['git:log']=reply;historyDelay=ms||0; },
   pullCalls: () => pullCalls.slice(),
   setPullResults: (results) => { pullResults = results.slice(); },
   resetPullProbe: () => { pullCalls = []; pullResults = []; },
@@ -303,6 +307,10 @@ contextBridge.exposeInMainWorld('probe', {
 });
 contextBridge.exposeInMainWorld('api', {
   invoke: (ch, payload) => {
+    if ((ch==='repo:overview'&&overviewDelay) || (ch==='git:log'&&historyDelay)) {
+      const reply=CANNED[ch],delay=ch==='repo:overview'?overviewDelay:historyDelay;
+      return new Promise(resolve=>setTimeout(()=>resolve({ok:true,data:reply}),delay));
+    }
     if (ch === 'git:status' && modelReadFailure) return Promise.resolve(modelReadFailure);
     if (ch === 'app:readFile') {
       const statOnly = !!(payload && payload.statOnly);
@@ -956,6 +964,27 @@ const DRIVE_FOCUS = `(async () => {
   const acceptedLarge=doPush();await frames(4);$('confirm-yes').click();await acceptedLarge;
   seen.largePushConfirmed=window.probe.pushCalls().length===1;
   window.probe.setLargePushPlan({ok:true,count:0});
+
+  const graphReplies=window.probe.graphReplies();
+  const staleOverview=JSON.parse(JSON.stringify(graphReplies.overview));
+  staleOverview.branch.ahead=6;staleOverview.refsSig='before-lfs';
+  window.probe.setOverviewReply(staleOverview,100);
+  const oldOverview=refreshActive({claim:false});await frames(2);
+  window.probe.setOverviewReply(graphReplies.overview,0);
+  state.overview.branch.ahead=6;renderStatus(state.overview);
+  await configurePush(false);await doPush();await oldOverview;await frames(2);
+  seen.pushFreshCounter=state.overview.branch.ahead===0 && !$('ahead').textContent.trim();
+  window.probe.setHistoryReply([{sha:'demo-old-backup',subject:'Old backup',parents:[],refs:[],ts:0}],100);
+  const oldHistory=loadHistoryInner(300);
+  window.probe.setHistoryReply(graphReplies.history,0);
+  await refreshPushModel(state.repo);const oldApplied=await oldHistory;
+  seen.pushStaleHistoryRejected=!oldApplied&&!state.commits.some(x=>x.sha==='demo-old-backup');
+  const lfsId=9001;
+  activeOperations.set(lfsId,{id:lfsId,repo:state.repo,channel:'git:push',name:'push',started:performance.now()});
+  handleOperationState({operationId:lfsId,state:'progress',phase:'lfsUpload',percent:63,unit:'file',current:1,total:2,bytes:66060288,totalBytes:104857600});
+  seen.lfsProgressCard=!$('lfs-progress').classList.contains('hidden') && /63%/.test($('lfs-progress').textContent) && $('lfs-progress').textContent.includes('63.0/100.0');
+  activeOperations.delete(lfsId);paintLfsProgress();
+  seen.lfsProgressCardReleased=$('lfs-progress').classList.contains('hidden');
 
   document.getElementById('branch-modal').classList.add('hidden');
   openBranchDialog();
@@ -3185,6 +3214,9 @@ app.whenReady().then(async () => {
       /100/.test(focusSeen?.largePushWarning||'') && /backup|резервн/.test(focusSeen?.largePushWarning||'') && focusSeen?.largePushDanger);
     check('declining large-file preparation never starts Push',focusSeen?.largePushCancelled);
     check('confirming LFS preparation starts exactly one Push',focusSeen?.largePushConfirmed);
+    check('Push refreshes the unpushed count despite a delayed pre-Push overview',focusSeen?.pushFreshCounter);
+    check('a pre-LFS history response cannot restore backup duplicates after Push',focusSeen?.pushStaleHistoryRejected);
+    check('LFS has readable real file/byte percentages and releases its status card',focusSeen?.lfsProgressCard&&focusSeen?.lfsProgressCardReleased);
     check('generic Push refusal keeps its real console/journal reply and a console action',
       pushDiag.journal && pushDiag.action && pushDiag.console?.includes('Demo server push rule') &&
       !/is protected|защищённую ветку/.test(pushDiag.text));

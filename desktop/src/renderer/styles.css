@@ -2028,3 +2028,15 @@ body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
 /* An added or removed line already carries its own colour, and the syntax colours have to sit
    ON it rather than fight it - so the background stays the diff's and only the ink changes. */
 .diff .add .lc, .diff .del .lc { color: inherit; }
+.lfs-progress {
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent, #4b88ed);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent, #4b88ed) 10%, transparent);
+  color: var(--text, #dce2ea);
+  font-size: calc(12px * var(--fs));
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

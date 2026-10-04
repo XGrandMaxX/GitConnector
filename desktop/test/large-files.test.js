@@ -12,7 +12,9 @@ function runGit(cwd,args,opts={}){return new Promise(resolve=>{
   const child=execFile('git',['-c','protocol.ext.allow=never',...args],{cwd,windowsHide:true,maxBuffer:opts.maxBuffer||8*1024*1024,
     timeout:opts.timeoutMs||30000,encoding:'utf8',env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_GLOBAL:path.join(temp,'empty-config'),...opts.env}},
     (e,stdout,stderr)=>resolve({ok:!e,code:e?.code||0,stdout,stderr}));
-  child.stdin.on('error',()=>{});child.stdin.end(opts.input);
+  child.stdin.on('error',()=>{});
+  if(opts.inputFile)fs.createReadStream(opts.inputFile).pipe(child.stdin);
+  else child.stdin.end(opts.input);
 });}
 async function git(cwd,args){const r=await runGit(cwd,args);assert(r.ok,r.stderr);return r.stdout.trim();}
 async function main(){
@@ -34,7 +36,19 @@ async function main(){
   const asset=Buffer.alloc(3500,7);fs.writeFileSync(path.join(repo,'mesh.asset'),asset); await git(repo,['add','.']);await git(repo,['commit','-m','Add asset']);
   asset[4]=9;fs.writeFileSync(path.join(repo,'mesh.asset'),asset);await git(repo,['add','.']);await git(repo,['commit','-m','Update asset']);
   const old=await git(repo,['rev-parse','HEAD']); await git(repo,['branch','other',old]);await git(repo,['tag','local-tag',old]);
-  const service=createLargeFiles({runGit,limit:3000});const owner={};const opts={remote:'origin',branch:'main',remoteBranch:'main'};
+  let barrierActive=false, readDuringPreparation=false;
+  const boundedRunner=async(cwd,args,options)=>{
+    if(args[0]==='pack-objects') {
+      check(!barrierActive,'history is not blocked during isolated preparation');
+      check((await git(repo,['log','-1','--format=%H']))===old,'original history remains readable');
+      readDuringPreparation=true;
+    }
+    if(cwd===repo&&args[0]==='update-ref'&&args[1]==='refs/heads/main')check(barrierActive,'short adoption has a write barrier');
+    return runGit(cwd,args,options);
+  };
+  const service=createLargeFiles({runGit:boundedRunner,writeBarrier:async(_repo,work)=>{
+    barrierActive=true;try{return await work();}finally{barrierActive=false;}
+  },limit:3000});const owner={};const opts={remote:'origin',branch:'main',remoteBranch:'main'};
   const preview=await service.inspect(repo,opts,owner);check(preview.ok&&preview.count===2,JSON.stringify(preview));
   check((await service.prepare(repo,preview.token,{})).code==='LFS_PLAN_EXPIRED','sender bound confirmation');
   const dirty=await service.inspect(repo,opts,owner);fs.appendFileSync(path.join(repo,'README.md'),'Local edit\n');
@@ -48,6 +62,8 @@ async function main(){
   const locked=await service.inspect(repo,opts,owner);fs.writeFileSync(path.join(repo,'.git','index.lock'),'external lock');
   const blocked=await service.prepare(repo,locked.token,owner);check(!blocked.ok);check(fs.readFileSync(path.join(repo,'.git','index.lock'),'utf8')==='external lock','foreign lock kept');fs.unlinkSync(path.join(repo,'.git','index.lock'));
   const plan=await service.inspect(repo,opts,owner);const result=await service.prepare(repo,plan.token,owner);check(result.ok,JSON.stringify(result));
+  check(readDuringPreparation,'history available during LFS preparation');
+  check(result.importedBytes<5000,'only new metadata is imported, no duplicate raw asset data');
   const next=await git(repo,['rev-parse','HEAD']);check(next!==old);check(await git(repo,['rev-parse',result.backupRef])===old);
   check(await git(repo,['rev-parse','other'])===old);check(await git(repo,['rev-parse','local-tag'])===old);
   check((await runGit(repo,['merge-base','--is-ancestor',base,next])).ok,'published commit preserved');
@@ -69,7 +85,15 @@ async function main(){
   check(actual.ok&&actual.count===1&&actual.largestBytes===bigBytes,'real 100 MiB boundary detected');
   const originalHash=async file=>{const h=require('crypto').createHash('sha256');for await(const b of fs.createReadStream(file))h.update(b);return h.digest('hex');};
   const beforeHash=await originalHash(big);
-  const fullResult=await full.prepare(repo,actual.token,owner);check(fullResult.ok,JSON.stringify(fullResult));
+  const preparationEvents=[];
+  const fullResult=await require('../src/main/operation-deadline').run('prepare',()=>full.prepare(repo,actual.token,owner),300000,
+    {onStep:event=>{if(event.state==='progress')preparationEvents.push(event);}});
+  check(fullResult.ok,JSON.stringify(fullResult));
+  // Older system LFS builds do not emit clean counters during migration. Releases
+  // always run this assertion with the pinned bundled runtime as well.
+  const version=git(repo,['lfs','version']).match(/^git-lfs\/(\d+)\.(\d+)/);
+  if(Number(version?.[1])>3 || (Number(version?.[1])===3&&Number(version?.[2])>=8))
+    check(preparationEvents.some(x=>x.phase==='lfsPrepareFile'&&x.unit==='bytes'&&x.totalBytes===bigBytes),'real migration byte counters');
   check(await originalHash(big)===beforeHash,'large worktree content unchanged');
   check((await full.upload(repo,opts)).ok,'real large object upload');await git(repo,['push','origin','main']);
   await git(clone,['pull','--ff-only']);check(await originalHash(path.join(clone,'large.bin'))===beforeHash,'over-100-MiB round trip verified');
