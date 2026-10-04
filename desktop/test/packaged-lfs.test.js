@@ -10,7 +10,7 @@ async function main(){
   const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib/package.json'))]}));
   const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
   for(const file of ['main.js']) {
-    const bundled=await asar.extractFile(path.join(build,'resources','app.asar'),'src/main/'+file);
+    const bundled=await asar.extractFile(path.join(build,'resources','app.asar'),path.join('src','main',file));
     if(hash(bundled)!==hash(fs.readFileSync(path.join(stage,file))))throw Error('Staged LFS module differs from packaged ASAR');
   }
   const env={...process.env,GC_TEST_MAIN_DIR:path.join(desktop,'src','main')};
