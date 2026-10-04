@@ -1981,8 +1981,9 @@ function toggleTerminal(show) {
 // ---- Sidebar branches ----------------------------------------------------
 async function renderSidebarBranches() {
   const forRepo = state.repo;
+  const freshness = overviewFreshness;
   const b = await invoke('git:branches', { repo: forRepo });
-  if (forRepo !== state.repo) return; // a switch landed while this was in flight
+  if (forRepo !== state.repo || freshness !== overviewFreshness) return;
   if (!branchModelCanReplace(b)) return;
   cacheModel(forRepo, { branches: b });
   renderSidebarBranchesFrom(b);

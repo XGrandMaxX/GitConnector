@@ -31,7 +31,7 @@ if (!process.versions.electron) {
   try {
     const result = cp.spawnSync(require('electron'), ['--disable-gpu', __filename, '--autostart'], {
       cwd: path.resolve(__dirname, '..'), env, windowsHide: true,
-      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 180000,
+      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 300000,
     });
     // Chromium diagnostics can be noisy on CI. Retain the meaningful smoke report and
     // only a short diagnostic tail on failure, never an unbounded renderer console.
@@ -305,6 +305,36 @@ Module._load = originalLoad;
   console.log(`main smoke: bulk operation timings ${JSON.stringify(unityResult.timings.filter(entry => entry.ms > 50).slice(0, 12))}`);
   backendWrappers.forEach(restore => restore());
   console.log(`main smoke: bulk backend timings ${JSON.stringify(backendTimings.slice(0, 12))}`);
+  if(process.env.GC_MAIN_SMOKE_PACKAGE) {
+    // The real ASAR, preload and IPC must prepare/upload large files, not just
+    // readable source fixtures. All refs/data remain in this disposable test root.
+    const remote=path.join(temporary,'lfs-server.git'),clone=path.join(temporary,'lfs-clone');
+    git(['init','--bare',remote]);git(['remote','add','origin',remote]);git(['push','-u','origin','main']);
+    const asset=path.join(repo,'large.bin'),bytes=100*1024*1024+1,chunk=Buffer.alloc(1024*1024,13);
+    const file=fs.openSync(asset,'wx');try{let written=0;while(written<bytes){const n=Math.min(chunk.length,bytes-written);fs.writeSync(file,chunk,0,n);written+=n;}}finally{fs.closeSync(file);}
+    const hashFile=async target=>{const h=require('crypto').createHash('sha256');for await(const b of fs.createReadStream(target))h.update(b);return h.digest('hex');};
+    const originalHash=await hashFile(asset);
+    git(['add','--','large.bin']);git(['commit','-m','LFS IPC fixture']);
+    await evaluate('window.__lfsEvents=[];window.api.on("git:operationState",e=>{if(e.state==="progress")window.__lfsEvents.push({phase:e.phase,percent:e.percent,unit:e.unit});});');
+    const inspected=await invoke('git:inspectLargePush',{repo,remote:'origin',branch:'main',remoteBranch:'main',operationId:8101});
+    check(inspected.ok&&inspected.data.ok&&inspected.data.count===1,'packaged LFS inspection failed');
+    const preparing=invoke('git:prepareLargePush',{repo,token:inspected.data.token,operationId:8102});
+    const historyDuring=await invoke('git:log',{repo});
+    check(historyDuring.ok&&Array.isArray(historyDuring.data),'packaged History blocked during preparation');
+    const prepared=await preparing;
+    check(prepared.ok&&prepared.data.ok,'packaged LFS preparation failed');
+    check(await hashFile(asset)===originalHash,'packaged preparation changed worktree data');
+    const historyAfter=await invoke('git:log',{repo});
+    check(historyAfter.ok&&historyAfter.data.filter(x=>x.subject==='LFS IPC fixture').length===1,'packaged History contains LFS backup duplicates');
+    const pushed=await invoke('git:push',{repo,remote:'origin',branch:'main',remoteBranch:'main',operationId:8103});
+    check(pushed.ok&&pushed.data.ok&&pushed.data.verified,'packaged Push result was not confirmed');
+    const tracking=await invoke('git:statusAndBranch',{repo});
+    check(tracking.ok&&tracking.data.branch.ahead===0,'packaged Push counter remains stale');
+    git(['clone','--branch','main',remote,clone]);
+    check(await hashFile(path.join(clone,'large.bin'))===originalHash,'packaged LFS content was not available to a fresh clone');
+    check(await evaluate('window.__lfsEvents.some(x=>x.phase==="lfsPrepareFile"&&x.unit==="bytes"&&x.percent===100)'), 'packaged LFS preparation has no real byte progress');
+    console.log('main smoke: packaged LFS IPC >100 MiB prepare/upload/clone, byte progress and history/counters passed');
+  }
   check(!(await invoke('git:statusAndBranch', {})).ok, 'omitted repository gained workspace access');
   check(!(await invoke('git:statusAndBranch', { repo: temporary })).ok, 'unregistered repository gained access');
   const unsafe = await invoke('git:run', { repo, argv: ['-c', 'alias.bad=!echo unsafe', 'bad'] });
