@@ -6,6 +6,10 @@
      needing a second opinion. Set from Settings > Interface text; the renderer writes it
      onto the root element, so the value here is only the pre-settings default. */
   --fs: .9;
+  --ui-scale: 1;
+  --zoom-inverse: 1;
+  --shell-scale: 1;
+  --recent-fresh: #6cceef; --recent-recent: #bc9af4; --recent-fading: #a5afbc;
   --panel-2: #232830;
   --unsynced-bg: #252a33;
   --unsynced-fg: #8b929e;
@@ -66,6 +70,7 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --recent-fresh: #056580; --recent-recent: #6738a8; --recent-fading: #687382;
   --panel-2: #f6f7f9;
  --unsynced-bg: #eaeaee;
   --unsynced-fg: #6b6b72;
@@ -116,6 +121,30 @@
   --overlay: rgba(255, 255, 255, .72);
 }
 
+/* Rose is a complete light palette, not a colour filter over the dark theme. */
+:root[data-theme="pink"] {
+  --bg: #faedf3; --panel: #fff9fc; --panel-2: #fceff5; --sidebar: #f8e6ef; --tabbar: #f3d8e5;
+  --hover: #f2dce8; --sel: #efd1e2; --sel-strong: #e6b9d1; --line: #dec1d0; --line-2: #bb899f;
+  --text: #442336; --text-dim: #684555; --text-faint: #755466;
+  --accent: #a32667; --accent-2: #861e54; --green: #267049; --red: #b42c4a; --gold: #885300;
+  --teal: #086469; --purple: #683891; --editor-stage-fg: #782154; --editor-dirty-fg: #714700;
+  --tip-bg: #482737; --tip-fg: #fff3f9; --tip-bd: #89536b;
+  --toast-bg: #fff9fc; --overlay: rgba(65,31,48,.55);
+  --unsynced-bg: #ecdae4; --unsynced-fg: #684555; --sync-chip: #edd8e3;
+  --sync-in: #714700; --sync-out: #7e2358; --warn-bg: #fff0d8; --warn-bd: #a77c35;
+  --clash-edge: rgba(104,56,145,.5); --clash-bg: rgba(104,56,145,.12); --clash-text: #583075;
+  --diff-add-bg: #e3f4e9; --diff-add-fg: #205d3b; --diff-del-bg: #ffe5eb; --diff-del-fg: #98223e;
+  --hunk-bg: #f7e2ee; --info-bg: #f9e8f1; --info-bd: #d2a8bf;
+  --rl-local-bg: #e2f0e8; --rl-local-bd: #97bfa8; --rl-local-fg: #205d3b;
+  --rl-remote-bg: #fff0d8; --rl-remote-bd: #d6b776; --rl-remote-fg: #714700;
+  --rl-head-bg: #f5deeb; --rl-head-bd: #cb91b0; --rl-head-fg: #782154;
+  --rl-tag-bg: #ede3f6; --rl-tag-bd: #bba0d2; --rl-tag-fg: #583075;
+  --lb-self-bg: #e2f0e8; --lb-busy-bg: #ffe5eb; --lb-stale-bg: #fff0d8;
+  --pill-bg: #e9cbdc; --pill-fg: #552d42; --pill-warn-bg: #fbd6df; --pill-warn-fg: #98223e;
+  --recent-fresh: #086469; --recent-recent: #683891; --recent-fading: #755466;
+}
+:root[data-theme="pink"] .filelist .code { color: #fff; }
+
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { font-family: var(--sans); font-size: calc(13px * var(--fs)); color: var(--text); background: var(--bg); user-select: none; overflow: hidden; }
@@ -137,7 +166,7 @@ textarea { resize: none; }
 .hidden { display: none !important; }
 .muted { color: var(--text-dim); }
 
-#app { display: flex; flex-direction: column; height: 100vh; }
+#app { display: flex; flex-direction: column; zoom: var(--shell-scale); width: calc(100vw / var(--shell-scale)); height: calc(100vh / var(--shell-scale)); }
 
 /* Toolbar + tabs */
 /* The header IS the title bar. "drag" makes the window movable by it; every
@@ -384,6 +413,19 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 .change-head > span { grid-area: label; min-width: 0; line-height: calc(16px * var(--fs)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .change-head > .hbtn { grid-area: action; justify-self: end; width: min(calc(156px * var(--fs)), calc(100cqw - 132px)); min-width: 0; padding-inline: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .change-filters { grid-area: filters; display: flex; gap: 2.55px; align-items: center; }
+.change-filter-tools { grid-area: filters; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.change-sort { width: 21px; height: 21px; padding: 2px; flex: none; background: transparent; color: var(--text-dim); }
+.change-sort svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.change-sort[aria-pressed="true"] { color: var(--accent); background: var(--sel); border-color: var(--accent); }
+[data-theme="pink"] .fico.asset { color: var(--purple); }
+#grp-unstaged:has(.change-sort:not(.hidden)) .hbtn { width: min(calc(156px * var(--fs)), calc(100cqw - 158px)); }
+.recent-badge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 16px; flex: none; }
+.recent-badge svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.recent-badge.fresh { color: var(--recent-fresh); }
+.recent-badge.recent { color: var(--recent-recent); }
+.recent-badge.fading { color: var(--recent-fading); }
+.recent-badge.inactive { visibility: hidden; }
+.recent-badge:focus-visible { outline: 1px solid var(--accent); border-radius: 3px; }
 .filter-btn { display: grid; place-items: center; flex: none; width: 22.95px; height: 22.1px; padding: 3.4px; border: 1px solid transparent; border-radius: 4.25px; color: var(--text-dim); background: transparent; cursor: pointer; }
 .filter-btn svg { width: 15.3px; height: 15.3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 @container change-pane (min-width: 500px) {
@@ -1202,9 +1244,11 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
    still while one page scrolls; adding another group later does not make today's controls
    harder to find. */
 #settings-modal .settings-window {
-  width: min(880px, calc(100vw - 48px)); height: min(650px, calc(100vh - 48px));
+  width: min(880px, calc(100vw * var(--ui-scale) - 48px)); height: min(650px, calc(100vh * var(--ui-scale) - 48px));
   max-width: none; max-height: none;
+  container-type: inline-size; container-name: settings;
 }
+#settings-modal { --fs: 1; zoom: var(--zoom-inverse); right: auto; bottom: auto; width: calc(100vw * var(--ui-scale)); height: calc(100vh * var(--ui-scale)); }
 .settings-head { min-height: 59px; padding: 10px 16px 10px 20px; }
 .settings-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-title > span { font-size: calc(14px * var(--fs)); }
@@ -1273,6 +1317,26 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 }
 .settings-option-row .seg { flex: none; }
 .settings-option-row .seg button { padding: 5px 11px; }
+.settings-option-list { overflow: visible; }
+.theme-choices button[data-theme="pink"]::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: #c83a83; }
+.scale-controls { display: flex; flex-direction: column; gap: 12px; min-width: 0; width: min(310px,100%); flex: none; }
+.scale-controls .seg { display: flex; flex-wrap: wrap; }
+.scale-custom { border-top: 1px solid var(--line); padding-top: 10px; }
+.scale-value-row, .scale-limits { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; }
+.scale-value-row output { min-width: 44px; text-align: right; font-weight: 650; color: var(--accent); }
+#text-scale-slider { width: 100%; margin: 12px 0 8px; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.scale-limits { color: var(--text-dim); }
+.scale-limits button { font-size: 10.5px; padding: 3px 7px; }
+.language-picker { position: relative; min-width: 200px; max-width: 100%; flex: none; }
+#language-current { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: start; min-height: 32px; }
+.language-menu { position: absolute; z-index: 50; top: calc(100% + 5px); right: 0; width: 260px; max-width: min(320px,75vw); padding: 7px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 28px rgba(0,0,0,.2); }
+#language-search { width: 100%; margin-bottom: 6px; font-size: 12px; }
+#language-options { max-height: 210px; overflow: auto; overscroll-behavior: contain; }
+.language-option { display: flex; flex-direction: column; gap: 2px; text-align: start; width: 100%; padding: 7px 9px; border: 0; background: transparent; }
+.language-option small { font-size: 10px; color: var(--text-dim); }
+.language-option.focused { background: var(--hover); }
+.language-option[aria-selected="true"] { background: var(--sel); color: var(--accent); }
+.language-empty { padding: 12px 9px; color: var(--text-dim); font-size: 12px; }
 
 /* Native checkboxes remain the source of truth and keyboard target; the drawn track gives a
    growing list of boolean settings one consistent, easy-to-scan shape. */
@@ -1316,8 +1380,7 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .settings-version-row .set-readonly { margin-right: auto; font-family: var(--mono); font-weight: 600; }
 #settings-modal .modal-foot { flex: none; background: var(--panel); }
 
-@media (max-width: 760px) {
-  #settings-modal .settings-window { width: calc(100vw - 24px); height: calc(100vh - 24px); }
+@container settings (max-width: 760px) {
   .settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .settings-sidebar { flex-direction: row; gap: 4px; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .settings-nav-item { width: auto; min-width: max-content; }
@@ -2017,6 +2080,14 @@ body[data-code-theme="vs"] {
 body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
   --tk-kw: #0000ff; --tk-st: #a31515; --tk-nu: #098658;
   --tk-cm: #008000; --tk-ty: #267f99; --tk-pn: #333333; --tk-fn: #795e26;
+}
+:root[data-theme="pink"] {
+  --tk-kw: #7f2a70; --tk-st: #286b3f; --tk-nu: #184d9b; --tk-cm: #735c6b;
+  --tk-ty: #482538; --tk-pn: #442336; --tk-fn: #824700;
+}
+:root[data-theme="pink"] body[data-code-theme="vs"] {
+  --tk-kw: #2444a4; --tk-st: #972b36; --tk-nu: #096b51; --tk-cm: #276d3f;
+  --tk-ty: #00607a; --tk-pn: #442336; --tk-fn: #824700;
 }
 .tk-kw { color: var(--tk-kw); }
 .tk-st { color: var(--tk-st); }

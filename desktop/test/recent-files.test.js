@@ -1,0 +1,32 @@
+'use strict';
+const assert=require('assert/strict'),{create}=require('../src/renderer/recent-files');
+let count=0;const check=(x,message)=>{assert(x,message);count++;};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+  let clock=1000000,calls=[],updates=[],next=0;const timers=new Map();
+  const tracker=create({now:()=>clock,schedule:(fn,delay)=>{const id=++next;timers.set(id,{fn,at:clock+delay});return id;},cancel:id=>timers.delete(id),onUpdate:changed=>updates.push(changed),fetchTimes:async(repo,paths)=>{calls.push({repo,paths});return{files:paths.map(path=>({path,modifiedMs:1000000,createdMs:0}))};}});
+  const paths=Array.from({length:14001},(_,i)=>`src/file-${i}.txt`);
+  tracker.sync('demo',false,paths);await tick();check(calls.length===0&&timers.size===0,'disabled default has no IPC or timers');
+  tracker.sync('demo',true,paths);await tick();
+  check(calls.length===28&&calls.every(x=>x.paths.length<=512)&&tracker.times.size===14001,'large lists use bounded batches');
+  check(updates.length===1&&updates[0]===true&&timers.size===1,'one repaint and one aging timer, not per-file intervals');
+  function advance(ms){clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock){timers.delete(id);t.fn();}}
+  advance(60000);check(updates.at(-1)===false&&timers.size===1,'first aging boundary only repaints icons');
+  advance(120000);check(timers.size===1,'second phase shares one timer');advance(180000);check(timers.size===0,'expired marks leave no ticking timer');
+  clock=1000000;
+  tracker.sync('demo',true,paths.slice(0,5));await tick();check(tracker.times.size===5&&calls.length===28,'staging prunes removed files without marking unchanged files fresh');
+  tracker.sync('demo',true,paths.slice(0,6));await tick();check(tracker.times.get(paths[5]).modifiedMs===1000000,'unstaging does not manufacture a new edit time');
+  tracker.setActive(false);tracker.invalidate([paths[0]]);await tick();const paused=calls.length;check(timers.size===0&&!tracker.times.has(paths[0]),'hidden view pauses reads and timers');
+  tracker.setActive(true);await tick();check(calls.length===paused+1,'returning to changes resumes missing metadata only');
+  clock+=31000;const beforeRecheck=calls.length;tracker.sync('demo',true,paths.slice(0,6));await tick();check(calls.length===beforeRecheck+1&&tracker.times.get(paths[0]).modifiedMs===1000000,'ordinary refresh revalidates metadata when filesystem watching is unavailable');
+  tracker.dispose();check(timers.size===0&&tracker.times.size===0,'unload releases timers and metadata');
+  let pending=[],reads=0;const races=create({onUpdate:()=>{},fetchTimes:(repo,paths)=>{reads++;return new Promise(resolve=>pending.push({repo,paths,resolve}));}});
+  const reply=(p,stamp)=>p.resolve({files:p.paths.map(path=>({path,modifiedMs:stamp}))});
+  races.sync('one',true,['a']);races.sync('two',true,['a']);reply(pending.shift(),1);await tick();check(races.times.size===0&&pending[0].repo==='two','old-repository reply discarded and new repository resumes');
+  reply(pending.shift(),2);await tick();check(races.times.get('a').modifiedMs===2,'new repository wins');
+  races.invalidate(['a']);races.sync('two',true,[]);races.sync('two',true,['a']);reply(pending.shift(),3);await tick();check(!races.times.has('a')&&pending.length===1,'removed then re-added path rejects ABA stale response');
+  reply(pending.shift(),4);await tick();check(races.times.get('a').modifiedMs===4,'ABA retry reads current version');
+  races.invalidate(['a']);races.sync('two',false,['a']);reply(pending.shift(),5);await tick();check(races.times.size===0&&pending.length===0,'disable discards in-flight results');races.dispose();
+  let errors=0;const broken=create({onUpdate:()=>{},fetchTimes:async()=>{errors++;throw Error('fixture');}});broken.sync('one',true,['a']);await tick();await tick();check(errors===1,'failure does not cause an infinite retry loop');broken.dispose();
+  console.log(`ALL PASS: recent files ${count} checks`);
+})().catch(error=>{console.error('FAIL: '+error.message);process.exitCode=1;});

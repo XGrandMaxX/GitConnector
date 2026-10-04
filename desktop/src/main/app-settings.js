@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const appearance = require('../renderer/appearance');
 
 let file = null;
 let cache = null;
@@ -30,14 +31,15 @@ function defaults() {
     // Briefly mark the destination row after Stage / Unstage. This is visual feedback only
     // and stays optional for people who prefer a completely still changes list.
     stageMoveHighlight: true,
-    // Size of every piece of text in the interface, as a percentage of the designed
-    // sizes. 90 by default: the app's own sizes were noticeably larger than the git
-    // clients it sits next to, which reads as clumsy when both are open at once.
-    textScale: 85,
+    recentFileIndicators: false,
+    changeSort: 'path',
+    // Whole-interface zoom; the settings dialog stays at a readable recovery size.
+    textScale: 100,
     // Which colour scheme the code in a diff wears: 'jb' (JetBrains) or 'vs' (Visual Studio).
     // Remembered because it is a preference about reading, not about the file being read.
     codeTheme: 'jb',
-    // Interface language: 'en' or 'ru'. Anything the chosen bundle does not carry falls
+    // Interface language: English on a fresh install. A saved choice is preserved.
+    // Anything the chosen bundle does not carry falls
     // back to English rather than to the key, so a partial translation reads as mixed
     // rather than as damage.
     language: 'en',
@@ -93,7 +95,16 @@ function get() {
     cache.installId = crypto.randomBytes(4).toString('hex');
     save();
   }
+  normalize();
   return cache;
+}
+
+function normalize() {
+  cache.textScale=appearance.scale(cache.textScale);
+  cache.theme=appearance.theme(cache.theme);
+  cache.language=appearance.language(cache.language);
+  cache.recentFileIndicators=cache.recentFileIndicators===true;
+  cache.changeSort=cache.recentFileIndicators&&cache.changeSort==='recent'?'recent':'path';
 }
 
 function set(patch) {
@@ -102,8 +113,7 @@ function set(patch) {
   // Clamped here as well as in the renderer, because this value is persisted and read
   // back at startup: a bad one written by an older build, a hand edit, or a future caller
   // would otherwise leave a window whose text is too small to reach this setting again.
-  const n = Number(cache.textScale);
-  cache.textScale = Number.isFinite(n) ? Math.min(130, Math.max(70, Math.round(n))) : 85;
+  normalize();
   save();
   return cache;
 }

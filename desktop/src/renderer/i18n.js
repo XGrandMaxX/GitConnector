@@ -3,10 +3,9 @@
 /**
  * Interface language.
  *
- * English is the only bundle that exists today; Russian is planned. The point of having
- * this now, before there is a second language, is that every string added from here on
- * arrives with a key instead of being typed into the markup - so translating later is
- * writing one more file, not hunting through a renderer for text.
+ * Complete English/Russian bundles plus curated core translations for 28 languages.
+ * Missing translations explicitly fall back to English; the language picker documents
+ * that coverage rather than presenting a partial bundle as a complete translation.
  *
  * Two ways in:
  *   - markup: <span data-i18n="branch.rename">Rename</span>, filled by applyI18n().
@@ -20,6 +19,23 @@
 
 const BUNDLES = {
   en: {
+    'ui.pink': 'Rose',
+    'language.search': 'Search languages…',
+    'language.empty': 'No languages found',
+    'scale.custom': 'Custom',
+    'scale.value': 'Interface scale',
+    'scale.reset': 'Reset to 100%',
+    'recent.setting': 'Recent file indicators',
+    'recent.hint': 'Unstaged only: flash 0–60s, clock 1–3m, fading dot 3–6m; then hidden. Hover for the file time. Metadata only; no contents read.',
+    'recent.fresh': 'Just changed · less than 1 minute',
+    'recent.recent': 'Recently changed · 1–3 minutes',
+    'recent.fading': 'Earlier change · 3–6 minutes',
+    'recent.addedAt': 'Added / last edited: {time}',
+    'recent.changedAt': 'Last edited: {time}',
+    'recent.sortRecent': 'Newest first · click to group by folder',
+    'recent.sortPath': 'Grouped by folder · click for newest first',
+    'settings.saving': 'Saving…',
+    'settings.saved': 'Settings saved',
     'push.failure.large': 'The server rejected large Git files. Prepare them with Git LFS, then retry. See the console for the actual server limit.',
     'push.failure.lfsQuota': 'Git LFS storage or transfer quota is exhausted. Check the server limits; local files are safe.',
     'push.failure.behind': '{remote}/{branch} has newer commits. Fetch/Pull or use a merge request before pushing.',
@@ -749,7 +765,7 @@ const BUNDLES = {
     'ui.interfaceText': 'Interface text',
     'ui.into': 'Into',
     'ui.language': 'Language',
-    'ui.languageHint': 'Preview is live; Cancel puts it back. Untranslated text stays in English.',
+    'ui.languageHint': '30 languages. Main labels are translated; other text may remain in English. Preview is live; Cancel restores the saved language.',
     'ui.later': 'Later',
     'ui.light': 'Light',
     'ui.loading': 'Loading…',
@@ -895,7 +911,7 @@ const BUNDLES = {
     'ui.tagline': 'A git client with built-in cross-machine file coordination.',
     'ui.tags': 'Tags',
     'ui.testConnection': 'Test connection',
-    'ui.textHint': 'Changes every label and list in the app. Preview is live; Cancel puts it back.',
+    'ui.textHint': 'Scales the interface from 15% to 400%. Settings stay readable. Ctrl+0 resets to 100%; Cancel restores the saved size.',
     'ui.theme': 'Theme',
     'ui.themeHint': 'Applies to GitConnector only - Fork and other apps are not affected.',
     'ui.title': 'Title',
@@ -914,6 +930,23 @@ const BUNDLES = {
   },
 
   ru: {
+    'ui.pink': 'Розовая',
+    'language.search': 'Найти язык…',
+    'language.empty': 'Языки не найдены',
+    'scale.custom': 'Свой',
+    'scale.value': 'Масштаб интерфейса',
+    'scale.reset': 'Сбросить до 100%',
+    'recent.setting': 'Давность изменения файлов',
+    'recent.hint': 'Только «Не в индексе»: вспышка 0–60 с, часы 1–3 мин, затухающий кружок 3–6 мин; потом исчезает. При наведении — время файла. Читаются только метаданные, не содержимое.',
+    'recent.fresh': 'Только что изменён · менее 1 минуты',
+    'recent.recent': 'Недавно изменён · 1–3 минуты',
+    'recent.fading': 'Изменён ранее · 3–6 минут',
+    'recent.addedAt': 'Добавлен / изменён: {time}',
+    'recent.changedAt': 'Последнее изменение: {time}',
+    'recent.sortRecent': 'Сначала свежие · нажмите для группировки по папкам',
+    'recent.sortPath': 'По папкам · нажмите для сортировки от свежих к старым',
+    'settings.saving': 'Сохранение…',
+    'settings.saved': 'Настройки сохранены',
     'push.failure.large': 'Сервер отклонил крупные файлы Git. Подготовьте их через Git LFS и повторите Push. Точный лимит сервера — в консоли.',
     'push.failure.lfsQuota': 'Закончилась квота хранения или передачи Git LFS. Проверьте лимиты сервера; локальные файлы сохранены.',
     'push.failure.behind': 'В {remote}/{branch} есть новые коммиты. Сначала Fetch/Pull или создайте запрос на слияние.',
@@ -1642,7 +1675,7 @@ const BUNDLES = {
     'ui.interfaceText': 'Размер текста',
     'ui.into': 'Куда',
     'ui.language': 'Язык',
-    'ui.languageHint': 'Превью сразу, Отмена вернёт как было. Непереведённое остаётся на английском.',
+    'ui.languageHint': '30 языков. Основные подписи переведены, остальные тексты могут быть на английском. Превью сразу; «Отмена» вернёт сохранённый язык.',
     'ui.later': 'Позже',
     'ui.light': 'Светлая',
     'ui.loading': 'Загрузка…',
@@ -1788,7 +1821,7 @@ const BUNDLES = {
     'ui.tagline': 'Git-клиент, который сам следит, чтобы вы не правили одни и те же файлы одновременно.',
     'ui.tags': 'Tags',
     'ui.testConnection': 'Проверить связь',
-    'ui.textHint': 'Меняет размер всех подписей и списков. Превью сразу, Отмена вернёт как было.',
+    'ui.textHint': 'Масштаб интерфейса 15–400%. Настройки остаются читаемыми. Ctrl+0 сбрасывает до 100%; «Отмена» вернёт сохранённый размер.',
     'ui.theme': 'Тема',
     'ui.themeHint': 'Только для GitConnector - Fork и другие приложения не затрагиваются.',
     'ui.title': 'Заголовок',
@@ -1806,6 +1839,7 @@ const BUNDLES = {
     'ui.yourNameHint': 'Под этим именем вы занимаете файлы. Ваш git config и Fork не меняются.',
   },
 };
+Object.assign(BUNDLES,window.uiLocales||{});
 let current = 'en';
 
 /** Languages with a bundle, for the settings picker. */

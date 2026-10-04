@@ -178,6 +178,25 @@ Module._load = originalLoad;
     'real branches must be visible through IPC');
   const initialSettings = (await invoke('app:getSettings', {})).data;
   check(initialSettings.offlineMode === false, 'Team synchronization must be enabled by default');
+  check(initialSettings.recentFileIndicators===false&&initialSettings.language==='en'&&initialSettings.textScale===100,
+    'New appearance features must default to no metadata work, English and 100%');
+  const disabledTimes=await invoke('repo:fileTimes',{repo,paths:['script.cs']});
+  check(disabledTimes.ok&&disabledTimes.data.enabled===false&&disabledTimes.data.files.length===0,
+    'Disabled recency must not query file times through real IPC');
+  await invoke('app:setSettings',{recentFileIndicators:true});
+  const fileTimes=await invoke('repo:fileTimes',{repo,paths:['script.cs']});
+  check(fileTimes.ok&&fileTimes.data.files[0].modifiedMs===fs.statSync(path.join(repo,'script.cs')).mtimeMs,
+    'Optional recency must return real file metadata through the sandboxed preload');
+  check(!(await invoke('repo:fileTimes',{repo:temporary,paths:['outside.txt']})).ok&&
+    !(await invoke('repo:fileTimes',{repo,paths:['../outside.txt']})).ok,
+    'Metadata reads must stay inside a registered repository');
+  await invoke('app:setSettings',{recentFileIndicators:false});
+  for(const percent of [15,100,400]){
+    const result=await invoke('app:textScale',{percent});
+    check(result.ok&&result.data.percent===percent&&Math.abs(window.webContents.getZoomFactor()-Math.max(25,percent)/100)<.001,
+      'Actual window zoom must follow validated scale '+percent);
+  }
+  await invoke('app:textScale',{percent:100});
   const savedDock = await invoke('app:setSettings', { layout: { ...initialSettings.layout, commitDock: 'right' } });
   check(savedDock.ok && savedDock.data.layout.commitDock === 'right' &&
     JSON.parse(fs.readFileSync(path.join(userData, 'app-settings.json'), 'utf8')).layout.commitDock === 'right',

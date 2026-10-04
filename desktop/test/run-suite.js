@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
+  'appearance', 'file-recency', 'recent-files',
   'large-files', 'lfs-state', 'git-lfs-runtime',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',

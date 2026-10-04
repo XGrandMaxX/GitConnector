@@ -162,6 +162,7 @@ const TITLEBAR_H = 38;
 const OVERLAY_THEME = {
   dark: { color: '#14171c', symbolColor: '#d6dae1' },
   light: { color: '#e4e4e7', symbolColor: '#2b2b2d' },
+  pink: { color: '#f3d8e5', symbolColor: '#442336' },
 };
 
 /** Only Windows and Linux draw a controls overlay. On macOS this would drop the traffic
@@ -170,7 +171,7 @@ const USE_OVERLAY = process.platform === 'win32' || process.platform === 'linux'
 
 function applyOverlayTheme(theme) {
   if (!USE_OVERLAY || !win || win.isDestroyed()) return;
-  const t = OVERLAY_THEME[theme === 'light' ? 'light' : 'dark'];
+  const t = OVERLAY_THEME[theme] || OVERLAY_THEME.dark;
   // Throws unless the window was built with an overlay - defensive, in case a future
   // platform check changes that without this call being updated with it.
   try { win.setTitleBarOverlay({ ...t, height: TITLEBAR_H }); } catch { /* no overlay here */ }
@@ -181,7 +182,7 @@ function createWindow() {
   // gets a chance to say which theme it is on; reading the saved setting here stops a
   // light-theme user opening a dark caption bar on every launch.
   const saved = (() => { try { return appSettings.get().theme; } catch { return 'dark'; } })();
-  const isLight = saved === 'light';
+  const isLight = saved === 'light' || saved === 'pink';
   win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -193,12 +194,12 @@ function createWindow() {
     show: !startHidden,
     // The BODY colour, not the header colour: this paints the pre-load flash and the
     // gutter while a window edge is dragged, both of which are body area.
-    backgroundColor: isLight ? '#e9e9ec' : '#171a1f',
+    backgroundColor: saved==='pink'?'#faedf3':isLight ? '#e9e9ec' : '#171a1f',
     title: 'GitConnector Desktop',
     icon: ICON,
     ...(USE_OVERLAY ? {
       titleBarStyle: 'hidden',
-      titleBarOverlay: { ...(isLight ? OVERLAY_THEME.light : OVERLAY_THEME.dark), height: TITLEBAR_H },
+      titleBarOverlay: { ...(OVERLAY_THEME[saved]||OVERLAY_THEME.dark), height: TITLEBAR_H },
     } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -208,6 +209,7 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  win.webContents.setZoomFactor(Math.max(25,appSettings.get().textScale)/100);
   trackRenderer(win.webContents);
   secureWindow(win.webContents, RENDERER_URL);
   // The app has no embedded browser. Links are opened through the validated http(s)-only
@@ -417,12 +419,13 @@ let pollAgain = false;
 function watchActiveRepo() {
   if (unwatch) { unwatch(); unwatch = null; }
   if (!activeRepo) return;
-  unwatch = watchRepo(activeRepo, (repo) => {
+  unwatch = watchRepo(activeRepo, (repo,paths) => {
     // Same message the poll sends: the renderer re-reads local state (status, locks) on
     // the read worker and repaints. Mark it local so a save does not also walk history,
     // refs and commit counts; the network poll still sends a full refresh separately.
     if (repo === activeRepo && win && !win.isDestroyed()) {
-      win.webContents.send('repo:changed', { repo, localOnly: true });
+      require('./file-recency').invalidate(repo,paths);
+      win.webContents.send('repo:changed', { repo, localOnly: true, changedPaths:paths });
     }
   });
 }
@@ -550,6 +553,11 @@ app.whenReady().then(() => {
   handleTrusted('app:titleBarTheme', (_e, payload) => {
     applyOverlayTheme(payload && payload.theme);
     return { ok: true };
+  });
+  handleTrusted('app:textScale', (event, {percent}={}) => {
+    const value=require('../renderer/appearance').scale(percent);
+    event.sender.setZoomFactor(Math.max(25,value)/100);
+    return {ok:true,data:{percent:value}};
   });
   // ---- GitLab: the roles and push rules that are actually enforced -------
   // Reveal a path in the OS file manager. Selects the file itself where the platform

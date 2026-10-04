@@ -26,6 +26,32 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.0
+
+<!-- short
+- Optional recent-file markers and newest-first sorting in Unstaged.
+- Readable Rose theme and searchable 30-language menu (core labels; English fallback).
+- Three size presets plus a 15–400% slider, reset and readable Settings.
+-->
+<!-- short-ru
+- Метки свежих файлов и сортировка от новых к старым вне индекса.
+- Розовая тема и поиск среди 30 языков (основные подписи; остальное на английском).
+- Три размера, свой масштаб 15–400%, сброс и читаемые настройки.
+-->
+<!-- ru
+- **Свежие файлы видны сразу.** В «Настройки → Внешний вид» можно включить небольшие значки только для файлов вне индекса. По умолчанию они выключены. Бирюзовая молния обозначает первые 60 секунд, фиолетовые часы — от 1 до 3 минут, нейтральное кольцо — от 3 до 6 минут; затем значок исчезает, не сдвигая название. Подсказка показывает реальную дату и время изменения или добавления файла, а не время его обнаружения приложением. Читаются только метаданные, без содержимого файлов и сетевых запросов.
+- **Новые файлы сверху, старые снизу.** Кнопка сортировки возле фильтров переключает дерево папок и общий список по времени изменения. Полные пути различают одинаковые имена; неизвестное время отправляет файл в конец. Сортировка сохраняется, работает вместе с фильтрами и не меняет область действия «Добавить всё в индекс».
+- **Розовая тема с читаемыми цветами.** Отдельная палитра для текста, панелей, предупреждений, статусов, подсветки кода, различий и заголовка окна. Контраст основного и вспомогательного текста проверяется автоматически.
+- **30 языков с поиском.** Выпадающий список ищет по родному, английскому и локализованному названию языка. Основные подписи и новые настройки переведены; остальные тексты явно используют английский, а не выдают себя за полный перевод. На новой установке выбран английский; сохранённый язык не сбрасывается. Выбор поддерживает клавиатуру, мгновенное превью и отмену.
+- **Свой размер от 15% до 400%.** Три прежних пресета дополнены ползунком с точным процентом и кнопкой сброса до 100%. Масштабируется интерфейс, а настройки сохраняют удобный размер для восстановления. Ctrl+0 возвращает 100%; «Отмена» возвращает сохранённый размер.
+-->
+
+- **Recent edits at a glance.** Settings → Appearance can enable small markers in Unstaged, off by default. A teal flash covers the first 60 seconds, a violet clock covers minutes 1–3, and a neutral ring covers minutes 3–6; it then disappears without moving the filename. Hover shows the actual modification or addition date and time, never the app's discovery time. Only filesystem metadata is read, with no file-content reads or network requests.
+- **Newest files first.** The sort button beside the filters switches between the folder tree and a globally time-ordered list. Full paths distinguish identical filenames; unknown timestamps sort last. The preference persists and works with filters without changing Stage all's scope.
+- **A readable Rose theme.** A dedicated palette covers text, panels, warnings, statuses, syntax, diffs and the window title bar. Main and secondary text contrast is checked automatically.
+- **A searchable 30-language menu.** Search native, English or localized language names. Core labels and new settings are translated; other text explicitly falls back to English, not a claimed full translation. Fresh installs use English and saved choices remain intact. Keyboard navigation, live previews and Cancel are supported.
+- **Custom interface size from 15% to 400%.** Three existing presets now have a custom slider, precise percentage and reset to 100%. The interface scales while Settings retains a readable recovery size. Ctrl+0 restores 100%; Cancel restores the saved size.
+
 ## 0.38.9
 
 <!-- short

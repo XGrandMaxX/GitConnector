@@ -31,6 +31,7 @@ const changeToolsFixture = require('./renderer-change-tools-fixture');
 const indexProgressFixture = require('./renderer-index-progress-fixture');
 const settingsLayoutFixture = require('./renderer-settings-layout-fixture');
 const statusUxFixture = require('./renderer-status-ux-fixture');
+const appearanceFixture = require('./renderer-appearance-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -2616,6 +2617,12 @@ app.whenReady().then(async () => {
   await new Promise((r) => setTimeout(r, 900));
   await executeRenderer(ERR_HOOK).catch(() => {});
 
+  if(process.env.GC_RENDERER_APPEARANCE_ONLY==='1'){
+    await appearanceFixture.run(check,w,executeRenderer);
+    console.log('APPEARANCE: '+PASS+' passed, '+FAIL+' failed');
+    w.destroy();app.exit(FAIL?1:0);return;
+  }
+
   if (process.env.GC_RENDERER_SCROLL_ONLY === '1') {
     const scroll = await executeRenderer(scrollFixture.drive);
     scrollFixture.verify(check, scroll);
@@ -3517,6 +3524,7 @@ app.whenReady().then(async () => {
   indexProgressFixture.verify(check, await executeRenderer(indexProgressFixture.drive));
   settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
   statusUxFixture.verify(check, await executeRenderer(statusUxFixture.drive));
+  await appearanceFixture.run(check,w,executeRenderer);
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

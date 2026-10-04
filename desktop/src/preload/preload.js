@@ -12,7 +12,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const INVOKE_CHANNELS = new Set([
   'agents:install', 'agents:status', 'agents:check', 'agents:uninstall', 'ai:usage',
   'app:avatars', 'app:getSettings', 'app:openExternal', 'app:readFile', 'app:reveal',
-  'app:setSettings', 'app:titleBarTheme', 'app:version', 'app:whatsNew',
+  'app:setSettings', 'app:titleBarTheme', 'app:textScale', 'app:version', 'app:whatsNew',
   'claude:install', 'claude:status', 'claude:uninstall',
   'git:addRemote', 'git:aheadBehind', 'git:apply', 'git:applyLines', 'git:blobBase64',
   'git:branchInfo', 'git:branches', 'git:cancelWorkingSymbol', 'git:checkout',
@@ -35,7 +35,7 @@ const INVOKE_CHANNELS = new Set([
   'lock:incoming', 'lock:init', 'lock:map', 'lock:receive', 'lock:release',
   'lock:renameOwner', 'lock:rulesGet', 'lock:rulesSet', 'lock:setConfig',
   'lock:setIntegrationBranch', 'lock:summary', 'lock:sync', 'lock:undoReceive',
-  'repo:forecast', 'repo:localOverview', 'repo:overview',
+  'repo:forecast', 'repo:localOverview', 'repo:overview', 'repo:fileTimes',
   'repos:add', 'repos:importFork', 'repos:list', 'repos:radar', 'repos:readFork',
   'repos:remove', 'repos:reorder',
   'update:builds', 'update:check', 'update:download', 'update:install',

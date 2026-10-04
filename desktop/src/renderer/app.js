@@ -788,10 +788,19 @@ function matchesIgnore(p, patterns) {
 let autoClaiming = false;
 
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
-let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, installId: '', textScale: 90 };
+let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, recentFileIndicators:false, changeSort:'path', installId: '', textScale: 100 };
+let settingsTextScale=100,settingsCustomScale=false,settingsLanguage='en';
+let languageMatches=[],languageIndex=0;
+const recency=window.recentFiles.create({
+  fetchTimes:(repo,paths)=>invoke('repo:fileTimes',{repo,paths}),
+  onUpdate:reorder=>{
+    if(state.view!=='changes'||!appCfg.recentFileIndicators)return;
+    if(reorder&&appCfg.changeSort==='recent')renderChanges();else paintRecentFileIcons();
+  },
+});
 let appSettingsReady = Promise.resolve();
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  document.documentElement.setAttribute('data-theme', window.appearance.theme(theme));
   // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
   invoke('app:titleBarTheme', { theme }).catch(() => {});
 }
@@ -804,9 +813,52 @@ function applyTheme(theme) {
  * back out of, including out of this setting.
  */
 function applyTextScale(pct) {
-  const n = Math.min(130, Math.max(70, Number(pct) || 85));
-  document.documentElement.style.setProperty('--fs', String(n / 100));
+  const n = window.appearance.scale(pct);settingsTextScale=n;
+  // Browser zoom keeps controls, text, hit-testing and viewport coordinates together.
+  document.documentElement.style.setProperty('--fs','1');
+  // Chromium's viewport zoom bottoms out at 25%. A small residual layout zoom
+  // on the application shell supplies the requested 15–24% without shrinking Settings.
+  const browserScale=Math.max(25,n)/100;
+  document.documentElement.style.setProperty('--ui-scale',String(browserScale));
+  document.documentElement.style.setProperty('--zoom-inverse',String(100/n));
+  document.documentElement.style.setProperty('--shell-scale',String(n/100/browserScale));
+  invoke('app:textScale',{percent:n}).catch(()=>{});
+  paintScaleControls();
   if (fileEditorState.open) scheduleFileEditorHighlight();
+}
+function paintScaleControls() {
+  for(const button of document.querySelectorAll('#textsize-seg button'))button.classList.toggle('active',
+    settingsCustomScale?button.dataset.scale==='custom':Number(button.dataset.scale)===settingsTextScale);
+  $('scale-custom').classList.toggle('hidden',!settingsCustomScale);
+  $('text-scale-slider').value=settingsTextScale;
+  $('text-scale-value').textContent=`${settingsTextScale}%`;
+  $('text-scale-slider').setAttribute('aria-valuetext',`${settingsTextScale}%`);
+}
+function closeLanguageMenu(){ $('language-menu').classList.add('hidden');$('language-current').setAttribute('aria-expanded','false'); }
+function paintLanguagePicker() {
+  const entry=window.appearance.languages.find(x=>x.code===settingsLanguage)||window.appearance.languages[0];
+  $('language-name').textContent=entry.name;
+  if(!$('language-menu').classList.contains('hidden'))paintLanguageOptions();
+}
+function paintLanguageOptions() {
+  languageMatches=window.appearance.search($('language-search').value,window.i18n.getLanguage());
+  languageIndex=Math.max(0,Math.min(languageIndex,languageMatches.length-1));
+  const options=$('language-options');options.replaceChildren();
+  let display;try{display=new Intl.DisplayNames([window.i18n.getLanguage()],{type:'language'});}catch{}
+  for(const [index,lang] of languageMatches.entries()) {
+    const row=document.createElement('button');row.type='button';row.id=`language-option-${index}`;
+    row.setAttribute('role','option');row.setAttribute('aria-selected',String(lang.code===settingsLanguage));row.tabIndex=-1;
+    row.className='language-option'+(index===languageIndex?' focused':'');
+    const name=document.createElement('span');name.dir='auto';name.textContent=lang.name;
+    const detail=document.createElement('small');detail.dir='auto';detail.textContent=display?.of(lang.code)||lang.english;
+    row.append(name,detail);row.onclick=()=>chooseLanguage(lang.code);options.append(row);
+  }
+  if(!languageMatches.length){const empty=document.createElement('div');empty.className='language-empty';empty.textContent=t('language.empty');options.append(empty);}
+  if(languageMatches.length)$('language-search').setAttribute('aria-activedescendant',`language-option-${languageIndex}`);
+  else $('language-search').removeAttribute('aria-activedescendant');
+}
+function chooseLanguage(code) {
+  settingsLanguage=window.appearance.language(code);closeLanguageMenu();applyLanguage(settingsLanguage);paintLanguagePicker();$('language-current').focus();
 }
 async function loadAppSettings() {
   try { appCfg = await invoke('app:getSettings'); } catch { /* keep defaults */ }
@@ -851,6 +903,8 @@ function applyCoordinationMode() {
 function applyLanguage(lang) {
   window.i18n.setLanguage(lang || 'en');
   window.i18n.applyI18n();
+  document.documentElement.lang=window.i18n.getLanguage();
+  paintLanguagePicker();paintChangeSort();paintRecentFileIcons();
   paintChangeFilters();
   paintOperationTime();
   for (const date of document.querySelectorAll('[data-release-date]')) date.textContent = buildDateText(date.dataset.releaseDate);
@@ -933,14 +987,12 @@ function paintSettingsProject() {
 
 async function openSettings() {
   setOfflinePopoverOpen(false);
+  closeLanguageMenu();settingsLanguage=window.appearance.language(appCfg.language);
+  settingsTextScale=window.appearance.scale(appCfg.textScale);
+  settingsCustomScale=![75,85,100].includes(settingsTextScale);
+  paintScaleControls();paintLanguagePicker();
   for (const b of document.querySelectorAll('#theme-seg button')) {
     b.classList.toggle('active', b.dataset.theme === (appCfg.theme || 'dark'));
-  }
-  for (const b of document.querySelectorAll('#textsize-seg button')) {
-    b.classList.toggle('active', Number(b.dataset.scale) === Number(appCfg.textScale || 85));
-  }
-  for (const b of document.querySelectorAll('#lang-seg button')) {
-    b.classList.toggle('active', b.dataset.lang === (appCfg.language || 'en'));
   }
   $('build-list').classList.add('hidden');
   $('build-hint').classList.add('hidden');
@@ -958,6 +1010,7 @@ async function openSettings() {
   $('set-avatars').checked = appCfg.avatarsEnabled === true;
   $('set-autostart').checked = appCfg.autoStart !== false;
   $('set-stage-move-highlight').checked = appCfg.stageMoveHighlight !== false;
+  $('set-recent-files').checked=appCfg.recentFileIndicators===true;
   $('set-offline-mode').checked = appCfg.offlineMode === true;
   // Per-project, so it is only meaningful with a repo open.
   const ign = $('ignore-text');
@@ -1039,22 +1092,21 @@ function buildDateText(date) {
   const day = typeof date === 'string' ? date.slice(0, 10) : '';
   const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day + 'T00:00:00Z') : NaN;
   if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) return t('settings.unknownDate');
-  return new Intl.DateTimeFormat(window.i18n.getLanguage() === 'ru' ? 'ru-RU' : 'en-GB',
+  return new Intl.DateTimeFormat(window.i18n.getLanguage(),
     { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(at);
 }
 function closeSettings() {
+  closeLanguageMenu();
+  $('settings-modal').classList.add('hidden');
   applyTheme(appCfg.theme); // revert any unsaved live-preview
   applyTextScale(appCfg.textScale);
   applyLanguage(appCfg.language);
-  $('settings-modal').classList.add('hidden');
 }
 async function saveSettings() {
   const themeBtn = document.querySelector('#theme-seg button.active');
   const theme = themeBtn ? themeBtn.dataset.theme : 'dark';
-  const scaleBtn = document.querySelector('#textsize-seg button.active');
-  const textScale = scaleBtn ? Number(scaleBtn.dataset.scale) : 85;
-  const langBtn = document.querySelector('#lang-seg button.active');
-  const language = langBtn ? langBtn.dataset.lang : 'en';
+  const textScale = window.appearance.scale(settingsTextScale);
+  const language = settingsLanguage;
   const chanBtn = document.querySelector('#channel-seg button.active');
   const updateChannel = chanBtn ? chanBtn.dataset.channel : 'stable';
   const username = $('set-username').value.trim();
@@ -1062,6 +1114,7 @@ async function saveSettings() {
   const avatarsEnabled = $('set-avatars').checked;
   const autoStart = $('set-autostart').checked;
   const stageMoveHighlight = $('set-stage-move-highlight').checked;
+  const recentFileIndicators=$('set-recent-files').checked;
   const offlineMode = $('set-offline-mode').checked;
   const modeChanged = offlineMode !== (appCfg.offlineMode === true);
   const identityChanged = username !== (appCfg.username || '');
@@ -1071,10 +1124,10 @@ async function saveSettings() {
   const btn = $('set-save');
   const label = btn.textContent;
   btn.disabled = true;
-  btn.textContent = 'Saving…';
+  btn.textContent = t('settings.saving');
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, textScale, language, updateChannel, offlineMode });
+    appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
     if (modeChanged) {
       overviewFreshness++;
       repoModels.clear();
@@ -1091,6 +1144,8 @@ async function saveSettings() {
     applyTheme(theme);
     applyTextScale(textScale);
     applyLanguage(language);
+    if(state.overview)renderChanges();
+    else recency.sync(state.repo,recentFileIndicators,[]);
     closeSettings();
     // Windows can decline to register a login item - a policy on a managed machine, a
     // locked-down Startup folder, an antivirus guarding that key. Said out loud, because a
@@ -1101,7 +1156,7 @@ async function saveSettings() {
       $('set-autostart').checked = !!asr.actual;
       toast(t(asr.reason === 'dev-build' ? 'autostart.devOnly' : 'autostart.refused'), 'warn');
     } else {
-      toast('Settings saved', 'ok');
+      toast(t('settings.saved'), 'ok');
     }
     if (changed || modeChanged) {
       if (state.view === 'radar') await loadTeamRadar(true);
@@ -1881,6 +1936,7 @@ function setView(view) {
   const wasRadar = state.view === 'radar';
   const isRadar = view === 'radar';
   state.view = view;
+  recency.setActive(view==='changes');
   for (const it of document.querySelectorAll('.nav-item')) it.classList.toggle('active', it.dataset.view === view);
   $('btn-radar').classList.toggle('active', isRadar);
   for (const v of document.querySelectorAll('.view')) v.classList.add('hidden');
@@ -3971,7 +4027,39 @@ function paintChangeRowIndent(row, depth, nested) {
   else row.style.removeProperty('--elbow');
 }
 
-function fileRow(f, staged, depth = 0, nested = false) {
+const RECENCY_ICONS={
+  fresh:'<path d="M9 1 3 9h4l-1 6 7-9H9z"/>',
+  recent:'<circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/>',
+  fading:'<circle cx="8" cy="8" r="3"/><path d="M8 1v1m7 6h-1M8 15v-1M1 8h1"/>',
+};
+const RECENCY_LABELS={fresh:'recent.fresh',recent:'recent.recent',fading:'recent.fading'};
+function paintRecentFileIcon(row,file) {
+  const badge=row.querySelector('.recent-badge');if(!badge)return;
+  const at=window.appearance.timestamp(recency.times.get(file.path),file.untracked===true);
+  const phase=window.appearance.phase(at),lang=window.i18n.getLanguage();
+  const signature=`${at}:${phase}:${lang}`;if(badge.dataset.signature===signature)return;
+  badge.dataset.signature=signature;badge.className='recent-badge '+(phase||'inactive');
+  badge.innerHTML=phase?`<svg viewBox="0 0 16 16" aria-hidden="true">${RECENCY_ICONS[phase]}</svg>`:'';
+  badge.tabIndex=phase?0:-1;
+  if(!phase){badge.removeAttribute('title');badge.removeAttribute('aria-label');badge.setAttribute('aria-hidden','true');return;}
+  badge.removeAttribute('aria-hidden');
+  const when=new Intl.DateTimeFormat(lang,{dateStyle:'medium',timeStyle:'medium'}).format(at);
+  const tip=t(RECENCY_LABELS[phase])+'\n'+t(file.untracked?'recent.addedAt':'recent.changedAt',{time:when});
+  badge.title=tip;badge.setAttribute('aria-label',tip);
+}
+function paintRecentFileIcons() {
+  if(!appCfg.recentFileIndicators)return;
+  for(const [key,row] of changeRowIndex)if(key.startsWith('u:'))paintRecentFileIcon(row,row._recentFile);
+}
+function paintChangeSort() {
+  const button=$('change-sort');if(!button)return;
+  button.classList.toggle('hidden',!appCfg.recentFileIndicators);
+  const newest=appCfg.recentFileIndicators&&appCfg.changeSort==='recent';
+  const key=newest?'recent.sortRecent':'recent.sortPath';
+  button.setAttribute('aria-pressed',String(newest));button.title=t(key);button.setAttribute('aria-label',t(key));
+  button.dataset.i18nTitle=key;button.dataset.i18nAriaLabel=key;
+}
+function fileRow(f, staged, depth = 0, nested = false, flat = false) {
   const code = typeof f === 'string' ? '?' : f.code;
   const p = typeof f === 'string' ? f : f.path;
   const name = (typeof f === 'object' && f.name) || p.split('/').pop();
@@ -3985,6 +4073,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
   const fingerprint = JSON.stringify([
     state.repo, name, code, f && f.from, f && f.untracked, lock,
     isStale(p), coordination.remote, coordination.integrationBranch, window.i18n.getLanguage(),
+    !staged&&appCfg.recentFileIndicators,flat,
   ]);
   const old = previousChangeRows && previousChangeRows.get(key);
   if (old && old._changeFingerprint === fingerprint) {
@@ -3992,6 +4081,7 @@ function fileRow(f, staged, depth = 0, nested = false) {
     // the indent of every file. That is a style update, not 1,500 new DOM rows.
     paintChangeRowIndent(old, depth, nested);
     old.classList.toggle('selected', isPicked(p, staged));
+    if(!staged&&appCfg.recentFileIndicators){old._recentFile=f;paintRecentFileIcon(old,f);}
     changeRowIndex.set(key, old);
     return old;
   }
@@ -4052,7 +4142,9 @@ function fileRow(f, staged, depth = 0, nested = false) {
   li.innerHTML =
     '<span class="code ' + codeClass(code) + '" title="' + esc(means) + '">' + esc(code) + '</span>' +
     '<span class="fico ' + kind + '">' + FICONS[kind] + '</span>' +
-    '<span class="fname">' + esc(name) + '</span>' + lockHtml;
+    (!staged&&appCfg.recentFileIndicators?'<span class="recent-badge inactive" role="img" aria-hidden="true"></span>':'')+
+    '<span class="fname">' + esc(flat?p:name) + '</span>' + lockHtml;
+  if(!staged&&appCfg.recentFileIndicators){li._recentFile=f;paintRecentFileIcon(li,f);}
   li.title = p + (f && f.from ? '\nrenamed from ' + f.from : '') +
     (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
   li.onclick = (e) => pickFile(p, staged, e);
@@ -4375,9 +4467,13 @@ function renderChanges() {
   ];
   const visibleStaged = status.staged.filter(f => window.changeTools.matches(f, changeFilter));
   const visibleChanged = changed.filter(f => window.changeTools.matches(f, changeFilter));
+  recency.sync(state.repo,appCfg.recentFileIndicators===true,changed);
+  paintChangeSort();
   try {
     renderChangeTree(stagedTree, visibleStaged.map(asItem), true);
-    renderChangeTree(unstagedTree, visibleChanged.map(asItem), false);
+    if(appCfg.recentFileIndicators&&appCfg.changeSort==='recent') {
+      for(const file of visibleChanged.map(asItem).sort((a,b)=>window.appearance.newest(a,b,recency.times)))unstagedTree.push(fileRow(file,false,0,false,true));
+    } else renderChangeTree(unstagedTree, visibleChanged.map(asItem), false);
   } finally {
     previousChangeRows = null;
   }
@@ -10732,25 +10828,45 @@ function wire() {
   }
   for (const b of document.querySelectorAll('#textsize-seg button')) {
     b.onclick = () => {
-      for (const x of document.querySelectorAll('#textsize-seg button')) x.classList.remove('active');
-      b.classList.add('active');
-      applyTextScale(b.dataset.scale); // live preview - the dialog resizes with it
+      settingsCustomScale=b.dataset.scale==='custom';
+      if(!settingsCustomScale)applyTextScale(b.dataset.scale);else paintScaleControls();
     };
   }
+  $('text-scale-slider').oninput=()=>{settingsCustomScale=true;applyTextScale($('text-scale-slider').value);};
+  $('text-scale-reset').onclick=()=>applyTextScale(100);
+  $('change-sort').onclick=()=>{
+    appCfg.changeSort=appCfg.changeSort==='recent'?'path':'recent';renderChanges();
+    invoke('app:setSettings',{changeSort:appCfg.changeSort}).catch(()=>{});
+  };
   for (const b of document.querySelectorAll('#channel-seg button')) {
     b.onclick = () => {
       for (const x of document.querySelectorAll('#channel-seg button')) x.classList.remove('active');
       b.classList.add('active');
     };
   }
-  for (const b of document.querySelectorAll('#lang-seg button')) {
-    b.onclick = () => {
-      for (const x of document.querySelectorAll('#lang-seg button')) x.classList.remove('active');
-      b.classList.add('active');
-      applyLanguage(b.dataset.lang); // live preview
-      paintSettingsProject();
-    };
-  }
+  $('language-current').onclick=()=>{
+    if(!$('language-menu').classList.contains('hidden')){closeLanguageMenu();return;}
+    $('language-search').value='';languageIndex=0;$('language-menu').classList.remove('hidden');
+    $('language-current').setAttribute('aria-expanded','true');paintLanguageOptions();$('language-search').focus();
+  };
+  $('language-search').oninput=()=>{languageIndex=0;paintLanguageOptions();};
+  $('language-search').onkeydown=event=>{
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeLanguageMenu();$('language-current').focus();return;}
+    if(event.key==='Enter'){event.preventDefault();if(languageMatches[languageIndex])chooseLanguage(languageMatches[languageIndex].code);return;}
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    languageIndex=event.key==='Home'?0:event.key==='End'?languageMatches.length-1:Math.max(0,Math.min(languageMatches.length-1,languageIndex+(event.key==='ArrowDown'?1:-1)));
+    paintLanguageOptions();$(`language-option-${languageIndex}`)?.scrollIntoView({block:'nearest'});
+  };
+  document.addEventListener('pointerdown',event=>{if(!$('language-picker').contains(event.target))closeLanguageMenu();});
+  document.addEventListener('keydown',event=>{
+    if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
+    if(event.code==='Digit0'||event.code==='Numpad0') {
+      event.preventDefault();applyTextScale(100);
+      if($('settings-modal').classList.contains('hidden')){appCfg.textScale=100;invoke('app:setSettings',{textScale:100}).catch(()=>{});}
+    } else if(event.key===','){event.preventDefault();showSettingsPage('appearance');openSettings();}
+  });
+  window.addEventListener('unload',()=>recency.dispose(),{once:true});
   // The single "Enable" button is gone: each agent connects from its own row, drawn by
   // renderSetupAgents() when the gate is shown.
   $('policy-select').onchange = setPolicy;
@@ -10791,8 +10907,8 @@ function wire() {
     toast(msg, 'err');
     logEvent('err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
-  window.api.on('repo:changed', ({ repo, localOnly } = {}) => {
-    if (repo === state.repo) refreshActive({ localOnly: !!localOnly });
+  window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
+    if (repo === state.repo) {if(localOnly)recency.invalidate(changedPaths);refreshActive({ localOnly: !!localOnly });}
   });
 }
 

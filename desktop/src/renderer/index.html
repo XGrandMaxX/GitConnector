@@ -153,7 +153,7 @@
               <div class="pane pane-left">
                 <div class="stage-panes">
                   <div class="group" id="grp-unstaged">
-                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="btn-stage" class="hbtn">Stage all</button></div>
+                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><div class="change-filter-tools"><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="change-sort" class="change-sort hidden" type="button" aria-pressed="false" data-i18n-title="recent.sortPath" data-i18n-aria-label="recent.sortPath"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3v10m-2-2 2 2 2-2M8 3h6M8 7h4M8 11h2"/></svg></button></div><button id="btn-stage" class="hbtn">Stage all</button></div>
                     <div id="empty-unstaged" class="list-empty hidden" data-i18n="ui.noLocalChanges">No local changes.</div>
                     <ul class="filelist" id="list-unstaged"></ul>
                   </div>
@@ -766,16 +766,26 @@
                   <div class="settings-card settings-option-list">
                     <div class="settings-option-row">
                       <span class="settings-option-copy"><b data-i18n="ui.theme">Theme</b><small data-i18n="ui.themeHint">Applies to GitConnector only - Fork and other apps are not affected.</small></span>
-                      <div class="seg" id="theme-seg"><button data-theme="dark" data-i18n="ui.dark">Dark</button><button data-theme="light" data-i18n="ui.light">Light</button></div>
+                      <div class="seg theme-choices" id="theme-seg"><button data-theme="dark" data-i18n="ui.dark">Dark</button><button data-theme="light" data-i18n="ui.light">Light</button><button data-theme="pink" data-i18n="ui.pink">Rose</button></div>
                     </div>
                     <div class="settings-option-row">
                       <span class="settings-option-copy"><b data-i18n="ui.language">Language</b><small data-i18n="ui.languageHint">Preview is live; Cancel puts it back. Untranslated text stays in English.</small></span>
-                      <div class="seg" id="lang-seg"><button data-lang="en">English</button><button data-lang="ru">Русский</button></div>
+                      <div class="language-picker" id="language-picker">
+                        <button id="language-current" type="button" role="combobox" aria-haspopup="listbox" aria-controls="language-options" aria-expanded="false" data-i18n-aria-label="ui.language"><span id="language-name" dir="auto">English</span><span aria-hidden="true">▾</span></button>
+                        <div class="language-menu hidden" id="language-menu">
+                          <input type="search" id="language-search" autocomplete="off" data-i18n-placeholder="language.search" data-i18n-aria-label="language.search" role="combobox" aria-controls="language-options" aria-expanded="true" />
+                          <div id="language-options" role="listbox" data-i18n-aria-label="ui.language"></div>
+                        </div>
+                      </div>
                     </div>
                     <div class="settings-option-row">
                       <span class="settings-option-copy"><b data-i18n="ui.interfaceText">Interface text</b><small data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</small></span>
-                      <div class="seg" id="textsize-seg"><button data-scale="100" data-i18n="ui.sizeNormal">Normal</button><button data-scale="85" data-i18n="ui.sizeCompact">Compact</button><button data-scale="75" data-i18n="ui.sizeSmall">Small</button></div>
+                      <div class="scale-controls">
+                        <div class="seg" id="textsize-seg"><button data-scale="100" data-i18n="ui.sizeNormal">Normal</button><button data-scale="85" data-i18n="ui.sizeCompact">Compact</button><button data-scale="75" data-i18n="ui.sizeSmall">Small</button><button data-scale="custom" data-i18n="scale.custom">Custom</button></div>
+                        <div id="scale-custom" class="scale-custom hidden"><div class="scale-value-row"><label for="text-scale-slider" data-i18n="scale.value">Interface scale</label><output id="text-scale-value" for="text-scale-slider">100%</output></div><input id="text-scale-slider" type="range" min="15" max="400" step="1" value="100" /><div class="scale-limits"><span>15%</span><button type="button" id="text-scale-reset" data-i18n="scale.reset">Reset to 100%</button><span>400%</span></div></div>
+                      </div>
                     </div>
+                    <label class="settings-toggle-row"><span class="settings-toggle-copy"><b data-i18n="recent.setting">Recent file indicators</b><small data-i18n="recent.hint">Only in Unstaged: flash 0–60s, clock 1–3m, fading dot 3–6m; then hidden. Hover for the file time. No file contents are read.</small></span><span class="settings-switch"><input type="checkbox" id="set-recent-files" /><span aria-hidden="true"></span></span></label>
                   </div>
                 </section>
 
@@ -1081,7 +1091,10 @@
       </div>
     </div>
     <!-- Before app.js: t() and SubjectSearch are used while the renderer defines helpers. -->
+    <script src="appearance.js"></script>
+    <script src="locales.js"></script>
     <script src="i18n.js"></script>
+    <script src="recent-files.js"></script>
     <script src="subject-search.js"></script>
     <script src="change-tools.js"></script>
     <script src="index-progress.js"></script>
