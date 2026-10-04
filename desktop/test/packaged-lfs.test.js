@@ -7,7 +7,7 @@ async function main(){
   const build=path.resolve(process.argv[2]||'');
   if(!process.argv[2]||!fs.statSync(path.join(build,'resources','app.asar')).isFile())throw Error('A packaged build is required');
   const stage=path.join(desktop,'build','stage','src','main');
-  const asar=await import('@electron/asar');
+  const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib/package.json'))]}));
   const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
   for(const file of ['git-large-files.js','git-progress.js','git-service.js','operation-deadline.js','operation-observer.js']) {
     const bundled=await asar.extractFile(path.join(build,'resources','app.asar'),'src/main/'+file);
