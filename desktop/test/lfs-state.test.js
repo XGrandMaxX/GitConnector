@@ -1,10 +1,11 @@
 'use strict';
 const assert=require('assert/strict'),fs=require('fs'),path=require('path'),os=require('os'),http=require('http'),crypto=require('crypto');
 const {execFileSync}=require('child_process');
-const gitService=require('../src/main/git-service');
-const deadline=require('../src/main/operation-deadline');
-const progress=require('../src/main/git-progress');
-const {createLargeFiles}=require('../src/main/git-large-files');
+const mainDirectory=process.env.GC_TEST_MAIN_DIR||path.resolve(__dirname,'../src/main');
+const gitService=require(path.join(mainDirectory,'git-service'));
+const deadline=require(path.join(mainDirectory,'operation-deadline'));
+const progress=require(path.join(mainDirectory,'git-progress'));
+const {createLargeFiles}=require(path.join(mainDirectory,'git-large-files'));
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lfs-state-'));
 let checks=0;
 function check(value,message){assert(value,message);checks++;}

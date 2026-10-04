@@ -1,7 +1,8 @@
 'use strict';
 const assert=require('assert/strict'), fs=require('fs'), path=require('path'), os=require('os');
 const {execFile}=require('child_process');
-const {createLargeFiles}=require('../src/main/git-large-files');
+const mainDirectory=process.env.GC_TEST_MAIN_DIR||path.resolve(__dirname,'../src/main');
+const {createLargeFiles}=require(path.join(mainDirectory,'git-large-files'));
 const diagnostics=require('../src/renderer/push-diagnostics');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lfs-test-'));
 const repo=path.join(temp,'source'), remote=path.join(temp,'server.git');
@@ -89,7 +90,7 @@ async function main(){
   const originalHash=async file=>{const h=require('crypto').createHash('sha256');for await(const b of fs.createReadStream(file))h.update(b);return h.digest('hex');};
   const beforeHash=await originalHash(big);
   const preparationEvents=[];
-  const fullResult=await require('../src/main/operation-deadline').run('prepare',()=>full.prepare(repo,actual.token,owner),300000,
+  const fullResult=await require(path.join(mainDirectory,'operation-deadline')).run('prepare',()=>full.prepare(repo,actual.token,owner),300000,
     {onStep:event=>{if(event.state==='progress')preparationEvents.push(event);}});
   check(fullResult.ok,JSON.stringify(fullResult));
   // Older system LFS builds do not emit clean counters during migration. Releases

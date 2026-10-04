@@ -833,6 +833,10 @@ async function main() {
   ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
   if (mainSmoke.status !== 0) die('the packaged main/IPC/Git smoke test failed. Nothing was uploaded.');
   console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
+  const lfsSmoke = spawnSync(process.execPath, [
+    path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked'),
+  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
+  if(lfsSmoke.status!==0)die('the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.');
 
   // --ask keeps the old behaviour on top: useful when the change is visual and no
   // assertion can judge it.
