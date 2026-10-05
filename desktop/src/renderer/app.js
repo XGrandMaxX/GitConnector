@@ -798,17 +798,18 @@ const recency=window.recentFiles.create({
     if(appCfg.changeSort==='recent')renderChanges();else paintRecentFileIcons();
   },
 });
-const recentVisibility=window.recentVisibility.create({root:$('list-unstaged'),onVisible:row=>paintRecentFileIcon(row,row._recentFile)});
+const recentVisibility=window.recentVisibility.create({root:null,onVisible:row=>{if(row._recentFile)paintRecentFileIcon(row,row._recentFile);}});
 let recentWindowVisible=true;
 const removeRecentWindowVisibility=window.api.on('app:visibility',data=>{
   recentWindowVisible=data?.visible===true;
+  document.documentElement.classList.toggle('window-hidden',!recentWindowVisible);
   recency.setActive(state.view==='changes'&&recentWindowVisible&&!document.hidden);
   syncRecentVisibility();
 });
 function syncRecentVisibility(){
-  const active=appCfg.recentFileIndicators===true&&state.view==='changes'&&recentWindowVisible&&!document.hidden;
+  const active=(appCfg.recentFileIndicators===true||appCfg.stageMoveHighlight!==false)&&state.view==='changes'&&recentWindowVisible&&!document.hidden;
   if(!active){recentVisibility.sync([],false);return;}
-  recentVisibility.sync([...changeRowIndex.entries()].filter(([key,row])=>key.startsWith('u:')&&row.querySelector('.recent-badge')).map(([,row])=>row),true);
+  recentVisibility.sync([...changeRowIndex.values()],true);
 }
 let appSettingsReady = Promise.resolve();
 function applyTheme(theme) {

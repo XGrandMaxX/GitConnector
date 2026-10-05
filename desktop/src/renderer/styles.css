@@ -453,6 +453,7 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 .recent-menu [aria-checked="true"] .recent-menu-check { visibility: visible; }
 .recent-menu .recent-menu-reset { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0; color: var(--text-dim); font-size: 11px; }
 .recent-badge.inactive { visibility: hidden; }
+:root.window-hidden *, :root.window-hidden *::before, :root.window-hidden *::after { animation-play-state: paused !important; }
 .recent-badge:focus-visible { outline: 1px solid var(--accent); border-radius: 3px; }
 .filter-btn { display: grid; place-items: center; flex: none; width: 22.95px; height: 22.1px; padding: 3.4px; border: 1px solid transparent; border-radius: 4.25px; color: var(--text-dim); background: transparent; cursor: pointer; }
 .filter-btn svg { width: 15.3px; height: 15.3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
@@ -469,7 +470,8 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 /* Stage / Unstage redraws both lists, so the row otherwise appears to teleport with no
    confirmation of what the click changed. A short inset edge plus tint keeps the file name
    readable, does not move layout, and gives each direction its own meaning. */
-.filelist li.stage-move-feedback { --stage-move-color: var(--green); animation: stage-move-feedback 1.8s ease-out both; }
+.filelist li.stage-move-feedback { --stage-move-color: var(--green); }
+.filelist li.recent-visible.stage-move-feedback { animation: stage-move-feedback 1.8s ease-out both; }
 .filelist li.stage-move-feedback.to-unstaged { --stage-move-color: var(--gold); }
 @keyframes stage-move-feedback {
   0%, 24% {

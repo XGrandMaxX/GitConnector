@@ -13,6 +13,14 @@ const MAX_METADATA = 32 * 1024 * 1024;
 const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 function failure(code, stderr) { return {ok:false, code, stderr}; }
+function containsLfsPointerBatch(data){
+  // Batch headers delimit small blobs. Validate the complete body, so a README
+  // that quotes a pointer header does not create a false LFS upload phase.
+  const bodies=data.split(/(?:^|\n)[a-f0-9]{40}(?:[a-f0-9]{24})? blob \d+\n/);
+  const extension='(?:ext-[0-9]-\\w[^ \\n]* sha256:[a-f0-9]{64}\\n|\\n)*';
+  const pointer=new RegExp('^'+extension+'version (?:https://git-lfs\\.github\\.com/spec/v1|https://hawser\\.github\\.com/spec/v1|http://git-media\\.io/v/2)\\n'+extension+'oid sha256:[a-f0-9]{64}\\n'+extension+'size [+-]?[0-9]+\\n*$');
+  return bodies.some(body=>pointer.test(body.replace(/\r\n/g,'\n').trim()));
+}
 function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit = LIMIT}) {
   const plans = new Map();
   const pointerPresence = new Map();
@@ -97,17 +105,32 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
       const key=path.resolve(repo)+'\0'+heads+'\0'+tags;
       let hasFiles=pointerPresence.get(key);
       if(hasFiles===undefined){
-        const ids=await git(repo,['rev-list','--objects','--no-object-names','--filter=blob:limit=1024','--stdin'],{input:immutable.join('\n')+'\n'});
-        if(ids.length>16*1024*1024||ids.split('\n').filter(Boolean).some(x=>!oidPattern.test(x)))throw Error('LFS_POINTER_SCAN_BUDGET');
-        const sizes=ids ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)'],{input:ids+'\n'}) : '';
-        const blobs=sizes.split('\n').map(x=>/^([a-f0-9]+) blob (\d+)$/.exec(x)).filter(x=>x&&Number(x[2])<1024).map(x=>x[1]);
-        hasFiles=false;
-        // Bounded batches: never read large asset contents or build a huge dump.
-        for(let i=0;i<blobs.length;i+=512){
-          const data=await git(repo,['cat-file','--batch'],{input:blobs.slice(i,i+512).join('\n')+'\n'});
-          // Conservative header detection accepts LFS v1 and its legacy aliases,
-          // whitespace and extensions; any candidate receives the real LFS check.
-          if(/(?:^|\n)[ \t]*version (?:https:\/\/git-lfs\.github\.com\/spec\/v1|https:\/\/hawser\.github\.com\/spec\/v1|http:\/\/git-media\.io\/v\/2)\r?(?:\n|$)/.test(data)){hasFiles=true;break;}
+        // A proven pointer-free history can be excluded from the next scan. New
+        // commits inspect only new objects, not the same entire project again.
+        const excluded=new Set(),prefix=path.resolve(repo)+'\0';
+        for(const [proof,present]of pointerPresence)if(present===false&&proof.startsWith(prefix)){
+          const [,head,knownTags]=proof.split('\0');
+          for(const oid of [head,...knownTags.split('\n').filter(Boolean)])if(excluded.size<512)excluded.add(oid);
+        }
+        const ids=await git(repo,['rev-list','--objects','--no-object-names','--filter=blob:limit=1024','--stdin'],
+          {input:immutable.join('\n')+'\n'+[...excluded].map(x=>'^'+x).join('\n')+'\n'});
+        if(ids.split('\n').filter(Boolean).some(x=>!oidPattern.test(x)))throw Error('LFS_POINTER_SCAN_BUDGET');
+        if(ids.length>16*1024*1024){
+          // Unusually large cold histories keep the existing LFS safety path,
+          // rather than preventing an otherwise valid ordinary Push.
+          hasFiles=false;
+          for(const selected of refs)if(await git(repo,['lfs','ls-files','--deleted',selected])){hasFiles=true;break;}
+        }else{
+          const sizes=ids ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)'],{input:ids+'\n'}) : '';
+          if(sizes.split('\n').filter(Boolean).some(x=>!/^[a-f0-9]+ (?:blob|tree|commit|tag) \d+$/.test(x)))throw Error('LFS_INSPECTION_FAILED');
+          const blobs=sizes.split('\n').map(x=>/^([a-f0-9]+) blob (\d+)$/.exec(x)).filter(x=>x&&Number(x[2])<1024).map(x=>x[1]);
+          hasFiles=false;
+          // Bounded batches: never read large asset contents or build a huge dump.
+          for(let i=0;i<blobs.length;i+=512){
+            const data=await git(repo,['cat-file','--batch'],{input:blobs.slice(i,i+512).join('\n')+'\n'});
+            // Noncanonical whitespace/extensions and legacy v1 aliases are covered.
+            if(containsLfsPointerBatch(data)){hasFiles=true;break;}
+          }
         }
         pointerPresence.set(key,hasFiles);
         while(pointerPresence.size>128)pointerPresence.delete(pointerPresence.keys().next().value);
@@ -275,4 +298,4 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
   }
   return {inspect,prepare,upload,scan};
 }
-module.exports={createLargeFiles,LIMIT};
+module.exports={createLargeFiles,LIMIT,containsLfsPointerBatch};

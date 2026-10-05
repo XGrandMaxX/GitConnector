@@ -20,6 +20,9 @@ async function run(check,win,execute){
         out.allRows=$('list-unstaged').children.length===2000;
         out.viewportBounded=recentVisibility.visibleCount>0&&recentVisibility.visibleCount<50&&clockAnimations().length<=recentVisibility.visibleCount*2;
         out.onlyVisibleAnimate=matchMedia('(prefers-reduced-motion: reduce)').matches||first.getAnimations({subtree:true}).length===2&&last.getAnimations({subtree:true}).length===0;
+        for(const row of pane.children)row.classList.add('stage-move-feedback');
+        out.stageFeedbackVisibleOnly=last.getAnimations({subtree:true}).length===0;
+        for(const row of pane.children)row.classList.remove('stage-move-feedback');
         out.diagnostic={observed:recentVisibility.size,visible:recentVisibility.visibleCount,animations:clockAnimations().length,first:first.getAnimations({subtree:true}).length,last:last.getAnimations({subtree:true}).length,scroll:pane.scrollTop,height:pane.clientHeight,hidden:document.hidden};
         const gaps=[];await new Promise(resolve=>{let before=performance.now(),start=before;const frame=time=>{gaps.push(time-before);before=time;if(time-start<600)requestAnimationFrame(frame);else resolve();};requestAnimationFrame(frame);});
         const sorted=gaps.filter(x=>x>0).sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)];
@@ -27,9 +30,11 @@ async function run(check,win,execute){
         out.smooth=sorted.length>=12&&median<40;
         pane.scrollTop=pane.scrollHeight;
         for(let i=0;i<20&&first.classList.contains('recent-visible');i++)await tick(25);
-        out.scrollDiagnostic={top:pane.scrollTop,firstTop:first.getBoundingClientRect().top,rootTop:pane.getBoundingClientRect().top,visible:recentVisibility.visibleCount,firstVisible:first.classList.contains('recent-visible')};
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        out.scrollDiagnostic={top:pane.scrollTop,firstTop:first.getBoundingClientRect().top,rootTop:pane.getBoundingClientRect().top,visible:recentVisibility.visibleCount,firstVisible:first.classList.contains('recent-visible'),animations:clockAnimations().length,firstAnimations:first.getAnimations({subtree:true}).map(x=>x.animationName||x.transitionProperty||'unknown')};
         out.scrolledOutStopped=!first.classList.contains('recent-visible')&&first.getAnimations({subtree:true}).length===0&&clockAnimations().length<=recentVisibility.visibleCount*2;
         pane.scrollTop=0;await tick(100);
+        out.scrolledBackRestarts=first.classList.contains('recent-visible')&&(matchMedia('(prefers-reduced-motion: reduce)').matches||first.getAnimations({subtree:true}).length===2);
         const stamp=stamps.get(files[0].path);stamps.set(files[0].path,Date.now());
         recency.invalidate([files[0].path]);await tick(100);
         out.refilterOnEdit=!changeRowIndex.has('u:'+files[0].path);
