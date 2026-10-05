@@ -26,6 +26,32 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.2
+
+<!-- short
+- Ordinary pushes skip unnecessary Git LFS commands.
+- Recent files: lightning, three clock ages, filters and visible-only animations.
+- Disk load is a warning, not an error.
+-->
+<!-- short-ru
+- Push без LFS больше не запускает лишние команды Git LFS.
+- Недавние: молния, три цвета часов, фильтры и анимации только видимых строк.
+- Нагрузка на диск показывается предупреждением, не ошибкой.
+-->
+<!-- ru
+- ⚡ **Push без лишней проверки LFS.** Наличие LFS-указателей проверяется по небольшим неизменяемым объектам Git. Неизменившиеся коммиты используют ограниченный кэш; без указателей отдельные команды Git LFS не запускаются. Исторические удалённые указатели и отправляемые теги не пропускаются; настоящая передача LFS сохраняет проверку безопасности и прогресс.
+- **Только действительно недавние файлы.** Молния действует первую минуту, белые часы — от 1 до 4 минут, жёлтые — от 4 до 7, красные — от 7 до 10. В недавнем списке нет файлов без действующего значка; через 10 минут файл плавно исчезает. Повторное изменение возвращает молнию. Проверяется настоящее время файла, а не момент обнаружения приложением.
+- **Удобный выбор недавних.** Небольшое меню предлагает только молнии, только часы или все недавние файлы. Есть возврат ко всем изменениям, клавиатурная навигация и сохранение выбранного фильтра. Добавление всего в индекс по-прежнему действует на все изменённые файлы.
+- ⚡ **Анимации только на экране.** Молния даёт короткую вспышку, стрелки часов движутся только у видимых строк. Один наблюдатель обслуживает список, скрытые и удалённые строки освобождаются; свёрнутое окно и другие разделы приостанавливают эффекты. Режим уменьшенного движения поддерживается; обновление метаданных не заставляет строки временно исчезать.
+- **Нагрузка на диск — предупреждение.** Сообщение выделяется оранжевым и сохраняет безопасную остановку операции; непроверенное влияние другого процесса не выдаётся за установленный факт.
+-->
+
+- ⚡ **Push without redundant LFS checks.** Small immutable Git objects determine whether LFS pointers exist. Unchanged commits use a bounded cache; no pointers means no separate Git LFS commands. Deleted historical pointers and pushed tags remain covered, with actual LFS transfer safety and progress intact.
+- **Only genuinely recent files.** Lightning covers the first minute; white clocks cover minutes 1–4, yellow 4–7, and red 7–10. The recent list excludes files without active markers and fades them out after ten minutes. Editing resets the lightning marker. Actual file timestamps are used, not discovery time.
+- **A useful recent-file menu.** Choose lightning only, clocks only or all recent files, or return to all changes. Keyboard navigation and saved filters are supported. Stage all still includes all changed files.
+- ⚡ **Visible-only animations.** Lightning flashes briefly and clock hands move only in visible rows. One observer serves the list; hidden and removed rows release their effects, while a hidden window or another view pauses them. Reduced motion is supported and metadata refresh does not temporarily remove known rows.
+- **Disk load is a warning.** The message uses orange warning styling and retains safe operation stopping, without claiming an unverified process is the cause.
+
 ## 0.39.1
 
 <!-- short

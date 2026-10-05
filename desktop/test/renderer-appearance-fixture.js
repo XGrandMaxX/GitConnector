@@ -7,7 +7,7 @@ const drive=String.raw`(async()=>{
     appCfg={...appCfg,recentFileIndicators:false,changeSort:'path',offlineMode:true,textScale:100,language:'en'};
     state.repo='D:/Projects/DemoGame';setView('changes');changeFilter='all';clearPicked();
     state.overview={locks:{},status:{staged:[{path:'staged.txt',code:'M'}],unstaged:[{path:'a/older.cs',code:'M'},{path:'z/newest.cs',code:'M'},{path:'b/middle.cs',code:'M'}],untracked:['copied.txt'],conflicted:[]}};
-    const stamps={'a/older.cs':base-400000,'z/newest.cs':base,'b/middle.cs':base-70000,'copied.txt':base-10000};
+    const stamps={'a/older.cs':base-900000,'z/newest.cs':base,'b/middle.cs':base-70000,'copied.txt':base-10000};
     invoke=async(channel,payload)=>{
       if(channel==='repo:fileTimes'){reads++;return{files:payload.paths.map(path=>({path,modifiedMs:path==='copied.txt'?base-900000:stamps[path],createdMs:path==='copied.txt'?base-10000:0}))};}
       if(channel==='app:setSettings'){patch=payload;return{...appCfg,...payload};}
@@ -21,13 +21,22 @@ const drive=String.raw`(async()=>{
     out.onlyUnstaged=!changeRowIndex.get('s:staged.txt').querySelector('.recent-badge')&&badge('a/older.cs').classList.contains('inactive');
     const original=row('z/newest.cs'),before=original.querySelector('.fname').getBoundingClientRect().x;
     Date.now=()=>clock;clock=base+60000;paintRecentFileIcons();out.phase60=badge('z/newest.cs').classList.contains('recent');
-    clock=base+180000;paintRecentFileIcons();out.phase180=badge('z/newest.cs').classList.contains('fading');
-    clock=base+360000;paintRecentFileIcons();out.expired=badge('z/newest.cs').classList.contains('inactive')&&badge('z/newest.cs').tabIndex===-1;
+    clock=base+240000;paintRecentFileIcons();out.phase240=badge('z/newest.cs').classList.contains('fading');
+    clock=base+420000;paintRecentFileIcons();out.phase420=badge('z/newest.cs').classList.contains('old');
+    clock=base+600000;paintRecentFileIcons();out.expired=badge('z/newest.cs').classList.contains('inactive')&&badge('z/newest.cs').tabIndex===-1;
     out.noAgingLayoutJump=original===row('z/newest.cs')&&before===original.querySelector('.fname').getBoundingClientRect().x;
     clock=base;paintRecentFileIcons();$('change-sort').click();await tick();
-    out.globalNewest=[...$('list-unstaged').querySelectorAll('li[data-path]')].map(x=>x.dataset.path).join('|')==='z/newest.cs|copied.txt|b/middle.cs|a/older.cs';
+    out.recentMenu=!$('recent-menu').classList.contains('hidden')&&$('recent-menu').querySelectorAll('[role="menuitemradio"]').length===3;
+    $('recent-menu').querySelector('[data-recent-filter="all"]').click();await tick();
+    out.globalNewest=[...$('list-unstaged').querySelectorAll('li[data-path]')].map(x=>x.dataset.path).join('|')==='z/newest.cs|copied.txt|b/middle.cs';
     out.flatPaths=row('z/newest.cs').querySelector('.fname').textContent==='z/newest.cs'&&$('list-unstaged').querySelectorAll('.folderrow').length===0;
     out.sortSaved=patch.changeSort==='recent';
+    selectRecentFilter('flash');out.onlyFlashes=$('list-unstaged').querySelectorAll('li[data-path]').length===2;
+    selectRecentFilter('clocks');out.onlyClocks=$('list-unstaged').querySelectorAll('li[data-path]').length===1&&$('list-unstaged').querySelector('li').dataset.path==='b/middle.cs';
+    selectRecentFilter('all');clock=base+600000;renderChanges();out.expiredListEmpty=$('list-unstaged').children.length===0&&!$('empty-unstaged').classList.contains('hidden');
+    stamps['z/newest.cs']=clock;recency.invalidate(['z/newest.cs']);await tick();
+    out.editResetsLightning=$('list-unstaged').children.length===1&&badge('z/newest.cs').classList.contains('fresh');
+    clock=base;stamps['z/newest.cs']=base;recency.invalidate(['z/newest.cs']);await tick();renderChanges();
     const pane=document.querySelector('.pane-left'),oldStyle=pane.getAttribute('style');out.headerFits=true;
     for(const language of ['en','ru','de','ja'])for(const width of [240,300,500]){
       applyLanguage(language);pane.style.cssText='width:'+width+'px;flex:0 0 '+width+'px';renderChanges();const head=$('h-unstaged').parentElement;
@@ -60,6 +69,7 @@ const drive=String.raw`(async()=>{
 async function run(check,win,execute){
   const out=await execute(drive);
   for(const [key,value]of Object.entries(out))check('appearance: '+key,value===true,JSON.stringify(value));
+  await require('./renderer-recent-performance-fixture').run(check,win,execute);
   const saved=await execute(`({scale:appCfg.textScale,lang:window.i18n.getLanguage(),theme:document.documentElement.dataset.theme})`);
   try{
     for(const percent of [15,100,200]){

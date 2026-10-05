@@ -9,12 +9,14 @@ check(api.language('bad')==='en'&&api.language('en')==='en'&&api.theme('pink')==
 for(const [query,locale,code] of [['French','en','fr'],['Français','en','fr'],['Francais','en','fr'],['француз','ru','fr'],['日本','en','ja'],['Қазақ','en','kk'],['zh-TW','en','zh-TW']])check(api.search(query,locale).some(x=>x.code===code),'search matches native, English, localized and accent-folded names');
 check(api.search('unmatched_language').length===0,'empty search is real');
 const now=1000000;
-for(const [age,phase] of [[0,'fresh'],[59999,'fresh'],[60000,'recent'],[179999,'recent'],[180000,'fading'],[359999,'fading'],[360000,''],[now,'']])check(api.phase(now-age,now)===phase,'exact age boundary');
+for(const [age,phase] of [[0,'fresh'],[59999,'fresh'],[60000,'recent'],[239999,'recent'],[240000,'fading'],[419999,'fading'],[420000,'old'],[599999,'old'],[600000,''],[now,'']])check(api.phase(now-age,now)===phase,'exact age boundary');
 check(api.phase(now+6000,now)===''&&api.phase(NaN,now)===''&&api.phase(0,now)==='','no fabricated or far-future recency');
 const meta={modifiedMs:1,createdMs:4};
 check(api.timestamp(meta)===1&&api.timestamp(meta,true)===4&&api.timestamp({modifiedMs:Infinity})===0,'copied additions use creation time but tracked files use modification time');
 const times=new Map([['a',{modifiedMs:100}],['z',{modifiedMs:300}],['b',{modifiedMs:100}],['c',{modifiedMs:1,createdMs:200}]]);
 check(['a','z','unknown','b','c'].map(p=>({path:p,untracked:p==='c'})).sort((a,b)=>api.newest(a,b,times)).map(x=>x.path).join(',')==='z,c,a,b,unknown','newest globally first; stable paths break ties; unknown last');
+const recentTimes=new Map([['new',{modifiedMs:now}],['clock',{modifiedMs:now-240000}],['old',{modifiedMs:now-600000}]]);
+for(const [name,kind,expected]of [['new','flash',true],['new','clocks',false],['clock','clocks',true],['clock','flash',false],['old','all',false],['unknown','all',false]])check(api.matchesRecent({path:name},recentTimes,kind,now)===expected,'recent filters exclude unknown and expired times');
 const sandbox={window:{uiLocales:locales},Intl};sandbox.window.window=sandbox.window;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/renderer/i18n.js'),'utf8'),sandbox);
 const i18n=sandbox.window.i18n;

@@ -180,6 +180,12 @@ Module._load = originalLoad;
   check(initialSettings.offlineMode === false, 'Team synchronization must be enabled by default');
   check(initialSettings.recentFileIndicators===false&&initialSettings.language==='en'&&initialSettings.textScale===100,
     'New appearance features must default to no metadata work, English and 100%');
+  window.showInactive();await new Promise(resolve=>setTimeout(resolve,100));
+  check(await window.webContents.executeJavaScript('recentWindowVisible===true'),
+    'Real visible window must resume viewport animation tracking');
+  window.hide();await new Promise(resolve=>setTimeout(resolve,100));
+  check(await window.webContents.executeJavaScript('recentWindowVisible===false&&recentVisibility.size===0'),
+    'Real hidden window must stop animation observers independently of browser throttling');
   const disabledTimes=await invoke('repo:fileTimes',{repo,paths:['script.cs']});
   check(disabledTimes.ok&&disabledTimes.data.enabled===false&&disabledTimes.data.files.length===0,
     'Disabled recency must not query file times through real IPC');

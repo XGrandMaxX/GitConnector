@@ -153,7 +153,8 @@
               <div class="pane pane-left">
                 <div class="stage-panes">
                   <div class="group" id="grp-unstaged">
-                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><div class="change-filter-tools"><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><button id="change-sort" class="change-sort hidden" type="button" aria-pressed="false" data-i18n-title="recent.sortPath" data-i18n-aria-label="recent.sortPath"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3v10m-2-2 2 2 2-2M8 3h6M8 7h4M8 11h2"/></svg></button></div><button id="btn-stage" class="hbtn">Stage all</button></div>
+                    <div class="group-head change-head"><span id="h-unstaged">Unstaged</span><div class="change-filter-tools"><div id="filters-unstaged" class="change-filters" role="group" data-i18n-label="filter.label"></div><span class="recent-picker"><button id="change-sort" class="change-sort hidden" type="button" aria-pressed="false" aria-expanded="false" aria-haspopup="menu" aria-controls="recent-menu" data-i18n-title="recent.sortPath" data-i18n-aria-label="recent.sortPath"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3v10m-2-2 2 2 2-2M8 3h6M8 7h4M8 11h2"/></svg></button></span></div><button id="btn-stage" class="hbtn">Stage all</button></div>
+                    <div id="recent-menu" class="recent-menu hidden" role="menu" data-i18n-aria-label="recent.menu"><div class="recent-menu-title" data-i18n="recent.menu">Recent files</div><button type="button" role="menuitemradio" aria-checked="false" data-recent-filter="flash"><span class="recent-menu-icon" aria-hidden="true">ϟ</span><span data-i18n="recent.onlyFlash">Lightning only</span><span class="recent-menu-check" aria-hidden="true">✓</span></button><button type="button" role="menuitemradio" aria-checked="false" data-recent-filter="clocks"><span class="recent-menu-icon" aria-hidden="true">◷</span><span data-i18n="recent.onlyClocks">Clocks only</span><span class="recent-menu-check" aria-hidden="true">✓</span></button><button type="button" role="menuitemradio" aria-checked="false" data-recent-filter="all"><span class="recent-menu-icon" aria-hidden="true">ϟ ◷</span><span data-i18n="recent.all">All recent</span><span class="recent-menu-check" aria-hidden="true">✓</span></button><button id="recent-path" type="button" role="menuitem" class="recent-menu-reset" data-i18n="recent.showAll">Back to all changes</button></div>
                     <div id="empty-unstaged" class="list-empty hidden" data-i18n="ui.noLocalChanges">No local changes.</div>
                     <ul class="filelist" id="list-unstaged"></ul>
                   </div>
@@ -785,7 +786,7 @@
                         <div id="scale-custom" class="scale-custom hidden"><div class="scale-value-row"><label for="text-scale-slider" data-i18n="scale.value">Interface scale</label><output id="text-scale-value" for="text-scale-slider">100%</output></div><input id="text-scale-slider" type="range" min="15" max="200" step="1" value="100" /><div class="scale-limits"><span>15%</span><button type="button" id="text-scale-reset" data-i18n="scale.reset">Reset to 100%</button><span>200%</span></div></div>
                       </div>
                     </div>
-                    <label class="settings-toggle-row"><span class="settings-toggle-copy"><b data-i18n="recent.setting">Recent file indicators</b><small data-i18n="recent.hint">Only in Unstaged: flash 0–60s, clock 1–3m, fading dot 3–6m; then hidden. Hover for the file time. No file contents are read.</small></span><span class="settings-switch"><input type="checkbox" id="set-recent-files" /><span aria-hidden="true"></span></span></label>
+                    <label class="settings-toggle-row"><span class="settings-toggle-copy"><b data-i18n="recent.setting">Recent file indicators</b><small data-i18n="recent.hint">Lightning for the first minute; white clocks 1–4m, yellow 4–7m, red 7–10m. After 10m files leave Recent. Editing resets the timer. Hover for the actual file time.</small></span><span class="settings-switch"><input type="checkbox" id="set-recent-files" /><span aria-hidden="true"></span></span></label>
                   </div>
                 </section>
 
@@ -1095,6 +1096,7 @@
     <script src="locales.js"></script>
     <script src="i18n.js"></script>
     <script src="recent-files.js"></script>
+    <script src="recent-visibility.js"></script>
     <script src="subject-search.js"></script>
     <script src="change-tools.js"></script>
     <script src="index-progress.js"></script>

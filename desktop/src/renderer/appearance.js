@@ -51,7 +51,12 @@
   function phase(at, now=Date.now()) {
     if (!Number.isFinite(at) || at <= 0 || at > now + 5000) return '';
     const age = Math.max(0,now-at);
-    return age < 60000 ? 'fresh' : age < 180000 ? 'recent' : age < 360000 ? 'fading' : '';
+    return age < 60000 ? 'fresh' : age < 240000 ? 'recent' : age < 420000 ? 'fading' : age < 600000 ? 'old' : '';
+  }
+  function recentFilter(value){return ['all','flash','clocks'].includes(value)?value:'all';}
+  function matchesRecent(file,times,kind='all',now=Date.now()){
+    const p=phase(timestamp(times.get(file.path),file.untracked===true),now);
+    return !!p&&(kind==='flash'?p==='fresh':kind==='clocks'?p!=='fresh':true);
   }
   function timestamp(meta, added=false) {
     if (!meta) return 0;
@@ -69,7 +74,7 @@
     let display;try{display=new Intl.DisplayNames([language(locale)],{type:'language'});}catch{}
     return languages.filter(x=>fold(`${x.name} ${x.english} ${x.code} ${display?.of(x.code)||''}`).includes(q));
   }
-  const api=Object.freeze({languages:Object.freeze(languages),scale,scaleTransition,language,theme,phase,timestamp,newest,search});
+  const api=Object.freeze({languages:Object.freeze(languages),scale,scaleTransition,language,theme,phase,timestamp,newest,search,recentFilter,matchesRecent});
   if (typeof module==='object'&&module.exports) module.exports=api;
   else window.appearance=api;
 })();

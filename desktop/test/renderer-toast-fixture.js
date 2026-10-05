@@ -72,6 +72,7 @@ const drive = String.raw`(async () => {
         const commitHit=document.elementFromPoint(cr.left+cr.width/2,cr.top+cr.height/2);
         result.diskWarningLeavesCommit=commitHit===commit || commit.contains(commitHit);
         result.diskWarningHonest=warning.querySelector('.toast-message').textContent===t('operation.diskBusy',{drive:'D:',command:'commit'});
+        result.diskWarningOrange=warning.classList.contains('warn')&&!warning.classList.contains('err');
         handleOperationState({operationId:987655,state:'progress',phase:'send',percent:99});
         result.lateEventsIgnored=operation.networkProgress.percent===41;
         const amendInfo=document.querySelector('[data-tip-danger="tip.amendDanger"]');

@@ -33,6 +33,7 @@ function defaults() {
     stageMoveHighlight: true,
     recentFileIndicators: false,
     changeSort: 'path',
+    recentFilter: 'all',
     // Whole-interface zoom; the settings dialog stays at a readable recovery size.
     textScale: 100,
     // Which colour scheme the code in a diff wears: 'jb' (JetBrains) or 'vs' (Visual Studio).
@@ -105,6 +106,7 @@ function normalize() {
   cache.language=appearance.language(cache.language);
   cache.recentFileIndicators=cache.recentFileIndicators===true;
   cache.changeSort=cache.recentFileIndicators&&cache.changeSort==='recent'?'recent':'path';
+  cache.recentFilter=appearance.recentFilter(cache.recentFilter);
 }
 
 function set(patch) {

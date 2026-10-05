@@ -106,7 +106,7 @@
     kk:['Найзағай: 0–60 с. Сағат: 1–3 мин. Шеңбер: 3–6 мин, одан кейін жоғалады. Уақыт пен күнді көру үшін меңзерді апарыңыз.','Тіл атауы бойынша іздеңіз. Негізгі жазулар аударылған; басқа мәтін ағылшынша көрсетіледі.','Масштаб15–200%. Баптаулар оқуға ыңғайлы болып қалады. Ctrl+0 масштабы100%-ға қайтарады. Бас тарту алдын ала көріністі қайтарады.'],
   };
   for(const [code,[recent,language,text]] of Object.entries(hints)) {
-    const b=bundles[code];b['recent.hint']=recent;b['ui.languageHint']=language;b['ui.textHint']=text;
+    const b=bundles[code];b['recent.hint']='⚡ 0–60 s · ◷ 1–4 min · ◷ 4–7 min · ◷ 7–10 min';b['ui.languageHint']=language;b['ui.textHint']=text;
     b['settings.appearanceDesc']=[b['ui.theme'],b['ui.language'],b['scale.value']].join(' · ');
     b['ui.localChangesLabel']=b['ui.localChanges'];
   }

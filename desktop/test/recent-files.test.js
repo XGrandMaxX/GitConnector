@@ -12,11 +12,11 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   check(updates.length===1&&updates[0]===true&&timers.size===1,'one repaint and one aging timer, not per-file intervals');
   function advance(ms){clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock){timers.delete(id);t.fn();}}
   advance(60000);check(updates.at(-1)===false&&timers.size===1,'first aging boundary only repaints icons');
-  advance(120000);check(timers.size===1,'second phase shares one timer');advance(180000);check(timers.size===0,'expired marks leave no ticking timer');
+  advance(180000);check(timers.size===1,'yellow phase shares one timer');advance(180000);check(timers.size===1,'red phase shares one timer');advance(179500);check(timers.size===1,'fade starts before expiration');advance(500);check(timers.size===0,'expired marks leave no ticking timer');
   clock=1000000;
   tracker.sync('demo',true,paths.slice(0,5));await tick();check(tracker.times.size===5&&calls.length===28,'staging prunes removed files without marking unchanged files fresh');
   tracker.sync('demo',true,paths.slice(0,6));await tick();check(tracker.times.get(paths[5]).modifiedMs===1000000,'unstaging does not manufacture a new edit time');
-  tracker.setActive(false);tracker.invalidate([paths[0]]);await tick();const paused=calls.length;check(timers.size===0&&!tracker.times.has(paths[0]),'hidden view pauses reads and timers');
+  tracker.setActive(false);tracker.invalidate([paths[0]]);await tick();const paused=calls.length;check(timers.size===0&&tracker.times.get(paths[0]).stale,'hidden view pauses reads and timers, retaining known timestamps');
   tracker.setActive(true);await tick();check(calls.length===paused+1,'returning to changes resumes missing metadata only');
   clock+=31000;const beforeRecheck=calls.length;tracker.sync('demo',true,paths.slice(0,6));await tick();check(calls.length===beforeRecheck+1&&tracker.times.get(paths[0]).modifiedMs===1000000,'ordinary refresh revalidates metadata when filesystem watching is unavailable');
   tracker.dispose();check(timers.size===0&&tracker.times.size===0,'unload releases timers and metadata');

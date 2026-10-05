@@ -209,6 +209,13 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  const visibilityWindow=win;
+  const publishVisibility=()=>{
+    if(!visibilityWindow.isDestroyed()&&!visibilityWindow.webContents.isDestroyed())visibilityWindow.webContents.send('app:visibility',
+      {visible:visibilityWindow.isVisible()&&!visibilityWindow.isMinimized()});
+  };
+  for(const event of ['show','hide','minimize','restore'])visibilityWindow.on(event,publishVisibility);
+  visibilityWindow.webContents.on('did-finish-load',publishVisibility);
   win.webContents.setZoomFactor(Math.max(25,appSettings.get().textScale)/100);
   trackRenderer(win.webContents);
   secureWindow(win.webContents, RENDERER_URL);

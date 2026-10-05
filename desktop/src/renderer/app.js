@@ -82,7 +82,7 @@ function handleOperationState(data = {}) {
   } else if (data.state === 'disk-busy' && /^[A-Z]:$/.test(data.drive || '') &&
       Number.isFinite(data.busyPercent) && data.busyPercent >= 85 && data.busyPercent <= 100 && !operation.diskToast) {
     const params = {drive:data.drive, command:operation.name};
-    operation.diskToast = toast(t('operation.diskBusy', params), 'err', {
+    operation.diskToast = toast(t('operation.diskBusy', params), 'warn', {
       messageKey:'operation.diskBusy', messageParams:params,
       actions:[{label:t('operation.stop', {command:operation.name}), labelKey:'operation.stop', labelParams:{command:operation.name},
         run:async () => {
@@ -788,16 +788,28 @@ function matchesIgnore(p, patterns) {
 let autoClaiming = false;
 
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
-let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, recentFileIndicators:false, changeSort:'path', installId: '', textScale: 100 };
+let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, recentFileIndicators:false, changeSort:'path', recentFilter:'all', installId: '', textScale: 100 };
 let settingsTextScale=100,settingsCustomScale=false,settingsLanguage='en';
 let languageMatches=[],languageIndex=0;
 const recency=window.recentFiles.create({
   fetchTimes:(repo,paths)=>invoke('repo:fileTimes',{repo,paths}),
   onUpdate:reorder=>{
     if(state.view!=='changes'||!appCfg.recentFileIndicators)return;
-    if(reorder&&appCfg.changeSort==='recent')renderChanges();else paintRecentFileIcons();
+    if(appCfg.changeSort==='recent')renderChanges();else paintRecentFileIcons();
   },
 });
+const recentVisibility=window.recentVisibility.create({root:$('list-unstaged'),onVisible:row=>paintRecentFileIcon(row,row._recentFile)});
+let recentWindowVisible=true;
+const removeRecentWindowVisibility=window.api.on('app:visibility',data=>{
+  recentWindowVisible=data?.visible===true;
+  recency.setActive(state.view==='changes'&&recentWindowVisible&&!document.hidden);
+  syncRecentVisibility();
+});
+function syncRecentVisibility(){
+  const active=appCfg.recentFileIndicators===true&&state.view==='changes'&&recentWindowVisible&&!document.hidden;
+  if(!active){recentVisibility.sync([],false);return;}
+  recentVisibility.sync([...changeRowIndex.entries()].filter(([key,row])=>key.startsWith('u:')&&row.querySelector('.recent-badge')).map(([,row])=>row),true);
+}
 let appSettingsReady = Promise.resolve();
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', window.appearance.theme(theme));
@@ -1411,6 +1423,7 @@ function resetToEmpty() {
   state.treeFile = null;
   state.treeOpen.clear();
   changeRowIndex.clear();
+  recentVisibility.sync([],false);
   previousChangeRows = null;
   clearTimeout(dirClickTimer);
   dirClickTimer = null;
@@ -1927,7 +1940,8 @@ function setView(view) {
   const wasRadar = state.view === 'radar';
   const isRadar = view === 'radar';
   state.view = view;
-  recency.setActive(view==='changes');
+  recency.setActive(view==='changes'&&recentWindowVisible&&!document.hidden);
+  syncRecentVisibility();closeRecentMenu();
   for (const it of document.querySelectorAll('.nav-item')) it.classList.toggle('active', it.dataset.view === view);
   $('btn-radar').classList.toggle('active', isRadar);
   for (const v of document.querySelectorAll('.view')) v.classList.add('hidden');
@@ -4032,18 +4046,20 @@ function paintChangeRowIndent(row, depth, nested) {
 }
 
 const RECENCY_ICONS={
-  fresh:'<path d="M9 1 3 9h4l-1 6 7-9H9z"/>',
-  recent:'<circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/>',
-  fading:'<circle cx="8" cy="8" r="3"/><path d="M8 1v1m7 6h-1M8 15v-1M1 8h1"/>',
+  fresh:'<g class="bolt-spark"><path d="M2 2 3 3m10-1-1 1M1 12l2-1m11 2-2-1"/></g><path class="bolt" d="M9 1 3 9h4l-1 6 7-9H9z"/>',
 };
-const RECENCY_LABELS={fresh:'recent.fresh',recent:'recent.recent',fading:'recent.fading'};
+const RECENCY_CLOCK='<circle class="clock-face" cx="8" cy="8" r="6"/><path class="clock-hour" d="M8 8h3"/><path class="clock-minute" d="M8 8V3.5"/>';
+const RECENCY_LABELS={fresh:'recent.fresh',recent:'recent.recent',fading:'recent.fading',old:'recent.old'};
 function paintRecentFileIcon(row,file) {
   const badge=row.querySelector('.recent-badge');if(!badge)return;
   const at=window.appearance.timestamp(recency.times.get(file.path),file.untracked===true);
   const phase=window.appearance.phase(at),lang=window.i18n.getLanguage();
+  row.classList.toggle('recent-expiring',appCfg.changeSort==='recent'&&recentVisibility.isVisible(row)&&phase==='old'&&Date.now()-at>=599500);
+  if(phase==='fresh'&&recentVisibility.isVisible(row)&&row._recentFlashAt!==at){row._recentFlashAt=at;row.classList.add('recent-flash');}
+  if(phase!=='fresh')row.classList.remove('recent-flash');
   const signature=`${at}:${phase}:${lang}`;if(badge.dataset.signature===signature)return;
   badge.dataset.signature=signature;badge.className='recent-badge '+(phase||'inactive');
-  badge.innerHTML=phase?`<svg viewBox="0 0 16 16" aria-hidden="true">${RECENCY_ICONS[phase]}</svg>`:'';
+  badge.innerHTML=phase?`<svg viewBox="0 0 16 16" aria-hidden="true">${phase==='fresh'?RECENCY_ICONS.fresh:RECENCY_CLOCK}</svg>`:'';
   badge.tabIndex=phase?0:-1;
   if(!phase){badge.removeAttribute('title');badge.removeAttribute('aria-label');badge.setAttribute('aria-hidden','true');return;}
   badge.removeAttribute('aria-hidden');
@@ -4054,6 +4070,13 @@ function paintRecentFileIcon(row,file) {
 function paintRecentFileIcons() {
   if(!appCfg.recentFileIndicators)return;
   for(const [key,row] of changeRowIndex)if(key.startsWith('u:'))paintRecentFileIcon(row,row._recentFile);
+  syncRecentVisibility();
+}
+function closeRecentMenu(){ $('recent-menu').classList.add('hidden');$('change-sort').setAttribute('aria-expanded','false'); }
+function selectRecentFilter(kind){
+  appCfg.changeSort=kind==='path'?'path':'recent';appCfg.recentFilter=window.appearance.recentFilter(kind);
+  closeRecentMenu();clearPicked();renderChanges();
+  invoke('app:setSettings',{changeSort:appCfg.changeSort,recentFilter:appCfg.recentFilter}).catch(()=>{});
 }
 function paintChangeSort() {
   const button=$('change-sort');if(!button)return;
@@ -4062,6 +4085,7 @@ function paintChangeSort() {
   const key=newest?'recent.sortRecent':'recent.sortPath';
   button.setAttribute('aria-pressed',String(newest));button.title=t(key);button.setAttribute('aria-label',t(key));
   button.dataset.i18nTitle=key;button.dataset.i18nAriaLabel=key;
+  for(const item of $('recent-menu').querySelectorAll('[data-recent-filter]'))item.setAttribute('aria-checked',String(newest&&item.dataset.recentFilter===window.appearance.recentFilter(appCfg.recentFilter)));
 }
 function fileRow(f, staged, depth = 0, nested = false, flat = false) {
   const code = typeof f === 'string' ? '?' : f.code;
@@ -4470,8 +4494,9 @@ function renderChanges() {
     ...status.untracked.map((p) => ({ path: p, code: 'A', untracked: true })),
   ];
   const visibleStaged = status.staged.filter(f => window.changeTools.matches(f, changeFilter));
-  const visibleChanged = changed.filter(f => window.changeTools.matches(f, changeFilter));
+  const recentMode=appCfg.recentFileIndicators&&appCfg.changeSort==='recent';
   recency.sync(state.repo,appCfg.recentFileIndicators===true,changed);
+  const visibleChanged = changed.filter(f => window.changeTools.matches(f, changeFilter)&&(!recentMode||window.appearance.matchesRecent(f,recency.times,appCfg.recentFilter)));
   paintChangeSort();
   try {
     renderChangeTree(stagedTree, visibleStaged.map(asItem), true);
@@ -4485,10 +4510,11 @@ function renderChanges() {
   // attached so Stage, Unstage and polling cannot invalidate Chromium's viewport.
   reconcileChangeRows(stagedList, stagedTree);
   reconcileChangeRows(unstaged, unstagedTree);
+  syncRecentVisibility();
   // Both sections always visible, with live counts.
   const count = (visible, total) => changeFilter === 'all' ? total : `${visible}/${total}`;
   $('h-staged').textContent = `${t('ui.staged')} (${count(visibleStaged.length, status.staged.length)})`;
-  $('h-unstaged').textContent = `${t('ui.unstaged')} (${count(visibleChanged.length, changed.length)})`;
+  $('h-unstaged').textContent = `${t('ui.unstaged')} (${recentMode?`${visibleChanged.length}/${changed.length}`:count(visibleChanged.length, changed.length)})`;
   // Header buttons always act on the full list; selected-file actions live in the menu.
   paintChangeActionLabels();
   indexOperationProgress.sync(state.repo, [...activeOperations.values()], busyCount > 0);
@@ -4508,7 +4534,7 @@ function renderChanges() {
   }
   if (emptyU) {
     emptyU.classList.toggle('hidden', visibleChanged.length > 0);
-    emptyU.textContent = t(changed.length && changeFilter !== 'all' ? 'filter.empty' : 'ui.noLocalChanges');
+    emptyU.textContent = t(recentMode?'recent.empty':changed.length && changeFilter !== 'all' ? 'filter.empty' : 'ui.noLocalChanges');
   }
   paintPendingStageMoveHighlights();
   // Preserve both axes if replacement heights/font rounding clamped a viewport.
@@ -10839,9 +10865,31 @@ function wire() {
   $('text-scale-slider').oninput=()=>{settingsCustomScale=true;applyTextScale($('text-scale-slider').value);};
   $('text-scale-reset').onclick=()=>applyTextScale(100);
   $('change-sort').onclick=()=>{
-    appCfg.changeSort=appCfg.changeSort==='recent'?'path':'recent';renderChanges();
-    invoke('app:setSettings',{changeSort:appCfg.changeSort}).catch(()=>{});
+    const menu=$('recent-menu'),open=menu.classList.contains('hidden');menu.classList.toggle('hidden',!open);
+    $('change-sort').setAttribute('aria-expanded',String(open));
+    if(open){
+      const r=$('change-sort').getBoundingClientRect();
+      menu.style.left=Math.max(8,Math.min(innerWidth-menu.offsetWidth-8,r.right-menu.offsetWidth))+'px';
+      menu.style.top=Math.max(8,Math.min(innerHeight-menu.offsetHeight-8,r.bottom+6))+'px';
+      (menu.querySelector('[aria-checked="true"]')||menu.querySelector('button')).focus();
+    }
   };
+  document.body.appendChild($('recent-menu'));
+  for(const button of $('recent-menu').querySelectorAll('[data-recent-filter]'))button.onclick=()=>selectRecentFilter(button.dataset.recentFilter);
+  $('recent-path').onclick=()=>selectRecentFilter('path');
+  $('recent-menu').onkeydown=event=>{
+    if(event.key==='Escape'){event.preventDefault();closeRecentMenu();$('change-sort').focus();}
+    else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+      event.preventDefault();const buttons=[...$('recent-menu').querySelectorAll('button')],i=buttons.indexOf(document.activeElement);
+      buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(i+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
+    }
+  };
+  document.addEventListener('pointerdown',event=>{if(!event.target.closest('.recent-picker,#recent-menu'))closeRecentMenu();});
+  window.addEventListener('resize',closeRecentMenu);
+  $('list-unstaged').addEventListener('animationend',event=>{
+    if(event.animationName==='recent-lightning-flash')event.target.closest('li')?.classList.remove('recent-flash');
+  });
+  document.addEventListener('visibilitychange',()=>{recency.setActive(state.view==='changes'&&recentWindowVisible&&!document.hidden);syncRecentVisibility();});
   for (const b of document.querySelectorAll('#channel-seg button')) {
     b.onclick = () => {
       for (const x of document.querySelectorAll('#channel-seg button')) x.classList.remove('active');
@@ -10870,7 +10918,7 @@ function wire() {
       if($('settings-modal').classList.contains('hidden')){appCfg.textScale=100;invoke('app:setSettings',{textScale:100}).catch(()=>{});}
     } else if(event.key===','){event.preventDefault();showSettingsPage('appearance');openSettings();}
   });
-  window.addEventListener('unload',()=>recency.dispose(),{once:true});
+  window.addEventListener('unload',()=>{removeRecentWindowVisibility();recency.dispose();recentVisibility.dispose();},{once:true});
   // The single "Enable" button is gone: each agent connects from its own row, drawn by
   // renderSetupAgents() when the gate is shown.
   $('policy-select').onchange = setPolicy;
