@@ -13,21 +13,30 @@ const MAX_METADATA = 32 * 1024 * 1024;
 const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 function failure(code, stderr) { return {ok:false, code, stderr}; }
-function containsLfsPointerBatch(data){
+function lfsPointerIds(data){
   // Batch headers delimit small blobs. Validate the complete body, so a README
   // that quotes a pointer header does not create a false LFS upload phase.
-  const bodies=data.split(/(?:^|\n)[a-f0-9]{40}(?:[a-f0-9]{24})? blob \d+\n/);
+  const bytes=Buffer.isBuffer(data)?data:Buffer.from(data,'utf8'),bodies=[];
+  for(let offset=0;offset<bytes.length;){
+    const end=bytes.indexOf(10,offset);
+    const header=end<0?null:/^(?:[a-f0-9]{40}|[a-f0-9]{64}) blob ([0-9]+)$/.exec(bytes.subarray(offset,end).toString('ascii'));
+    const size=header?Number(header[1]):NaN,start=end+1,stop=start+size;
+    if(!Number.isSafeInteger(size)||size<0||size>=1024||stop>=bytes.length||bytes[stop]!==10)throw Error('LFS_INSPECTION_FAILED');
+    bodies.push(bytes.subarray(start,stop).toString('utf8'));offset=stop+1;
+  }
   const extension='(?:ext-[0-9]-\\w[^ \\n]* sha256:[a-f0-9]{64}\\n|\\n)*';
-  const pointer=new RegExp('^'+extension+'version (?:https://git-lfs\\.github\\.com/spec/v1|https://hawser\\.github\\.com/spec/v1|http://git-media\\.io/v/2)\\n'+extension+'oid sha256:[a-f0-9]{64}\\n'+extension+'size [+-]?[0-9]+\\n*$');
-  return bodies.some(body=>pointer.test(body.replace(/\r\n/g,'\n').trim()));
+  const pointer=new RegExp('^'+extension+'version (?:https://git-lfs\\.github\\.com/spec/v1|https://hawser\\.github\\.com/spec/v1|http://git-media\\.io/v/2)\\n'+extension+'oid sha256:([a-f0-9]{64})\\n'+extension+'size ([+-]?[0-9]+)\\n*$');
+  return [...new Set(bodies.map(body=>pointer.exec(body.replace(/\r\n/g,'\n').trim())).filter(match=>match&&Number(match[2])>0).map(match=>match[1]))];
 }
+function containsLfsPointerBatch(data){return lfsPointerIds(data).length>0;}
 function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit = LIMIT}) {
   const plans = new Map();
   const pointerPresence = new Map();
+  let cachedPointers=0;
   async function git(repo, args, opts = {}) {
     const r = await runGit(repo, args, {maxBuffer:MAX_METADATA, env:{GIT_OPTIONAL_LOCKS:'0'}, ...opts});
     if (!r.ok) {const e = new Error(r.stderr || 'Git LFS preparation failed'); e.result = r; throw e;}
-    return r.stdout.trim();
+    return opts.rawOutput?r.stdout:r.stdout.trim();
   }
   async function scan(repo, head, excluded) {
     const ids = await git(repo, ['rev-list','--objects','--no-object-names','--stdin'],
@@ -42,21 +51,27 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
     }
     return blobs;
   }
-  async function refs(repo, opts) {
-    for (const name of [opts.branch, opts.remoteBranch]) await git(repo, ['check-ref-format','refs/heads/'+name]);
-    const remote = String(opts.remote || 'origin');
+  async function remoteSnapshot(repo, remoteName) {
+    const remote = String(remoteName || 'origin');
     if (!remote || /^-|[\x00-\x20]/.test(remote)) throw new Error('Invalid push remote');
     const urls=(await git(repo,['remote','get-url','--push','--all',remote])).split('\n');
     if (urls.length !== 1) throw new Error('Large-file preparation requires one push destination');
-    const head = await git(repo,['rev-parse','--verify','refs/heads/'+opts.branch]);
     const raw = await git(repo,['ls-remote','--heads','--tags','--',urls[0]],{interactive:true});
     const advertised=raw.split('\n').filter(Boolean).map(x=>x.split(/\s+/));
     if (advertised.length > 4096 || advertised.some(x=>!oidPattern.test(x[0]) || !/^refs\/(heads|tags)\//.test(x[1]))) throw new Error('Remote reference inspection exceeds its safe budget');
-    const target=advertised.find(x=>x[1]==='refs/heads/'+opts.remoteBranch)?.[0] || null;
     const candidates=[...new Set(advertised.map(x=>x[0]))];
     const present=candidates.length ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype)'],{input:candidates.join('\n')+'\n'}) : '';
+    const rows=present?present.split('\n'):[];
+    if(rows.length!==candidates.length||rows.some((row,i)=>!row.startsWith(candidates[i]+' ')||!/(?: missing| commit| tag| blob| tree)$/.test(row)))throw Error('LFS_INSPECTION_FAILED');
     const excluded=present.split('\n').filter(x=>/ (?:commit|tag)$/.test(x)).map(x=>x.split(' ')[0]);
-    return {head,target,excluded,remote,url:urls[0]};
+    return {advertised,excluded,remote,url:urls[0]};
+  }
+  async function refs(repo, opts) {
+    for (const name of [opts.branch, opts.remoteBranch]) await git(repo, ['check-ref-format','refs/heads/'+name]);
+    const head=await git(repo,['rev-parse','--verify','refs/heads/'+opts.branch]);
+    const snapshot=await remoteSnapshot(repo,opts.remote);
+    const target=snapshot.advertised.find(x=>x[1]==='refs/heads/'+opts.remoteBranch)?.[0] || null;
+    return {...snapshot,head,target};
   }
   async function inspect(repo, opts, owner) {
     try {
@@ -90,56 +105,59 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
     try {
       // Explicit upload also works with repositories that use a custom pre-push hook;
       // that hook is preserved and will still execute during the ordinary Git push.
-      // Include historical pointers even if the file was deleted from the tip.
-      // --all is scoped to this explicit branch, never all repository refs/backups.
+      // Include every outgoing ancestor, including pointers deleted from the tip.
+      // Only the selected server's advertised objects can be excluded, not stale
+      // tracking refs, another remote or private migration/recovery branches.
       const ref=opts.branch ? 'refs/heads/'+opts.branch : 'HEAD';
       const tagRefs=opts.tags ? (await git(repo,['for-each-ref','--format=%(refname)','refs/tags'])).split('\n').filter(Boolean) : [];
       if(tagRefs.length>256)throw new Error('LFS_TOO_MANY_REFS');
       const refs=[ref,...tagRefs];
-      // Inspect immutable Git objects, not `git lfs ls-files --deleted` on every
-      // Push. All ancestors/tags are included, even pointers deleted from the tip.
       const heads=await git(repo,['rev-parse','--verify',ref]);
       const tags=tagRefs.length ? await git(repo,['for-each-ref','--format=%(objectname)','refs/tags']) : '';
       const immutable=[heads,...tags.split('\n').filter(Boolean)];
       if(immutable.length>257||immutable.some(x=>!oidPattern.test(x)))throw Error('LFS_TOO_MANY_REFS');
-      const key=path.resolve(repo)+'\0'+heads+'\0'+tags;
-      let hasFiles=pointerPresence.get(key);
-      if(hasFiles===undefined){
-        // A proven pointer-free history can be excluded from the next scan. New
-        // commits inspect only new objects, not the same entire project again.
-        const excluded=new Set(),prefix=path.resolve(repo)+'\0';
-        for(const [proof,present]of pointerPresence)if(present===false&&proof.startsWith(prefix)){
-          const [,head,knownTags]=proof.split('\0');
-          for(const oid of [head,...knownTags.split('\n').filter(Boolean)])if(excluded.size<512)excluded.add(oid);
-        }
+      const snapshot=await remoteSnapshot(repo,opts.remote);
+      const proof={source:heads,url:snapshot.url,tags:opts.tags?tags.split('\n').filter(Boolean).map((oid,i)=>oid+' '+tagRefs[i]).join('\n'):null};
+      const key=path.resolve(repo)+'\0'+heads+'\0'+tags+'\0'+digest(Buffer.from(snapshot.url+'\0'+snapshot.excluded.slice().sort().join('\n')));
+      let pointers=pointerPresence.get(key);
+      if(pointers===undefined){
         const ids=await git(repo,['rev-list','--objects','--no-object-names','--filter=blob:limit=1024','--stdin'],
-          {input:immutable.join('\n')+'\n'+[...excluded].map(x=>'^'+x).join('\n')+'\n'});
+          {input:immutable.join('\n')+'\n'+snapshot.excluded.map(x=>'^'+x).join('\n')+'\n'});
         if(ids.split('\n').filter(Boolean).some(x=>!oidPattern.test(x)))throw Error('LFS_POINTER_SCAN_BUDGET');
         if(ids.length>16*1024*1024){
           // Unusually large cold histories keep the existing LFS safety path,
           // rather than preventing an otherwise valid ordinary Push.
-          hasFiles=false;
-          for(const selected of refs)if(await git(repo,['lfs','ls-files','--deleted',selected])){hasFiles=true;break;}
+          pointers=[];
+          for(const selected of refs)if(await git(repo,['lfs','ls-files','--deleted',selected])){pointers=null;break;}
         }else{
           const sizes=ids ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)'],{input:ids+'\n'}) : '';
-          if(sizes.split('\n').filter(Boolean).some(x=>!/^[a-f0-9]+ (?:blob|tree|commit|tag) \d+$/.test(x)))throw Error('LFS_INSPECTION_FAILED');
+          const objects=ids?ids.split('\n'):[],rows=sizes?sizes.split('\n'):[];
+          if(rows.length!==objects.length||rows.some((x,i)=>!x.startsWith(objects[i]+' ')||!/^[a-f0-9]+ (?:blob|tree|commit|tag) \d+$/.test(x)))throw Error('LFS_INSPECTION_FAILED');
           const blobs=sizes.split('\n').map(x=>/^([a-f0-9]+) blob (\d+)$/.exec(x)).filter(x=>x&&Number(x[2])<1024).map(x=>x[1]);
-          hasFiles=false;
+          const wanted=new Set();
           // Bounded batches: never read large asset contents or build a huge dump.
           for(let i=0;i<blobs.length;i+=512){
-            const data=await git(repo,['cat-file','--batch'],{input:blobs.slice(i,i+512).join('\n')+'\n'});
+            const data=await git(repo,['cat-file','--batch'],{input:blobs.slice(i,i+512).join('\n')+'\n',rawOutput:true,maxBuffer:1024*1024});
             // Noncanonical whitespace/extensions and legacy v1 aliases are covered.
-            if(containsLfsPointerBatch(data)){hasFiles=true;break;}
+            for(const oid of lfsPointerIds(data))wanted.add(oid);
           }
+          pointers=[...wanted];
         }
-        pointerPresence.set(key,hasFiles);
-        while(pointerPresence.size>128)pointerPresence.delete(pointerPresence.keys().next().value);
+        if((pointers?.length||0)<=32768){
+          pointerPresence.set(key,pointers);cachedPointers+=pointers?.length||0;
+          while(pointerPresence.size>128||cachedPointers>32768){const oldest=pointerPresence.keys().next().value;cachedPointers-=pointerPresence.get(oldest)?.length||0;pointerPresence.delete(oldest);}
+        }
       }
-      if (!hasFiles) return {ok:true,lfsSkipped:true};
+      if (pointers?.length===0) return {ok:true,lfsSkipped:true,pushProof:proof};
       await noCustomEndpoint(repo,opts.remote || 'origin');
+      if(await git(repo,['remote','get-url','--push','--all',snapshot.remote])!==snapshot.url)throw Error('LFS_PLAN_CHANGED');
       const common=path.resolve(repo,await git(repo,['rev-parse','--git-common-dir']));
-      return await withLfsProgress(common,'lfsUpload',env => runGit(repo,['-c','lfs.allowincompletepush=false','lfs','push','--all','--stdin',opts.remote || 'origin'],
-        {input:refs.join('\n')+'\n',env,interactive:true,timeoutMs:300000}));
+      // Send only the immutable payload IDs already inspected. Native LFS still
+      // checks server availability and reports real bytes, without a second walk
+      // of every historical commit. Exceptional budget fallback keeps --all.
+      const result=await withLfsProgress(common,'lfsUpload',env => runGit(repo,['-c','lfs.allowincompletepush=false','lfs','push',pointers?'--object-id':'--all','--stdin',snapshot.remote],
+        {input:(pointers||refs).join('\n')+'\n',env,interactive:true,timeoutMs:300000}));
+      return result.ok?{...result,pushProof:proof}:result;
     } catch(e) {return e.result || failure(e.message==='LFS_CUSTOM_ENDPOINT'?'LFS_CUSTOM_ENDPOINT':'LFS_UPLOAD_FAILED',e.message);}
   }
   async function prepare(repo, token, owner) {
@@ -298,4 +316,4 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
   }
   return {inspect,prepare,upload,scan};
 }
-module.exports={createLargeFiles,LIMIT,containsLfsPointerBatch};
+module.exports={createLargeFiles,LIMIT,containsLfsPointerBatch,lfsPointerIds};

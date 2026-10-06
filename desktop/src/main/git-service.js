@@ -250,7 +250,7 @@ async function withRepoWriteBarrier(repo, work) {
 
 function runGit(repo, args, {
   timeoutMs, readOnly = false, interactive = false, env: envOverride = null,
-  input = null, inputFile = null, progressPhase = null, signal = null, maxBuffer = 128 * 1024 * 1024,
+  input = null, inputFile = null, progressPhase = null, signal = null, maxBuffer = 128 * 1024 * 1024, rawOutput = false,
 } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
@@ -299,7 +299,7 @@ function runGit(repo, args, {
       'git',
       ['-c', 'protocol.ext.allow=never', ...progressArgs],
       {
-        cwd: repo, env,
+        cwd: repo, env, encoding:rawOutput?'buffer':'utf8',
         // Large previews opt into a much smaller cap. Applying the cap in execFile means
         // Chromium never receives (and Node never retains) a 100 MB Unity text diff merely
         // to throw it away after measuring it.
@@ -325,7 +325,7 @@ function runGit(repo, args, {
         resolve({
           ok: !err && !reason && !inputError,
           code: reason ? 1 : err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
-          stdout: (stdout || '').replace(/\s+$/, ''),
+          stdout: rawOutput?(stdout||Buffer.alloc(0)):(stdout || '').replace(/\s+$/, ''),
           ...failure,
           tooLarge,
           timedOut: reason === 'timeout',
@@ -3131,6 +3131,9 @@ async function push(repo, opts = {}) {
   const remote = opts.remote || 'origin';
   const urls = (await out(repo, ['remote','get-url','--push','--all',remote])).split('\n').filter(Boolean);
   const expectedTags = opts.tags ? await out(repo, ['for-each-ref','--format=%(objectname) %(refname)','refs/tags']) : '';
+  if(opts.lfsProof&&(source!==opts.lfsProof.source||urls.length!==1||urls[0]!==opts.lfsProof.url||
+      (opts.lfsProof.tags!==null&&expectedTags!==opts.lfsProof.tags)))
+    return {ok:false,code:'LFS_PLAN_CHANGED',stderr:'LFS_PLAN_CHANGED'};
   if (!destination || urls.length !== 1 || expectedTags.length > 1024*1024)
     return {ok:false,code:'PUSH_UNCONFIRMED',stderr:'Cannot identify a single push destination for server verification.'};
   // Started by a click, so a credential window is help rather than a hang.

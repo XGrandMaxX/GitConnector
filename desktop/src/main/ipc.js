@@ -656,7 +656,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     if (!lfs.ok) return {...lfs, lfsFailed:true};
     if (source !== await gitSvc.out(repo, ['rev-parse','--verify',branch ? 'refs/heads/'+branch : 'HEAD']))
       return {ok:false,code:'LFS_PLAN_CHANGED',stderr:'LFS_PLAN_CHANGED'};
-    const r = await gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource });
+    const r = await gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource, lfsProof:lfs.pushProof });
     // Success proves access. A push-only 403 can be branch protection rather than loss of
     // repository access, so failures are left for Fetch/Sync to classify.
     if (r && r.ok) repoAccess.grant(repo);

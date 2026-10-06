@@ -26,6 +26,26 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.3
+
+<!-- short
+- Small pushes inspect only objects missing from the selected server.
+- LFS uploads use exact payload IDs, without scanning all history again.
+-->
+<!-- short-ru
+- Push проверяет только объекты, которых ещё нет на выбранном сервере.
+- LFS отправляет конкретные данные без повторного обхода всей истории.
+-->
+<!-- ru
+- ⚡ **Быстрый Push небольших изменений.** Опубликованная история исключается по актуальному ответу именно выбранного сервера. Даже после перезапуска приложения наличие старых LFS-файлов больше не заставляет заново проверять весь проект. Устаревшие локальные ссылки, другой сервер и резервные ветки не считаются доказательством публикации.
+- ⚡ **LFS без второго обхода истории.** Проверяются все непубликовавшиеся коммиты и выбранные теги, включая указатели на уже удалённые файлы. Передаются конкретные неизменяемые данные с настоящим прогрессом; если новых LFS-данных нет, отдельная отправка LFS не запускается. Объём кэша ограничен.
+- **Безопасность ускоренного Push.** Изменение ветки, тегов или адреса отправки после проверки требует новой проверки. Подтверждение конечного коммита на сервере, защита адреса LFS и пользовательские Git-хуки сохранены. Время ожидания сети по-прежнему учитывается честно.
+-->
+
+- ⚡ **Faster small pushes.** Already published history is excluded using a current response from the selected server. Existing historical LFS files no longer trigger another complete project scan, even after restarting the application. Stale tracking refs, other servers and recovery branches are not publication evidence.
+- ⚡ **LFS without a second history walk.** All outgoing commits and selected tags are checked, including pointers deleted from the current tree. Exact immutable payload IDs are uploaded with real progress; no new LFS payloads means no separate LFS upload. Cache size is bounded.
+- **Safe accelerated Push.** Branch, tag or destination changes after inspection require rechecking. Final server-tip verification, LFS endpoint protection and user Git hooks remain enabled. Network waiting time is still reported honestly.
+
 ## 0.39.2
 
 <!-- short

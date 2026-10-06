@@ -49,7 +49,12 @@ async function main(){
   const uploadRepo=init('upload');const body=Buffer.alloc(8*1024*1024,23);
   const oid=crypto.createHash('sha256').update(body).digest('hex');let uploaded=false,server;
   server=http.createServer((request,response)=>{
-    if(request.url.endsWith('/objects/batch')) {
+    if(request.url.startsWith('/demo.git/info/refs')) {
+      // Advertise an empty Git server; the LFS fixture still transfers real bytes.
+      request.resume();response.setHeader('Content-Type','text/plain');response.end('');
+    } else if(request.url==='/demo.git/HEAD') {
+      request.resume();response.setHeader('Content-Type','text/plain');response.end('ref: refs/heads/main\n');
+    } else if(request.url.endsWith('/objects/batch')) {
       request.resume();request.on('end',()=>{
         response.setHeader('Content-Type','application/vnd.git-lfs+json');
         response.end(JSON.stringify({transfer:'basic',objects:[{oid,size:body.length,actions:{upload:{href:`http://127.0.0.1:${server.address().port}/object`}}}]}));

@@ -11,7 +11,7 @@ let checks=0;
 function check(value,message){assert(value,message);checks++;}
 function runGit(cwd,args,opts={}){return new Promise(resolve=>{
   const child=execFile('git',['-c','protocol.ext.allow=never',...args],{cwd,windowsHide:true,maxBuffer:opts.maxBuffer||8*1024*1024,
-    timeout:opts.timeoutMs||30000,encoding:'utf8',env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_GLOBAL:path.join(temp,'empty-config'),...opts.env}},
+    timeout:opts.timeoutMs||30000,encoding:opts.rawOutput?'buffer':'utf8',env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_GLOBAL:path.join(temp,'empty-config'),...opts.env}},
     (e,stdout,stderr)=>resolve({ok:!e,code:e?.code||0,stdout,stderr}));
   child.stdin.on('error',()=>{});
   if(opts.inputFile)fs.createReadStream(opts.inputFile).pipe(child.stdin);
@@ -101,6 +101,9 @@ async function main(){
   check(await originalHash(big)===beforeHash,'large worktree content unchanged');
   check((await full.upload(repo,opts)).ok,'real large object upload');await git(repo,['push','origin','main']);
   await git(clone,['pull','--ff-only']);check(await originalHash(path.join(clone,'large.bin'))===beforeHash,'over-100-MiB round trip verified');
+  // A published pointer needs no upload. Endpoint protection is exercised with
+  // a genuinely new LFS payload, not by forcing a historical rescan every Push.
+  fs.appendFileSync(big,Buffer.from([17]));await git(repo,['add','large.bin']);await git(repo,['commit','-m','New LFS payload']);
   await git(repo,['config','lfs.url','https://example.invalid/unverified']);
   check((await full.upload(repo,opts)).code==='LFS_CUSTOM_ENDPOINT','unverified endpoint never receives assets');
   await git(repo,['config','--unset','lfs.url']);
