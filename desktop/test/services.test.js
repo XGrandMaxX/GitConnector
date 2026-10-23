@@ -1456,6 +1456,7 @@ async function main() {
   // the engine has to say so, or the caller offers them again forever.
   // A hand-edited .cs must publish LINE RANGES (not a whole-file lock, and not nothing).
   write(path.join(repo, 'src', 'Player.cs'), 'class Player {\n  int hp = 1;\n  void A() {}\n}\n');
+  write(path.join(repo, 'src', 'Scene2.asset'), 'demo: new local asset\n');
   const conv = LockService.autoClaimChanges(repo, ['src/Player.cs', 'src/Scene2.asset']);
   check('auto-claim reports skipped paths', Array.isArray(conv.skipped), JSON.stringify(conv));
   check('a hand-edited .cs publishes line regions', (conv.regioned || []).includes('src/Player.cs'), JSON.stringify(conv));

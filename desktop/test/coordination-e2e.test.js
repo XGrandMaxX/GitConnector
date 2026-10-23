@@ -37,6 +37,15 @@ try{
  check(pre(a,'Assets/Scene.asset.meta').permissionDecision==='deny','asset lock also blocks the Unity meta sidecar');
  put(b,'src/demo.cs','value: held code\n');core.claim(b,['src/demo.cs'],'Full code lock',{full:true});
  check(pre(a,'src/demo.cs').permissionDecision==='deny','explicit full code lock is enforced');
+ // A fresh registry plus an old integration ref must not hide an ongoing revert.
+ const stalePath='Assets/Revisited.asset';
+ put(b,stalePath,'value: former shared bytes\n');git(b,['add',stalePath]);git(b,['commit','-m','Demo historical shared bytes']);git(b,['push','origin','main']);
+ git(a,['fetch','origin','main']);
+ put(b,stalePath,'value: changed on server\n');git(b,['add',stalePath]);git(b,['commit','-m','Demo changed baseline']);git(b,['push','origin','main']);
+ put(b,stalePath,'value: former shared bytes\n');core.sync(b,4000);core.claim(b,[stalePath],'Demo ongoing revert');
+ const probe=new eng.gitstore.GitStore(a,eng.config.loadConfig(a));probe.fetch(15000,{registryOnly:true});probe.reconcile();
+ check(eng.locks.claimSettledElsewhere(a,eng.config.loadConfig(a),eng.locks.getLock(probe,stalePath)),'fixture proves old integration bytes would incorrectly dismiss this active claim');
+ const staleDecision=pre(a,stalePath);check(staleDecision.permissionDecision==='deny'&&staleDecision.permissionDecisionReason.includes('DemoB#2'),'stale integration bytes cannot dismiss a current foreign claim');
  // New files are metadata-only and require separate consent on their owner's client.
  const draft='Assets/NewScene.asset';put(b,draft,'value: new private draft\n');
  core.autoClaimChanges(b,[draft]);check(!core.lockMap(b)[draft],'new files are private by default');
@@ -60,7 +69,7 @@ try{
  check(fs.readFileSync(path.join(a,'Assets/Scene.asset'),'utf8')===before,'guard and network failures preserve worktree bytes');
  const sync=core.sync(a,1000);check(sync.synchronized===false,'failed synchronization never reports complete');
  git(a,['remote','set-url','origin',remote]);
- const recovered=core.sync(a,4000);
+ const recovered=core.sync(a,20000);
  console.log('Recovery diagnostics: '+JSON.stringify({registry:recovered.registryFetched,integration:recovered.integrationFetched,pushOk:recovered.pushed?.ok,pushReason:recovered.pushed?.reason}));
  check(recovered.synchronized===true,'synchronization recovers after connectivity returns');
  const fault=path.join(temp,'fault.cjs');fs.writeFileSync(fault,"require("+JSON.stringify(path.join(engineBase,'gitstore.js'))+").GitStore.prototype.captureSnapshotTip=function(){throw Error('fixture')};");

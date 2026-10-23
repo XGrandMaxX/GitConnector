@@ -998,6 +998,7 @@ function isResolved(root, cfg, rec, diverging, pre) {
  */
 function claimSettledElsewhere(root, cfg, rec) {
   if (!root || !rec) return false;
+  if (cfg._registryOnlyPreflight === true) return false;
   // POSITIVE EVIDENCE ONLY. isResolved asks two things of a claim, and the half this cannot
   // see - whether the owner's working copy has gone back to matching the shared branch - is
   // the half that keeps a fresh claim alive. Dropping it and keeping only "is it shared"

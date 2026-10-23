@@ -232,6 +232,8 @@ function refreshBeforeRefusing(ctx) {
 function main(input = H.readInput()) {
   const ctx = H.activeContext(input, { ensure: false });
   if (!ctx) H.passThrough();
+  // Cached integration history cannot prove that a current foreign claim was released.
+  ctx.cfg = { ...ctx.cfg, _registryOnlyPreflight: true };
   const { cfg, root } = ctx;
   if (typeof cfg.owner !== 'string' || !cfg.owner) throw new Error('Missing coordination identity');
 

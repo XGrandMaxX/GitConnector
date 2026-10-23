@@ -15,6 +15,8 @@ Cleanup and queue promotion require fresh registry and integration-branch eviden
 AI preflight fetches only the registry, not integration history. A verified registry
 can be displayed even when integration cleanup must wait. A new/missing registry is
 distinguished from an unreachable server; successful publication is still required.
+Registry-only preflight never dismisses active claims using cached integration blobs;
+it waits for an explicit release rather than inferring completion from old history.
 
 Automatic claims for new, untracked files require two separate explicit choices in
 Settings > Project: local-change auto-claim and inclusion of new files. Both remain
