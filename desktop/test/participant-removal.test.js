@@ -31,6 +31,10 @@ try {
   check(plan.ok && !plan.empty && plan.owners.includes(target), 'fresh plan pins exact stable participant and active work');
   check(!core.retireParticipant(a, { ...plan, fingerprint: 'f'.repeat(64) }).ok, 'changed decision fingerprint cannot retire work');
   check(core.lockMap(a)['demo.asset']?.owner === target, 'rejected retirement preserves claim');
+  git(a, ['remote', 'set-url', '--push', 'origin', server + '.different']);
+  check(!core.retireParticipant(a, plan).ok, 'a changed push destination rejects the previously confirmed cleanup');
+  check(core.lockMap(a)['demo.asset']?.owner === target, 'transport mismatch never frees a claim in another registry');
+  git(a, ['remote', 'set-url', '--push', 'origin', server]);
   const retired = core.retireParticipant(a, plan);
   check(retired.ok, 'confirmed host removal can tombstone the exact participant');
   check(!core.summary(a).members.some(m => m.aliases.includes(target)), 'retired participant disappears from roster');

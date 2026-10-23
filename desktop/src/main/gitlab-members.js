@@ -16,6 +16,18 @@ function projectPath(remote) {
   if (!match || match[1].split('/').some(x => x === '.' || x === '..')) fail('UNSUPPORTED_HOST');
   return match[1].replace(/\.git$/, '');
 }
+function createRemoteResolver({ getConfig, runGit }) {
+  return async repo => {
+    const cfg = await getConfig(repo), name = cfg?.remote || 'origin';
+    if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(name)) fail('REMOTE');
+    const fetch = await runGit(repo, ['remote', 'get-url', '--all', name]);
+    const push = await runGit(repo, ['remote', 'get-url', '--push', '--all', name]);
+    const urls = r => r.code === 0 ? r.stdout.trim().split(/\r?\n/).filter(Boolean) : [];
+    const from = urls(fetch), to = urls(push);
+    if (from.length !== 1 || to.length !== 1 || projectPath(from[0]) !== projectPath(to[0])) fail('REMOTE_MISMATCH');
+    return from[0];
+  };
+}
 function request(method, endpoint, token) {
   if (!/^\/(?:user|projects(?:\/|\?))/.test(endpoint) || /[\r\n#]/.test(endpoint)) fail('REQUEST');
   return new Promise((resolve, reject) => {
@@ -258,4 +270,4 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
     },
   };
 }
-module.exports = { createManager, createVault, projectPath, request };
+module.exports = { createManager, createVault, projectPath, createRemoteResolver, request };

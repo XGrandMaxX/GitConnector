@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const https = require('https');
 const { EventEmitter } = require('events');
-const { createManager, createVault, projectPath, request } = require(process.env.GC_TEST_MEMBERS_MODULE || '../src/main/gitlab-members');
+const { createManager, createVault, projectPath, createRemoteResolver, request } = require(process.env.GC_TEST_MEMBERS_MODULE || '../src/main/gitlab-members');
 const REPO = 'demo-repository';
 const OWNER = 'DemoDisplayName#installation';
 const TOKEN = 'fixture-account-token';
@@ -220,6 +220,24 @@ const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
     };
     await denied(() => f.manager.retryCleanup(REPO), 'OWNER_REQUIRED');
     assert.equal(f.state.retired, null); assert.equal(deletes(f.state).length, 1);
+  });
+  await test('membership uses the configured coordination remote rather than assuming origin', async () => {
+    const commands = [];
+    const resolve = createRemoteResolver({ getConfig: async () => ({remote:'team'}), runGit: async (repo, argv) => {
+      commands.push(argv); return {code:0,stdout:argv.includes('--push')?'git@gitlab.com:demo-team/demo-project.git':'https://gitlab.com/demo-team/demo-project.git'};
+    }});
+    assert.equal(await resolve(REPO), 'https://gitlab.com/demo-team/demo-project.git');
+    assert(commands.length === 2 && commands.every(argv => argv.at(-1) === 'team'));
+  });
+  await test('a divergent push project or multi-URL mirror cannot authorize member management', async () => {
+    for (const push of ['git@gitlab.com:other-team/other-project.git','git@gitlab.com:demo-team/demo-project.git\ngit@gitlab.com:demo-team/demo-project.git']) {
+      const resolve = createRemoteResolver({getConfig:async()=>({remote:'team'}),runGit:async(repo,argv)=>({code:0,stdout:argv.includes('--push')?push:'https://gitlab.com/demo-team/demo-project.git'})});
+      await denied(() => resolve(REPO), 'REMOTE_MISMATCH');
+    }
+  });
+  await test('a malformed remote name is rejected before a Git subprocess runs', async () => {
+    let commands = 0; const resolve = createRemoteResolver({getConfig:async()=>({remote:'--unsafe'}),runGit:async()=>{commands++;}});
+    await denied(() => resolve(REPO), 'REMOTE'); assert.equal(commands,0);
   });
   await test('unverified DELETE outcome retains recovery intent and never retires locks', async () => {
     const f = fixture(), second = await confirmed(f); f.state.deleteStatus = 200;

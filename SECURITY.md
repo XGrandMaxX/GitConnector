@@ -52,6 +52,10 @@ Coordination owner keys and nicknames do not authorize repository administration
 The API verifies the current account, exact project and actual GitLab Owner role.
 Peer-supplied GitLab identity is not trusted. Only the local account is verified through
 `/user`; another profile's login is an explicit owner-confirmed local association.
+Management resolves the configured coordination remote, not an assumed `origin`.
+Fetch and push must point to the same single GitLab project; mirror/multi-URL and
+divergent push configurations fail closed. Confirmation and recovery also pin a
+digest of the registry transport, so a remote change cannot free another project's claims.
 Removal selects an authoritative numeric GitLab member ID, then requires two separate
 short-lived, single-use confirmations. Permissions, remote, identity and target records
 are rechecked before action. Self, owner and non-direct memberships are not removed.

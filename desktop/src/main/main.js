@@ -579,11 +579,7 @@ app.whenReady().then(() => {
   const membership = require('./gitlab-members');
   const gitlabMembers = membership.createManager({
     vault: membership.createVault(app.getPath('userData'), require('electron').safeStorage),
-    remote: async repo => {
-      const result = await gitSvc.runGit(repo, ['remote', 'get-url', 'origin']);
-      if (result.code !== 0) throw new Error('GITLAB_REMOTE');
-      return result.stdout.trim();
-    },
+    remote: membership.createRemoteResolver({ getConfig: LockService.getConfig, runGit: gitSvc.runGit }),
     snapshot: (...args) => LockService.participantSnapshot(...args),
     retire: (...args) => LockService.retireParticipant(...args),
     offline: () => require('./engine').coordinationMode.isOffline(),

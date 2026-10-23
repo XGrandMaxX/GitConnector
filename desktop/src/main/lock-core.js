@@ -24,6 +24,15 @@ function currentRemoteUrl(repo, remote) {
   // execFileSync here used to be the sole unbounded escape hatch.
   return eng.util.gitOut(['remote', 'get-url', remote || 'origin'], { cwd: repo }) || '';
 }
+function participantTransport(repo, cfg) {
+  const remote = cfg.remote || 'origin';
+  const fetch = eng.util.gitOut(['remote', 'get-url', '--all', remote], { cwd: repo });
+  const push = eng.util.gitOut(['remote', 'get-url', '--push', '--all', remote], { cwd: repo });
+  if (!fetch || !push) return null;
+  // Only a digest crosses the worker boundary/persists in recovery intent. Remote
+  // URLs can contain credentials, and must never become renderer/shared metadata.
+  return require('crypto').createHash('sha256').update(JSON.stringify([remote, cfg.syncBranch, fetch, push])).digest('hex');
+}
 
 /** A registry owner string ("name@machine#id") shown to a person as just the name. */
 function displayName(owner) {
@@ -1737,6 +1746,8 @@ const core = {
   participantSnapshot(repo, owner, emptyOnly = false) {
     if (typeof owner !== 'string' || owner.length > 512 || !isInitialized(repo)) return { ok: false };
     const { cfg, store } = ctx(repo);
+    const transport = participantTransport(repo, cfg);
+    if (!transport) return { ok: false };
     store.fetch(interactiveNetTimeout(cfg), { registryOnly: true });
     store.reconcile();
     if (eng.coordinationMode.isOffline() || !store.hasRemote() ||
@@ -1755,15 +1766,16 @@ const core = {
       ...eng.presence.allRecords(store).filter(p => target.has(p.owner))
         .map(p => [eng.presence.presenceStorePath(p.owner), p._storeOid]),
     ].sort((a, b) => a[0].localeCompare(b[0]));
-    if (store.captureSnapshotTip() !== expectedTip || records.some(r => !r[1])) return { ok: false };
-    const fingerprint = require('crypto').createHash('sha256').update(JSON.stringify([owners, records])).digest('hex');
-    return { ok: true, owner: member.owner, owners, fingerprint, expectedTip, empty: !activeLocks.length && !activeQueue.length };
+    if (store.captureSnapshotTip() !== expectedTip || records.some(r => !r[1]) || participantTransport(repo, cfg) !== transport) return { ok: false };
+    const fingerprint = require('crypto').createHash('sha256').update(JSON.stringify([transport, owners, records])).digest('hex');
+    return { ok: true, owner: member.owner, owners, transport, fingerprint, expectedTip, empty: !activeLocks.length && !activeQueue.length };
   },
 
   retireParticipant(repo, plan, emptyOnly = false) {
     if (!plan || !Array.isArray(plan.owners) || !/^[a-f0-9]{64}$/.test(plan.fingerprint || '')) return { ok: false };
-    const fresh = core.participantSnapshot(repo, plan.owner, emptyOnly);
     const { cfg, store } = ctx(repo);
+    if (!plan.transport || plan.transport !== participantTransport(repo, cfg)) return { ok: false };
+    const fresh = core.participantSnapshot(repo, plan.owner, emptyOnly);
     if (!fresh.ok || fresh.fingerprint !== plan.fingerprint) {
       // An earlier verified revoke can have tombstoned locally but failed its push.
       // Retry ONLY that empty tombstone set, never renewed or expanded ownership.
