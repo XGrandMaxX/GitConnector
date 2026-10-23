@@ -10,6 +10,7 @@
   --zoom-inverse: 1;
   --shell-scale: 1;
   --recent-fresh: #6cceef; --recent-recent: #bc9af4; --recent-fading: #a5afbc;
+  --recent-clock-animation: recent-clock-tick;
   --panel-2: #232830;
   --unsynced-bg: #252a33;
   --unsynced-fg: #8b929e;
@@ -427,8 +428,9 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 .recent-badge.old { color: #ee7676; }
 .recent-badge .clock-face { fill: currentColor; stroke: #737886; stroke-width: 1; }
 .recent-badge .clock-hour,.recent-badge .clock-minute { stroke: #30343c; transform-origin: 8px 8px; }
-.recent-visible .recent-badge .clock-minute { animation: recent-clock-tick 12s linear infinite; }
-.recent-visible .recent-badge .clock-hour { animation: recent-clock-tick 144s linear infinite; }
+.recent-visible .recent-badge .clock-minute { animation: var(--recent-clock-animation, recent-clock-tick) 12s linear infinite; }
+.recent-visible .recent-badge .clock-hour { animation: var(--recent-clock-animation, recent-clock-tick) 144s linear infinite; }
+@keyframes recent-clock-tick-alt { to { transform: rotate(360deg); } }
 .recent-badge .bolt-spark { opacity: 0; transform-origin: 8px 8px; }
 .recent-visible.recent-flash .recent-badge svg { transform-origin: center; animation: recent-lightning-flash .65s ease-out 1; }
 .recent-visible.recent-flash .bolt-spark { animation: recent-lightning-spark .65s ease-out 1; }

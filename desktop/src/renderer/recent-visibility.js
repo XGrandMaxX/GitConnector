@@ -2,7 +2,7 @@
 (() => {
   // One viewport observer; no per-file timers, scroll listeners or geometry loops.
   function create({root,onVisible,Observer=IntersectionObserver}){
-    const observed=new Set(),visible=new Set();let active=true,disposed=false;
+    const observed=new Set(),visible=new Set(),phases=new WeakMap();let active=true,disposed=false;
     function stop(row){
       const wasVisible=visible.delete(row);
       row.classList.remove('recent-visible','recent-flash','recent-expiring');
@@ -14,7 +14,18 @@
       if(disposed||!active)return;
       for(const entry of entries){
         const row=entry.target;if(!observed.has(row))continue;
-        if(entry.isIntersecting){visible.add(row);row.classList.add('recent-visible');onVisible(row);}
+        if(entry.isIntersecting){
+          if(!visible.has(row)){
+            // Chromium may skip style resolution offscreen. Cancelling an old CSS
+            // animation then reusing the same name can leave it permanently cancelled
+            // even after the class returns. Alternate two equivalent names so each
+            // viewport entry creates a fresh animation, without reflow or retained
+            // Animation objects. Weak keys disappear with retired file rows.
+            const phase=!phases.get(row);phases.set(row,phase);
+            row.style?.setProperty('--recent-clock-animation',phase?'recent-clock-tick':'recent-clock-tick-alt');
+          }
+          visible.add(row);row.classList.add('recent-visible');onVisible(row);
+        }
         else stop(row);
       }
     },{root,threshold:0});

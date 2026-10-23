@@ -38,6 +38,16 @@ async function run(check,win,execute){
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         out.scrolledBackRestarts=first.classList.contains('recent-visible')&&(matchMedia('(prefers-reduced-motion: reduce)').matches||first.getAnimations({subtree:true}).length===2);
         out.backDiagnostic={top:pane.scrollTop,firstTop:first.getBoundingClientRect().top,rootTop:pane.getBoundingClientRect().top,visible:recentVisibility.visibleCount,firstVisible:first.classList.contains('recent-visible'),animations:first.getAnimations({subtree:true}).map(x=>x.animationName||x.transitionProperty||'unknown')};
+        out.repeatedViewportRestarts=true;
+        for(let turn=0;turn<6;turn++){
+          pane.scrollTop=pane.scrollHeight;
+          for(let i=0;i<20&&first.classList.contains('recent-visible');i++)await tick(25);
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          pane.scrollTop=0;
+          for(let i=0;i<20&&!first.classList.contains('recent-visible');i++)await tick(25);
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          if(!first.classList.contains('recent-visible')||!matchMedia('(prefers-reduced-motion: reduce)').matches&&first.getAnimations({subtree:true}).length!==2){out.repeatedViewportRestarts=false;break;}
+        }
         const stamp=stamps.get(files[0].path);stamps.set(files[0].path,Date.now());
         recency.invalidate([files[0].path]);await tick(100);
         out.refilterOnEdit=!changeRowIndex.has('u:'+files[0].path);

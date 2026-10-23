@@ -41,11 +41,13 @@ why you would restart now", not "this mentions performance".
 - **Удобнее координация.** Поиск по файлу, папке и владельцу в обоих списках; адаптивные карточки и порционная загрузка больших списков. Пустой устаревший профиль можно убрать отдельно, без удаления аккаунта.
 - **Сохранность рабочих файлов.** Передача всегда оставляет локальную копию. Receive и откат сохраняют recovery-данные перед заменой; восстановление файла атомарное. Ошибка отката не перезаписывает новые правки и сохраняет кнопку восстановления. Закрытие ждёт завершения принятых операций записи.
 - **Публичный проект.** Новый короткий README с нейтральными иллюстрациями и честными ограничениями. Проверки приватности распространяются на каждое разрешённое изображение; добавлены тесты аварийного завершения и прав GitLab.
+- **Анимация часов.** Часы недавних изменений надёжно запускаются после прокрутки обратно к файлу. Невидимые анимации остаются остановленными, без циклов перерасчёта размеров и удержания объектов анимации.
 -->
 - **GitLab members.** The verified owner connects an account using encrypted local storage, explicitly associates profiles with real logins, and removes direct membership with two confirmations. Effective inherited access is checked; public reading remains public. Offline mode disables management.
 - **Clearer coordination.** Search files, folders and owners in both lists; responsive cards and incremental display keep large lists manageable. Obsolete empty profiles can be retired without deleting accounts.
 - **Working-file safety.** Hand-off always keeps a sender copy. Receive and Discard flush recovery data before replacing files; file recovery is atomic. Failed Discard does not force-restore over newer edits and retains an Undo action. Quit waits for accepted file writes.
 - **Public project.** A short illustrated README uses fictional data and documents real limits. Privacy validation covers every approved illustration; crash-interruption and GitLab permission regressions are included.
+- **Clock animations.** Recently edited file clocks reliably restart after scrolling back into view; offscreen animations remain cancelled without layout loops or retained animation objects.
 
 ## 0.39.7
 
