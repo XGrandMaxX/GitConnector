@@ -84,6 +84,12 @@ function defaults(root, opts = {}) {
     owner: opts.lazy ? '' : defaultOwner(root),
     // Random id minted once at init; part of `owner`. See config comment above.
     installId: null,
+    // A profile label is not an ownership key. Set locally by the desktop; never
+    // rebuild owner from a mutable nickname once this anchor exists.
+    identityOwner: null,
+    displayName: '',
+    displayNameUpdatedAt: null,
+    profileInstallId: null,
     // What to do when a file we want to edit is locked by someone else:
     //   "defer"     -> block the edit and queue it until the file is free / merged
     //   "overwrite" -> allow the edit anyway (ignore the lock), record an override
@@ -374,6 +380,29 @@ function loadLocalConfig(root) {
   return { ...defaults(root, { lazy: true }), ...(readJson(configPath(root), {}) || {}) };
 }
 
+/** Profile saves remain local and work offline; publication rides the next verified sync. */
+function updateProfile(root, profile = {}) {
+  if (!isInitialized(root)) return { ok: false, error: 'not initialised' };
+  const name = String(profile.displayName || '').trim();
+  const id = String(profile.installId || '');
+  if (name.length > 100 || /[\u0000-\u001f\u007f]/.test(name) || (id && !/^[a-f0-9]{8,64}$/i.test(id))) {
+    return { ok: false, error: 'invalid profile' };
+  }
+  const cfg = loadLocalConfig(root);
+  const owner = cfg.identityOwner || cfg.owner;
+  if (!owner) return { ok: false, error: 'missing ownership key' };
+  const changed = cfg.displayName !== name || cfg.profileInstallId !== id || cfg.identityOwner !== owner;
+  if (changed) {
+    cfg.identityOwner = owner;
+    cfg.owner = owner;
+    cfg.displayName = name;
+    cfg.profileInstallId = id;
+    cfg.displayNameUpdatedAt = new Date(Math.max(Date.now(), (Date.parse(cfg.displayNameUpdatedAt) || 0) + 1)).toISOString();
+    saveConfig(root, cfg);
+  }
+  return { ok: true, changed, owner, displayName: name };
+}
+
 function isInitialized(root) {
   return fs.existsSync(configPath(root));
 }
@@ -396,6 +425,7 @@ module.exports = {
   defaultOwner,
   loadConfig,
   loadLocalConfig,
+  updateProfile,
   saveConfig,
   isInitialized,
 };

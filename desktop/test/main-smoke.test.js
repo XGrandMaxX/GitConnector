@@ -222,6 +222,10 @@ Module._load = originalLoad;
   const configDir = path.join(repo, '.claude-connector');
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ owner: 'fixture', autoClaimLocalChanges: true, publishWorkingCopy: true }));
+  await invoke('app:setSettings', { username: 'Demo profile' });
+  const profileSave = await invoke('lock:profile', { repo, displayName: 'Untrusted renderer label', installId: 'ffffffff' });
+  const profileConfig = JSON.parse(fs.readFileSync(path.join(configDir, 'config.json'), 'utf8'));
+  check(profileSave.ok && profileSave.data.ok && profileConfig.owner === 'fixture' && profileConfig.identityOwner === 'fixture' && profileConfig.displayName === 'Demo profile', 'real sandboxed profile IPC keeps ownership and uses trusted app settings while offline');
   const offlineUi = await evaluate(`(async () => {
     await loadAppSettings(); state.repo = ${JSON.stringify(repo)};
     await openSettings();

@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.6
+
+<!-- short
+- Changing a profile nickname keeps the same participant, locks and queue.
+- Proven legacy aliases are grouped without guessing by names or mail prefixes.
+- Coordination shows your selected profile name and marks your own row.
+-->
+<!-- short-ru
+- Смена ника сохраняет участника, замки и очередь.
+- Подтверждённые старые псевдонимы объединяются без догадок по имени или почте.
+- Координация показывает выбранный ник профиля и отмечает вашу строку.
+-->
+<!-- ru
+- **Ник отдельно от участника.** Изменение имени в профиле сохраняет постоянный ключ владельца, существующие замки и место в очереди. Имя сохраняется локально даже без сети и передаётся при следующей подтверждённой синхронизации.
+- **Безопасное исправление старых дублей.** Старые псевдонимы связываются только по сохранённым идентификаторам установки. Совпадающие имена и префиксы почты не считаются доказательством. Миграция сохраняет Full/Lite-замки, адресатов передач и возраст задач; неоднозначные записи не удаляются.
+- **Понятный список участников.** Собственная строка отмечена «вы» и использует выбранный ник профиля. Подтверждённые псевдонимы показываются вместе; разные участники с одинаковыми именами остаются отдельными. Для передачи профиля между компьютерами обеим сторонам нужна обновлённая версия.
+-->
+
+- **Nickname separate from identity.** Changing the profile name preserves the stable ownership key, existing locks and queue position. The label saves locally even offline and publishes with the next verified synchronization.
+- **Safe legacy duplicate repair.** Old aliases are linked only through saved installation identifiers. Matching names or email prefixes are not evidence. Migration preserves Full/Lite locks, transfer recipients and task ages; ambiguous records are not deleted.
+- **Clear participant roster.** Your own row is marked “you” and uses the selected profile nickname. Proven aliases appear together; distinct participants with identical names stay separate. Both clients need the update to exchange profile labels.
+
 ## 0.39.5
 
 <!-- short

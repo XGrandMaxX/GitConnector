@@ -40,6 +40,29 @@ function presenceStorePath(owner) {
   return `${PRESENCE_PREFIX}${pathKey(owner)}.json`;
 }
 
+// Names and mail prefixes are never proof of identity. Only an installation suffix
+// or an explicitly migrated local anchor may connect legacy owner strings.
+function installationId(owner) {
+  const match = /#([a-f0-9]{8,64})$/i.exec(String(owner || ''));
+  return match ? match[1].toLowerCase() : null;
+}
+function displayName(owner) {
+  return String(owner || '').split('@')[0].split('#')[0];
+}
+function localIds(cfg) {
+  return new Set([installationId(cfg.owner), installationId('#' + cfg.installId), installationId('#' + cfg.profileInstallId)].filter(Boolean));
+}
+function redirects(records) {
+  const byOwner = new Map(records.map(p => [p.owner, p]));
+  const out = new Map();
+  for (const p of records) {
+    const to = byOwner.get(p.redirectTo);
+    if (p.reason === 'identity-renamed' && to?.active !== false &&
+        Array.isArray(to?.aliases) && to.aliases.includes(p.owner)) out.set(p.owner, to.owner);
+  }
+  return out;
+}
+
 function parse(text) {
   if (!text) return null;
   try { return JSON.parse(text); } catch { return null; }
@@ -78,14 +101,23 @@ function touch(store, cfg, everyMs = EVERY_MS, opts = {}) {
   const path = presenceStorePath(cfg.owner);
   const prev = parse(store.read(path));
   const last = prev ? Date.parse(prev.at || 0) || 0 : 0;
+  const newer = prev && Date.parse(prev.displayNameUpdatedAt || 0) > Date.parse(cfg.displayNameUpdatedAt || 0);
+  const configuredLabel = cfg.displayNameUpdatedAt ? cfg.displayName || displayName(cfg.owner) : cfg.displayName || prev?.displayName || displayName(cfg.owner);
+  const label = newer ? prev.displayName : configuredLabel;
+  const labelAt = newer ? prev.displayNameUpdatedAt : cfg.displayNameUpdatedAt || prev?.displayNameUpdatedAt || null;
+  const aliases = [...new Set([...(Array.isArray(prev?.aliases) ? prev.aliases.slice(-128) : []), ...(opts.aliases || [])])].filter(x => typeof x === 'string' && x !== cfg.owner).slice(-128);
+  const profileSame = prev && prev.displayName === label && JSON.stringify(prev.aliases || []) === JSON.stringify(aliases);
   // A record dated in the future is a clock disagreement, not a recent visit; overwrite it.
   // An inactive lease is also always overwritten: this is how somebody who still has
   // repository access rejoins after their machine was offline beyond the lease window.
-  if (prev && prev.active !== false && (!opts.verified || prev.verifiedAt) &&
+  if (prev && profileSame && prev.active !== false && (!opts.verified || prev.verifiedAt) &&
       last && last <= Date.now() && Date.now() - last < everyMs) return null;
   const at = nowIso();
   const rec = {
     owner: cfg.owner,
+    displayName: label,
+    displayNameUpdatedAt: labelAt,
+    aliases,
     at,
     // Presence is an access lease: this record reaches the shared registry only when the
     // same sync can still push to the repository. A revoked client can update its local
@@ -117,4 +149,4 @@ function deactivate(ownerOrRecord, reason = 'access-lease-expired') {
   return { path: presenceStorePath(owner), content: JSON.stringify(rec, null, 2) + '\n' };
 }
 
-module.exports = { PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch, deactivate };
+module.exports = { PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch, deactivate, installationId, displayName, localIds, redirects };

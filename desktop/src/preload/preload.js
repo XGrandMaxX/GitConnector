@@ -33,7 +33,7 @@ const INVOKE_CHANNELS = new Set([
   'lock:dequeue', 'lock:enqueue', 'lock:forceRelease', 'lock:forceReleaseOwner',
   'lock:getConfig', 'lock:handoff', 'lock:handoffPreview', 'lock:handoffSend',
   'lock:incoming', 'lock:init', 'lock:map', 'lock:receive', 'lock:release',
-  'lock:renameOwner', 'lock:rulesGet', 'lock:rulesSet', 'lock:setConfig',
+  'lock:renameOwner', 'lock:profile', 'lock:rulesGet', 'lock:rulesSet', 'lock:setConfig',
   'lock:setIntegrationBranch', 'lock:summary', 'lock:sync', 'lock:undoReceive',
   'repo:forecast', 'repo:localOverview', 'repo:overview', 'repo:fileTimes',
   'repos:add', 'repos:importFork', 'repos:list', 'repos:radar', 'repos:readFork',

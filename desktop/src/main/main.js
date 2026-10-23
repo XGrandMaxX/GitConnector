@@ -448,7 +448,12 @@ async function pollActiveRepo() {
   polling = true;
   try {
     let granted = [];
-    const initialized = await LockService.isInitialized(repo);
+    const initialized = require('./engine').coordinationMode.isOffline()
+      ? !!await LockService.getConfig(repo) : await LockService.isInitialized(repo);
+    if (initialized) {
+      const profile = appSettings.get();
+      await LockService.setProfile(repo, { displayName: profile.username, installId: profile.installId });
+    }
     if (require('./engine').coordinationMode.isOffline()) return;
     if (initialized && netReady(repo)) {
       // fetch+gc+push on the NET worker (reads use a separate one, so this can never
@@ -622,7 +627,7 @@ app.whenReady().then(() => {
   });
 
   handleTrusted('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
-  handleTrusted('app:setSettings', (_e, patch) => {
+  handleTrusted('app:setSettings', async (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
     // by getPublic, and a bulk patch must not be able to put one back.
     const { gitlabTokens, gitlabHosts, ...safe } = patch || {};
@@ -631,6 +636,10 @@ app.whenReady().then(() => {
       require('./engine').coordinationMode.setOffline(safe.offlineMode);
     }
     appSettings.set(safe);
+    if (Object.prototype.hasOwnProperty.call(safe, 'username')) {
+      const profile = appSettings.get();
+      await Promise.allSettled(repoManager.list().map(r => LockService.setProfile(r.path, { displayName: profile.username, installId: profile.installId })));
+    }
     if (wasOffline !== (appSettings.get().offlineMode === true)) {
       waitingOnSomething = false;
       knownOthers.clear();

@@ -186,6 +186,10 @@ const LockService = {
   // A machine-local file write: it must not queue behind an in-flight fetch or push,
   // which is what made saving Settings sit there for seconds at a time.
   setConfig: (repo, key, value) => read('setConfig', repo, key, value),
+  setProfile: (repo, profile) => read('setProfile', repo, profile).then(r => {
+    if (r?.changed) net('invalidateContext', repo).catch(() => {});
+    return r;
+  }),
   // The one setting that belongs to the team: it publishes and pushes.
   setIntegrationBranch: (repo, value) => netThenInvalidate('setIntegrationBranch', repo, value),
   // Announcing / withdrawing a remote move publishes and pushes, like the integration branch.

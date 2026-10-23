@@ -570,7 +570,7 @@ async function main() {
   const storeR = new eng.gitstore.GitStore(repo, cfgR);
   storeR.ensureBranch();
   const mineOld = eng.locks.makeClaimRecord(repo, cfgR, 'src/mineold.asset', {});
-  mineOld.owner = 'dev@OLDHOST#aaaa1111'; // git email here is dev@x -> emailLocal "dev"
+  mineOld.owner = 'demo@OLDHOST#' + cfgR.installId; // only the saved installation ID proves lineage
   mineOld.everDiverged = true;
   storeR.write([{ path: eng.locks.lockStorePath('src/mineold.asset'), content: JSON.stringify(mineOld, null, 2) + '\n' }], 'inject old-id lock');
   LockService.setConfig(repo, 'owner', 'GrandMax#new0001'); // applyIdentity sets this first
@@ -578,7 +578,7 @@ async function main() {
   check('renameOwner migrates old-id locks', rn.migrated >= 1, JSON.stringify(rn));
   const sumRn = LockService.summary(repo);
   check('lock now owned by new name', sumRn.mine.some((l) => l.path === 'src/mineold.asset' && l.owner === 'GrandMax#new0001'));
-  check('old email-based id no longer shown', !sumRn.others.some((l) => l.owner === 'dev@OLDHOST#aaaa1111'));
+  check('old installation alias no longer shown', !sumRn.others.some((l) => l.owner === mineOld.owner));
 
   // away flag: a foreign lock with a stale updatedAt is surfaced as "away"
   const awayRec = eng.locks.makeClaimRecord(repo, cfgR, 'src/away.asset', {});

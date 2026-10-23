@@ -815,6 +815,16 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
     LockService.forceRelease(repo, files, { takeOver: takeOver === true }));
   handleMut('lock:forceReleaseOwner', ({ repo, owner }) => LockService.forceReleaseOwner(repo, owner));
   handleMut('lock:renameOwner', ({ repo, newOwner }) => LockService.renameOwner(repo, newOwner));
+  handleCoordinationMut('lock:profile', async ({ repo }) => {
+    const profile = appSettings.get();
+    const offline = require('./engine').coordinationMode.isOffline();
+    const initialized = offline ? !!await LockService.getConfig(repo) : await LockService.isInitialized(repo);
+    if (!initialized) {
+      if (offline) return { ok: true, changed: false, pending: true };
+      await ensureCoordinationInitialized(repo, { owner: 'participant#' + require('crypto').randomBytes(16).toString('hex') });
+    }
+    return LockService.setProfile(repo, { displayName: profile.username, installId: profile.installId });
+  });
   // Bounded: an unreachable remote must not wedge the coordination worker forever.
   handleMut('lock:sync', async ({ repo }) => {
     if (require('./engine').coordinationMode.isOffline()) return LockService.sync(repo, 20000);

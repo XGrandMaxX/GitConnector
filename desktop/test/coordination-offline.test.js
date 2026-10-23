@@ -44,6 +44,8 @@ function check(condition, message) { assert(condition, message); passed++; }
   check(!(await LockService.editGuard(repo, 'file.cs')).conflict, 'Offline editor must remain available');
   check((await LockService.summary(repo)).offline === true, 'An empty offline roster must be explicitly marked offline');
   check((await LockService.getConfig(repo)).publishWorkingCopy === true, 'Offline settings must preserve local privacy preferences without Git');
+  const offlineProfile = await LockService.setProfile(repo, { displayName: 'Demo offline', installId: '12345678' });
+  check(offlineProfile.ok && offlineProfile.owner === 'kept' && launches === 0, 'Offline profile edits never change ownership or launch Git');
   check((await LockService.sync(repo)).errorCode === 'COORDINATION_OFFLINE', 'Manual lock sync must not report false success');
   check((await LockService.claim(repo, ['file.cs'])).ok === false, 'Offline mode must not mint unpublished claims');
   for (let i = 0; i < 1000; i++) await LockService.summary(repo);

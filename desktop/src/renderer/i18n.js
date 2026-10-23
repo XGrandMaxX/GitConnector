@@ -499,6 +499,8 @@ const BUNDLES = {
     'coord.syncUnverified': 'Could not read current team locks. Check your connection and sign in to the Git server, then Sync again. Supported AI edits remain blocked until locks can be verified.',
     'coord.syncPublishFailed': 'Team locks were received, but your lock updates were not published. Check your connection and write access to the coordination branch, then Sync again.',
     'coord.newFilesHint': 'New files appear here after their owner locks them, or enables auto-claim + new files in Settings → Project. File contents are not transferred.',
+    'coord.you': 'you',
+    'coord.profilePending': 'The profile is saved locally; its coordination label will update after synchronization.',
     'access.noRepository': 'No access to this repository',
     'access.noRepositoryDetail': 'The remote denied repository access. Cached branches and coordination data are hidden because they may be stale. Ask a repository administrator to restore access, then Sync again.',
     'lock.awayTip': 'Their app has not checked in for a while (last heard from: {when}). It only means their machine is quiet - the claim still stands and the file is still theirs. Use it to decide whether to wait, ask them, or force-unlock.',
@@ -939,7 +941,7 @@ const BUNDLES = {
     'ui.whatsNew': 'What\'s new',
     'ui.yourClaims': 'Your claims',
     'ui.yourName': 'Your name (shown to teammates)',
-    'ui.yourNameHint': 'Used as your lock owner inside GitConnector. Does not change your git config or Fork.',
+    'ui.yourNameHint': 'A display nickname only. Changing it keeps the same participant, locks and queue. Does not change git config or Fork.',
   },
 
   ru: {
@@ -1424,6 +1426,8 @@ const BUNDLES = {
     'coord.syncUnverified': 'Не удалось получить актуальные замки команды. Проверьте соединение и вход на Git-сервер, затем повторите синхронизацию. Поддерживаемые правки AI заблокированы до проверки замков.',
     'coord.syncPublishFailed': 'Замки команды получены, но ваши изменения замков не отправлены. Проверьте соединение и право записи в ветку координации, затем повторите синхронизацию.',
     'coord.newFilesHint': 'Новые файлы появятся здесь, когда их владелец поставит замок или включит автозахват и новые файлы в Настройки → Проект. Содержимое файлов не передаётся.',
+    'coord.you': 'вы',
+    'coord.profilePending': 'Профиль сохранён локально; имя в координации обновится после синхронизации.',
     'access.noRepository': 'Нет доступа к репозиторию',
     'access.noRepositoryDetail': 'Сервер отклонил доступ к репозиторию. Сохранённые ветки и данные координации скрыты, потому что они могли устареть. Попросите администратора вернуть доступ и снова запустите Sync.',
     'lock.awayTip': 'Их приложение давно не выходило на связь (последний раз: {when}). Это говорит только о том, что их машина молчит - замок в силе, файл по-прежнему за ними. По этому признаку решают: подождать, написать им или снять замок принудительно.',
@@ -1862,7 +1866,7 @@ const BUNDLES = {
     'ui.whatsNew': 'Что нового',
     'ui.yourClaims': 'Заняты вами',
     'ui.yourName': 'Ваше имя (его видят коллеги)',
-    'ui.yourNameHint': 'Под этим именем вы занимаете файлы. Ваш git config и Fork не меняются.',
+    'ui.yourNameHint': 'Только отображаемый ник. При смене сохраняются участник, замки и очередь. Ваш git config и Fork не меняются.',
   },
 };
 Object.assign(BUNDLES,window.uiLocales||{});

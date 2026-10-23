@@ -13,6 +13,7 @@ function result(op, args) {
     case 'rulesGet': return '';
     case 'invalidateContext': return null;
     case 'getConfig': return eng.config.isInitialized(args[0]) ? eng.config.loadLocalConfig(args[0]) : null;
+    case 'setProfile': return eng.config.updateProfile(args[0], args[1]);
     default: return { ok: false, offline: true, errorCode: 'COORDINATION_OFFLINE', error: 'Team coordination is paused in Offline mode. Local Git remains available.' };
   }
 }

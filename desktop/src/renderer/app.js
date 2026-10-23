@@ -1175,24 +1175,15 @@ async function saveSettings() {
     $('set-cancel').disabled = false;
   }
 }
-/** Push the chosen display name as the lock owner for the active repo (GitConnector only). */
 /**
- * Make the lock owner match the chosen display name.
- *
- * The rename pass only runs when the name ACTUALLY changed. It used to run on every
- * repository switch - a registry scan, a write and a push, queued behind whatever the
- * background sync was doing - which is what made switching projects take seconds.
+ * Save a profile label locally. Ownership is stable; the next verified background
+ * sync publishes metadata without putting network waits on ordinary profile saves.
  */
 async function applyIdentity() {
-  if (appCfg.offlineMode === true || !state.repo || !appCfg.username) return false;
-  const owner = `${appCfg.username}#${appCfg.installId || 'gc'}`;
-  const cfg = await invoke('lock:getConfig', { repo: state.repo });
-  if (cfg && cfg.owner === owner) return false; // already correct: nothing to do
-  await invoke('lock:setConfig', { repo: state.repo, key: 'owner', value: owner });
-  // Move old/auto-derived locks onto the chosen name ("my old name is still shown").
-  const r = await invoke('lock:renameOwner', { repo: state.repo, newOwner: owner });
-  // Reaching here means the owner changed, so the views showing it are stale.
-  return true;
+  if (!state.repo) return false;
+  const r = await invoke('lock:profile', { repo: state.repo });
+  if (r?.ok === false) throw new Error(r.error || t('coord.profilePending'));
+  return r?.changed === true;
 }
 
 // ---- Repositories (tabs) -------------------------------------------------
@@ -1572,7 +1563,8 @@ async function selectRepo(r) {
     if (seq === switchSeq) showLoading(false);
   }
   // Identity fix-up is not part of opening a repo - do it after, without blocking.
-  applyIdentity().then((changed) => { if (changed && seq === switchSeq) refreshActive(); }).catch(() => {});
+  applyIdentity().then((changed) => { if (changed && seq === switchSeq) refreshActive(); })
+    .catch(() => { if (seq === switchSeq) logEvent('warn', t('coord.profilePending')); });
 }
 
 // ---- Overview / counts ---------------------------------------------------
@@ -8801,7 +8793,7 @@ async function renderCoord() {
       claim: t(c.autoClaimLocalChanges === true ? 'coord.on' : 'coord.off'),
       preview: t(c.publishWorkingCopy === true ? 'coord.on' : 'coord.off'),
     });
-    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(c.owner)}</b> · ${esc(privacy)}`;
+    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(shortOwner(c.owner))}</b> · ${esc(privacy)}`;
     if (c.autoClaimLocalChanges !== true || c.autoClaimNewFiles !== true) {
       $('coord-meta').append(document.createElement('br'), document.createTextNode(t('coord.newFilesHint')));
     }
@@ -8887,7 +8879,7 @@ async function renderCoord() {
   $('btn-unlock-all').classList.toggle('hidden', (c.mine || []).length < 2);
   $('cnt-queue').textContent = (c.queue || []).length || '';
 
-  renderRoster(c.members || [], c.others || []);
+  renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
   renderTransfers();
 }
 
@@ -9118,7 +9110,19 @@ function splitPath(p) {
   return i < 0 ? { dir: '', name: p } : { dir: p.slice(0, i + 1), name: p.slice(i + 1) };
 }
 /** "toolumini@DESKTOP-KU3HSG9#f813f447" -> "toolumini" (full id stays in the tooltip). */
+const ownerNameCache = new WeakMap();
 function shortOwner(o) {
+  const c = state.overview?.coordination;
+  if (c && typeof c === 'object') {
+    if (o === c.owner && appCfg.username) return appCfg.username;
+    let names = ownerNameCache.get(c);
+    if (!names) {
+      names = new Map();
+      for (const m of c.members || []) for (const alias of [m.owner, ...(m.aliases || [])]) names.set(alias, m.ownerName);
+      ownerNameCache.set(c, names);
+    }
+    if (names.get(o)) return names.get(o);
+  }
   return String(o || '').split('@')[0].split('#')[0] || String(o || '');
 }
 
@@ -9548,17 +9552,22 @@ function renderRoster(members, others) {
   const ul = $('roster');
   ul.innerHTML = '';
   const byOwner = new Map();
+  const memberByOwner = new Map();
+  for (const m of members) for (const alias of [m.owner, ...(m.aliases || [])]) memberByOwner.set(alias, m);
   for (const m of members) {
-    if (m.self) continue;
     byOwner.set(m.owner, {
       count: 0, stale: false, away: m.away, lastSeen: m.lastSeen,
+      paths: new Set(),
+      self: m.self, aliases: m.aliases || [], ownerName: m.ownerName,
       integ: m.integrationBranch, mismatch: m.integrationMismatch,
     });
   }
   for (const l of others) {
-    if (!byOwner.has(l.owner)) byOwner.set(l.owner, { count: 0, stale: false, away: l.away, lastSeen: null });
-    const o = byOwner.get(l.owner);
-    o.count++;
+    const member = memberByOwner.get(l.owner);
+    const key = member?.owner || l.owner;
+    if (!byOwner.has(key)) byOwner.set(key, { count: 0, paths: new Set(), stale: false, away: l.away, lastSeen: null });
+    const o = byOwner.get(key);
+    if (!o.paths.has(l.path)) { o.paths.add(l.path); o.count++; }
     if (l.stale) o.stale = true;
   }
   if (!byOwner.size) { ul.innerHTML = '<li class="who">' + esc(t('coord.noOneYet')) + '</li>'; return; }
@@ -9569,7 +9578,7 @@ function renderRoster(members, others) {
     const seen = o.lastSeen ? relTime(o.lastSeen) : 'never seen';
     li.innerHTML =
       `<span class="lp">` +
-      `<span class="lock-name" title="${esc(owner)}">${esc(shortOwner(owner))}${o.stale ? ' (stale)' : ''}</span>` +
+      `<span class="lock-name">${esc(o.self && appCfg.username ? appCfg.username : o.ownerName || shortOwner(owner))}${o.self ? ' · ' + esc(t('coord.you')) : ''}${o.stale ? ' (stale)' : ''}</span>` +
       `<span class="seen ${o.away ? 'away' : 'on'}">${o.away ? '⚠ ' : ''}${esc(seen)}</span></span>` +
       // A teammate whose machine resolves against a different branch holds every claim
       // forever. Until this, the only symptom was somebody asking why a file never freed.
@@ -9577,7 +9586,7 @@ function renderRoster(members, others) {
         ? `<span class="who"><span class="owner-chip" title="Their machine resolves claims against ${esc(o.integ)}, but this team merges into ${esc(teamIntegration())}. Nothing they touch ever stops differing from ${esc(o.integ)}, so their claims are never released. They need a newer version of the app.">⚠ resolving against ${esc(o.integ)}</span></span>`
         : '') +
       `<span class="who">${o.count ? o.count + ' ' + window.i18n.plural(o.count, [t('coord.lockOne'), t('coord.lockFew'), t('coord.lockMany')]) : t('coord.noLocks')}</span>`;
-    if (!o.count) { ul.appendChild(li); continue; }
+    if (!o.count || o.self) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
     btn.className = 'danger';

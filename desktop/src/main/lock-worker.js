@@ -21,7 +21,7 @@ const { core } = require('./lock-core');
 const READ_LANE_OPS = new Set([
   'isInitialized', 'lockMap', 'editGuard', 'summary', 'conflictForecast', 'rulesGet',
   'getConfig', 'invalidateContext', 'release', 'enqueue', 'dequeue', 'handoff',
-  'incoming', 'undoReceive', 'setConfig',
+  'incoming', 'undoReceive', 'setConfig', 'setProfile',
 ]);
 const LOCAL_WRITE_OPTIONS_INDEX = {
   release: 2,

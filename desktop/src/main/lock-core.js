@@ -206,9 +206,11 @@ function matchesIgnore(relPath, patterns) {
 
 /** Owners explicitly retired from the shared access roster. */
 function inactiveOwners(store) {
+  const records = eng.presence.allRecords(store);
+  const redirects = eng.presence.redirects(records);
   return new Set(
-    eng.presence.allRecords(store)
-      .filter((p) => p && p.owner && p.active === false)
+    records
+      .filter((p) => p && p.owner && p.active === false && !redirects.has(p.owner))
       .map((p) => p.owner)
   );
 }
@@ -475,6 +477,7 @@ const core = {
     return {
       initialized: true,
       owner: cfg.owner,
+      ownerName: cfg.displayName || displayName(cfg.owner),
       policy: cfg.policy,
       integrationBranch: cfg.integrationBranch,
       // Named so callers can build the remote-tracking ref without guessing at origin.
@@ -578,7 +581,7 @@ const core = {
     const { cfg, store } = ctx(repo, false);
     const inactive = inactiveOwners(store);
     const members = core._members(store, cfg);
-    const memberByOwner = new Map(members.map((m) => [m.owner, m]));
+    const memberByOwner = new Map(members.flatMap(m => [m.owner, ...(m.aliases || [])].map(owner => [owner, m])));
     const includeSelf = options.includeSelf === true;
     const localRanges = {};
     for (const [p, ranges] of Object.entries(options.localRanges || options.rangesByPath || {})) {
@@ -620,7 +623,7 @@ const core = {
       return {
         path: rec.path,
         owner: rec.owner,
-        ownerName: displayName(rec.owner),
+        ownerName: member?.ownerName || displayName(rec.owner),
         branch: rec.branch || '',
         integrationBranch: rec.integrationBranch || null,
         integrationMismatch: !!(member && member.integrationMismatch),
@@ -723,7 +726,7 @@ const core = {
       const row = {
         path: rec.path,
         from: rec.transferFrom || rec.owner,
-        fromName: displayName(rec.transferFrom || rec.owner),
+        fromName: memberByOwner.get(rec.transferFrom || rec.owner)?.ownerName || displayName(rec.transferFrom || rec.owner),
         note: rec.handoffNote || '',
         at: rec.transferAt || rec.handoffAt || null,
         blob: rec.transferBlob,
@@ -765,7 +768,7 @@ const core = {
       owner: cfg.owner,
       integrationBranch: cfg.integrationBranch,
       targets,
-      team: members.map((m) => ({ ...m, ownerName: displayName(m.owner) })),
+      team: members,
       claims,
       handoffs,
       relations,
@@ -909,11 +912,33 @@ const core = {
    * the "hand off to..." picker.
    */
   _members(store, cfg) {
+    const presenceRecords = eng.presence.allRecords(store);
+    const redirects = eng.presence.redirects(presenceRecords);
+    const ownIds = eng.presence.localIds(cfg);
+    const preferred = new Map();
+    for (const p of presenceRecords) {
+      if (p.active === false) continue;
+      const id = eng.presence.installationId(redirects.get(p.owner) || p.owner);
+      const at = Date.parse(p.displayNameUpdatedAt || p.at || 0) || 0;
+      if (id && (!preferred.has(id) || preferred.get(id).at < at)) preferred.set(id, { owner: redirects.get(p.owner) || p.owner, at });
+    }
+    const groups = new Map();
+    const groupFor = owner => {
+      const redirected = redirects.get(owner) || owner;
+      const id = eng.presence.installationId(redirected);
+      const self = redirected === cfg.owner || owner === cfg.owner || (id && ownIds.has(id));
+      const key = self ? cfg.owner : id ? '#' + id : redirected;
+      if (!groups.has(key)) groups.set(key, { owner: self ? cfg.owner : preferred.get(id)?.owner || redirected, ownerName: '', aliases: new Set(), self, nameAt: 0 });
+      const group = groups.get(key);
+      group.aliases.add(owner);
+      return group;
+    };
     const seen = new Map();
     const branchOf = new Map(); // owner -> the integration branch THEIR machine uses
     const inactive = inactiveOwners(store);
     const note = (owner, ts, integ) => {
       if (!owner || inactive.has(owner)) return;
+      owner = groupFor(owner).owner;
       const t = Date.parse(ts || 0) || 0;
       if (!seen.has(owner) || seen.get(owner) < t) {
         seen.set(owner, t);
@@ -931,16 +956,26 @@ const core = {
     // The only one of the three that answers "are they here". The other two answer "when did
     // they last claim or release something", which stops moving the moment somebody holds
     // nothing - and then reads as an absence that was never real.
-    for (const p of eng.presence.allRecords(store)) {
-      if (p.active !== false) note(p.owner, p.at, p.integrationBranch);
+    for (const p of presenceRecords) {
+      if (p.active === false) continue;
+      const group = groupFor(p.owner);
+      const nameAt = Date.parse(p.displayNameUpdatedAt || p.updatedAt || p.at || 0) || 0;
+      if (typeof p.displayName === 'string' && p.displayName && nameAt >= group.nameAt) {
+        group.ownerName = p.displayName;
+        group.nameAt = nameAt;
+      }
+      note(p.owner, p.at, p.integrationBranch);
     }
+    const byOwner = new Map([...groups.values()].map(g => [g.owner, g]));
     const awayMs = (cfg.awayMinutes || 12) * 60000;
     return [...seen]
       .map(([owner, ts]) => ({
         owner,
+        ownerName: byOwner.get(owner)?.self && cfg.displayName ? cfg.displayName : byOwner.get(owner)?.ownerName || displayName(owner),
+        aliases: [...(byOwner.get(owner)?.aliases || [])],
         lastSeen: ts || null,
         away: !ts || Date.now() - ts > awayMs,
-        self: owner === cfg.owner,
+        self: byOwner.get(owner)?.self || owner === cfg.owner,
         // Their integration branch, and whether it matches ours. A machine resolving
         // against a branch the team does not merge into holds every claim forever, and
         // the only symptom used to be somebody else asking why a file never freed.
@@ -1073,11 +1108,13 @@ const core = {
       ? store.captureSnapshotTip()
       : undefined;
     const latest = new Map();
+    const ownIds = eng.presence.localIds(cfg);
     const note = (owner, ts) => {
-      if (!owner || owner === cfg.owner || !ts) return;
+      if (!owner || owner === cfg.owner || ownIds.has(eng.presence.installationId(owner)) || !ts) return;
       latest.set(owner, Math.max(latest.get(owner) || 0, ts));
     };
-    for (const p of eng.presence.allRecords(store)) {
+    const presenceRecords = eng.presence.allRecords(store);
+    for (const p of presenceRecords) {
       if (!p || p.active === false || !p.owner) continue;
       if (p.verifiedAt) {
         note(p.owner, recordTime(p.verifiedAt));
@@ -1100,6 +1137,11 @@ const core = {
       if (queue.isLive(q, cfg)) {
         note(q.owner, recordTime(q.updatedAt, q.createdAt));
       }
+    }
+    const presenceByOwner = new Map(presenceRecords.map(p => [p.owner, p]));
+    for (const [alias, canonical] of eng.presence.redirects(presenceRecords)) {
+      const p = presenceByOwner.get(canonical);
+      note(alias, recordTime(p?.verifiedAt, p?.at, p?.updatedAt));
     }
     // awayMinutes is only "show them as away". Using it here would unlock real work over
     // lunch, sleep or a short VPN outage. ttlHours is the deliberately conservative bound
@@ -1657,8 +1699,10 @@ const core = {
     // push() reconciles on conflict. Poller keeps the local view fresh.
     const changes = [];
     const released = [];
+    const member = core._members(store, cfg).find(m => m.owner === owner || m.aliases?.includes(owner));
+    const owners = new Set([owner, ...(member?.aliases || [])]);
     for (const l of locks.allLocks(store)) {
-      if (l.status === 'active' && l.owner === owner) {
+      if (l.status === 'active' && owners.has(l.owner)) {
         // storePathFor, not lockStorePath: a lite record lives at a per-owner path, and
         // tombstoning it at the whole-file path would leave the real lock in place.
         changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
@@ -1672,35 +1716,80 @@ const core = {
     return { ok: true, released, owner };
   },
 
-  /**
-   * Rename identity: move every active lock that belongs to THIS user (current owner, or
-   * an auto-derived id starting with our git-email local part) to `newOwner`, so a display
-   * name change doesn't orphan our own locks as if they were someone else's.
-   */
+  /** Compatibility API: a nickname changes the profile label, never an ownership key. */
   renameOwner(repo, newOwner) {
     if (!isInitialized(repo)) return { ok: true, migrated: 0 };
+    const profile = eng.config.updateProfile(repo, { displayName: displayName(newOwner) });
+    if (!profile.ok) return profile;
     const { cfg, store } = ctx(repo);
-    const email = eng.util.gitOut(['config', 'user.email'], { cwd: repo }) || '';
-    const emailLocal = email.includes('@') ? email.split('@')[0] : email;
-    const isMine = (o) => o !== newOwner && (o === cfg.owner || (emailLocal && o.startsWith(emailLocal + '@')));
-    const changes = [];
+    store.fetch(cfg.hookNetTimeoutMs, { registryOnly: true });
+    store.reconcile();
+    if (!require(path.join(eng.base, 'coordination-safety')).freshness(store).registry) return { ok: false, error: 'profile publication unverified' };
+    const repair = core._syncProfile(store, cfg);
+    const beat = eng.presence.touch(store, cfg, undefined, { aliases: repair.aliases });
+    if (beat) store.write([beat], 'connector: profile label');
+    const pushed = store.push(cfg.hookNetTimeoutMs);
+    return { ok: pushed.ok, migrated: repair.migrated, pushed };
+  },
+
+  setProfile(repo, profile) { return eng.config.updateProfile(repo, profile); },
+
+  /** Repair ONLY aliases proven by this installation's saved IDs. No mail/name guesses. */
+  _syncProfile(store, cfg) {
+    const ids = eng.presence.localIds(cfg);
+    const isMine = owner => owner === cfg.owner || (eng.presence.installationId(owner) && ids.has(eng.presence.installationId(owner)));
+    const tip = store.captureSnapshotTip();
+    const entries = [
+      ...locks.allLocks(store).filter(r => r.status === 'active').map(r => [queue.storePathFor(r), r]),
+      ...queue.allRecords(store).filter(r => r.status !== 'released').map(r => [queue.queueStorePath(r.path, r.owner), r]),
+    ];
+    for (const p of [eng.config.OWNER_STORE_PATH, REMOTE_MOVE_STORE_PATH, SETTINGS_STORE_PATH]) {
+      try { const r = JSON.parse(store.read(p) || 'null'); if (r && typeof r === 'object') entries.push([p, r]); } catch { /* no profile data */ }
+    }
+    const changes = new Map(), aliases = new Set();
+    const at = nowIso();
+    const fields = ['owner', 'handoffTo', 'transferFrom', 'receivedTransferFrom', 'waitingOn', 'ownerId', 'announcedBy', 'setBy'];
     let migrated = 0;
-    for (const rec of locks.allLocks(store)) {
-      if (rec.status !== 'active' || !isMine(rec.owner)) continue;
-      const moved = { ...rec, owner: newOwner, updatedAt: eng.util.nowIso() };
-      if (rec.mode === 'lite') {
-        changes.push({ path: locks.regionStorePath(rec.path, newOwner), content: JSON.stringify(moved, null, 2) + '\n' });
-        changes.push({ path: locks.regionStorePath(rec.path, rec.owner), content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
-      } else {
-        changes.push({ path: locks.recordStorePath(rec), content: JSON.stringify(moved, null, 2) + '\n' });
+    const add = (p, r) => changes.set(p, { path: p, content: JSON.stringify(r, null, 2) + '\n', expectedTip: tip });
+    for (const [oldPath, rec] of entries) {
+      const moved = { ...rec };
+      let changed = false;
+      for (const key of fields) if (rec[key] && rec[key] !== cfg.owner && isMine(rec[key])) {
+        aliases.add(rec[key]); moved[key] = cfg.owner; changed = true;
       }
-      migrated++;
+      if (!changed) continue;
+      // Changing metadata must not renew somebody's heartbeat, claim or queue age.
+      moved.identityUpdatedAt = at;
+      let target = oldPath;
+      if (rec.owner !== moved.owner) {
+        if (oldPath.startsWith('queue/')) target = queue.queueStorePath(rec.path, cfg.owner);
+        else if (rec.mode === 'lite') target = locks.regionStorePath(rec.path, cfg.owner);
+      }
+      if (target !== oldPath) {
+        let existing = changes.get(target)?.content || store.read(target);
+        try { existing = JSON.parse(existing || 'null'); } catch { existing = null; }
+        if (existing) {
+          // Never resurrect a release or discard a different in-flight transfer.
+          if (existing.status === 'released' || (existing.transferBlob && moved.transferBlob && existing.transferBlob !== moved.transferBlob)) continue;
+          moved.createdAt = [existing.createdAt, rec.createdAt].filter(Boolean).sort()[0];
+          if (rec.mode === 'lite') moved.regions = existing.baselineSha !== rec.baselineSha
+            ? [{ s: 1, e: 1e9 }] : [...(existing.regions || []), ...(rec.regions || [])];
+        }
+        add(oldPath, { ...rec, status: 'released', updatedAt: at, identityUpdatedAt: at, reason: 'identity-renamed' });
+      }
+      add(target, moved);
+      if (rec.owner !== moved.owner) migrated++;
     }
-    if (changes.length) {
-      store.write(changes, `connector: rename to ${newOwner}`);
-      store.push(cfg.hookNetTimeoutMs);
+    for (const rec of eng.presence.allRecords(store)) {
+      if (rec.owner === cfg.owner || !isMine(rec.owner)) continue;
+      aliases.add(rec.owner);
+      // A redirect only groups UI rows. It NEVER deactivates a lease or hides locks.
+      if (rec.redirectTo !== cfg.owner || rec.reason !== 'identity-renamed') {
+        add(eng.presence.presenceStorePath(rec.owner), { ...rec, redirectTo: cfg.owner, reason: 'identity-renamed', identityUpdatedAt: at });
+      }
     }
-    return { ok: true, migrated };
+    if (changes.size) store.write([...changes.values()], 'connector: repair local profile aliases');
+    return { migrated, aliases: [...aliases].slice(-128) };
   },
 
   /** fetch -> auto-release resolved -> refresh deferred -> push. timeout bounds network. */
@@ -1798,6 +1887,7 @@ const core = {
     }
     // Do not act on a stale local registry after a network failure. Cleanup is safe only
     // after this pass has actually read the remote.
+    const profile = cfg.displayName && (!hasRemote || registryVerified) ? core._syncProfile(store, cfg) : { aliases: [] };
     const retired = registryFetched
       ? core._expireAccessLeases(store, cfg)
       : { owners: [], released: [], dequeued: [] };
@@ -1815,7 +1905,7 @@ const core = {
     // "Somebody is at this machine", written down rather than inferred from their claims -
     // a teammate holding nothing used to have no timestamp at all and read as long gone.
     // Rate-limited inside touch(), and it rides the push below.
-    const beat = eng.presence.touch(store, cfg, undefined, { verified: accessProven });
+    const beat = eng.presence.touch(store, cfg, undefined, { verified: accessProven, aliases: profile.aliases });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     const pushed = store.push(timeout, { hasRemote });
     // A lease retry can fetch the registry successfully after the initial read failed.
@@ -2027,6 +2117,9 @@ const core = {
    * where saving Settings waited out whatever sync was already running.
    */
   setConfig(repo, key, value) {
+    if (['identityOwner', 'displayName', 'displayNameUpdatedAt', 'profileInstallId', 'installId'].includes(key)) {
+      return { ok: false, error: 'identity metadata requires the dedicated profile operation' };
+    }
     if (key === 'integrationBranch') {
       return { ok: false, error: 'use setIntegrationBranch: this setting is shared with the team' };
     }
@@ -2034,6 +2127,9 @@ const core = {
     // so it must remain an explicit network-lane operation instead of hiding here.
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     const cfg = loadConfig(repo);
+    if (key === 'owner' && cfg.identityOwner && value !== cfg.identityOwner) {
+      return { ok: false, error: 'ownership key is stable; use profile display name' };
+    }
     cfg[key] = value;
     saveConfig(repo, cfg);
     return { ok: true };

@@ -819,7 +819,7 @@ class GitStore {
       const recordStamp = (record) => {
         if (!record) return 0;
         const raw = record.updatedAt || (p.startsWith('presence/') ? record.at : null);
-        return raw ? Date.parse(raw) || 0 : 0;
+        return Math.max(raw ? Date.parse(raw) || 0 : 0, Date.parse(record.identityUpdatedAt || '') || 0);
       };
       let ua = recordStamp(ra);
       let ub = recordStamp(rb);
@@ -871,7 +871,7 @@ class GitStore {
     const record = records ? records.get(entry.sha) : this._readBlobJson(entry.sha);
     if (!record) return 0;
     const raw = record.updatedAt || (p.startsWith('presence/') ? record.at : null);
-    return raw ? Date.parse(raw) || 0 : 0;
+    return Math.max(raw ? Date.parse(raw) || 0 : 0, Date.parse(record.identityUpdatedAt || '') || 0);
   }
 
   _assertEntryNotFuture(p, entry, records) {

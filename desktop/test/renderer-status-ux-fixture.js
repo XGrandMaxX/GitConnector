@@ -1,7 +1,7 @@
 'use strict';
 const drive = String.raw`(async()=>{
   const out={},tick=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  const saved={cfg:appCfg, repo:state.repo, language:window.i18n.getLanguage(), page:settingsPage, invoke,
+  const saved={cfg:appCfg, repo:state.repo, overview:state.overview, language:window.i18n.getLanguage(), page:settingsPage, invoke,
     modal:$('settings-modal').classList.contains('hidden'), checks:new Map(integrationChecks),
     terminal:$('term-panel').classList.contains('hidden')};
   const priorToasts=new Set($('toast-stack').children);
@@ -62,8 +62,18 @@ const drive = String.raw`(async()=>{
     out.diagnostic=!!action;
     action?.click();await tick(10);
     out.diagnostic=out.diagnostic && !$('term-panel').classList.contains('hidden') && $('term-out').querySelector('.term-diagnostic')?.textContent.includes('code 1');
+    appCfg={...appCfg,username:'Demo profile'};
+    const self={owner:'legacy#11111111',ownerName:'old local fallback',aliases:['legacy#11111111'],self:true,lastSeen:Date.now(),away:false};
+    const peer={owner:'Peer#22222222',ownerName:'<b>Демо ник</b>',aliases:['Peer#22222222','Old#22222222'],self:false,lastSeen:Date.now(),away:false};
+    const separate={owner:'Other#33333333',ownerName:'<b>Демо ник</b>',aliases:[],self:false,lastSeen:Date.now(),away:false};
+    state.overview={coordination:{owner:self.owner,members:[self,peer,separate]}};
+    renderRoster([self,peer,separate],[{owner:peer.owner,path:'demo.cs'},{owner:'Old#22222222',path:'demo.cs'}]);
+    const rows=[...$('roster').children];
+    out.profileSelf=rows.length===3 && rows[0].textContent.includes('Demo profile') && rows[0].textContent.includes(t('coord.you')) && !rows[0].querySelector('button');
+    out.profileAliases=rows[1].textContent.includes('<b>Демо ник</b>') && !rows[1].querySelector('b') && !rows[1].textContent.includes('Old#') && rows[1].textContent.includes('1 ');
+    out.profileSeparate=rows[2].textContent.includes('<b>Демо ник</b>') && shortOwner('Old#22222222')==='<b>Демо ник</b>' && shortOwner(self.owner)==='Demo profile';
   } finally {
-    window.probe.setModelReadFailure(null);invoke=saved.invoke;appCfg=saved.cfg;state.repo=saved.repo;
+    window.probe.setModelReadFailure(null);invoke=saved.invoke;appCfg=saved.cfg;state.repo=saved.repo;state.overview=saved.overview;
     integrationChecks.clear();for(const [id,value] of saved.checks)integrationChecks.set(id,value);
     setOfflinePopoverOpen(false);applyCoordinationMode();applyLanguage(saved.language);showSettingsPage(saved.page);
     await renderSetupAgents();
@@ -80,5 +90,8 @@ function verify(check,out) {
   check('Enable sync opens the correct profile setting without silently changing or saving the mode',out.settings&&out.online,JSON.stringify(out));
   check('connected integrations have an explicit badge and red Disconnect, without falsely marking absent apps connected',out.connection&&out.honest,JSON.stringify(out));
   check('model read failures are localized and link to the exact copyable console diagnosis',out.errorCode&&out.diagnostic,JSON.stringify(out));
+  check('roster shows the selected local profile with a self marker, never a mail-derived guess',out.profileSelf,JSON.stringify(out));
+  check('legacy nickname aliases share one escaped participant row and one file count',out.profileAliases,JSON.stringify(out));
+  check('identical nicknames on different IDs remain separate and aliases use current labels',out.profileSeparate,JSON.stringify(out));
 }
 module.exports={drive,verify};
