@@ -355,6 +355,14 @@ async function main() {
     git(repo, ['ls-remote', 'origin', 'refs/tags/v1.2.3^{}']).startsWith(frozen.commit));
 
   const lease = acquireReleaseLease(frozen, repo);
+  check('only the metadata-only lease skips duplicate GitLab CI',
+    git(repo, ['log', '-1', '--format=%B', lease.commit]).includes('[skip ci]') &&
+    !git(repo, ['log', '-1', '--format=%B', frozen.commit]).includes('[skip ci]') &&
+    !git(repo, ['diff', '--name-only', frozen.commit, lease.commit]));
+  const ci = fs.readFileSync(path.resolve(__dirname, '../../.gitlab-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  check('CI workflow excludes the exact mutex branch while keeping branch and tag checks',
+    ci.includes("- if: '$CI_COMMIT_BRANCH == \"gitconnector-release-lock\"'\n      when: never") &&
+    ci.includes("- if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'\n      when: always"));
   const contender = path.join(tmp, 'contender');
   git(tmp, ['clone', '-q', bare, contender]);
   git(contender, ['config', 'user.email', 'contender@test']);

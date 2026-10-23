@@ -1,5 +1,15 @@
 image: node:24-bookworm
 
+# The release mutex contains the already-tested source, not a new code change.
+# Preserve normal branch/tag checks without creating a duplicate lease pipeline.
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "gitconnector-release-lock"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+      when: always
+    - when: never
+
 stages:
   - test
 

@@ -503,7 +503,7 @@ function acquireReleaseLease(provenance, root = ROOT) {
   const tree = capture('git', ['rev-parse', `${provenance.commit}^{tree}`], root);
   const leaseCommit = capture('git', [
     'commit-tree', tree, '-p', provenance.commit, '-m',
-    `GitConnector release lease ${provenance.tag} ${crypto.randomUUID()}`,
+    `GitConnector release lease ${provenance.tag} ${crypto.randomUUID()} [skip ci]`,
   ], root);
   try {
     // Each lease commit is a sibling, never a fast-forward of an existing lease. Git's
