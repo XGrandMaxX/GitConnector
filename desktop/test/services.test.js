@@ -2406,7 +2406,10 @@ async function main() {
   // as on Linux; otherwise the closing-brace search below truncates fetch() to 2 bytes.
   const gsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'git-service.js'), 'utf8')
     .replace(/\r\n/g, '\n');
-  check('push may ask for credentials', /function push\([\s\S]{0,200}?interactive: true/.test(gsSrc));
+  const pushSource = gsSrc.slice(gsSrc.indexOf('async function push(repo,'));
+  const pushBody = pushSource.slice(0, pushSource.indexOf('\n}\n') + 3);
+  check('push may ask for credentials',
+    /runGit\(repo, buildPushArgs\(opts\), \{ interactive: true \}\)/.test(pushBody));
   // Every git in fetch(), not one particular line of it: the function grew a fallback and
   // a retry, and an assertion pinned to the old shape passed for the wrong reason once and
   // then failed for the wrong reason. What matters is that NO path there is silent.

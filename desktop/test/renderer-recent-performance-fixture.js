@@ -33,7 +33,9 @@ async function run(check,win,execute){
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         out.scrollDiagnostic={top:pane.scrollTop,firstTop:first.getBoundingClientRect().top,rootTop:pane.getBoundingClientRect().top,visible:recentVisibility.visibleCount,firstVisible:first.classList.contains('recent-visible'),animations:clockAnimations().length,firstAnimations:first.getAnimations({subtree:true}).map(x=>x.animationName||x.transitionProperty||'unknown')};
         out.scrolledOutStopped=!first.classList.contains('recent-visible')&&first.getAnimations({subtree:true}).length===0&&clockAnimations().length<=recentVisibility.visibleCount*2;
-        pane.scrollTop=0;await tick(100);
+        pane.scrollTop=0;
+        for(let i=0;i<20&&!first.classList.contains('recent-visible');i++)await tick(25);
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         out.scrolledBackRestarts=first.classList.contains('recent-visible')&&(matchMedia('(prefers-reduced-motion: reduce)').matches||first.getAnimations({subtree:true}).length===2);
         const stamp=stamps.get(files[0].path);stamps.set(files[0].path,Date.now());
         recency.invalidate([files[0].path]);await tick(100);
