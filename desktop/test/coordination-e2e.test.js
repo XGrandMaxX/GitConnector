@@ -1,0 +1,58 @@
+'use strict';
+// Three local clients and a disposable bare server; never touches team remotes.
+const fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_process'),assert=require('assert/strict');
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'gc-coordination-'));
+const engineBase=process.env.GC_TEST_COORDINATION_ENGINE||path.resolve(__dirname,'../../scripts');
+const eng={base:engineBase};for(const key of ['connector','config','gitstore','locks','queue','presence','deferred','util','transfer'])eng[key]=require(path.join(engineBase,key+'.js'));
+eng.coordinationMode=require(path.join(engineBase,'coordination-mode.js'));
+require.cache[require.resolve('../src/main/engine')]={exports:eng};
+const {core}=require('../src/main/lock-core'),{freshness}=require(path.join(engineBase,'coordination-safety.js'));
+let checks=0;
+function check(ok,label){assert(ok,label);checks++;console.log('  PASS '+label);}
+function git(repo,args){return cp.execFileSync('git',args,{cwd:repo,windowsHide:true,encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe']}).trim();}
+const put=(repo,file,text)=>{const full=path.join(repo,file);fs.mkdirSync(path.dirname(full),{recursive:true});fs.writeFileSync(full,text);};
+function pre(repo,file,oldText='value: base',newText='value: change',preload=null){
+ const payload={cwd:repo,session_id:'demo-session',tool_use_id:'demo-call',hook_event_name:'PreToolUse',tool_name:'apply_patch',tool_input:{command:'*** Begin Patch\n*** Update File: '+file+'\n@@\n-'+oldText+'\n+'+newText+'\n*** End Patch'}};
+ const result=cp.spawnSync(process.execPath,[...(preload?['--require',preload]:[]),path.join(engineBase,'hook-pretooluse.js')],{cwd:repo,env:process.env,input:JSON.stringify(payload),encoding:'utf8',timeout:14000,maxBuffer:16000,windowsHide:true});
+ check(result.status===0,'guard returns a supported decision before runtime timeout');
+ let value={};try{value=JSON.parse(result.stdout||'{}');}catch{}
+ return value.hookSpecificOutput||{};
+}
+try{
+ const remote=path.join(temp,'server.git'),seed=path.join(temp,'seed'),a=path.join(temp,'client-a'),b=path.join(temp,'client-b');
+ git(temp,['init','--bare','-b','main',remote]);git(temp,['clone',remote,seed]);
+ git(seed,['config','user.name','DemoUser']);git(seed,['config','user.email','demo@example.com']);
+ for(const file of ['Assets/Scene.asset','Assets/Scene.asset.meta','src/demo.cs'])put(seed,file,'value: base\n');
+ git(seed,['add','.']);git(seed,['commit','-m','Demo fixture']);git(seed,['push','origin','main']);
+ for(const [repo,owner]of [[a,'DemoA#1'],[b,'DemoB#2']]){
+  git(temp,['clone',remote,repo]);git(repo,['config','user.name','DemoUser']);git(repo,['config','user.email','demo@example.com']);
+  git(repo,['config','gc.auto','0']);git(repo,['config','maintenance.auto','false']);
+  core.init(repo,{owner});core.setConfig(repo,'owner',owner);core.setConfig(repo,'hookNetTimeoutMs',4000);core.sync(repo,4000);
+ }
+ put(b,'Assets/Scene.asset','value: held by DemoB\n');
+ const claimed=core.claim(b,['Assets/Scene.asset'],'Demo lock');check(claimed.ok!==false,'second client publishes a real claim');
+ check(!core.lockMap(a)['Assets/Scene.asset'],'first client has a genuinely stale free snapshot');
+ const late=pre(a,'Assets/Scene.asset');check(late.permissionDecision==='deny'&&late.permissionDecisionReason.includes('DemoB#2'),'new remote lock blocks a previously free file without a desktop poll');
+ check(core.lockMap(a)['Assets/Scene.asset']?.state==='busy','desktop lock map immediately sees the fetched foreign lock');
+ check(pre(a,'Assets/Scene.asset.meta').permissionDecision==='deny','asset lock also blocks the Unity meta sidecar');
+ put(b,'src/demo.cs','value: held code\n');core.claim(b,['src/demo.cs'],'Full code lock',{full:true});
+ check(pre(a,'src/demo.cs').permissionDecision==='deny','explicit full code lock is enforced');
+ core.release(b,['Assets/Scene.asset']);core.sync(b,4000);
+ const released=pre(a,'Assets/Scene.asset');check(released.permissionDecision!=='deny','remote release is observed before the next edit');
+ const before=fs.readFileSync(path.join(a,'Assets/Scene.asset'),'utf8');
+ git(a,['remote','set-url','origin',path.join(temp,'unavailable.git')]);
+ const unavailable=pre(a,'Assets/Scene.asset');check(unavailable.permissionDecision==='deny'&&/could not be verified/.test(unavailable.permissionDecisionReason),'network failure cannot authorize a cached-free path');
+ check(fs.readFileSync(path.join(a,'Assets/Scene.asset'),'utf8')===before,'guard and network failures preserve worktree bytes');
+ const sync=core.sync(a,1000);check(sync.synchronized===false,'failed synchronization never reports complete');
+ git(a,['remote','set-url','origin',remote]);
+ const recovered=core.sync(a,4000);
+ console.log('Recovery diagnostics: '+JSON.stringify({registry:recovered.registryFetched,integration:recovered.integrationFetched,pushOk:recovered.pushed?.ok,pushReason:recovered.pushed?.reason}));
+ check(recovered.synchronized===true,'synchronization recovers after connectivity returns');
+ const fault=path.join(temp,'fault.cjs');fs.writeFileSync(fault,"require("+JSON.stringify(path.join(engineBase,'gitstore.js'))+").GitStore.prototype.captureSnapshotTip=function(){throw Error('fixture')};");
+ check(pre(a,'Assets/Scene.asset','value: base','value: safe',fault).permissionDecision==='deny','unexpected internal errors produce deny instead of silently continuing');
+ check(!freshness({hasRemote:()=>true,lastFetchResult:{accessProven:true,registryFetched:false,integrationFetched:true}}).registry,'integration-only access does not prove fresh locks');
+ check(freshness({hasRemote:()=>true,lastFetchResult:{registryMissing:true}}).registry,'explicit server proof of a missing registry is distinguished from network failure');
+ check(freshness({hasRemote:()=>false}).registry,'local repositories remain usable without a server');
+ console.log('ALL PASS: coordination end-to-end '+checks+' checks; isolated clients, real claim/release and fail-closed AI writes');
+}catch(error){console.error('Coordination fixture failed: '+String(error.message).split('\n')[0]);process.exitCode=1;
+}finally{if(path.dirname(temp)!==path.resolve(os.tmpdir()))throw Error('Unsafe fixture cleanup');try{fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:250});}catch{console.error('Fixture cleanup deferred to suite owner');}}

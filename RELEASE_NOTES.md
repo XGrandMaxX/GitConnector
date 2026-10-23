@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.4
+
+<!-- short
+- AI writes verify fresh team locks and stop safely when verification fails.
+- Incomplete synchronization is no longer shown as success.
+- Stale installed integration scripts are repaired automatically.
+-->
+<!-- short-ru
+- AI проверяет актуальные замки и откладывает запись при сбое проверки.
+- Неполная синхронизация больше не выдаётся за успешную.
+- Устаревшие скрипты интеграции автоматически обновляются.
+-->
+<!-- ru
+- **Проверка перед записью AI.** Подключённый обработчик обновляет реестр перед редактированием, включая файлы, которые раньше считались свободными. При сбое сети или внутренней ошибке возвращается явный запрет вместо молчаливого пропуска. Проверка ограничена по времени; один запрос обновляет весь набор файлов.
+- **Безопасная синхронизация.** Недостаточно получить доступ только к основной ветке: актуальность реестра блокировок проверяется отдельно. Без свежих данных обработчики начала и завершения AI-сеанса не снимают замки и не передают очередь. В интерфейсе неполная синхронизация отмечается предупреждением.
+- **Актуальная интеграция.** При запуске проверяется содержимое установленных скриптов, а не только номер версии. Отсутствующие и устаревшие файлы восстанавливаются без изменения посторонних настроек и обработчиков.
+- **Честные границы защиты.** Полный замок запрещает редактирование файла и Unity-пары; Lite защищает пересекающиеся строки. Офлайн-режим отключает координацию. Для Codex необходимо доверие к обработчикам через /hooks; произвольные команды терминала и внешние редакторы не являются защищёнными инструментами записи.
+-->
+
+- **Check before AI writes.** Connected editor hooks refresh the registry before editing, including paths previously considered free. Network and internal verification failures produce an explicit deny instead of a silent pass. One bounded refresh covers the complete target set.
+- **Safer synchronization.** Access to the integration branch alone does not prove registry freshness. Session-start and stop hooks do not release locks or promote queued work without fresh coordination and integration data. Incomplete synchronization is shown as a warning.
+- **Current integration scripts.** Startup verifies installed script contents rather than only the version stamp. Missing or outdated files are repaired without replacing unrelated settings or hooks.
+- **Honest protection boundaries.** Full locks block the file and its Unity sidecar; Lite claims protect overlapping lines. Offline mode disables coordination. Codex requires hook trust through /hooks; arbitrary shell commands and external editors are outside the protected write tools.
+
 ## 0.39.3
 
 <!-- short

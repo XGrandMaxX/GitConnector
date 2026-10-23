@@ -1798,6 +1798,7 @@ const core = {
       ok: true,
       hasRemote,
       fetched: accessProven,
+      synchronized: !hasRemote || (registryFetched && integrationFetched && pushed?.ok === true),
       registryFetched,
       integrationFetched,
       freed: [...new Set([...(freed || []), ...(retired.released || [])])],

@@ -13,7 +13,8 @@
  *      (a real merge conflict). Different lines of the same file -> allowed; git merges.
  *      A manual whole-file lock on a lite file still blocks everyone.
  *
- * No network I/O (reads last-synced local registry). Fail-open on any error.
+ * Refresh once before allowing a coordinated write. Unverifiable state is a
+ * supported deny, never a silent pass after an internal error or timeout.
  */
 
 const fs = require('fs');
@@ -206,22 +207,9 @@ function applyPatchTargetRange(content, operation) {
 }
 
 /**
- * Bring the registry up to date, once, and only when the answer is about to be "no".
- *
- * A refusal and a pass are not worth the same. Passing on stale information costs, at worst,
- * a merge - which is the thing git is for. Refusing on stale information stops somebody
- * working on a file that is free, and there is nothing they can do about it: retrying is
- * explicitly forbidden by the refusal text itself.
- *
- * Nothing here fetches on its own. The registry is refreshed by the desktop app's poll, so
- * the local copy is only as fresh as the last time that app ran - and reported from a real
- * machine, it had been hung for four days. Claude Code was reading a four-day-old picture and
- * refusing edits on a file its owner had released long before.
- *
- * So the fast path stays untouched: a file that reads as free is allowed with no network at
- * all. Only a refusal pays for a fetch, it is bounded by the same timeout the rest of the
- * hooks use, and a fetch that fails leaves the previous answer standing rather than opening
- * the gate.
+ * Refresh once per write, not once per file. An old "free" answer is not proof
+ * that a teammate has not acquired the file since the desktop's last poll.
+ * Failed refreshes keep precise cached denials, but cannot authorize a write.
  */
 function refreshBeforeRefusing(ctx) {
   if (ctx._refreshed) return false;
@@ -232,17 +220,20 @@ function refreshBeforeRefusing(ctx) {
   // fetch's network result therefore lets an earlier target escape the newer snapshot.
   ctx._refreshGeneration = (ctx._refreshGeneration || 0) + 1;
   try {
+    const hasRemote = ctx.store.hasRemote();
+    if (!hasRemote) { ctx._registryFresh = true; return true; }
     ctx.store.fetch(ctx.cfg.hookNetTimeoutMs || 4000);
     ctx.store.reconcile();
+    ctx._registryFresh = require('./coordination-safety').freshness(ctx.store, hasRemote).registry;
   } catch { /* offline, or no permission: the claim we already have stands */ }
   return true;
 }
 
-function main() {
-  const input = H.readInput();
-  const ctx = H.activeContext(input);
+function main(input = H.readInput()) {
+  const ctx = H.activeContext(input, { ensure: false });
   if (!ctx) H.passThrough();
   const { cfg, root } = ctx;
+  if (typeof cfg.owner !== 'string' || !cfg.owner) throw new Error('Missing coordination identity');
 
   const parsed = H.targetPaths(input);
   if (!parsed.ok) {
@@ -251,9 +242,9 @@ function main() {
     if (H.isApplyPatch(input)) {
       H.decide('deny', `git-connector: cannot safely inspect apply_patch (${parsed.error}). Split or repair the patch and retry.`, input);
     }
-    H.passThrough();
+    H.decide('deny', 'git-connector: cannot safely identify this edit target. Repair the tool input before retrying.', input);
   }
-  if (!parsed.targets.length) H.passThrough();
+  if (!parsed.targets.length) H.decide('deny', 'git-connector: edit targets are missing or unsupported; lock verification cannot safely allow this write.', input);
   if (H.isApplyPatch(input) && parsed.environmentId) {
     H.decide('deny',
       `git-connector: apply_patch selected Environment ID "${parsed.environmentId}", but this local hook cannot ` +
@@ -279,7 +270,7 @@ function main() {
       if (H.isApplyPatch(input)) {
         H.decide('deny', `git-connector: unsafe apply_patch target "${target.path}" (${resolved.error}).`, input);
       }
-      continue;
+      H.decide('deny', 'git-connector: this edit target could not be resolved safely inside the coordinated repository.', input);
     }
     for (const rel of resolved.rels) {
       if (rel.startsWith('.claude-connector/')) continue;
@@ -295,12 +286,19 @@ function main() {
     input);
   }
 
+  if (!groups.size) H.passThrough();
+  ctx.store.ensureBranch({ allowFetch: false });
+  // A locally free file may have been locked since the desktop's last poll.
+  // Known locks still receive their precise denial if the network is down.
+  refreshBeforeRefusing(ctx);
+
   let generation = ctx._refreshGeneration || 0;
   while (true) {
     // Every sweep describes one snapshot. Do not publish a queue entry collected before a
     // refresh if that holder disappeared on the second sweep.
     if (H.isApplyPatch(input) && cfg.policy === 'overwrite') ctx._queueBatch = new Map();
     const decisionTip = ctx.store.captureSnapshotTip();
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(decisionTip || '')) throw new Error('Unverified registry snapshot');
     const allowReasons = [];
     let restart = false;
     for (const [rel, targets] of groups) {
@@ -330,6 +328,11 @@ function main() {
     // refresh path. Re-run the COMPLETE set on that new snapshot; the time budget below
     // bounds a machine whose registry is moving continuously.
     if (ctx.store.localTip() !== decisionTip) continue;
+    if (!ctx._registryFresh) {
+      H.decide('deny',
+        'git-connector: current team locks could not be verified. No files were changed. '+
+        'Restore coordination access and sync in GitConnector before retrying; do not bypass this check with another write tool.', input);
+    }
     if (H.isApplyPatch(input) && Date.now() - preflightStarted >= APPLY_PATCH_PREFLIGHT_BUDGET_MS) {
       H.decide('deny',
         'git-connector: apply_patch preflight reached its safe time budget. Split the patch into smaller calls.',
@@ -619,10 +622,13 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
 // Required as a module by the tests, run as a script by Claude Code. Deciding which by
 // require.main keeps the range logic testable without the hook trying to read stdin.
 if (require.main === module) {
+  const input = H.readInput();
   try {
-    main();
+    H.util.configureGitExecution({ defaultTimeoutMs: 4000, throwOnTimeout: true });
+    H.util.withGitDeadline(10000, () => main(input));
   } catch {
-    H.passThrough();
+    H.decide('deny', 'git-connector: lock verification failed or exceeded its safe time budget. '+
+      'No files were changed. Check GitConnector coordination and retry only after it is healthy.', input);
   }
 }
 

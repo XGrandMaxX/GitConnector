@@ -467,6 +467,7 @@ class GitStore {
       return r;
     };
     let registryFetched = false;
+    let registryMissing = false;
     let integrationFetched = false;
     const finish = (accessProven, reason) => {
       const detail = tried.map((r) => r.stderr || '').filter(Boolean).join('\n');
@@ -477,6 +478,7 @@ class GitStore {
         ok: accessProven,
         accessProven,
         registryFetched,
+        registryMissing,
         integrationFetched,
         reason: accessDenied ? 'access-denied' : reason,
         accessDenied,
@@ -536,7 +538,7 @@ class GitStore {
         // was deleted. Leaving that stale tracking ref makes the next first push use a
         // force-with-lease expectation for an object the server no longer has, which can
         // never succeed. Missing is a definitive server answer, so mirror it locally.
-        runGit(['update-ref', '-d', this.remoteRef], { cwd: this.root });
+        registryMissing = runGit(['update-ref', '-d', this.remoteRef], { cwd: this.root }).ok;
         this._invalidate();
       }
       return r.ok;
@@ -690,15 +692,17 @@ class GitStore {
 
   /** List "<mode> <type> <sha>\t<path>" tree entries recursively for a commit. */
   _lsTree(commit) {
-    const out = gitOut(['ls-tree', '-r', '-z', commit], { cwd: this.root });
+    const out = runGit(['ls-tree', '-r', '-z', commit], { cwd: this.root, mustSucceed: true }).stdout;
     if (!out) return new Map();
     const map = new Map();
     for (const rec of out.split('\0')) {
       if (!rec) continue;
       const tab = rec.indexOf('\t');
-      if (tab < 0) continue;
+      if (tab < 0) throw new Error('GitStore: invalid registry tree entry');
       const meta = rec.slice(0, tab).split(' ');
       const p = rec.slice(tab + 1);
+      if (meta.length !== 3 || !/^[0-7]{6}$/.test(meta[0]) || !/^(?:blob|commit)$/.test(meta[1]) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(meta[2]) || !p)
+        throw new Error('GitStore: invalid registry tree entry');
       map.set(p, { mode: meta[0], type: meta[1], sha: meta[2] });
     }
     return map;
@@ -894,6 +898,14 @@ class GitStore {
 
   /** Read many JSON blobs with one git process (owner-set CAS guards can cover hundreds). */
   _readBlobJsonBatch(shas) {
+    const out = new Map();
+    for (const [sha,raw] of this._readBlobBatch(shas)) {
+      try { out.set(sha, JSON.parse(raw)); } catch { out.set(sha, null); }
+    }
+    return out;
+  }
+
+  _readBlobBatch(shas) {
     const wanted = [...new Set((shas || []).filter(Boolean))];
     const out = new Map();
     if (!wanted.length) return out;
@@ -917,7 +929,7 @@ class GitStore {
         throw new Error('GitStore: truncated registry JSON batch content');
       }
       const raw = buf.subarray(start, start + size).toString('utf8');
-      try { out.set(sha, JSON.parse(raw)); } catch { out.set(sha, null); }
+      out.set(sha, raw);
       off = start + size + 1;
     }
     if (off !== buf.length) throw new Error('GitStore: unexpected trailing registry JSON batch content');
@@ -1084,24 +1096,16 @@ class GitStore {
     const map = new Map();
     const shas = [...new Set([...entries.values()].map((e) => e.sha))];
     if (shas.length) {
-      const r = runGitBuffer(['cat-file', '--batch'], { cwd: this.root, input: shas.join('\n') + '\n' });
-      const buf = r.stdout;
-      const bySha = new Map();
-      let off = 0;
-      while (off < buf.length) {
-        const nl = buf.indexOf(0x0a, off);
-        if (nl < 0) break;
-        const header = buf.slice(off, nl).toString('utf8').split(' ');
-        // "<sha> missing" has no size; anything unparseable ends the scan.
-        if (header.length < 3) break;
-        const size = parseInt(header[2], 10);
-        if (!Number.isFinite(size)) break;
-        const start = nl + 1;
-        bySha.set(header[0], buf.slice(start, start + size).toString('utf8'));
-        off = start + size + 1; // skip the trailing LF git adds after each object
-      }
+      const bySha = this._readBlobBatch(shas);
       for (const [p, e] of entries) {
         const content = bySha.get(e.sha);
+        if (p.startsWith('locks/') && p.endsWith('.json')) {
+          let record;
+          try { record = JSON.parse(content); } catch { throw new Error('GitStore: invalid lock record'); }
+          if (!record || typeof record !== 'object' || Array.isArray(record) ||
+              (record.status === 'active' && (typeof record.path !== 'string' || !record.path || typeof record.owner !== 'string' || !record.owner)))
+            throw new Error('GitStore: invalid lock record');
+        }
         if (content != null) map.set(p, content.replace(/\s+$/, '')); // match gitOut's trim
       }
     }

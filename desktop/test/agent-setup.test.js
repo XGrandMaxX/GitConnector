@@ -64,8 +64,10 @@ function writeHooks(id, complete = true) {
   fs.mkdirSync(engine, { recursive: true });
   fs.writeFileSync(path.join(engine, 'VERSION'), require('../package.json').version);
   let setup = fresh();
+  check(setup.refreshEngine().refreshed === true && syncCalls === 0 && asyncCalls === 0,
+    'startup repairs missing scripts even when the version stamp matches, without executing Node');
   check(setup.refreshEngine().reason === 'current' && syncCalls === 0 && asyncCalls === 0,
-    'startup engine refresh checks hook configuration without executing Node');
+    'an intact same-version engine remains current without executing Node');
 
   const { createUsageCache } = require('../src/main/usage-service');
   let usageReads = 0;

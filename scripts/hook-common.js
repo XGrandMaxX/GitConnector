@@ -2,7 +2,8 @@
 
 /**
  * Shared plumbing for hook entry points.
- * Every hook is fail-open: if anything goes wrong we stay out of the user's way.
+ * Observation hooks are best effort. The editing preflight returns an explicit
+ * deny when it cannot safely verify a coordinated write.
  */
 
 const util = require('./util');

@@ -131,6 +131,10 @@ try {
     ['extra framing', (r) => ({ ...r, stdout: Buffer.concat([r.stdout, Buffer.from('unexpected\n')]) })],
   ];
   for (const [name, transform] of tamperings) {
+    store._invalidate();
+    corruptBatch = transform;
+    try { assert.throws(() => store.captureSnapshotTip(), /registry JSON batch/, 'UI/AI snapshot: '+name); }
+    finally { corruptBatch = null; store._invalidate(); }
     corruptBatch = transform;
     try { assert.throws(() => store.reconcile(), /registry JSON batch/, name); }
     finally { corruptBatch = null; }

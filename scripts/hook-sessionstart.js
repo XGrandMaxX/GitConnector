@@ -41,12 +41,17 @@ function main() {
   const { root, cfg, store } = ctx;
 
   let granted = [];
+  let fresh = false;
   try {
     const fetched = store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
-    patchPost.recoverJournals(root, cfg, store, { minAgeMs: 5 * 60 * 1000 });
-    granted = connector.runGc(root, cfg, store).granted || [];
-    connector.refreshDeferred(root, cfg, store);
+    const safety = require('./coordination-safety').freshness(store);
+    fresh = safety.registry;
+    if (safety.registry && safety.integration) {
+      patchPost.recoverJournals(root, cfg, store, { minAgeMs: 5 * 60 * 1000 });
+      granted = connector.runGc(root, cfg, store).granted || [];
+      connector.refreshDeferred(root, cfg, store);
+    }
     const beat = presence.touch(store, cfg, undefined, { verified: fetched });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     store.push(cfg.hookNetTimeoutMs);
@@ -55,7 +60,8 @@ function main() {
   }
 
   const lines = [];
-  lines.push('## git-connector - shared file coordination is active (automatic)');
+  lines.push(fresh ? '## git-connector - shared file coordination is active (automatic)' :
+    '## git-connector - team lock freshness is unverified; coordinated writes will be blocked until sync recovers');
   lines.push(
     `You are "${cfg.owner}". Policy for files locked by others: **${cfg.policy}**. ` +
       'This runs AUTOMATICALLY - you do not need to type any commands: the PreToolUse hook ' +

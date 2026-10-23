@@ -1,5 +1,28 @@
 # Public-source privacy
 
+## Team coordination and AI write protection
+
+Coordination requires online mode, repository access, and permission to update the
+dedicated registry branch. A server rejection or failed registry refresh is not a
+successful synchronization. Offline mode deliberately disables shared-lock checks
+and publication; it is not a protected-work mode.
+
+Enabled editor hooks refresh the registry once before a write. A stale free result,
+failed refresh or internal preflight error cannot authorize the write. Explicit
+whole-file locks block the file and its Unity sidecar; Lite claims protect overlapping
+line ranges. Explicit overwrite policy remains an intentional user-controlled bypass.
+Cleanup and queue promotion require fresh registry and integration-branch evidence.
+
+These are cooperative hooks, not operating-system file permissions. They cover the
+configured editing tools, not arbitrary shell commands, external editors or cloud
+orchestration. Codex must trust the current hook definitions through `/hooks` before
+they run. An unavailable hook runtime, disabled/untrusted hooks or host-side timeout
+can still prevent enforcement. Do not describe a local configuration/syntax check as
+proof that the agent host executed a blocking hook. Two simultaneous unclaimed edits
+can also race before either client publishes a claim; claim a Full Lock first for
+exclusive multi-user work. Installed engine files are rechecked on startup rather
+than trusting a version stamp alone.
+
 ## Large-file transfer safety
 
 Files at least 100 MiB in unpublished branch history are inspected by object metadata,

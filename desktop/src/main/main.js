@@ -515,7 +515,12 @@ async function pollActiveRepo() {
       knownOthers.set(repo, now);
     }
     if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo });
-  } catch { /* best effort */ } finally {
+  } catch {
+    if (!require('./engine').coordinationMode.isOffline()) {
+      noteNetResult(repo, {hasRemote:true,fetched:false});
+      notePushRefused(repo, {hasRemote:true,synchronized:false,registryFetched:false});
+    }
+  } finally {
     polling = false;
   }
   // Serve whoever asked while this one was busy. Once, not once per request: the flag is

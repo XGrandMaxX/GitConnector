@@ -28,9 +28,12 @@ function main() {
   try {
     const fetched = store.fetch(cfg.hookNetTimeoutMs);
     store.reconcile();
-    patchPost.recoverJournals(root, cfg, store, { sessionId: input.session_id || null, minAgeMs: 5 * 60 * 1000 });
-    connector.runGc(root, cfg, store);
-    connector.refreshDeferred(root, cfg, store);
+    const safety = require('./coordination-safety').freshness(store);
+    if (safety.registry && safety.integration) {
+      patchPost.recoverJournals(root, cfg, store, { sessionId: input.session_id || null, minAgeMs: 5 * 60 * 1000 });
+      connector.runGc(root, cfg, store);
+      connector.refreshDeferred(root, cfg, store);
+    }
     const beat = presence.touch(store, cfg, undefined, { verified: fetched });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     store.push(cfg.hookNetTimeoutMs);

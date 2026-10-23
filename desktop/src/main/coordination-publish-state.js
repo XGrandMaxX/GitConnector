@@ -7,7 +7,13 @@ function createCoordinationPushTracker(maxRepos = 48) {
   return {
     note(repo, result) {
       const p = result && result.pushed;
-      if (p && p.ok === true && !p.skipped) { failures.delete(repo); return null; }
+      if (result?.synchronized === false && result?.hasRemote && !result.registryFetched && p?.ok !== false) {
+        if (failures.get(repo) === 'unverified') return null;
+        failures.delete(repo); failures.set(repo, 'unverified');
+        while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
+        return { repo, syncUnverified: true, detail: '' };
+      }
+      if ((result?.synchronized === true) || (p && p.ok === true && !p.skipped && result?.synchronized !== false)) { failures.delete(repo); return null; }
       if (!p || p.ok !== false || !['rejected', 'exhausted-retries'].includes(p.reason)) return null;
       const detail = String(p.detail || '').slice(0, 400);
       const authRequired = /cannot prompt|terminal prompts? (?:have been |are )?disabled|could not read username|authentication failed|http basic.*access denied/i.test(detail);

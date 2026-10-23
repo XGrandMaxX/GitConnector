@@ -8,7 +8,7 @@ const path = require('path');
 
 const allTests = [
   'appearance', 'text-scale', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
-  'large-files', 'lfs-state', 'git-lfs-runtime',
+  'large-files', 'lfs-state', 'git-lfs-runtime', 'coordination-e2e', 'coordination-hook-safety',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
@@ -79,5 +79,6 @@ async function run(name) {
   if (failed.length) process.exitCode = 1;
 })().catch((error) => { console.error(error.message); process.exitCode = 1; }).finally(() => {
   // The exact directory was minted above and all its child tests have exited.
-  fs.rmSync(temporary, { recursive: true, force: true });
+  try { fs.rmSync(temporary, { recursive: true, force: true, maxRetries:8, retryDelay:250 }); }
+  catch { console.log('Disposable suite cache retained for later workspace maintenance.'); }
 });

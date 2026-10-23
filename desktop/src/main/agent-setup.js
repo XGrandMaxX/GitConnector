@@ -277,7 +277,12 @@ function refreshEngine() {
     if (!configuredStatusAll().some((s) => s.configured)) return { refreshed: false, reason: 'not installed' };
     let have = '';
     try { have = fs.readFileSync(path.join(engineDir(), 'VERSION'), 'utf8').trim(); } catch { /* never stamped */ }
-    if (have === appVersion()) return { refreshed: false, reason: 'current' };
+    const source = engineSourceDir();
+    const intact = source && fs.readdirSync(source).filter(f => f.endsWith('.js')).every(f => {
+      try { return fs.readFileSync(path.join(source, f)).equals(fs.readFileSync(path.join(engineDir(), f))); }
+      catch { return false; }
+    });
+    if (have === appVersion() && intact) return { refreshed: false, reason: 'current' };
     copyEngine();
     return { refreshed: true, from: have || 'unstamped', to: appVersion() };
   } catch (e) {

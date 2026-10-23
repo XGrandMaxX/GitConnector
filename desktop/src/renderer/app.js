@@ -10423,6 +10423,8 @@ async function toolbar(act) {
       const r = await invoke('lock:sync', { repo: state.repo });
       if (r && r.access && r.access.state === 'denied') {
         toast(t('access.noRepository'), 'err');
+      } else if (r?.ok === false || r?.synchronized === false || r?.pushed?.ok === false) {
+        toast(t('coord.syncUnverified'), 'warn');
       } else {
         toastCompleted(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, r);
       }
@@ -10954,11 +10956,11 @@ function wire() {
     paintOperationTime();
   });
   window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true});
-  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, detail } = {}) => {
+  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, syncUnverified, detail } = {}) => {
     if (appCfg.offlineMode === true) return;
-    const msg = authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
-    toast(msg, 'err');
-    logEvent('err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
+    const msg = syncUnverified ? t('coord.syncUnverified') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
+    toast(msg, syncUnverified ? 'warn' : 'err');
+    logEvent(syncUnverified ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
   window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
     if (repo === state.repo) {if(localOnly)recency.invalidate(changedPaths);refreshActive({ localOnly: !!localOnly });}
