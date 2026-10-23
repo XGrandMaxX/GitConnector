@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title description">
+  <title id="title">GitConnector desktop overview</title>
+  <desc id="description">Illustration of changes, a commit editor and searchable team locks. All names and files are examples.</desc>
+  <rect width="1200" height="640" rx="24" fill="#10161f"/>
+  <g font-family="Arial, sans-serif">
+    <text x="34" y="50" font-size="26" font-weight="700" fill="#eef5ff">GitConnector</text>
+    <text x="236" y="50" font-size="16" fill="#97aac0">Demo project</text>
+    <circle cx="1044" cy="44" r="5" fill="#58d5a2"/>
+    <text x="1060" y="50" font-size="15" fill="#8ce4bd">Online</text>
+    <line x1="24" y1="76" x2="1176" y2="76" stroke="#2e3b4e"/>
+    <rect x="24" y="96" width="208" height="520" rx="12" fill="#172130"/>
+    <text x="44" y="130" font-size="13" font-weight="700" fill="#97aac0">REPOSITORY</text>
+    <rect x="36" y="150" width="184" height="44" rx="8" fill="#24416a"/>
+    <text x="50" y="178" font-size="16" fill="#eff5ff">Local changes</text>
+    <text x="50" y="224" font-size="16" fill="#bccbdd">History</text>
+    <text x="50" y="268" font-size="16" fill="#bccbdd">Coordination</text>
+    <line x1="44" y1="294" x2="212" y2="294" stroke="#2e3b4e"/>
+    <text x="44" y="326" font-size="13" font-weight="700" fill="#97aac0">LOCAL BRANCHES</text>
+    <circle cx="52" cy="354" r="4" fill="#58d5a2"/>
+    <text x="66" y="360" font-size="16" fill="#eff5ff">feature/demo</text>
+    <text x="44" y="412" font-size="13" font-weight="700" fill="#97aac0">REMOTE BRANCHES</text>
+    <text x="50" y="446" font-size="16" fill="#bccbdd">origin/main</text>
+    <text x="44" y="586" font-size="14" fill="#97aac0">Console   Settings</text>
+    <rect x="248" y="96" width="442" height="286" rx="12" fill="#1b2636"/>
+    <text x="268" y="130" font-size="17" font-weight="700" fill="#eff5ff">Unstaged changes</text>
+    <rect x="530" y="110" width="140" height="30" rx="7" fill="#284f82"/>
+    <text x="600" y="130" font-size="13" text-anchor="middle" fill="#eff5ff">Stage all</text>
+    <line x1="266" y1="152" x2="672" y2="152" stroke="#344257"/>
+    <rect x="268" y="178" width="22" height="22" rx="5" fill="#387e64"/>
+    <text x="279" y="194" font-size="13" text-anchor="middle" fill="#f1fff8">M</text>
+    <text x="304" y="195" font-size="16" fill="#eff5ff">src/player.ts</text>
+    <rect x="268" y="222" width="22" height="22" rx="5" fill="#387e64"/>
+    <text x="279" y="238" font-size="13" text-anchor="middle" fill="#f1fff8">A</text>
+    <text x="304" y="239" font-size="16" fill="#eff5ff">assets/demo.scene</text>
+    <text x="270" y="348" font-size="14" fill="#97aac0">Code, assets and image filters</text>
+    <rect x="248" y="398" width="442" height="218" rx="12" fill="#1b2636"/>
+    <text x="268" y="432" font-size="17" font-weight="700" fill="#eff5ff">Commit</text>
+    <rect x="268" y="448" width="402" height="42" rx="7" fill="#131d2b" stroke="#344257"/>
+    <text x="282" y="474" font-size="15" fill="#d9e6f5">Update sample feature</text>
+    <rect x="268" y="500" width="402" height="58" rx="7" fill="#131d2b" stroke="#344257"/>
+    <text x="282" y="526" font-size="14" fill="#97aac0">Describe why the change is needed</text>
+    <rect x="540" y="574" width="130" height="28" rx="7" fill="#376fd2"/>
+    <text x="605" y="593" font-size="13" text-anchor="middle" fill="#ffffff">Create commit</text>
+    <rect x="706" y="96" width="470" height="520" rx="12" fill="#1b2636"/>
+    <text x="728" y="132" font-size="19" font-weight="700" fill="#eff5ff">Know who is editing</text>
+    <rect x="728" y="150" width="426" height="38" rx="8" fill="#131d2b" stroke="#344257"/>
+    <circle cx="746" cy="168" r="6" stroke="#97aac0" stroke-width="2" fill="none"/>
+    <path d="M751 173 L756 178" stroke="#97aac0" stroke-width="2" stroke-linecap="round"/>
+    <text x="770" y="174" font-size="14" fill="#97aac0">Search occupied files</text>
+    <rect x="728" y="210" width="426" height="128" rx="10" fill="#342a25" stroke="#a67642"/>
+    <text x="748" y="240" font-size="14" font-weight="700" fill="#ffcb8a">FULL LOCK</text>
+    <text x="748" y="274" font-size="18" font-weight="700" fill="#fff3e5">assets/demo.scene</text>
+    <text x="748" y="306" font-size="15" fill="#ddc6ac">Teammate is editing this file</text>
+    <rect x="728" y="354" width="426" height="128" rx="10" fill="#21342e" stroke="#4d9c7d"/>
+    <text x="748" y="384" font-size="14" font-weight="700" fill="#84e2b8">LITE LOCK</text>
+    <text x="748" y="418" font-size="18" font-weight="700" fill="#e9fff4">src/player.ts</text>
+    <text x="748" y="450" font-size="15" fill="#b7d9c8">Teammate holds lines 20-38</text>
+    <text x="730" y="526" font-size="16" fill="#d8e5f6">Supported AI tools check before editing.</text>
+    <text x="730" y="554" font-size="14" fill="#97aac0">Unrelated Lite ranges remain available.</text>
+    <text x="730" y="592" font-size="12" fill="#97aac0">Illustration, not a live screenshot</text>
+  </g>
+</svg>

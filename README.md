@@ -1,186 +1,106 @@
 # GitConnector
 
-**File coordination for teams that share a git repository — including the AI agents working in it.**
+### Your team and its AI agents, working without stepping on each other.
 
-Two people edit the same Unity scene. Git cannot merge it, so one of them loses an
-afternoon. The usual answer is file locking, and it has existed for years in Perforce and
-in `git lfs lock`.
+A Windows-first Git desktop client with shared file and line-range coordination.
+See who is editing, keep supported local AI tools away from conflicting changes,
+and use your existing Git remote. No separate coordination server.
 
-The newer version of the problem has no established answer: two developers each run an AI
-coding agent against the same repository, and the agents do not know about each other.
-They edit the same files, in parallel, quickly.
+[Quick start](#quick-start) · [How it works](#how-coordination-works) · [По-русски](#по-русски) · [Security](SECURITY.md)
 
-GitConnector keeps a small **lock registry inside the repository itself** and puts it in
-front of both — the person and the agent.
+![Illustrated GitConnector desktop with changes, commits, and team locks](docs/images/desktop-overview.svg)
 
----
+## Why use it?
 
-## How it works
+- **Avoid expensive conflicts.** Full locks cover non-mergeable assets; Lite locks coordinate code by line range.
+- **Include local AI agents.** Supported Claude Code and Codex hooks check relevant locks before supported edits.
+- **Keep a familiar workflow.** Changes, staging, commits, history, branches, and coordination in one app.
+- **Know what is shared.** Normal lock synchronization exchanges metadata, not your uncommitted file contents.
 
-The registry is an orphan git ref, `refs/claude-connector/registry`, holding one small
-JSON record per claimed file. It travels by ordinary `fetch` and `push`, merged as a union
-so two machines writing at once cannot lose each other's records.
+## Quick start
 
-```
-                  ┌──────────────────────────────────────────────┐
-   Machine A ────►│  origin                                      │◄──── Machine B
-   (branch X)     │   ├─ main / dev                (your code)   │      (branch Y)
-                  │   └─ claude-connector          (the registry)│
-                  └──────────────────────────────────────────────┘
-```
+1. Open your local repository in GitConnector. Each teammate needs access to the same Git remote.
+2. In **Settings → Profile**, choose your display name and keep **Offline mode off**.
+3. In **Settings → AI integrations**, connect a supported local tool. Check its hook status; complete any trust prompt in that tool.
+4. Work normally. Eligible modified **and new/untracked files** are claimed automatically when free. Check **Coordination** to see teammates and occupied files.
 
-That design has consequences worth stating plainly:
+Use the same integration branch across the team. A new file's lock can appear on another
+machine before the file itself: content still travels through a commit/push/pull or an explicit hand-off.
 
-- **No server, no account, no per-seat service.** Any git host works — GitLab, GitHub,
-  Gitea, a bare repo on a NAS. If your team can push, coordination works.
-- **Your working tree is never touched.** The registry is written with git plumbing, on a
-  ref no branch points at. It does not appear in your history or your file list.
-- **Locks are advisory.** They warn; they do not block git. Someone determined to overwrite
-  a teammate still can. Enforcement would need a server-side hook, which this does not have.
-- **A lock frees itself.** It is released once the file stops differing from the shared
-  branch — that is, when the work was reverted or reached everyone. There is no "please
-  remember to unlock".
+## How coordination works
 
-### With AI agents
+![Two developers exchange lock metadata through a separate ref on their existing Git remote](docs/images/coordination-flow.svg)
 
-Enabling coordination adds hooks to supported local Claude Code and Codex installations on
-that machine:
+The engine fetches and pushes a separate Git registry ref, away from code history.
+Online automatic claiming is always enabled. **Profile → Offline mode** pauses
+coordination and AI lock enforcement; it does not turn ordinary Git into an offline-only client.
 
-- **before a supported editor/apply_patch call** — every target file is checked against the
-  registry. If a teammate (or their agent) holds one, the patch is stopped before it runs.
-- **after that edit call** — all target files are claimed automatically, so the other side
-  defers too.
-- **`.cs` and other mergeable code** is claimed by *line range* rather than whole-file, so
-  two people can work in one file as long as they are not on the same lines.
-
-## What is in this repository
-
-| Path | What it is |
+| Lock | What a supported AI edit may do |
 | --- | --- |
-| `scripts/` | The engine: registry, lock semantics, queue, hand-off, Claude Code/Codex hooks. Node, no dependencies beyond git. |
-| `commands/`, `skills/` | Claude Code slash commands and the skill description. |
-| `desktop/` | A desktop git client (Electron) with the coordination built in — changes, history, branches, diffs, plus the lock views. |
-| `desktop/build/` | Release pipeline: staging, obfuscation, publishing to a package registry, registry cleanup. |
+| **Full** | Defer when another participant holds the file. |
+| **Lite** | Edit unrelated lines; defer when ranges overlap or cannot be checked safely. |
 
-## Try it
+Locks are released when the recorded work is reverted or reaches the configured shared
+branch, or through an explicit release. Optional working-copy previews and explicit
+hand-offs are separate content-sharing features, not implicit lock synchronization.
 
-**The engine** (coordination only, works alongside any git client):
+## Safety and limits
 
-```bash
-node scripts/connector.js init
+**GitLab member management:** the verified repository owner can connect a personal
+`api` token in Coordination, explicitly link profiles to real GitLab logins, and revoke
+direct membership with two confirmations. Tokens stay in OS-encrypted local storage.
+Currently gitlab.com only; group-inherited access and public read access need separate
+handling. See [the access and recovery policy](SECURITY.md#gitlab-account-management).
+
+- **Soft coordination, not a server-side mutex.** Synchronization is eventually consistent; simultaneous first claims can race.
+- **Hooks are local and tool-scoped.** They must be trusted/active in a supported tool. Arbitrary shell writes, external editors, and separate cloud AI sessions are not intercepted. Confirm a test denial before relying on protection.
+- **Automatic coordination does not delete your working files.** Explicit Git actions such as Discard, checkout, reset, or conflict resolution can change them. Read confirmations and keep independent backups.
+- **Hand-off keeps a local sender copy.** Receive and recoverable Discard save recovery data before replacing files. Recovery windows are limited; these copies do not replace backups.
+- **No software can promise protection from every BSOD, disk failure, filesystem corruption, or unsupported external writer.** Atomic writes and recovery copies reduce risk, not eliminate it.
+- **Paths, participant labels and lock ranges are shared metadata.** Do not put secrets in them. Never post tokens, private logs, or unsanitized screenshots in public issues.
+
+See [Security](SECURITY.md), [installation details](INSTALL.md), and [contribution policy](CONTRIBUTING.md).
+
+## Engine and development
+
+The engine requires **Node.js 18+ and Git**. Run inside a repository you intend to coordinate:
+
+```sh
+node /path/to/GitConnector/scripts/connector.js init
+node /path/to/GitConnector/scripts/connector.js status
 ```
 
-Run it inside a git repository. It creates machine-local config, adds the registry ref and
-seeds a shared rules file. `node scripts/connector.js status` shows who holds what.
+For an authorized local development checkout:
 
-**The desktop app**:
-
-```bash
-cd desktop && npm install && npm start
+```sh
+npm run test:privacy
+npm test
+cd desktop
+npm ci
+npm start
 ```
 
-## Configuration
+Source map: `scripts/` contains the coordination engine and hooks; `desktop/` contains the
+Electron client and tests. Illustrations use fictional data, not user screenshots.
 
-Machine-local, in `.claude-connector/config.json` inside each coordinated repository:
+## По-русски
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `owner` | `email@host` | Identity in the registry. |
-| `policy` | `defer` | Read-only online protection: block and queue when a foreign lock conflicts. |
-| `integrationBranch` | `main` | The branch everyone merges into; releasing a lock is judged against it. |
-| `remote` | `origin` | Remote used to exchange the registry. |
-| `syncBranch` | `claude-connector` | Ref holding the registry. |
-| `autoClaimOnEdit` | `true` | Read-only: claim a free file on first supported edit. |
-| `ttlHours` | `72` | Local threshold: a claim older than this is treated as stale. |
+GitConnector помогает разработчикам и их локальным AI-агентам не менять одни и те же
+файлы одновременно. **Full** занимает файл целиком, **Lite** — изменяемые строки.
+Свободные изменённые и новые файлы занимаются автоматически. В координации видно,
+кто над чем работает; содержимое новых файлов само по себе на другие компьютеры не копируется.
 
-`integrationBranch` is the one setting shared by the whole team rather than the machine.
-If two machines disagree about it they disagree about whether work is finished, and
-whichever has the wrong one holds every lock forever.
+Откройте общий Git-репозиторий, задайте имя в профиле, подключите поддерживаемую
+AI-интеграцию и проверьте, что её hooks активны и доверены. Единственный переключатель
+автоматической координации — **Настройки → Профиль → Офлайн-режим**.
 
-Online automatic claims always include eligible modified and new files. The desktop
-app observes filesystem changes even with its window hidden. Only Profile → Offline
-mode pauses coordination; it also disables AI lock enforcement. Claims exchange paths,
-owners and ranges, not file contents. Ignored/service files remain excluded, and
-working-copy content previews still require separate consent.
-
-## How it compares
-
-Being accurate about this matters more than being flattering:
-
-| | Enforced? | Server needed | Works with your git host | Covers AI agents |
-| --- | --- | --- | --- | --- |
-| **Perforce** | yes | yes | no (it replaces git) | no |
-| **Unity Version Control** | yes | yes | no | no |
-| **`git lfs lock`** | partly | host support | GitHub, GitLab | no |
-| **Anchorpoint** | yes | yes | yes | no |
-| **GitConnector** | no, advisory | **no** | any | **yes** |
-
-If you need a lock nobody can ignore, use Perforce. If you need coordination that costs
-nothing to adopt, leaves your workflow alone and covers the agents your team already runs,
-that is what this is for.
-
-## Limits, stated plainly
-
-- **Soft, eventually-consistent coordination, not a mutex.** It prevents most collisions;
-  between two machines' fetches there is a window.
-- **A shared remote is required.** Without one, everything works locally and reconciles later.
-- **Release-by-merge is judged against `remote/integrationBranch`.** Everyone has to merge
-  into the same branch and fetch it.
-- **Line endings matter.** With `core.autocrlf` on, the same file can hash differently
-  across machines. A `.gitattributes` with `* text=auto eol=lf` keeps comparisons stable.
-- **The desktop app is Windows-first.** The engine is platform-independent Node; the
-  installer and the pre-commit hook helper are not yet.
-- **Agent hooks are local and tool-scoped.** The desktop installer writes user hooks on that
-  machine. It does not cover Codex/ChatGPT sessions running in a browser or a separate cloud
-  environment, and it cannot preflight arbitrary shell writers or external editors. A Codex
-  config file proves only that hooks are configured; confirm they are trusted/active in
-  `/hooks` and that the installed runtime honors a test deny before relying on enforcement.
-- **Codex patches are preflight-bounded.** One local `apply_patch` call may coordinate at most
-  64 resolved targets; split larger patches so the deny cannot be lost to Codex's hook timeout.
-  Because the patch engine can write early targets before a later target fails, PreToolUse keeps
-  a machine-local pre-image journal; PostToolUse, Stop, or a later SessionStart claims only the
-  paths whose bytes actually changed. A different live session cannot consume that journal.
-
-## Development
-
-```bash
-node scripts/selftest.js                                # engine: registry, locks, queue, hooks
-node desktop/test/services.test.js                      # desktop backend against real repositories
-node desktop/test/renderer.test.js                      # renderer markup checks
-node desktop/test/prune.test.js                         # release-registry cleanup rules
-cd desktop && node build/stage.js && node test/smoke.js  # the built renderer, driven
-```
-
-The suites create real git repositories in a temp directory and remove them afterwards.
-Nothing touches the network.
-
-Engine modules under `scripts/`: `util.js` (git helpers), `config.js`, `gitstore.js`
-(plumbing store), `locks.js` (lock model), `queue.js`, `deferred.js`, `connector.js` (CLI),
-`hook-*.js` (local Claude Code/Codex integration).
-
-The comments in this codebase carry the reasoning behind decisions that are not obvious
-from the code — why differential downloads are disabled, why a rename uses `-m` and never
-`-M`, why the background poll must not prompt for credentials but a push must. They are
-meant to be read before changing the lines around them.
-
-## Security
-
-- **No credentials live in this repository.** The update-feed token is injected from the
-  environment at build time into a file that is git-ignored and never committed.
-- **The renderer runs with `contextIsolation`, without node integration, under a strict
-  CSP** (`default-src 'none'; script-src 'self'`). It loads no remote content.
-- **Git is invoked with `execFile`, never through a shell**, so a path or a branch name
-  cannot turn into a command.
-- **The built-in console runs git and only git.** It is a console for the person using the
-  app on their own machine, with the reach they already have in a terminal.
-- **Hooks are installed on consent and are reversible.** Claude Code hooks are added to
-  `~/.claude/settings.json`; local Codex hooks go to `~/.codex/hooks.json`. The optional
-  pre-commit hook is per-repository, never pushed, never blocks on error, and
-  `git commit --no-verify` always skips it.
-
-If you find something exploitable, please report it privately rather than in an issue.
+Это мягкая координация, не серверный запрет записи и не резервное копирование.
+Внешние редакторы и произвольные shell-команды не блокируются. Фоновые замки не удаляют
+рабочие файлы; явные операции Git могут их менять. Сохраняйте независимые резервные копии.
+Подробнее: [установка](INSTALL.md), [безопасность](SECURITY.md).
 
 ## License
 
-See [LICENSE](LICENSE). The source is published for review and for the teams using it;
-rights are reserved.
+**Source-available, not open source.** The public source is provided for inspection;
+usage and distribution are governed by the [proprietary license](LICENSE).
+Third-party components retain their own licenses and attribution.

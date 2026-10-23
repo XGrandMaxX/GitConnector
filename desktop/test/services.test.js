@@ -1913,11 +1913,10 @@ async function main() {
 
   const handed = LockService.handoffSend(S, [scenePath], rOwner, 'all yours');
   check('the file is sent', handed.ok === true && handed.sent[0].ok === true, JSON.stringify(handed.sent));
-  check('and leaves the sender Local Changes', handed.sent[0].cleared === true, JSON.stringify(handed.sent[0]));
-  // git restores a file with the checkout's line endings, which on Windows is CRLF.
+  check('and retains the sender safety copy', handed.sent[0].cleared === false && handed.sent[0].kept === 'sender-copy', JSON.stringify(handed.sent[0]));
   const noCR = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
-  check('the sender file is back to the committed version',
-    noCR(P.join(S, scenePath)) === 'scene v1\n', JSON.stringify(noCR(P.join(S, scenePath))));
+  check('the sender retains the exact work that was sent',
+    noCR(P.join(S, scenePath)) === 'scene v2 - the work being handed over\n');
 
   // The whole point: nothing was written to any branch.
   check('no commit landed on the shared branch', git(S, ['rev-parse', 'origin/main']) === logBefore);

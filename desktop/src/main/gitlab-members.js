@@ -1,0 +1,251 @@
+'use strict';
+
+// Membership is a host permission, NOT a coordination nickname or registry role.
+// This first implementation deliberately pins credentials to gitlab.com. Never send
+// a saved token to a hostname supplied by an arbitrary repository's remote.
+const https = require('https');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const fail = code => { throw new Error('GITLAB_' + code); };
+const id = value => Number.isSafeInteger(value) && value > 0;
+const level = value => Number.isInteger(value) && value >= 1 && value <= 50;
+function projectPath(remote) {
+  const value = String(remote || '').trim();
+  const match = /^(?:https:\/\/gitlab\.com\/|git@gitlab\.com:|ssh:\/\/git@gitlab\.com\/)([\w.-]+(?:\/[\w.-]+)+?)(?:\.git)?$/.exec(value);
+  if (!match || match[1].split('/').some(x => x === '.' || x === '..')) fail('UNSUPPORTED_HOST');
+  return match[1].replace(/\.git$/, '');
+}
+function request(method, endpoint, token) {
+  if (!/^\/(?:user|projects(?:\/|\?))/.test(endpoint) || /[\r\n#]/.test(endpoint)) fail('REQUEST');
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (error, value) => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      error ? reject(new Error('GITLAB_' + error)) : resolve(value);
+    };
+    const req = https.request({ hostname: 'gitlab.com', port: 443, path: '/api/v4' + endpoint,
+      method, agent: false, headers: { 'PRIVATE-TOKEN': token, Accept: 'application/json' } }, res => {
+      let bytes = 0; const chunks = [];
+      res.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > 1024 * 1024) { finish('RESPONSE_LIMIT'); res.destroy(); return; }
+        chunks.push(chunk);
+      });
+      res.on('error', () => finish('NETWORK'));
+      res.on('end', () => {
+        // No redirects, server body, response headers, URLs or tokens in errors/logs.
+        if (res.statusCode === 404) return finish(null, { status: 404, data: null });
+        if (res.statusCode === 401) return finish('AUTH');
+        if (res.statusCode === 403) return finish('PERMISSION');
+        if (![200, 204].includes(res.statusCode)) return finish('HTTP');
+        try { finish(null, { status: res.statusCode,
+          data: res.statusCode === 204 ? null : JSON.parse(Buffer.concat(chunks).toString('utf8')) }); }
+        catch { finish('RESPONSE'); }
+      });
+    });
+    const timer = setTimeout(() => { finish('TIMEOUT'); req.destroy(); }, 15000);
+    req.on('error', () => finish('NETWORK'));
+    req.end();
+  });
+}
+
+// Only OS-encrypted data lives in userData. No token in app settings, Git config,
+// registry, subprocess args, environment, renderer responses, or release assets.
+function createVault(directory, safeStorage) {
+  const filename = path.join(directory, 'gitlab-account.enc');
+  const available = () => safeStorage.isEncryptionAvailable() &&
+    (!safeStorage.getSelectedStorageBackend || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+  let data;
+  function load() {
+    if (!available()) fail('ENCRYPTION');
+    if (data) return data;
+    if (!fs.existsSync(filename)) return (data = { token: '', links: {}, pending: {} });
+    try {
+      if (fs.statSync(filename).size > 1024 * 1024) fail('VAULT');
+      data = JSON.parse(safeStorage.decryptString(fs.readFileSync(filename)));
+      if (!data || typeof data.token !== 'string' || !data.links || !data.pending) fail('VAULT');
+      return data;
+    } catch { fail('VAULT'); }
+  }
+  return {
+    get: () => structuredClone(load()),
+    set(value) {
+      if (!available()) fail('ENCRYPTION');
+      const buffer = safeStorage.encryptString(JSON.stringify(value));
+      if (buffer.length > 1024 * 1024) fail('VAULT');
+      const temporary = filename + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+      let fd;
+      try {
+        fd = fs.openSync(temporary, 'wx', 0o600); fs.writeFileSync(fd, buffer); fs.fsyncSync(fd);
+        fs.closeSync(fd); fd = undefined; fs.renameSync(temporary, filename);
+        data = structuredClone(value);
+      } catch { fail('VAULT'); }
+      finally { if (fd !== undefined) fs.closeSync(fd); try { fs.unlinkSync(temporary); } catch {} }
+    },
+  };
+}
+
+function createManager({ vault, remote, snapshot, retire, offline, api = request, now = Date.now }) {
+  const challenges = new Map();
+  let authRevision = 0;
+  const guard = () => { if (offline()) { challenges.clear(); fail('OFFLINE'); } };
+  const call = async (method, endpoint, token) => {
+    guard(); const revision = authRevision;
+    let r;
+    try { r = await api(method, endpoint, token); }
+    catch (e) {
+      // Test adapters and future transports must not expose arbitrary response bodies.
+      if (/^GITLAB_[A-Z_]+$/.test(e?.message || '')) throw e;
+      fail('NETWORK');
+    }
+    guard(); if (revision !== authRevision) fail('CHANGED'); return r;
+  };
+  async function context(repo, supplied) {
+    guard();
+    const revision = authRevision, location = projectPath(await remote(repo));
+    const token = supplied || vault.get().token;
+    if (!token) fail('CONNECT');
+    const user = (await call('GET', '/user', token)).data;
+    const project = (await call('GET', '/projects/' + encodeURIComponent(location), token)).data;
+    if (!id(user?.id) || !/^[\w.-]{1,255}$/.test(user.username || '') || !id(project?.id) || project.path_with_namespace !== location) fail('RESPONSE');
+    const role = (await call('GET', `/projects/${project.id}/members/all/${user.id}`, token)).data;
+    const owner = project.owner?.id === user.id ||
+      (project.namespace?.kind === 'group' && role?.id === user.id && role.access_level === 50);
+    if (revision !== authRevision) fail('CHANGED');
+    return { token, location, authRevision: revision, user: { id: user.id, username: user.username },
+      project: { id: project.id, label: location, visibility: project.visibility }, owner };
+  }
+  async function ownerContext(repo) {
+    const c = await context(repo);
+    if (!c.owner) fail('OWNER_REQUIRED');
+    return c;
+  }
+  async function direct(c, userId) {
+    if (!id(userId) || userId === c.user.id) fail('TARGET');
+    const member = (await call('GET', `/projects/${c.project.id}/members/${userId}`, c.token)).data;
+    if (!member || member.id !== userId) fail('INHERITED');
+    if (!level(member.access_level)) fail('RESPONSE');
+    if (member.access_level >= 50 || !/^[\w.-]{1,255}$/.test(member.username || '')) fail('TARGET');
+    return { id: member.id, username: member.username };
+  }
+  async function sameRemote(repo, c) {
+    if (projectPath(await remote(repo)) !== c.location || c.authRevision !== authRevision) fail('CHANGED');
+  }
+  function challenge(value) {
+    for (const [key, c] of challenges) if (c.expires < now()) challenges.delete(key);
+    if (challenges.size >= 32) fail('LIMIT');
+    const key = crypto.randomBytes(24).toString('hex');
+    challenges.set(key, { ...value, expires: now() + 120000, phase: 1 });
+    return key;
+  }
+  function take(repo, key, phase) {
+    guard(); const c = challenges.get(key);
+    if (!c || c.repo !== repo || c.expires < now() || c.phase !== phase) fail('CONFIRMATION');
+    return c;
+  }
+  function publicPlan(c, target) { return { project: c.project, user: target, publicReadRemains: c.project.visibility === 'public' }; }
+  return {
+    async connect(repo, token) {
+      if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('TOKEN');
+      const c = await context(repo, token); await sameRemote(repo, c);
+      vault.set({ ...vault.get(), token }); authRevision++; challenges.clear();
+      return { connected: true, user: c.user };
+    },
+    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', links: {} }); authRevision++; challenges.clear(); return { connected: false }; },
+    async state(repo) {
+      guard(); projectPath(await remote(repo));
+      if (!vault.get().token) return { connected: false };
+      const c = await context(repo); const members = [];
+      if (c.owner) {
+        for (let page = 1; page <= 20; page++) {
+          const result = (await call('GET', `/projects/${c.project.id}/members?per_page=100&page=${page}`, c.token)).data;
+          if (!Array.isArray(result)) fail('RESPONSE');
+          for (const m of result) if (id(m.id) && m.id !== c.user.id && level(m.access_level) && m.access_level < 50 && /^[\w.-]{1,255}$/.test(m.username || '')) members.push({ id: m.id, username: m.username });
+          if (result.length < 100) break;
+          if (page === 20) fail('LIMIT');
+        }
+      }
+      await sameRemote(repo, c);
+      const v = vault.get();
+      const byId = new Map(members.map(m => [m.id, m]));
+      const links = Object.fromEntries(Object.entries(v.links[String(c.project.id)] || {})
+        .filter(([, linked]) => byId.has(linked.id)).map(([owner, linked]) => [owner, byId.get(linked.id)]));
+      return { connected: true, user: c.user, project: c.project, canManage: c.owner, members,
+        links, cleanupPending: !!v.pending[String(c.project.id)] };
+    },
+    async link(repo, owner, userId) {
+      const c = await ownerContext(repo); const target = await direct(c, userId);
+      const plan = await snapshot(repo, owner); if (!plan?.ok) fail('COORDINATION');
+      await sameRemote(repo, c);
+      const v = vault.get(); const key = String(c.project.id);
+      v.links[key] = { ...(v.links[key] || {}), [plan.owner]: target };
+      if (Object.keys(v.links[key]).length > 2000) fail('LIMIT');
+      vault.set(v); return target;
+    },
+    async prepare(repo, owner, userId, emptyOnly = false) {
+      const c = await ownerContext(repo);
+      const linked = vault.get().links[String(c.project.id)]?.[owner];
+      if (!emptyOnly && linked && linked.id !== userId) fail('CHANGED');
+      const outstanding = vault.get().pending[String(c.project.id)];
+      if (outstanding && (emptyOnly || outstanding.user.id !== userId)) fail('CLEANUP_PENDING');
+      const target = emptyOnly ? null : await direct(c, userId);
+      const plan = await snapshot(repo, owner, emptyOnly); if (!plan?.ok) fail('COORDINATION');
+      await sameRemote(repo, c);
+      const key = challenge({ repo, c, target, plan, emptyOnly });
+      return { challenge: key, ...publicPlan(c, target), emptyOnly };
+    },
+    // Separate IPC round-trip between the two dialogs. A boolean in execute is not
+    // a double confirmation; the single-use main-process challenge is mandatory.
+    confirm(repo, key) {
+      const c = take(repo, key, 1); challenges.delete(key);
+      const second = challenge(c); challenges.get(second).phase = 2;
+      return { challenge: second, ...publicPlan(c.c, c.target), emptyOnly: c.emptyOnly };
+    },
+    async execute(repo, key) {
+      const pending = take(repo, key, 2); challenges.delete(key);
+      const c = await ownerContext(repo);
+      if (c.project.id !== pending.c.project.id || c.user.id !== pending.c.user.id || c.location !== pending.c.location) fail('CHANGED');
+      // Snapshot readback before DELETE prevents deleting access for an obsolete row.
+      const plan = await snapshot(repo, pending.plan.owner, pending.emptyOnly);
+      if (!plan?.ok || plan.fingerprint !== pending.plan.fingerprint) fail('CHANGED');
+      await sameRemote(repo, c);
+      if (!pending.emptyOnly) {
+        const target = await direct(c, pending.target.id);
+        if (target.username !== pending.target.username) fail('CHANGED');
+        // Write recovery intent BEFORE a network request with potentially unknown outcome.
+        const v = vault.get(); v.pending[String(c.project.id)] = { project: c.location, actorId: c.user.id, user: target, plan };
+        vault.set(v);
+        const removed = await call('DELETE', `/projects/${c.project.id}/members/${target.id}`, c.token);
+        if (removed.status !== 204) fail('REMOVE_UNVERIFIED');
+        const effective = await call('GET', `/projects/${c.project.id}/members/all/${target.id}`, c.token);
+        if (effective.status !== 404) fail('ACCESS_REMAINS');
+      }
+      await sameRemote(repo, c); guard();
+      const result = await retire(repo, plan, pending.emptyOnly);
+      await sameRemote(repo, c); guard();
+      if (!result?.ok) fail('CLEANUP_PENDING');
+      const v = vault.get(); delete v.pending[String(c.project.id)];
+      if (v.links[String(c.project.id)]) delete v.links[String(c.project.id)][plan.owner];
+      vault.set(v);
+      return { removed: !pending.emptyOnly, cleaned: true, publicReadRemains: c.project.visibility === 'public' };
+    },
+    async retryCleanup(repo) {
+      const c = await ownerContext(repo); const v = vault.get(); const p = v.pending[String(c.project.id)];
+      if (!p || p.project !== c.location || p.actorId !== c.user.id) fail('NO_PENDING');
+      const effective = await call('GET', `/projects/${c.project.id}/members/all/${p.user.id}`, c.token);
+      if (effective.status !== 404) fail('ACCESS_REMAINS');
+      await sameRemote(repo, c);
+      // Core checks the original fingerprint (or its already-written tombstones).
+      // A retry must not silently expand the confirmed target to renewed work.
+      const result = await retire(repo, p.plan, false);
+      await sameRemote(repo, c); guard();
+      if (!result?.ok) fail('CLEANUP_PENDING');
+      const latest = vault.get(); delete latest.pending[String(c.project.id)];
+      if (latest.links[String(c.project.id)]) delete latest.links[String(c.project.id)][p.plan.owner];
+      vault.set(latest); return { cleaned: true };
+    },
+  };
+}
+module.exports = { createManager, createVault, projectPath, request };

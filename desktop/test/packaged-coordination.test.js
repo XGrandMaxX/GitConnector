@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const desktop=path.resolve(__dirname,'..'),resources=path.join(path.resolve(process.argv[2]||''),'resources');
-try{
+async function main(){try{
  if(!process.argv[2]||!fs.statSync(path.join(resources,'app.asar')).isFile())throw Error('Packaged app required');
  const installed=path.join(resources,'scripts'),stage=path.join(desktop,'build/stage/scripts');
  const sha=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -18,4 +18,23 @@ try{
   throw Error('Packaged coordination test failed');
  }
  console.log('PACKAGED COORDINATION: script integrity, real peer lock/release and AI deny/recovery passed');
-}catch(error){console.error(String(error.message).slice(0,300));process.exitCode=1;}
+ const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib/package.json'))]}));
+ const scratch=path.resolve(desktop,'../.cache');fs.mkdirSync(scratch,{recursive:true});
+ const extracted=fs.mkdtempSync(path.join(scratch,'membership-asar-'));
+ try{
+  for(const file of ['gitlab-members.js','safe-quit.js','discard-undo.js','ipc-security.js']){
+   const bytes=await asar.extractFile(path.join(resources,'app.asar'),path.join('src','main',file));
+   if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src/main',file)))throw Error('Packaged membership/safety module differs from staging');
+   fs.writeFileSync(path.join(extracted,file),bytes);
+  }
+  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted};
+  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:240000,encoding:'utf8',maxBuffer:32000});
+  console.log((proof.stdout||'').slice(-12000));
+  if(proof.status!==0||!/4\/4 passed/.test(proof.stdout))throw Error('Packaged membership/crash safety qualification failed');
+  console.log('PACKAGED MEMBERSHIP SAFETY: encrypted credentials, double confirmation, local peers and crash recovery passed');
+ }finally{
+  if(path.dirname(extracted)!==scratch||fs.lstatSync(extracted).isSymbolicLink())throw Error('Unsafe packaged fixture cleanup');
+  fs.rmSync(extracted,{recursive:true,force:true,maxRetries:8,retryDelay:200});
+ }
+}catch(error){console.error(String(error.message).slice(0,300));process.exitCode=1;}}
+main();

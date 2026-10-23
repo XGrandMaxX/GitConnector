@@ -808,6 +808,17 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
    a third-width column, so the file name, the owner and the buttons all fought for the
    same ~250px and all three lost. */
 .lock-sections { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+.claim-search { width: 100%; margin: 4px 0 7px; }
+.lock-items.claim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 8px; max-height: 420px; padding: 6px 2px; }
+.lock-items.claim-grid > li { min-width: 0; flex-wrap: wrap; align-content: start; gap: 7px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.lock-items.claim-grid .lp { flex: 1 0 100%; min-width: 0; }
+.lock-items.claim-grid .lock-name, .lock-items.claim-grid .lock-dir { white-space: normal; overflow-wrap: anywhere; }
+.lock-items.claim-grid > li.nested { margin-left: 0; }
+.gitlab-login { color: var(--text-dim); font-weight: normal; }
+.team-kick { flex: 0 0 28px; font-size: 18px; }
+.team-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+#team-token, #team-user { display: block; width: 100%; margin: 8px 0 12px; }
+#team-status, #team-error { overflow-wrap: anywhere; }
 .lock-col { min-width: 0; background: var(--sidebar); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
 .lock-col h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: calc(11px * var(--fs)); color: var(--text-dim); text-transform: uppercase; letter-spacing: .3px; }
 .sec-count { text-transform: none; letter-spacing: 0; color: var(--text-faint); font-weight: 400; }

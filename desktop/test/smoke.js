@@ -32,6 +32,7 @@ const indexProgressFixture = require('./renderer-index-progress-fixture');
 const settingsLayoutFixture = require('./renderer-settings-layout-fixture');
 const statusUxFixture = require('./renderer-status-ux-fixture');
 const appearanceFixture = require('./renderer-appearance-fixture');
+const teamFixture = require('./renderer-team-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -3531,6 +3532,7 @@ app.whenReady().then(async () => {
   settingsLayoutFixture.verify(check, await executeRenderer(settingsLayoutFixture.drive));
   statusUxFixture.verify(check, await executeRenderer(statusUxFixture.drive));
   await appearanceFixture.run(check,w,executeRenderer);
+  teamFixture.verify(check, await executeRenderer(teamFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

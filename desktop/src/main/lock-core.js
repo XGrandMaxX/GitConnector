@@ -1334,17 +1334,15 @@ const core = {
         item.row.error = `work uploaded, coordination pending${pushResult && pushResult.reason ? `: ${pushResult.reason}` : ''}`;
         continue;
       }
-      // The registry pointer is visible before the sender is cleaned. If the editor saved
-      // again during the network round trips, expectedBlob prevents clearing those newer,
-      // unsent bytes.
+      // Publication never cleans the sender's working copy. An editor may save at any
+      // instant; even a hash check followed by checkout has a destructive TOCTOU gap.
       const cleared = transfer.clearAfterSend(repo, item.row.path, item.out.blob);
       item.row.cleared = !!cleared.restored;
       item.row.kept = cleared.kept || null;
       item.row.changedAfterSend = !!cleared.changed;
       if (!cleared.changed) given.push(item.row.path);
     }
-    // Do not re-claim what we just gave away on the next auto-claim pass. Untracked files
-    // stay as a second safety copy, but are still excepted so the transfer is not cancelled.
+    // Keep every sender copy, but do not auto-reclaim the unchanged bytes we gave away.
     if (given.length) writeExceptions(repo, given);
     return {
       ok: deliverable.length > 0 && delivered && sent.every((s) => s.ok),
@@ -1733,6 +1731,59 @@ const core = {
       store.push(cfg.hookNetTimeoutMs);
     }
     return { ok: true, released, owner };
+  },
+
+  /** Main-process membership manager only; no renderer permission is inferred here. */
+  participantSnapshot(repo, owner, emptyOnly = false) {
+    if (typeof owner !== 'string' || owner.length > 512 || !isInitialized(repo)) return { ok: false };
+    const { cfg, store } = ctx(repo);
+    store.fetch(interactiveNetTimeout(cfg), { registryOnly: true });
+    store.reconcile();
+    if (eng.coordinationMode.isOffline() || !store.hasRemote() ||
+        !require(path.join(eng.base, 'coordination-safety')).freshness(store).registry) return { ok: false };
+    const expectedTip = store.captureSnapshotTip();
+    const member = core._members(store, cfg).find(m => m.owner === owner || m.aliases?.includes(owner));
+    if (!member || member.self) return { ok: false };
+    const owners = [...new Set([member.owner, ...member.aliases])].sort();
+    const target = new Set(owners);
+    const activeLocks = locks.allLocks(store).filter(l => l.status === 'active' && target.has(l.owner));
+    const activeQueue = queue.allRecords(store).filter(q => q.status !== 'released' && target.has(q.owner));
+    if (emptyOnly && (activeLocks.length || activeQueue.length)) return { ok: false };
+    const records = [
+      ...activeLocks.map(l => [queue.storePathFor(l), l._storeOid]),
+      ...activeQueue.map(q => [queue.queueStorePath(q.path, q.owner), q._storeOid]),
+      ...eng.presence.allRecords(store).filter(p => target.has(p.owner))
+        .map(p => [eng.presence.presenceStorePath(p.owner), p._storeOid]),
+    ].sort((a, b) => a[0].localeCompare(b[0]));
+    if (store.captureSnapshotTip() !== expectedTip || records.some(r => !r[1])) return { ok: false };
+    const fingerprint = require('crypto').createHash('sha256').update(JSON.stringify([owners, records])).digest('hex');
+    return { ok: true, owner: member.owner, owners, fingerprint, expectedTip, empty: !activeLocks.length && !activeQueue.length };
+  },
+
+  retireParticipant(repo, plan, emptyOnly = false) {
+    if (!plan || !Array.isArray(plan.owners) || !/^[a-f0-9]{64}$/.test(plan.fingerprint || '')) return { ok: false };
+    const fresh = core.participantSnapshot(repo, plan.owner, emptyOnly);
+    const { cfg, store } = ctx(repo);
+    if (!fresh.ok || fresh.fingerprint !== plan.fingerprint) {
+      // An earlier verified revoke can have tombstoned locally but failed its push.
+      // Retry ONLY that empty tombstone set, never renewed or expanded ownership.
+      const records = eng.presence.allRecords(store);
+      const targets = new Set(plan.owners);
+      const retired = plan.owners.every(o => records.some(p => p.owner === o && p.active === false && p.reason === 'gitlab-member-removed'));
+      if (emptyOnly || !retired || locks.allLocks(store).some(l => l.status === 'active' && targets.has(l.owner)) ||
+          queue.allRecords(store).some(q => q.status !== 'released' && targets.has(q.owner)) ||
+          !require(path.join(eng.base, 'coordination-safety')).freshness(store).registry) return { ok: false };
+    } else {
+      const result = core._retireOwners(store, cfg, fresh.owners,
+        emptyOnly ? 'obsolete-profile-retired' : 'gitlab-member-removed', { expectedTip: fresh.expectedTip });
+      if (result.owners.length !== fresh.owners.length) return { ok: false };
+    }
+    const pushed = store.push(interactiveNetTimeout(cfg));
+    if (!pushed?.ok) return { ok: false, pending: true };
+    store.fetch(interactiveNetTimeout(cfg), { registryOnly: true }); store.reconcile();
+    const targets = new Set(plan.owners);
+    const remaining = core._members(store, cfg).some(m => [m.owner, ...m.aliases].some(o => targets.has(o)));
+    return { ok: !remaining && require(path.join(eng.base, 'coordination-safety')).freshness(store).registry };
   },
 
   /** Compatibility API: a nickname changes the profile label, never an ownership key. */

@@ -75,6 +75,56 @@ async function lstatOrNull(file) {
   try { return await fsp.lstat(file); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
 }
 
+async function syncDirectory(directory) {
+  let handle;
+  try {
+    handle = await fsp.open(directory, 'r');
+    await handle.sync();
+  } catch (error) {
+    const unsupported = ['EINVAL', 'ENOTSUP', 'EISDIR'].includes(error.code) ||
+      process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code);
+    if (!unsupported) throw error;
+  } finally { if (handle) await handle.close(); }
+}
+
+async function syncBackupTree(file, { directoriesOnly = false } = {}) {
+  const st = await fsp.lstat(file);
+  if (st.isSymbolicLink()) return; // Persist the link's directory entry, never its target.
+  if (st.isDirectory()) {
+    for (const name of await fsp.readdir(file)) await syncBackupTree(path.join(file, name), { directoriesOnly });
+    await syncDirectory(file);
+    return;
+  }
+  if (directoriesOnly) return;
+  if (!st.isFile()) throw new Error('Unsupported backup file type');
+  // FlushFileBuffers requires a writable handle on Windows. A copied read-only source
+  // keeps its original mode in the manifest; temporarily make only the private copy writable.
+  let changedMode = false;
+  if (!(st.mode & 0o200)) { await fsp.chmod(file, st.mode | 0o200); changedMode = true; }
+  let handle;
+  try {
+    handle = await fsp.open(file, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW || 0));
+    await handle.sync();
+  } finally {
+    if (handle) await handle.close();
+    if (changedMode) await fsp.chmod(file, st.mode);
+  }
+}
+
+async function syncParents(boundary, directory) {
+  let current = path.resolve(directory);
+  const stop = path.resolve(boundary);
+  const relative = path.relative(stop, current);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw new Error('Unsafe recovery directory');
+  }
+  while (true) {
+    await syncDirectory(current);
+    if (current === stop) break;
+    current = path.dirname(current);
+  }
+}
+
 async function copyToBackup(src, dest, st) {
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   if (st.isSymbolicLink()) {
@@ -84,12 +134,14 @@ async function copyToBackup(src, dest, st) {
   }
   if (st.isDirectory()) {
     await fsp.cp(src, dest, { recursive: true, errorOnExist: true, preserveTimestamps: true });
+    await syncBackupTree(dest);
     return { kind: 'directory', mode: st.mode, mtimeMs: st.mtimeMs };
   }
   if (!st.isFile()) throw new Error(`Unsupported file type: ${src}`);
   await fsp.copyFile(src, dest, fs.constants.COPYFILE_EXCL);
   await fsp.chmod(dest, st.mode).catch(() => {});
   await fsp.utimes(dest, st.atime, st.mtime).catch(() => {});
+  await syncBackupTree(dest);
   return { kind: 'file', mode: st.mode, mtimeMs: st.mtimeMs, size: st.size };
 }
 
@@ -169,6 +221,9 @@ async function createSnapshot(repo, files) {
       records,
     };
     await writeManifest(dir, manifest);
+    // Persist the nested backup names and snapshot entry before deleting any source.
+    await syncBackupTree(path.join(dir, 'files'), { directoriesOnly: true });
+    await syncParents(gitDirFor(repo), root);
     return { root, dir, manifest };
   } catch (err) {
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -222,20 +277,50 @@ async function restoreRecord(repo, dir, rec) {
       throw new Error('Undo backup file was replaced');
     }
   }
-  await fsp.rm(dest, { recursive: true, force: true });
-  if (rec.kind === 'missing') return;
+  if (rec.kind === 'missing') {
+    // This record deliberately restores absence; only explicit, conflict-checked Undo
+    // reaches here. It is never a startup or background-cleanup operation.
+    await fsp.rm(dest, { recursive: true, force: true });
+    if (await lstatOrNull(path.dirname(dest))) await syncParents(repo, path.dirname(dest));
+    return;
+  }
   safeLeaf(repo, rec.path);
   await fsp.mkdir(path.dirname(dest), { recursive: true });
-  if (rec.kind === 'symlink') {
-    await fsp.symlink(rec.target, dest);
-  } else if (rec.kind === 'directory') {
-    await fsp.cp(src, dest, { recursive: true, errorOnExist: true, preserveTimestamps: true });
-  } else {
-    await fsp.copyFile(src, dest, fs.constants.COPYFILE_EXCL);
-    if (rec.mode) await fsp.chmod(dest, rec.mode).catch(() => {});
-    if (rec.mtimeMs) {
-      const when = new Date(rec.mtimeMs);
-      await fsp.utimes(dest, when, when).catch(() => {});
+  const before = await fingerprint(dest);
+  const temporary = path.join(path.dirname(dest), `.gitconnector-undo-${crypto.randomUUID()}.tmp`);
+  let created = false;
+  try {
+    if (rec.kind === 'symlink') {
+      await fsp.symlink(rec.target, temporary);
+      created = true;
+    } else if (rec.kind === 'directory') {
+      // Node has no portable atomic replace for a non-empty directory. Refuse rather
+      // than remove existing work before the restored tree can be adopted.
+      if (before !== 'missing') throw new Error('Cannot atomically replace an existing directory; the Undo backup is retained.');
+      await fsp.mkdir(temporary);
+      created = true;
+      await fsp.cp(src, temporary, { recursive: true, errorOnExist: false, preserveTimestamps: true });
+      await syncBackupTree(temporary);
+    } else {
+      await fsp.copyFile(src, temporary, fs.constants.COPYFILE_EXCL);
+      created = true;
+      if (rec.mode) await fsp.chmod(temporary, rec.mode).catch(() => {});
+      if (rec.mtimeMs) {
+        const when = new Date(rec.mtimeMs);
+        await fsp.utimes(temporary, when, when).catch(() => {});
+      }
+      await syncBackupTree(temporary);
+    }
+    if (safeLeaf(repo, rec.path) !== dest || await fingerprint(dest) !== before) {
+      throw new Error('The working file changed while Undo was being prepared; the backup is retained.');
+    }
+    await fsp.rename(temporary, dest);
+    created = false;
+    await syncParents(repo, path.dirname(dest));
+  } finally {
+    if (created && safeLeaf(repo, rec.path) === dest) {
+      // Only the unique temporary created by this restore, never the working path.
+      await fsp.rm(temporary, { recursive: true, force: true }).catch(() => {});
     }
   }
 }
@@ -309,15 +394,23 @@ async function discard(repo, files, discardFn) {
   try { result = await discardFn(repo, snap.manifest.targets); }
   catch (err) { result = { ok: false, stderr: String(err.message || err) }; }
   if (!result || result.ok === false) {
-    const rolledBack = await undo(repo, snap.manifest.token, { force: true });
-    return { ...(result || { ok: false }), rolledBack: rolledBack.ok === true };
+    // Failure is not permission to overwrite a save made by an external editor. Keep the
+    // durable snapshot for an explicit Undo instead of running an automatic force restore.
+    return { ...(result || { ok: false }), rolledBack: false,
+      undoToken: snap.manifest.token, undoExpiresAt: snap.manifest.expiresAt };
   }
-  for (const rec of snap.manifest.records) {
-    // Fixed-size fingerprints were reserved in the initial manifest: finalizing the
-    // snapshot after Discard cannot push it beyond the Undo reader's byte limit.
-    rec.postHash = postHash(await fingerprint(safeLeaf(repo, rec.path)));
+  try {
+    for (const rec of snap.manifest.records) {
+      // Fixed-size fingerprints were reserved in the initial manifest: finalizing the
+      // snapshot after Discard cannot push it beyond the Undo reader's byte limit.
+      rec.postHash = postHash(await fingerprint(safeLeaf(repo, rec.path)));
+    }
+    await writeManifest(snap.dir, snap.manifest);
+  } catch {
+    return { ok: false, code: 'UNDO_FINALIZE_FAILED',
+      error: 'Discard finished, but its recovery record could not be finalized. The saved copy is retained.',
+      undoToken: snap.manifest.token, undoExpiresAt: snap.manifest.expiresAt };
   }
-  await writeManifest(snap.dir, snap.manifest);
   cleanup(repo).catch(() => {});
   return {
     ...result,

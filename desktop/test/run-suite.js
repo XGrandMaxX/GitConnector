@@ -10,7 +10,7 @@ const allTests = [
   'appearance', 'text-scale', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
   'large-files', 'lfs-state', 'git-lfs-runtime', 'automatic-coordination', 'coordination-e2e', 'coordination-hook-safety', 'coordination-sync-status', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
-  'services', 'ipc-mutations', 'security-boundaries', 'index-lock-recovery',
+  'services', 'ipc-mutations', 'security-boundaries', 'gitlab-members', 'participant-removal', 'safe-quit', 'crash-file-safety', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
   'git-model-read', 'git-runtime', 'disk-pressure', 'operation-stop', 'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
   'subject-search', 'renderer', 'index-progress', 'commit-performance', 'update-integrity', 'updater-reservation', 'updater-lazy', 'updater-bundle',

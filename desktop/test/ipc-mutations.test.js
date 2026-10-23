@@ -23,7 +23,10 @@ function check(name, condition, detail = '') {
 const handlers = new Map();
 const ipcMain = { handle(channel, fn) { handlers.set(channel, fn); } };
 const repoManager = { repos: [{ path: 'D:/repo', name: 'initial fixture' }] };
-registerIpc(ipcMain, { repoManager, isTrustedSender: () => true });
+const memberCalls = [];
+const gitlabMembers = Object.fromEntries(['state','connect','disconnect','link','prepare','confirm','execute','retryCleanup']
+  .map(name => [name, async (...args) => { memberCalls.push({ name, args }); return { connected: false }; }]));
+registerIpc(ipcMain, { repoManager, isTrustedSender: () => true, gitlabMembers });
 const invoke = (channel, payload) => handlers.get(channel)({}, payload);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
@@ -50,6 +53,13 @@ const originals = {
 (async () => {
   console.log('\n[ipc mutations]');
   try {
+    const absent = await invoke('team:gitlabState', {});
+    const unknown = await invoke('team:gitlabPrepare', { repo: 'D:/unregistered', owner: 'Demo', userId: 2 });
+    check('every GitLab channel requires a saved repository before any credential/network call',
+      !absent.ok && !unknown.ok && memberCalls.length === 0);
+    const memberState = await invoke('team:gitlabState', { repo: 'D:/repo' });
+    check('saved GitLab requests receive only the canonical registered repository',
+      memberState.ok && memberCalls.length === 1 && memberCalls[0].args[0] === path.resolve('D:/repo'));
     hidden.list = async () => [];
     LockService.lockMap = async () => ({});
 

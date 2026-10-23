@@ -198,7 +198,7 @@ async function invoke(channel, payload) {
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
     const quietBarrierAbort = !!(r && r.transient && r.aborted && !r.timedOut);
-    if (!quietBarrierAbort && !(r && r._timeoutShown)) {
+    if (!quietBarrierAbort && !(r && r._timeoutShown) && !channel.startsWith('team:')) {
       if (modelFailure) {
         const detail = String(r.error || r.stderr || message);
         const entry = termWrite(detail, 'err');
@@ -4652,7 +4652,12 @@ async function rowAction(action, file, opts = {}) {
       const repo = state.repo;
       const res = await invoke('git:discard', { repo, files });
       if (res && res.ok === false) {
-        toast(res.code === 'UNDO_MANIFEST_TOO_LARGE' ? t('discard.tooLarge') :
+        if (res.undoToken) {
+          toast(t('discard.failedSaved'), 'err', {
+            label: t('discard.undo'), labelKey: 'discard.undo', expiresAt: res.undoExpiresAt,
+            run: () => undoDiscard(repo, res.undoToken),
+          });
+        } else toast(res.code === 'UNDO_MANIFEST_TOO_LARGE' ? t('discard.tooLarge') :
           res.stderr || res.error || 'discard failed', 'err');
         return;
       }
@@ -8694,6 +8699,7 @@ async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   const offline = appCfg.offlineMode === true;
   const denied = offline || repositoryAccessDenied();
+  teamMembers.refresh(state.repo, denied);
   $('integration-select').disabled = denied;
   $('policy-select').disabled = true;
   $('rules-text').disabled = denied;
@@ -9109,7 +9115,29 @@ function fileIcon(p) {
     'stroke-linecap="round"><path d="' + d + '"/></svg>';
 }
 
+const claimPanels = new Map();
 function fillLockCol(id, items, emptyText) {
+  const search = $(id + '-search');
+  if (search) {
+    const previous = claimPanels.get(id);
+    const panel = { items, emptyText, limit: previous?.limit || 90 };
+    claimPanels.set(id, panel);
+    search.oninput = () => { panel.limit = 90; drawClaimPanel(id); };
+    $(id + '-more').onclick = () => { panel.limit += 90; drawClaimPanel(id); };
+    drawClaimPanel(id); return;
+  }
+  drawLockItems(id, items, emptyText);
+}
+function drawClaimPanel(id) {
+  const panel = claimPanels.get(id); if (!panel) return;
+  const query = $(id + '-search').value.trim().toLocaleLowerCase();
+  const filtered = query ? panel.items.filter(it => [it.path, it.owner, it.note].some(v => String(v || '').toLocaleLowerCase().includes(query))) : panel.items;
+  const visible = filtered.slice(0, panel.limit);
+  $(id + '-result').textContent = t('team.results', { visible: visible.length, filtered: filtered.length, total: panel.items.length });
+  $(id + '-more').classList.toggle('hidden', visible.length >= filtered.length);
+  drawLockItems(id, visible, query ? t('team.noResults') : panel.emptyText);
+}
+function drawLockItems(id, items, emptyText) {
   const ul = $(id);
   ul.innerHTML = '';
   if (!items.length) { ul.innerHTML = `<li class="who">${esc(emptyText || '(none)')}</li>`; return; }
@@ -9475,6 +9503,13 @@ function teamIntegration() {
   return c.integrationBranch || 'the shared branch';
 }
 
+const teamMembers = window.createTeamMembers({ invoke, t, confirm: confirmDialog, toast,
+  changed: () => {
+    if (state.view !== 'coord') return;
+    const c = state.overview?.coordination;
+    if (c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
+  },
+});
 function renderRoster(members, others) {
   const ul = $('roster');
   ul.innerHTML = '';
@@ -9513,6 +9548,7 @@ function renderRoster(members, others) {
         ? `<span class="who"><span class="owner-chip" title="Their machine resolves claims against ${esc(o.integ)}, but this team merges into ${esc(teamIntegration())}. Nothing they touch ever stops differing from ${esc(o.integ)}, so their claims are never released. They need a newer version of the app.">⚠ resolving against ${esc(o.integ)}</span></span>`
         : '') +
       `<span class="who">${o.count ? o.count + ' ' + window.i18n.plural(o.count, [t('coord.lockOne'), t('coord.lockFew'), t('coord.lockMany')]) : t('coord.noLocks')}</span>`;
+    teamMembers.decorate(li, owner, o.ownerName || shortOwner(owner), o.self, o.count);
     if (!o.count || o.self) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
@@ -9592,7 +9628,7 @@ async function doHandoff() {
     if (one && one.ok && one.delivered) {
       const key = one.changedAfterSend
         ? 'handoff.sentNewerKept'
-        : one.kept === 'untracked' ? 'handoff.sentSafetyCopy' : 'handoff.sent';
+        : one.kept === 'sender-copy' || one.kept === 'untracked' ? 'handoff.sentSafetyCopy' : 'handoff.sent';
       toastCompleted(t(key, { file: name, who: shortOwner(toOwner) }), r);
     } else {
       toast((one && one.error) || t('handoff.sendFailed'), 'err');
@@ -10435,6 +10471,7 @@ function wire() {
   for (const btn of document.querySelectorAll('#view-coord [data-act="sync"]')) btn.onclick = () => toolbar('sync');
   $('integration-select').onchange = (e) => setIntegrationBranch(e.target.value);
   $('btn-unlock-all').onclick = unlockAllMine;
+  teamMembers.bind(() => ({ repo: state.repo, offline: appCfg.offlineMode === true }));
   $('btn-commit').onclick = doCommit;
   // Ticking Amend makes an empty stage committable, so the button has to be told.
   $("amend").onchange = () => renderChanges();

@@ -126,14 +126,14 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
+function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {
       const started = Date.now();
       let observed = null;
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
-        if (/^(?:repo|git|hidden|hooks|lock):/.test(channel) ||
+        if (/^(?:repo|git|hidden|hooks|lock|team):/.test(channel) ||
             (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
           const saved = registeredRepo(repoManager, payload && payload.repo);
           if (!saved) throw new Error('IPC request rejected: repository is not saved in GitConnector');
@@ -215,15 +215,16 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
         return Promise.reject(new Error('the application is restarting for an update'));
       }
       const repo = repoGateKey(payload && payload.repo);
+      // Count accepted queued writes too: quit/update must not slip into the gap
+      // between a completed writer and the next already-accepted operation.
+      inFlight++;
       const run = () => {
         operationDeadline.checkQueued(); // expired/stopped queue entries must never mutate the repository
-        inFlight++;
         return Promise.resolve()
-          .then(() => fn(payload))
-          .finally(() => { inFlight--; });
+          .then(() => fn(payload));
       };
       const before = gates.get(repo) || Promise.resolve();
-      const current = before.then(run, run); // a rejection must not wedge the queue
+      const current = before.then(run, run).finally(() => { inFlight--; }); // a rejection must not wedge the queue
       gates.set(repo, current);
       current.finally(() => {
         // Do not delete a newer operation that joined while this one was running.
@@ -780,11 +781,20 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false }) {
   });
 
   // ---- coordination ------------------------------------------------------
+  if (gitlabMembers) {
+    handle('team:gitlabState', ({ repo }) => gitlabMembers.state(repo));
+    handle('team:gitlabConnect', ({ repo, token }) => gitlabMembers.connect(repo, token));
+    handle('team:gitlabDisconnect', () => gitlabMembers.disconnect());
+    handleCoordinationMut('team:gitlabLink', ({ repo, owner, userId }) => gitlabMembers.link(repo, owner, userId));
+    handleCoordinationMut('team:gitlabPrepare', ({ repo, owner, userId, emptyOnly }) => gitlabMembers.prepare(repo, owner, userId, emptyOnly === true));
+    handle('team:gitlabConfirm', ({ repo, challenge }) => gitlabMembers.confirm(repo, challenge));
+    handleCoordinationMut('team:gitlabRemove', ({ repo, challenge }) => gitlabMembers.execute(repo, challenge));
+    handleCoordinationMut('team:gitlabRetry', ({ repo }) => gitlabMembers.retryCleanup(repo));
+  }
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
   handle('lock:map', ({ repo }) => LockService.lockMap(repo));
   // Coordination writes use the same shutdown gate as index writes. Several of them are
-  // not merely registry metadata: Receive/Undo replace a working-tree file and Send can
-  // remove the sender's copy after publishing it. Letting one enter after the updater had
+  // not merely registry metadata: Receive/Undo replace a working-tree file. Letting one enter after the updater had
   // reserved shutdown reopened the exact mid-write quit race the reservation exists for.
   handleMut('lock:init', ({ repo, opts }) => LockService.init(repo, opts));
   handleMut('lock:claim', ({ repo, files, note, full }) => LockService.claim(repo, files, note, { full: full === true }));

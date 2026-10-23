@@ -252,6 +252,7 @@ function createWindow() {
       // exact unload decision. Keeping the editor open must also return that reservation;
       // otherwise every later Stage/Commit is rejected until the whole process restarts.
       try { updater.cancelInstallReservation('unsaved editor changes were kept'); } catch { /* no install pending */ }
+      safeQuit.cancel();
     }
   });
   win.on('closed', () => {
@@ -575,7 +576,19 @@ app.whenReady().then(() => {
   // default-on takes effect on the first packaged run and a later change is honoured.
   applyAutoStart(appSettings.get().autoStart !== false);
   repoManager = new RepoManager(app.getPath('userData'));
-  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender });
+  const membership = require('./gitlab-members');
+  const gitlabMembers = membership.createManager({
+    vault: membership.createVault(app.getPath('userData'), require('electron').safeStorage),
+    remote: async repo => {
+      const result = await gitSvc.runGit(repo, ['remote', 'get-url', 'origin']);
+      if (result.code !== 0) throw new Error('GITLAB_REMOTE');
+      return result.stdout.trim();
+    },
+    snapshot: (...args) => LockService.participantSnapshot(...args),
+    retire: (...args) => LockService.retireParticipant(...args),
+    offline: () => require('./engine').coordinationMode.isOffline(),
+  });
+  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers });
 
   // Claude Code runs the engine from ~/.claude/gitconnector-engine, not from this app.
   // That copy used to be written exactly once - at Enable - so every update afterwards
@@ -857,6 +870,25 @@ app.on('before-quit', (event) => {
     .finally(() => { deferredUpdateQuit = false; });
 });
 
+const safeQuit = require('./safe-quit').createSafeQuit({
+  isBusy: () => mutationsInFlight() > 0,
+  reserve: reserveMutationShutdown,
+  release: releaseMutationShutdown,
+  retryQuit: () => app.quit(),
+  onWait: () => {
+    const ru = appSettings.get().language === 'ru';
+    if (win && !win.isDestroyed()) dialog.showMessageBox(win, {
+      type: 'info', title: 'GitConnector',
+      message: ru ? 'Завершение текущих операций' : 'Finishing current operations',
+      detail: ru ? 'Приложение закроется после безопасного завершения записи файлов. Можно отменить закрытие.' : 'The app will close after file writes finish safely. You can cancel quitting.',
+      buttons: ru ? ['Продолжить ожидание', 'Отменить закрытие'] : ['Keep waiting', 'Cancel quitting'], cancelId: 1,
+    }).then(r => { if (r.response === 1) safeQuit.cancel(); }).catch(() => {});
+  },
+});
+app.on('before-quit', event => {
+  if (!updater.hasInstallReservation()) safeQuit.beforeQuit(event);
+});
+
 /**
  * Shut down fast and completely.
  *
@@ -898,7 +930,8 @@ function shutdown() {
   // gone, and the next update's installer found its files locked and gave up with "cannot
   // delete the old application files". Both complaints, one cause.
   //
-  // Nothing here is worth waiting for. The registry is a git branch: an interrupted fetch
+  // Working-file mutations have drained through safeQuit/updater before will-quit.
+  // The remaining registry reads/fetches are disposable: an interrupted fetch
   // or push is exactly what the installer's force-kill already produces, and settings are
   // written synchronously as they change. So the tidy path gets a moment, and then the
   // process ends on its own terms rather than lingering into the next install.

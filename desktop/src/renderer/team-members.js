@@ -1,0 +1,122 @@
+'use strict';
+
+// Host accounts come from GitLab, never from a peer's nickname or email.
+window.createTeamMembers = ({ invoke, t, confirm, toast, changed }) => {
+  let current = null, loading = false, updated = 0, version = 0, selected = null;
+  const $ = id => document.getElementById(id);
+  function error(e) {
+    const code = /^GITLAB_([A-Z_]+)$/.exec(e?.message || '')?.[1] || 'NETWORK';
+    const key = 'team.error.' + code, translated = t(key);
+    return translated === key ? t('team.error.NETWORK') : translated;
+  }
+  const close = () => { $('team-token').value = ''; $('team-modal').classList.add('hidden'); selected = null; };
+  function show(mode) {
+    $('team-token').value = '';
+    $('team-auth').classList.toggle('hidden', mode !== 'connect');
+    $('team-target').classList.toggle('hidden', mode === 'connect');
+    $('team-error').textContent = ''; $('team-modal').classList.remove('hidden');
+  }
+  async function action(work) {
+    const buttons = [...$('team-modal').querySelectorAll('button')];
+    buttons.forEach(b => { b.disabled = true; });
+    try { await work(); }
+    catch (e) { $('team-error').textContent = error(e); toast(error(e), 'warn'); }
+    finally { buttons.forEach(b => { b.disabled = false; }); }
+  }
+  async function refresh(repo, offline, force = false) {
+    if (!repo || offline) { version++; current = null; updated = 0; close(); $('team-status').textContent = t('offline.label'); return; }
+    if (current?.repo !== repo) { version++; current = { repo }; updated = 0; }
+    if (loading || (!force && Date.now() - updated < 60000)) return;
+    loading = true; const generation = version;
+    try {
+      const data = await invoke('team:gitlabState', { repo });
+      if (generation !== version) return;
+      current = { ...data, repo };
+      $('team-status').textContent = data.connected
+        ? t(data.canManage ? 'team.ownerConnected' : 'team.connected', { user: data.user.username }) : t('team.notConnected');
+      $('team-connect').textContent = t(data.connected ? 'team.disconnect' : 'team.connect');
+      $('team-retry').classList.toggle('hidden', !data.cleanupPending);
+    } catch (e) {
+      if (generation !== version) return;
+      current = { repo }; $('team-status').textContent = error(e);
+      $('team-connect').textContent = t('team.connect'); $('team-retry').classList.add('hidden');
+    } finally {
+      loading = false;
+      if (generation === version) { updated = Date.now(); changed(); }
+    }
+  }
+  function pick(owner, profile) {
+    selected = { repo: current.repo, owner, profile }; $('team-profile').textContent = profile;
+    const select = $('team-user'); select.replaceChildren();
+    const blank = document.createElement('option'); blank.value = ''; blank.textContent = t('team.choose'); select.appendChild(blank);
+    for (const m of current.members || []) {
+      const option = document.createElement('option'); option.value = String(m.id); option.textContent = '@' + m.username; select.appendChild(option);
+    }
+    const linked = current.links?.[owner]; if (linked) select.value = String(linked.id);
+    show('target');
+  }
+  async function removal(emptyOnly) {
+    const scope = selected; if (!scope || current?.repo !== scope.repo) return close();
+    const userId = Number($('team-user').value);
+    if (!emptyOnly && !userId) throw new Error('GITLAB_TARGET');
+    const prepared = await invoke('team:gitlabPrepare', { repo: scope.repo, owner: scope.owner, userId, emptyOnly });
+    const vars = { user: prepared.user?.username || scope.profile, project: prepared.project.label };
+    close();
+    if (!await confirm(t(emptyOnly ? 'team.retireFirst' : 'team.removeFirst', vars), { danger: true })) return;
+    const second = await invoke('team:gitlabConfirm', { repo: scope.repo, challenge: prepared.challenge });
+    const detail = t(emptyOnly ? 'team.retireSecond' : 'team.removeSecond', vars) +
+      (!emptyOnly && prepared.publicReadRemains ? '\n\n' + t('team.publicRead') : '');
+    if (!await confirm(detail, { danger: true })) return;
+    if (current?.repo !== scope.repo) throw new Error('GITLAB_CHANGED');
+    const result = await invoke('team:gitlabRemove', { repo: scope.repo, challenge: second.challenge });
+    toast(t(emptyOnly ? 'team.retired' : 'team.removed'), 'ok');
+    if (result.publicReadRemains && !emptyOnly) toast(t('team.publicRead'), 'warn');
+    await refresh(scope.repo, false, true);
+  }
+  function decorate(li, owner, profile, self, count) {
+    if (!current?.connected) return;
+    const linked = self ? current.user : current.links?.[owner];
+    if (linked) {
+      const label = document.createElement('span'); label.className = 'gitlab-login'; label.textContent = ' (' + linked.username + ')';
+      label.title = t(self ? 'team.verifiedSelf' : 'team.ownerLinked'); li.querySelector('.lock-name')?.appendChild(label);
+    }
+    if (!current.canManage || self) return;
+    const kick = document.createElement('button'); kick.className = 'danger team-kick'; kick.textContent = '×';
+    kick.title = t('team.manage'); kick.setAttribute('aria-label', t('team.manage'));
+    kick.onclick = () => { pick(owner, profile); $('team-retire').classList.toggle('hidden', count > 0); };
+    li.appendChild(kick);
+  }
+  function bind(getScope) {
+    $('team-close').onclick = close;
+    $('team-modal').addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    $('team-connect').onclick = async () => {
+      const scope = getScope(); if (!scope.repo || scope.offline) return;
+      try {
+        if (current?.connected) {
+          if (!await confirm(t('team.disconnectAsk'))) return;
+          await invoke('team:gitlabDisconnect', { repo: scope.repo }); await refresh(scope.repo, false, true);
+        } else { selected = { repo: scope.repo }; show('connect'); $('team-token').focus(); }
+      } catch (e) { toast(error(e), 'warn'); }
+    };
+    $('team-refresh').onclick = () => { const s = getScope(); refresh(s.repo, s.offline, true); };
+    $('team-save').onclick = () => action(async () => {
+      const repo = selected?.repo, token = $('team-token').value; $('team-token').value = '';
+      if (!repo || repo !== getScope().repo) throw new Error('GITLAB_CHANGED');
+      await invoke('team:gitlabConnect', { repo, token }); close(); await refresh(repo, false, true);
+    });
+    $('team-link').onclick = () => action(async () => {
+      const scope = selected, userId = Number($('team-user').value), user = $('team-user').selectedOptions[0]?.textContent;
+      if (!scope || !userId) throw new Error('GITLAB_TARGET');
+      if (!await confirm(t('team.linkAsk', { user, profile: scope.profile }))) return;
+      await invoke('team:gitlabLink', { repo: scope.repo, owner: scope.owner, userId }); close(); await refresh(scope.repo, false, true);
+    });
+    $('team-remove').onclick = () => action(() => removal(false));
+    $('team-retire').onclick = () => action(() => removal(true));
+    $('team-retry').onclick = async () => {
+      const s = getScope();
+      try { await invoke('team:gitlabRetry', { repo: s.repo }); await refresh(s.repo, s.offline, true); }
+      catch (e) { toast(error(e), 'warn'); }
+    };
+  }
+  return { bind, refresh, decorate };
+};

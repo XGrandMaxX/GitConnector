@@ -123,7 +123,7 @@ check('Commit refreshes status and ahead directly without waiting for coordinati
   /refreshGitAfterCommit\(repo\)[\s\S]{0,180}?toastCompleted\(t\('git.committed'\), committedResult[\s\S]{0,260}?refreshActive\(\{ claim: false \}\)/.test(APP));
 check('transient Git model errors are silent, structured and retried',
   /quietBarrierAbort[\s\S]{0,160}?r\.aborted[\s\S]{0,80}?!r\.timedOut/.test(APP) &&
-  /if \(!quietBarrierAbort && !\(r && r\._timeoutShown\)\) \{/.test(APP) &&
+  /if \(!quietBarrierAbort && !\(r && r\._timeoutShown\) && !channel\.startsWith\('team:'\)\) \{/.test(APP) &&
   APP.includes("messageKey:'git.modelReadFailed'") && APP.includes('openOperationDiagnostic(entry,detail)') &&
   /err\.transient = !!\(r && r\.transient\)/.test(APP) &&
   /catch \(err\) \{[\s\S]{0,100}?if \(!\(err && err\.transient\)\) throw err/.test(APP) &&

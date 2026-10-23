@@ -388,14 +388,20 @@
               <div class="lock-sections">
                 <section class="lock-col">
                   <h3><span data-i18n="ui.lockedByOthers">Locked by others</span> <span id="cnt-others" class="sec-count"></span></h3>
-                  <ul id="locks-others" class="lock-items"></ul>
+                  <input id="locks-others-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchOthers" placeholder="Search files or owner" />
+                  <span id="locks-others-result" class="set-hint" aria-live="polite"></span>
+                  <ul id="locks-others" class="lock-items claim-grid"></ul>
+                  <button id="locks-others-more" class="hidden" data-i18n="team.more">Show more</button>
                 </section>
                 <section class="lock-col">
                   <h3><span data-i18n="ui.yourClaims">Your claims</span> <span id="cnt-mine" class="sec-count"></span>
                     <button id="btn-unlock-all" class="sec-action hidden"
                             title="Release every claim you hold, in one go." data-i18n-title="tip.unlockAll" data-i18n="ui.unlockAll">Unlock all</button>
                   </h3>
-                  <ul id="locks-mine" class="lock-items"></ul>
+                  <input id="locks-mine-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchMine" placeholder="Search files or owner" />
+                  <span id="locks-mine-result" class="set-hint" aria-live="polite"></span>
+                  <ul id="locks-mine" class="lock-items claim-grid"></ul>
+                  <button id="locks-mine-more" class="hidden" data-i18n="team.more">Show more</button>
                 </section>
                 <section class="lock-col">
                   <h3><span data-i18n="ui.queue">Queue</span> <span id="cnt-queue" class="sec-count"></span></h3>
@@ -403,7 +409,12 @@
                 </section>
               </div>
               <div class="roster-block">
-                <div class="rules-head"><h3 data-i18n="coord.teamRoster">Team roster (admin)</h3></div>
+                <div class="rules-head"><h3 data-i18n="coord.teamRoster">Team roster (admin)</h3>
+                  <button id="team-connect" data-i18n="team.connect">Connect GitLab</button>
+                  <button id="team-refresh" data-i18n="team.refresh">Refresh access</button>
+                </div>
+                <p id="team-status" class="set-hint" aria-live="polite"></p>
+                <button id="team-retry" class="hidden" data-i18n="team.retry">Retry lock cleanup</button>
                 <ul id="roster" class="lock-items"></ul>
                 <div class="admin-note" data-i18n="coord.forceUnlockHint">Force-unlock only clears someone's locks so files aren't blocked (e.g. after a developer leaves). It does NOT remove their access - real access removal is done on your git host by removing them as a collaborator.</div>
               </div>
@@ -657,6 +668,31 @@
         </div>
       </div>
 
+      <div id="team-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="team-title">
+        <div class="modal">
+          <div class="modal-head"><span id="team-title" data-i18n="team.manage">GitLab repository access</span><button id="team-close" data-i18n="ui.close">Close</button></div>
+          <div class="modal-body">
+            <section id="team-auth">
+              <p data-i18n="team.tokenHint">Connect your own gitlab.com API token. It is stored only in OS-encrypted local storage.</p>
+              <label for="team-token" data-i18n="team.token">Personal access token (api scope)</label>
+              <input id="team-token" type="password" autocomplete="off" spellcheck="false" maxlength="2048" />
+              <button id="team-save" data-i18n="team.connect">Connect GitLab</button>
+            </section>
+            <section id="team-target" class="hidden">
+              <p id="team-profile"></p>
+              <p data-i18n="team.matchHint">Nicknames do not prove GitLab identity. Select the exact GitLab account yourself.</p>
+              <label for="team-user" data-i18n="team.account">GitLab account</label>
+              <select id="team-user"></select>
+              <div class="team-actions">
+                <button id="team-link" data-i18n="team.link">Link profile</button>
+                <button id="team-remove" class="danger" data-i18n="team.remove">Remove repository access</button>
+                <button id="team-retire" data-i18n="team.retire">Remove obsolete empty profile only</button>
+              </div>
+            </section>
+            <p id="team-error" class="warning" role="alert"></p>
+          </div>
+        </div>
+      </div>
       <!-- Right-click menu for file rows -->
       <div id="ctx-menu" class="ctx-menu hidden"></div>
 
@@ -1096,6 +1132,7 @@
     <script src="change-tools.js"></script>
     <script src="index-progress.js"></script>
     <script src="push-diagnostics.js"></script>
+    <script src="team-members.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

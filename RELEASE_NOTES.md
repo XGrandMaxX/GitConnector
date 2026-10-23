@@ -26,6 +26,27 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.8
+
+<!-- short
+- Searchable claim cards and owner-verified GitLab member removal.
+- Safer hand-off, Discard, recovery and shutdown; clearer public guide.
+-->
+<!-- short-ru
+- Поиск и карточки занятых файлов; удаление участников владельцем GitLab.
+- Безопаснее передача, откат, восстановление и закрытие; новый понятный README.
+-->
+<!-- ru
+- **Участники GitLab.** Владелец подключает свой аккаунт через защищённое локальное хранилище, явно связывает профиль с настоящим логином и удаляет прямое участие с двумя подтверждениями. Унаследованный доступ проверяется отдельно; публичное чтение не блокируется. Офлайн-режим отключает управление.
+- **Удобнее координация.** Поиск по файлу, папке и владельцу в обоих списках; адаптивные карточки и порционная загрузка больших списков. Пустой устаревший профиль можно убрать отдельно, без удаления аккаунта.
+- **Сохранность рабочих файлов.** Передача всегда оставляет локальную копию. Receive и откат сохраняют recovery-данные перед заменой; восстановление файла атомарное. Ошибка отката не перезаписывает новые правки и сохраняет кнопку восстановления. Закрытие ждёт завершения принятых операций записи.
+- **Публичный проект.** Новый короткий README с нейтральными иллюстрациями и честными ограничениями. Проверки приватности распространяются на каждое разрешённое изображение; добавлены тесты аварийного завершения и прав GitLab.
+-->
+- **GitLab members.** The verified owner connects an account using encrypted local storage, explicitly associates profiles with real logins, and removes direct membership with two confirmations. Effective inherited access is checked; public reading remains public. Offline mode disables management.
+- **Clearer coordination.** Search files, folders and owners in both lists; responsive cards and incremental display keep large lists manageable. Obsolete empty profiles can be retired without deleting accounts.
+- **Working-file safety.** Hand-off always keeps a sender copy. Receive and Discard flush recovery data before replacing files; file recovery is atomic. Failed Discard does not force-restore over newer edits and retains an Undo action. Quit waits for accepted file writes.
+- **Public project.** A short illustrated README uses fictional data and documents real limits. Privacy validation covers every approved illustration; crash-interruption and GitLab permission regressions are included.
+
 ## 0.39.7
 
 <!-- short

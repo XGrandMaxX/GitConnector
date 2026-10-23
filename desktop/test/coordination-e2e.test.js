@@ -32,7 +32,7 @@ try{
  put(b,'Assets/Scene.asset','value: held by DemoB\n');
  const claimed=core.claim(b,['Assets/Scene.asset'],'Demo lock');check(claimed.ok!==false,'second client publishes a real claim');
  check(!core.lockMap(a)['Assets/Scene.asset'],'first client has a genuinely stale free snapshot');
- const late=pre(a,'Assets/Scene.asset');check(late.permissionDecision==='deny'&&late.permissionDecisionReason.includes('DemoB#2'),'new remote lock blocks a previously free file without a desktop poll');
+ const late=pre(a,'Assets/Scene.asset');check(late.permissionDecision==='deny'&&late.permissionDecisionReason.includes('DemoB#2'),'new remote lock blocks a previously free file without a desktop poll '+JSON.stringify({decision:late.permissionDecision,foreignOwnerShown:late.permissionDecisionReason.includes('DemoB#2'),verificationWarning:/fresh|verif|sync|refresh/i.test(late.permissionDecisionReason)}));
  check(core.lockMap(a)['Assets/Scene.asset']?.state==='busy','desktop lock map immediately sees the fetched foreign lock');
  check(pre(a,'Assets/Scene.asset.meta').permissionDecision==='deny','asset lock also blocks the Unity meta sidecar');
  put(b,'src/demo.cs','value: held code\n');core.claim(b,['src/demo.cs'],'Full code lock',{full:true});

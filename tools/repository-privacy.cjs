@@ -12,6 +12,8 @@ const SAFE_EMAIL = /@(?:users\.noreply\.(?:gitlab|github)\.com|noreply\.(?:gitla
 // generated installers. They remain subject to every content/privacy rule.
 const ROOT_FILES = new Set(['AGENTS.md','SECURITY.md','.gitignore','.gitlab-ci.yml','package.json','package-lock.json','README.md','INSTALL.md','CONTRIBUTING.md','LICENSE','RELEASE.md','RELEASE_NOTES.md','ГАЙД.md','build.bat','ship.bat','installer.bat','release.bat','check-token.bat','set-read-token.bat']);
 const ROOT_DIRS = new Set(['.claude-plugin','commands','hooks','skills','scripts','desktop','docs','tools','.githooks']);
+// Reviewed, hand-drawn documentation only. This is not a general image/SVG allowlist.
+const DOC_SVGS = new Set(['docs/images/desktop-overview.svg','docs/images/coordination-flow.svg']);
 const rules = [
   ['gitlab-token', /\b(?:glpat|gldt|glrt|glcbt|glptt)-[A-Za-z0-9_-]{20,}\b/g],
   ['github-token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{35,})\b/g],
@@ -48,9 +50,80 @@ function fileRule(file) {
   if(/^desktop\/(?:release(?:-[^/]+)?|dist|out|assets|build\/stage)(?:\/|$)/i.test(p))return 'generated-build';
   if(/(?:^|\/)(?:update-config\.json|\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.[^/]+)?|id_(?:rsa|ed25519)(?:\.pub)?|config\.toml)$/i.test(p))return 'credential-file';
   if(/\.(?:pem|key|pfx|p12|jks|keystore|sqlite(?:3)?|db|dmp|exe|dll|msi|zip|7z|rar|tar|gz|bak|log|tmp|sln\.dotsettings\.user)$/i.test(name))return 'private-binary-backup-or-log';
-  if(!ROOT_FILES.has(p)&&!/\.(?:js|cjs|json|md|txt|bat|sh|yml|yaml|nsh|html|css|toml)$/i.test(name)&&!/^scripts\/hooks\/pre-commit$/.test(p)&&!/^\.githooks\/(?:pre-commit|pre-push|commit-msg)$/.test(p))return 'unreviewed-file-type';
+  if(!ROOT_FILES.has(p)&&!DOC_SVGS.has(p)&&!/\.(?:js|cjs|json|md|txt|bat|sh|yml|yaml|nsh|html|css|toml)$/i.test(name)&&!/^scripts\/hooks\/pre-commit$/.test(p)&&!/^\.githooks\/(?:pre-commit|pre-push|commit-msg)$/.test(p))return 'unreviewed-file-type';
   return null;
 }
+
+// Parse a deliberately small, inert SVG/XML subset without a browser or dependencies.
+// Unknown tags/attributes, entities, namespaces, CSS, active content and resource links
+// all fail closed. Even the two reviewed paths remain subject to every privacy rule.
+function safeDocSvg(text) {
+  if(Buffer.byteLength(text)>64*1024 || /[\x00-\x08\x0b\x0c\x0e-\x1f]|<!|<\?/.test(text))return false;
+  const tags=new Set(['svg','title','desc','g','rect','path','line','polyline','circle','text','tspan','defs','linearGradient','stop','marker']);
+  const numbers=new Set(['x','y','x1','y1','x2','y2','width','height','rx','ry','cx','cy','r','stroke-width','font-size','offset','opacity','stop-opacity','markerWidth','markerHeight','refX','refY']);
+  const stack=[],ids=new Set(),references=[];
+  let root=false,closed=false,cursor=0,count=0;
+  const tokens=/<[^>]*>|[^<]+/g;
+  for(const match of text.matchAll(tokens)) {
+    if(match.index!==cursor)return false;
+    cursor=match.index+match[0].length;
+    const token=match[0];
+    if(token[0]!=='<') {
+      if(/&(?!amp;|lt;|gt;|quot;|apos;)/.test(token))return false;
+      if(token.trim()&&!['title','desc','text','tspan'].includes(stack.at(-1)))return false;
+      continue;
+    }
+    const element=/^<(\/?)([A-Za-z][A-Za-z0-9-]*)([\s\S]*?)(\/?)>$/.exec(token);
+    if(!element||!tags.has(element[2])||++count>3000)return false;
+    const [,closing,name,attributes,selfClosing]=element;
+    if(closing) {
+      if(selfClosing||attributes.trim()||stack.pop()!==name)return false;
+      if(!stack.length)closed=true;
+      continue;
+    }
+    if(closed || (!root&&name!=='svg') || (root&&name==='svg'))return false;
+    const isRoot=!root;
+    root=true;
+    const seen=new Set();
+    const attribute=/\s+([A-Za-z][A-Za-z0-9-]*)\s*=\s*("[^"]*"|'[^']*')/gy;
+    let at=0;
+    while(at<attributes.length) {
+      if(!attributes.slice(at).trim())break;
+      attribute.lastIndex=at;
+      const part=attribute.exec(attributes);
+      if(!part)return false;
+      at=attribute.lastIndex;
+      const key=part[1],value=part[2].slice(1,-1);
+      if(seen.has(key)||/[<&]/.test(value))return false;
+      seen.add(key);
+      if(key==='xmlns') {if(!isRoot||value!=='http://www.w3.org/2000/svg')return false;}
+      else if(key==='id') {if(!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value)||ids.has(value))return false;ids.add(value);}
+      else if(numbers.has(key)) {if(!/^-?\d+(?:\.\d+)?%?$/.test(value)||Math.abs(parseFloat(value))>8192)return false;}
+      else if(key==='viewBox') {if(!/^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/.test(value))return false;}
+      else if(['fill','stroke','stop-color','marker-end'].includes(key)) {
+        const ref=/^url\(#([A-Za-z][A-Za-z0-9_-]{0,63})\)$/.exec(value);
+        if(ref)references.push(ref[1]);
+        else if(!/^(?:none|currentColor|transparent|#[a-fA-F0-9]{3,8})$/.test(value)||key==='marker-end')return false;
+      }
+      else if(key==='d') {if(!/^[MmLlHhVvCcSsQqTtAaZz0-9+.,\s-]+$/.test(value))return false;}
+      else if(key==='points'||key==='stroke-dasharray') {if(!/^[0-9+.,\s-]+$/.test(value))return false;}
+      else if(key==='transform') {if(!/^(?:(?:translate|scale|rotate|matrix)\([-+.\d,\s]+\)\s*)+$/.test(value))return false;}
+      else if(key==='font-family') {if(!/^[A-Za-z ,'-]{1,80}$/.test(value))return false;}
+      else if(key==='font-weight') {if(!/^[1-9]00$/.test(value))return false;}
+      else if(key==='text-anchor') {if(!/^(?:start|middle|end)$/.test(value))return false;}
+      else if(key==='stroke-linecap') {if(!/^(?:butt|round|square)$/.test(value))return false;}
+      else if(key==='stroke-linejoin') {if(!/^(?:miter|round|bevel)$/.test(value))return false;}
+      else if(key==='orient') {if(value!=='auto')return false;}
+      else if(key==='role') {if(value!=='img')return false;}
+      else if(key==='aria-labelledby') {if(!/^[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*)*$/.test(value))return false;references.push(...value.split(/\s+/));}
+      else return false;
+    }
+    if(isRoot&&(!seen.has('xmlns')||selfClosing))return false;
+    if(!selfClosing)stack.push(name);
+  }
+  return cursor===text.length&&root&&closed&&stack.length===0&&references.every(id=>ids.has(id));
+}
+
 function scanText(file,text) {
   const findings=[];
   for(const [rule,pattern] of rules) {
@@ -72,6 +145,7 @@ function scanFile(file,data,mode) {
   if(mode&&mode!=='100644'&&mode!=='100755')findings.push({rule:'symlink-or-submodule',file:location});
   if(data.length>MAX_FILE){findings.push({rule:'oversized-source-file',file:location});return findings;}
   if(data.includes(0)){findings.push({rule:'binary-in-source',file:location});return findings;}
+  if(DOC_SVGS.has(normalize(file))&&!safeDocSvg(data.toString('utf8')))findings.push({rule:'unsafe-documentation-svg',file:location});
   findings.push(...scanText(file,data.toString('utf8')));return findings;
 }
 function identityFindings(identity,role='identity') {

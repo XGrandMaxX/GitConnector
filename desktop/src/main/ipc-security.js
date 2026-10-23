@@ -248,7 +248,7 @@ function writeRepoFileAtomic(repo, relative, content) {
   try {
     const fd = fs.openSync(temporary, 'wx', 0o600);
     created = true;
-    try { fs.writeFileSync(fd, content); }
+    try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); }
     finally { fs.closeSync(fd); }
     if (resolveRepoRelative(repo, relative, { regularFile: true }) !== target ||
         resolveRepoRelative(repo, temporaryRel, { mustExist: true, regularFile: true }) !== temporary) {
@@ -256,6 +256,17 @@ function writeRepoFileAtomic(repo, relative, content) {
     }
     fs.renameSync(temporary, target);
     created = false;
+    let directory;
+    try {
+      directory = fs.openSync(path.dirname(target), 'r');
+      fs.fsyncSync(directory);
+    } catch (error) {
+      // Node cannot open directory handles on Windows. File flush is still mandatory;
+      // genuine filesystem failures on platforms supporting directory sync are not hidden.
+      const unsupported = ['EINVAL', 'ENOTSUP', 'EISDIR'].includes(error.code) ||
+        process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code);
+      if (!unsupported) throw error;
+    } finally { if (directory !== undefined) fs.closeSync(directory); }
   } finally {
     if (created) {
       try {

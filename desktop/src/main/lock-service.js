@@ -174,6 +174,8 @@ const LockService = {
   pushNow: (repo) => net('pushNow', repo),
   forceRelease: (repo, files, opts) => net('forceRelease', repo, files, opts),
   forceReleaseOwner: (repo, owner) => net('forceReleaseOwner', repo, owner),
+  participantSnapshot: (repo, owner, emptyOnly) => net('participantSnapshot', repo, owner, emptyOnly),
+  retireParticipant: (repo, plan, emptyOnly) => netThenInvalidate('retireParticipant', repo, plan, emptyOnly),
   renameOwner: (repo, newOwner) => net('renameOwner', repo, newOwner),
   // Every route to Sync (poller and button alike) updates the main-process access verdict.
   // An ordinary network outage returns "unknown" and deliberately leaves the last proven
@@ -211,7 +213,7 @@ const LANE_OF = {
   // handoffSend pushes a ref, so it belongs on the network lane.
   handoffSend: 'net', handoffPreview: 'net', receive: 'net',
   init: 'net', claim: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
-  forceReleaseOwner: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
+  forceReleaseOwner: 'net', participantSnapshot: 'net', retireParticipant: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
   // Shared with the team: it publishes and pushes.
   setIntegrationBranch: 'net',
   announceRemoteMove: 'net', clearRemoteMove: 'net',

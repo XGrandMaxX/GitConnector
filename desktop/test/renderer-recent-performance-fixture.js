@@ -37,6 +37,7 @@ async function run(check,win,execute){
         for(let i=0;i<20&&!first.classList.contains('recent-visible');i++)await tick(25);
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         out.scrolledBackRestarts=first.classList.contains('recent-visible')&&(matchMedia('(prefers-reduced-motion: reduce)').matches||first.getAnimations({subtree:true}).length===2);
+        out.backDiagnostic={top:pane.scrollTop,firstTop:first.getBoundingClientRect().top,rootTop:pane.getBoundingClientRect().top,visible:recentVisibility.visibleCount,firstVisible:first.classList.contains('recent-visible'),animations:first.getAnimations({subtree:true}).map(x=>x.animationName||x.transitionProperty||'unknown')};
         const stamp=stamps.get(files[0].path);stamps.set(files[0].path,Date.now());
         recency.invalidate([files[0].path]);await tick(100);
         out.refilterOnEdit=!changeRowIndex.has('u:'+files[0].path);
@@ -56,7 +57,7 @@ async function run(check,win,execute){
       }
       return out;
     })()`);
-    for(const [key,value]of Object.entries(out))if(!['frames','diagnostic','scrollDiagnostic'].includes(key))check('recent performance: '+key,value===true,JSON.stringify(key==='smooth'?out.frames:key==='scrolledOutStopped'?out.scrollDiagnostic:out.diagnostic));
+    for(const [key,value]of Object.entries(out))if(!['frames','diagnostic','scrollDiagnostic','backDiagnostic'].includes(key))check('recent performance: '+key,value===true,JSON.stringify(key==='smooth'?out.frames:key==='scrolledOutStopped'?out.scrollDiagnostic:key==='scrolledBackRestarts'?out.backDiagnostic:out.diagnostic));
     console.log('Recent animation frames: '+JSON.stringify(out.frames)+'; 2000 live files');
     win.webContents.setBackgroundThrottling(true);win.hide();
     await execute(`window.probe.emit('app:visibility',{visible:false})`);

@@ -37,6 +37,49 @@ can also race before either client publishes a claim; claim a Full Lock first fo
 exclusive multi-user work. Installed engine files are rechecked on startup rather
 than trusting a version stamp alone.
 
+## GitLab account management
+
+Member management currently supports only exact gitlab.com HTTPS/SSH remotes. API
+credentials are never sent to a host taken from an arbitrary remote URL, redirects,
+Git commands, registry records, logs, shared settings, or the updater. This feature
+does not reuse a publisher/deploy token. An owner supplies their own personal token
+with the `api` scope; prefer a short expiry and revoke it in GitLab when no longer needed.
+It is stored under app userData using Electron safeStorage/OS encryption. Unavailable
+encryption and Linux basic_text storage fail closed; no plaintext fallback is allowed.
+OS encryption does not protect against malware running as the same local user.
+
+Coordination owner keys and nicknames do not authorize repository administration.
+The API verifies the current account, exact project and actual GitLab Owner role.
+Peer-supplied GitLab identity is not trusted. Only the local account is verified through
+`/user`; another profile's login is an explicit owner-confirmed local association.
+Removal selects an authoritative numeric GitLab member ID, then requires two separate
+short-lived, single-use confirmations. Permissions, remote, identity and target records
+are rechecked before action. Self, owner and non-direct memberships are not removed.
+
+Direct membership removal may leave inherited/group membership in effect. Claims are
+retired only after an effective-membership check confirms absence, and guarded registry
+publication is verified. A failed or unknown HTTP outcome is not success. Encrypted
+local recovery intent supports a separate cleanup retry without another DELETE. Renewed
+coordination records stop stale cleanup. Public repositories remain publicly readable;
+already-downloaded clones and a user's local files cannot be remotely erased. Group
+membership is never removed automatically because that could affect other projects.
+Offline mode disables this functionality as well as normal coordination.
+
+## Working-file recovery and shutdown
+
+Background presence, lock expiry and roster cleanup write registry metadata only.
+Hand-off retains the sender's working copy even after successful upload. Receive and
+recoverable Discard flush recovery data before replacing working files. Undo prepares
+a separate file and atomically renames it, rather than deleting the destination first.
+Replacing an existing directory is refused rather than recursively deleting it.
+Failed Discard retains its recovery token; it never force-restores over a concurrent
+editor save. Normal Quit and updates wait for accepted file mutations before terminating
+workers. Forced OS termination cannot wait; retained recovery records are used instead.
+
+Durability depends on the OS, filesystem and hardware honoring writes. Directory fsync
+is not available through Node on every Windows filesystem. Recovery is not a guarantee
+against media corruption, hostile/unsupported writers, or loss of the entire drive.
+
 ## Large-file transfer safety
 
 Files at least 100 MiB in unpublished branch history are inspected by object metadata,

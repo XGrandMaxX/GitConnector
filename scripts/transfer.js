@@ -423,14 +423,49 @@ function pruneUndo(root) {
   }
 }
 
+// A rename is atomic, not necessarily durable: the new name can outlive bytes still in
+// the OS write cache after a power loss. Flush recovery data before adopting new bytes.
+// Windows cannot open directory handles through fs.openSync; other filesystem errors
+// remain failures rather than silently claiming that a recovery point was persisted.
+function syncDirectory(directory) {
+  let fd;
+  try {
+    fd = fs.openSync(directory, 'r');
+    fs.fsyncSync(fd);
+  } catch (error) {
+    const unsupported = ['EINVAL', 'ENOTSUP', 'EISDIR'].includes(error.code) ||
+      process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code);
+    if (!unsupported) throw error;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function syncParents(root, directory) {
+  const boundary = path.resolve(root);
+  let current = path.resolve(directory);
+  if (isOutsideRepo(path.relative(boundary, current))) throw new Error('unsafe recovery directory');
+  while (true) {
+    syncDirectory(current);
+    if (current === boundary) break;
+    current = path.dirname(current);
+  }
+}
+
 function writeManifest(file, value) {
   const tmp = `${file}.tmp-${crypto.randomUUID()}`;
   let created = false;
+  let fd;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    fd = fs.openSync(tmp, 'wx', 0o600);
     created = true;
+    fs.writeFileSync(fd, JSON.stringify(value, null, 2) + '\n');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = undefined;
     fs.renameSync(tmp, file);
+    syncDirectory(path.dirname(file));
   } finally {
+    if (fd !== undefined) fs.closeSync(fd);
     if (created) { try { fs.unlinkSync(tmp); } catch { /* renamed or already removed */ } }
   }
 }
@@ -451,6 +486,8 @@ function createBackup(root, target, incomingBlob, state) {
       const st = fs.lstatSync(target.abs);
       mode = st.mode;
       fs.copyFileSync(target.abs, contentFile);
+      const backupFd = fs.openSync(contentFile, 'r+');
+      try { fs.fsyncSync(backupFd); } finally { fs.closeSync(backupFd); }
       // If an editor replaced the file while it was being copied, do not accept a backup
       // that is neither the before nor after version.
       const copiedBlob = gitOut(['hash-object', '--', contentFile], { cwd: root });
@@ -474,6 +511,7 @@ function createBackup(root, target, incomingBlob, state) {
       appliedBlob: incomingBlob,
     };
     writeManifest(path.join(dir, 'manifest.json'), manifest);
+    syncParents(root, path.dirname(dir));
     return { ok: true, token, dir, manifest };
   } catch (err) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -500,6 +538,7 @@ function atomicWrite(root, relative, content, mode) {
     if (permissions != null) {
       try { fs.fchmodSync(fd, permissions); } catch { /* Windows / filesystem without modes */ }
     }
+    fs.fsyncSync(fd);
     const written = fs.fstatSync(fd);
     fs.closeSync(fd); fd = undefined;
     target = targetFor(root, relative);
@@ -510,6 +549,7 @@ function atomicWrite(root, relative, content, mode) {
     }
     fs.renameSync(tmp, abs);
     created = false;
+    syncParents(root, path.dirname(abs));
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
     if (created && targetFor(root, relative).ok) {
@@ -678,7 +718,7 @@ function undo(root, token, { force = false } = {}) {
   }
 }
 
-/** Drop the sender's copy once it is safely on the wire, so it stops being in two places. */
+/** Keep the sender's recovery copy; delivering a hand-off is never a local Discard. */
 function clearAfterSend(root, relPath, expectedBlob) {
   const target = targetFor(root, relPath);
   if (!target.ok) return target;
@@ -688,12 +728,10 @@ function clearAfterSend(root, relPath, expectedBlob) {
   if (expectedBlob && current !== expectedBlob) {
     return { ok: false, changed: true, kept: 'changed-after-send', currentBlob: current };
   }
-  const head = gitOut(['rev-parse', `HEAD:${target.rel}`], { cwd: root });
-  // Tracked: restore the committed version. Untracked: it only ever existed here, and the
-  // transfer ref is now the only copy - removing it would be destroying the sole original.
-  if (head === null) return { ok: true, kept: 'untracked' };
-  const r = runGit(['checkout', '--', target.rel], { cwd: root });
-  return r.ok ? { ok: true, restored: true } : { ok: false, error: (r.stderr || '').trim() };
+  // A hash check followed by checkout cannot be made conditional on a concurrent IDE
+  // save. Keeping the local bytes avoids both that race and reliance on a remote-only
+  // recovery copy. Explicit Discard has its own durable Undo and confirmation path.
+  return { ok: true, kept: 'sender-copy', restored: false };
 }
 
 module.exports = {
