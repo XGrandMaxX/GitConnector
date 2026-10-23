@@ -36,10 +36,7 @@ function git(cwd, args) {
 }
 function write(p, c) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); }
 function enableAutoClaim(repo) {
-  LockService.setConfig(repo, 'autoClaimLocalChanges', true);
-  LockService.setConfig(repo, 'autoClaimLocalChangesConsent', true);
-  LockService.setConfig(repo, 'autoClaimNewFiles', true);
-  LockService.setConfig(repo, 'autoClaimNewFilesConsent', true);
+  if (!LockService.getConfig(repo).autoClaimLocalChanges || !LockService.getConfig(repo).autoClaimNewFiles) throw Error('Automatic online coordination must not require a setting');
 }
 
 async function main() {
@@ -443,7 +440,7 @@ async function main() {
 
   // auto-claim of local changes with an ignore list
   const privacyDefault = LockService.autoClaimChanges(repo, ['src/keep.asset']);
-  check('auto-claim is off until this project explicitly opts in', privacyDefault.claimed.length === 0,
+  check('nonexistent paths are not claimed even with mandatory automatic coordination', privacyDefault.claimed.length === 0,
     JSON.stringify(privacyDefault));
   enableAutoClaim(repo);
   LockService.setConfig(repo, 'lockIgnore', ['*.tmp', 'TMPText*']);
@@ -2193,12 +2190,12 @@ async function main() {
   git(cm, ['config', 'user.name', 'cm']);
   git(cm, ['commit', '-q', '--allow-empty', '-m', 'init']);
   LockService.init(cm);
-  LockService.setConfig(cm, 'policy', 'overwrite');
+  LockService.setConfig(cm, 'heartbeatMinutes', 4);
   check('a written setting is visible immediately',
-    LockService.getConfig(cm).policy === 'overwrite', LockService.getConfig(cm).policy);
-  LockService.setConfig(cm, 'policy', 'ask');
+    LockService.getConfig(cm).heartbeatMinutes === 4, LockService.getConfig(cm).heartbeatMinutes);
+  LockService.setConfig(cm, 'heartbeatMinutes', 5);
   check('and so is the one right after it',
-    LockService.getConfig(cm).policy === 'ask', LockService.getConfig(cm).policy);
+    LockService.getConfig(cm).heartbeatMinutes === 5, LockService.getConfig(cm).heartbeatMinutes);
 
   // ---- the read path never blocks on the network ----
   // Opening a repo whose registry ref does not exist yet used to fetch from origin on the

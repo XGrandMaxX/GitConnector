@@ -103,7 +103,7 @@ const drive = String.raw`(async () => {
     out.profileFirst = document.querySelector('.settings-nav-item').dataset.settingsPage === 'profile' && !!document.querySelector('.settings-nav-divider');
     showSettingsPage('project');
     out.projectHelp = !!document.querySelector('.settings-examples .good') && !!document.querySelector('.settings-examples .bad') && !!document.querySelector('[data-i18n="settings.projectExplain"]');
-    out.settingScopes = $('set-autoclaim-local').closest('[data-settings-panel]').dataset.settingsPanel === 'project' &&
+    out.settingScopes = !$('set-autoclaim-local') && !$('set-autoclaim-new') && !!document.querySelector('[data-i18n="ui.automaticCoordination"]') &&
       $('set-share-wip').closest('[data-settings-panel]').dataset.settingsPanel === 'project' &&
       $('set-username').closest('[data-settings-panel]').dataset.settingsPanel === 'profile';
     state.usage = [{id:'codex', activity:{durationMs:3720000, partial:true}}]; state.usageRepo = state.repo;

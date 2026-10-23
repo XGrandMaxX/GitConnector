@@ -20,7 +20,8 @@ const FIXTURES = path.join(__dirname, 'test-fixtures', 'codex-hooks');
 const common = require('./hook-common');
 const preHookModule = require('./hook-pretooluse');
 const postHookModule = require('./hook-posttooluse');
-const { loadConfig } = require('./config');
+const config = require('./config');
+const { loadConfig } = config;
 const { GitStore } = require('./gitstore');
 
 let pass = 0;
@@ -534,7 +535,8 @@ function main() {
       decision(backslashDenied) === 'deny' && /forward slashes/.test(
         backslashDenied.json.hookSpecificOutput.permissionDecisionReason || ''), backslashDenied.result.stdout);
 
-    connector(alice, ['config', 'set', 'policy', 'overwrite']);
+    const legacyPolicyPath = config.configPath(alice);
+    fs.writeFileSync(legacyPolicyPath, JSON.stringify({ ...config.loadLocalConfig(alice), policy: 'overwrite', enabled: false, autoClaimOnEdit: false }));
     const busyThenTraversal = fixture('apply-patch-multi.json', alice);
     busyThenTraversal.tool_input.command =
       '*** Begin Patch\n' +
@@ -542,7 +544,7 @@ function main() {
       '*** Add File: ../outside-after-busy.txt\n+still outside\n' +
       '*** End Patch';
     const checkedRemainder = hook(PRE, alice, busyThenTraversal);
-    check('an allow warning on one target cannot skip later targets in the same patch',
+    check('a legacy overwrite policy cannot skip later unsafe targets in the same patch',
       decision(checkedRemainder) === 'deny' && /unsafe apply_patch target/.test(
         checkedRemainder.json.hookSpecificOutput.permissionDecisionReason || ''),
       checkedRemainder.result.stdout);
@@ -550,10 +552,8 @@ function main() {
     overwriteNoticePayload.tool_input.command =
       '*** Begin Patch\n*** Update File: Assets/Busy.asset\n@@\n-busy: 1\n+busy: overwrite\n*** End Patch';
     const overwriteNotice = hook(PRE, alice, overwriteNoticePayload);
-    check('Codex nonblocking warnings use additionalContext, not unsupported allow',
-      overwriteNotice.json && overwriteNotice.json.hookSpecificOutput &&
-      !('permissionDecision' in overwriteNotice.json.hookSpecificOutput) &&
-      /policy=overwrite/.test(overwriteNotice.json.hookSpecificOutput.additionalContext || ''),
+    check('legacy overwrite and disabled flags still produce a real supported deny',
+      decision(overwriteNotice) === 'deny',
       overwriteNotice.result.stdout);
     connector(alice, ['config', 'set', 'policy', 'defer']);
 
@@ -563,11 +563,10 @@ function main() {
         malformed.json.hookSpecificOutput.permissionDecisionReason || ''),
       malformed.result.stdout);
 
-    connector(alice, ['config', 'set', 'policy', 'ask']);
+    fs.writeFileSync(legacyPolicyPath, JSON.stringify({ ...config.loadLocalConfig(alice), policy: 'ask' }));
     const ask = hook(PRE, alice, fixture('apply-patch-multi.json', alice));
-    check('Codex ask policy denies safely instead of returning unsupported ask',
-      decision(ask) === 'deny' && /no one-shot approval token/.test(
-      ask.json.hookSpecificOutput.permissionDecisionReason || ''),
+    check('legacy ask policy also respects the mandatory Full Lock',
+      decision(ask) === 'deny',
       ask.result.stdout);
     connector(alice, ['config', 'set', 'policy', 'defer']);
 

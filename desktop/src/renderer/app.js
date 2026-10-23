@@ -785,7 +785,6 @@ function matchesIgnore(p, patterns) {
   }
   return false;
 }
-let autoClaiming = false;
 
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
 let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, recentFileIndicators:false, changeSort:'path', recentFilter:'all', installId: '', textScale: 100 };
@@ -1023,11 +1022,7 @@ async function openSettings() {
     : state.overview && state.overview.coordination;
   ign.value = cur && cur.lockIgnore ? cur.lockIgnore.join('\n') : '';
   ign.disabled = !state.repo || appCfg.offlineMode === true;
-  $('set-autoclaim-local').checked = !!(cur && cur.autoClaimLocalChanges === true);
-  $('set-autoclaim-new').checked = !!(cur && cur.autoClaimNewFiles === true && cur.autoClaimNewFilesConsent !== false);
   $('set-share-wip').checked = !!(cur && cur.publishWorkingCopy === true);
-  $('set-autoclaim-local').disabled = !state.repo || appCfg.offlineMode === true;
-  $('set-autoclaim-new').disabled = !state.repo || appCfg.offlineMode === true;
   $('set-share-wip').disabled = !state.repo || appCfg.offlineMode === true;
   showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
@@ -1734,7 +1729,6 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
       ? (coordination.others || []).length : 0, true);
     renderStatus(overview);
     if (state.view === 'changes') paintChangesOnRefresh();
-    if (claim) maybeAutoClaim();
     return overview;
   }
   const accessNow = overview && overview.repositoryAccess
@@ -1769,68 +1763,10 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
   // A fetch or pull changes which commits are still unsynced. The history kept showing
   // the answer from before it until the view happened to be re-entered.
   if (state.view === 'history') loadHistory(false);
-  if (claim) maybeAutoClaim();
+  // Automatic claims run in the main process, including while this renderer is hidden.
   return overview;
 }
 
-/** Auto-claim every changed file that isn't ignored or already locked, in one batch. */
-function maybeAutoClaim() {
-  if (appCfg.offlineMode === true || autoClaiming || !state.overview) return;
-  if (autoClaimSkipRepo !== state.repo) { autoClaimSkip.clear(); autoClaimSkipRepo = state.repo; }
-  // A denied client must not keep minting local-only claims under a repository it can no
-  // longer coordinate with. Existing working-tree changes remain visible and untouched.
-  if (repositoryAccessDenied()) return;
-  const c = state.overview.coordination;
-  if (!c || c.autoClaimLocalChanges !== true) return;
-  const s = state.overview.status;
-  const changed = [
-    ...s.staged.map((f) => f.path),
-    ...s.unstaged.map((f) => f.path),
-    ...(c.autoClaimNewFiles === true ? (s.untracked || []).map((f) => f.path) : []),
-    ...s.conflicted,
-  ];
-  const seen = new Set();
-  const patterns = c.lockIgnore || [];
-  const exceptions = new Set(c.exceptions || []);
-  const need = changed.filter((p) => {
-    if (seen.has(p)) return false;
-    seen.add(p);
-    const l = state.overview.locks[p];
-    // Own Lite ranges must follow subsequent edits, not stay at the first diff forever.
-    if (l && (l.state === 'busy' || (l.state === 'self' && !l.mergeable))) return false;
-    if (exceptions.has(p)) return false; // user manually unlocked it
-    if (matchesIgnore(p, patterns)) return false;
-    // The engine refuses some paths for reasons this side cannot see (mergeable
-    // "lite" files are never whole-file locked). Without remembering that answer we
-    // would offer the same files on every refresh forever, and each round cost a
-    // network fetch - which is what made the whole app feel sluggish.
-    if (autoClaimSkip.has(p)) return false;
-    return true;
-  });
-  if (!need.length) return;
-  autoClaiming = true;
-  setBusy(true);
-  invoke('lock:autoClaim', { repo: state.repo, changedPaths: need })
-    .then((r) => {
-      // Only the refusals that cannot change: this file is ours, or it matches an ignore
-      // pattern. Caching every refusal meant one "not right now" - a hand-unlock from an
-      // hour ago, a file a teammate briefly held - took the file out of auto-claim for the
-      // rest of the session, and it went into a merge unclaimed.
-      for (const p of (r && r.permanent) || []) autoClaimSkip.add(p);
-      // Line-level files are deliberately NOT remembered as "skip": their ranges change
-      // as you keep editing, so they must be re-offered on every pass.
-      const moved = ((r && r.claimed) || []).length + ((r && r.regioned) || []).length;
-      return moved ? refreshActive({ claim: false }) : null;
-    })
-    .catch(() => {})
-    .finally(() => {
-      autoClaiming = false;
-      setBusy(false);
-    });
-}
-// Paths the engine told us it will never auto-claim (per session).
-const autoClaimSkip = new Set();
-let autoClaimSkipRepo = null;
 /**
  * Status bar + the ahead/behind badges on Pull and Push.
  *
@@ -8759,7 +8695,7 @@ async function renderCoord() {
   const offline = appCfg.offlineMode === true;
   const denied = offline || repositoryAccessDenied();
   $('integration-select').disabled = denied;
-  $('policy-select').disabled = denied;
+  $('policy-select').disabled = true;
   $('rules-text').disabled = denied;
   $('btn-rules-save').disabled = denied;
   for (const sel of ['.coord-intro', '.policy-row', '.forecast-card', '.lock-sections', '.roster-block', '.rules-block']) {
@@ -8790,13 +8726,10 @@ async function renderCoord() {
     $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
   } else {
     const privacy = t('coord.privacyState', {
-      claim: t(c.autoClaimLocalChanges === true ? 'coord.on' : 'coord.off'),
+      claim: t('coord.on'),
       preview: t(c.publishWorkingCopy === true ? 'coord.on' : 'coord.off'),
     });
     $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(shortOwner(c.owner))}</b> · ${esc(privacy)}`;
-    if (c.autoClaimLocalChanges !== true || c.autoClaimNewFiles !== true) {
-      $('coord-meta').append(document.createElement('br'), document.createTextNode(t('coord.newFilesHint')));
-    }
     $('policy-select').value = c.policy;
     fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
   }
@@ -9092,13 +9025,7 @@ function applyCoordAvailability(any) {
 async function saveProjectPrivacy({ quiet = false } = {}) {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
   await invoke('lock:setConfig', { repo: state.repo, key: 'lockIgnore', value: patterns });
-  const autoClaimLocalChanges = $('set-autoclaim-local').checked;
-  const autoClaimNewFiles = $('set-autoclaim-new').checked;
   const publishWorkingCopy = $('set-share-wip').checked;
-  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimLocalChanges', value: autoClaimLocalChanges });
-  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimLocalChangesConsent', value: autoClaimLocalChanges });
-  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimNewFiles', value: autoClaimNewFiles });
-  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimNewFilesConsent', value: autoClaimNewFiles });
   await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopy', value: publishWorkingCopy });
   await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopyConsent', value: publishWorkingCopy });
   if (!quiet) toast('Project privacy settings saved', 'ok');
@@ -9690,11 +9617,6 @@ async function saveRules() {
   const result = await invoke('lock:rulesSet', { repo: state.repo, text: $('rules-text').value });
   if (result && result.ok === false) { showGitFailure(result); return; }
   toastCompleted('Rules saved & queued for sync', result);
-}
-async function setPolicy() {
-  const result = await invoke('lock:setConfig', { repo: state.repo, key: 'policy', value: $('policy-select').value });
-  if (result && result.ok === false) { showGitFailure(result); return; }
-  toastCompleted('Policy updated', result);
 }
 
 // ---- Updates -------------------------------------------------------------
@@ -10495,7 +10417,7 @@ function wire() {
     const disabled = $('set-offline-mode').checked || !state.repo;
     $('settings-project-notice').textContent = !state.repo ? t('settings.projectOpenFirst')
       : $('set-offline-mode').checked ? t('settings.projectOffline') : '';
-    for (const id of ['set-autoclaim-local', 'set-share-wip', 'ignore-text']) $(id).disabled = disabled;
+    for (const id of ['set-share-wip', 'ignore-text']) $(id).disabled = disabled;
   };
   $('btn-radar').onclick = () => setView('radar');
   $('radar-refresh').onclick = () => { loadTeamRadar(true); };
@@ -10945,7 +10867,6 @@ function wire() {
   window.addEventListener('unload',()=>{removeRecentWindowVisibility();recency.dispose();recentVisibility.dispose();},{once:true});
   // The single "Enable" button is gone: each agent connects from its own row, drawn by
   // renderSetupAgents() when the gate is shown.
-  $('policy-select').onchange = setPolicy;
   $('btn-stage').onclick = async () => {
     const files = allChangeFiles(false);
     if (files.length) {

@@ -26,6 +26,27 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.7
+
+<!-- short
+- Online coordination always includes new and modified files; no project opt-in is needed.
+- Background file watching keeps claims current with a hidden window.
+- Profile Offline mode pauses coordination. Foreign Full Locks and overlapping Lite lines remain protected online.
+-->
+<!-- short-ru
+- Новые и изменённые файлы координируются онлайн без отдельных переключателей.
+- Автозахват работает и при скрытом окне.
+- Офлайн-режим профиля приостанавливает координацию. Онлайн чужой Full-замок запрещает запись, Lite защищает занятые строки.
+-->
+<!-- ru
+- **Координация без дополнительных настроек.** Автозахват изменённых и новых, ещё не отслеживаемых файлов всегда работает онлайн. Переключатели убраны; старые выключенные значения больше не отключают защиту. Игнорируемые и служебные файлы по-прежнему исключены. Замки передают пути и владельцев, а не содержимое файлов; отдельное согласие на предпросмотр рабочей копии сохранено.
+- **Фоновый автозахват.** Наблюдение за файлами выполняется в основном процессе и не зависит от открытой вкладки или видимости окна. События объединяются, большие списки обрабатываются ограниченными пакетами, а повторная инициализация сохраняет ключ участника.
+- **Один офлайн-переключатель и строгая защита.** Офлайн-режим в профиле приостанавливает синхронизацию и автоматические замки, включая отложенные пакеты. Возврат онлайн возобновляет обработку изменений. Онлайн автоматическая защита не допускает обход чужого Full-замка через старую политику; Lite-замки запрещают пересечение строк, оставляя остальные строки доступными поддерживаемым AI-инструментам.
+-->
+- **Coordination without extra settings.** Automatic claims always cover modified and new, untracked files online. The project switches are removed, and legacy disabled values no longer turn off protection. Ignored and service files stay excluded. Claims share paths and owners, not file contents; the separate working-copy preview consent is preserved.
+- **Background automatic claims.** Filesystem observation runs in the main process independently of the selected view or window visibility. Events coalesce, large lists use bounded batches, and repeated initialisation preserves the participant key.
+- **One Offline switch and strict protection.** Profile Offline mode pauses synchronization and automatic claims, including queued batches. Returning online resumes pending changes. Online automatic protection cannot bypass a foreign Full Lock through a legacy policy; Lite claims block overlapping lines while leaving unrelated lines available to supported AI tools.
+
 ## 0.39.6
 
 <!-- short

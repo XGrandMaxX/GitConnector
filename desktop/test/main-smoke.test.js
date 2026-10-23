@@ -255,6 +255,40 @@ Module._load = originalLoad;
   const resumed = await invoke('app:setSettings', { offlineMode: false });
   check(resumed.ok && !resumed.data.offlineMode && !JSON.parse(fs.readFileSync(modeFile, 'utf8')).offline, 'Returning online did not resume persisted mode');
   check(await evaluate('(async () => { await loadAppSettings(); return $("sb-offline").classList.contains("hidden") && !document.querySelector("[data-act=sync]").disabled; })()'), 'Online renderer did not reenable synchronization');
+  // The real filesystem observer must claim new files even with a hidden window;
+  // no renderer status refresh or removed project switch is involved.
+  await evaluate(`window.api.setActiveRepo(${JSON.stringify(repo)})`);
+  window.hide();
+  fs.writeFileSync(path.join(repo, 'automatic-proof.asset'), 'new local asset\n');
+  const waitForClaim = async file => {
+    const end = Date.now() + 30000;
+    while (Date.now() < end) {
+      const answer = await invoke('lock:map', { repo });
+      if (answer.ok && answer.data[file]?.state === 'self') return true;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return false;
+  };
+  check(await waitForClaim('automatic-proof.asset'), 'Hidden real main must automatically claim a newly created file');
+  const automaticConfig = JSON.parse(fs.readFileSync(path.join(configDir, 'config.json'), 'utf8'));
+  check(!Object.hasOwn(automaticConfig, 'autoClaimNewFiles') && !Object.hasOwn(automaticConfig, 'autoClaimLocalChanges'),
+    'Automatic coordination must not persist disabling project switches');
+  const repeatedInit = await invoke('lock:init', { repo, opts: { owner: 'DemoReplacement#87654321' } });
+  check(repeatedInit.ok && repeatedInit.data.owner === automaticConfig.owner,
+    'Concurrent or repeated automatic initialisation must preserve the existing ownership key');
+  await invoke('app:setSettings', { offlineMode: true });
+  // Allow an already completed publication to settle before measuring Offline.
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const registryBeforeOffline = git(['rev-parse', 'refs/claude-connector/registry']);
+  fs.writeFileSync(path.join(repo, 'offline-automatic-proof.asset'), 'offline asset\n');
+  await new Promise(resolve => setTimeout(resolve, 700));
+  check(git(['rev-parse', 'refs/claude-connector/registry']) === registryBeforeOffline,
+    'Offline filesystem event must not write or publish an automatic claim');
+  await invoke('app:setSettings', { offlineMode: false });
+  check(await waitForClaim('offline-automatic-proof.asset'), 'Returning online must claim changes created while offline');
+  await evaluate('window.api.setActiveRepo(null)');
+  fs.unlinkSync(path.join(repo, 'automatic-proof.asset'));
+  fs.unlinkSync(path.join(repo, 'offline-automatic-proof.asset'));
   const staged = await invoke('git:stage', { repo, files: ['script.cs'] });
   check(staged.ok && staged.data.ok && staged.data.staged === 1, 'real IPC Stage failed');
   check(git(['diff', '--cached', '--name-only']) === 'script.cs', 'Stage did not modify the real fixture index');

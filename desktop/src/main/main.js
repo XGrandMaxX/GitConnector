@@ -419,14 +419,34 @@ function notePushRefused(repo, r) {
 
 let polling = false;
 let pollAgain = false;
+const automaticCoordination = require('./automatic-coordination').createAutomaticCoordination({
+  status: repo => gitSvc.status(repo),
+  lockMap: repo => LockService.lockMap(repo),
+  claim: (repo, paths) => LockService.autoClaimChanges(repo, paths),
+  isOffline: () => require('./engine').coordinationMode.isOffline(),
+  available: repo => repoAccess.get(repo).state !== 'denied' && netReady(repo),
+  ensure: async repo => {
+    if (!await LockService.isInitialized(repo)) await LockService.init(repo, { owner: 'participant#' + require('crypto').randomBytes(16).toString('hex') });
+    if (require('./engine').coordinationMode.isOffline()) return;
+    const profile = appSettings.get();
+    await LockService.setProfile(repo, { displayName: profile.username, installId: profile.installId });
+  },
+  onResult: (repo, result) => {
+    if (result?.ok === false) { noteNetResult(repo, { hasRemote: true, synchronized: false }); notePushRefused(repo, result); }
+    if (win && !win.isDestroyed() && ((result?.claimed || []).length || (result?.regioned || []).length)) win.webContents.send('repo:changed', { repo, localOnly: true });
+  },
+  onError: repo => { noteNetResult(repo, { hasRemote: true, synchronized: false }); notePushRefused(repo, { hasRemote: true, synchronized: false }); },
+});
 // Watch the working tree of whichever repo is on screen, so a save in Rider or Unity
 // reaches Local Changes when it happens rather than at the next tick of the poll. The
 // poll is paced for SHARED state, which has to come over the network; the file list is
 // on this disk, and had no reason to wait for it.
 function watchActiveRepo() {
   if (unwatch) { unwatch(); unwatch = null; }
+  automaticCoordination.setRepo(activeRepo);
   if (!activeRepo) return;
   unwatch = watchRepo(activeRepo, (repo,paths) => {
+    automaticCoordination.request(repo);
     // Same message the poll sends: the renderer re-reads local state (status, locks) on
     // the read worker and repaints. Mark it local so a save does not also walk history,
     // refs and commit counts; the network poll still sends a full refresh separately.
@@ -478,6 +498,7 @@ async function pollActiveRepo() {
     }
     if (require('./engine').coordinationMode.isOffline()) return;
     const summary = await LockService.summary(repo);
+    automaticCoordination.request(repo);
     if (require('./engine').coordinationMode.isOffline()) return;
     // Sharing working-copy bytes is independent from sharing claims and requires an explicit
     // project opt-in.  While off, reconcile/withdraw only refs this installation owns; this
@@ -641,6 +662,7 @@ app.whenReady().then(() => {
       await Promise.allSettled(repoManager.list().map(r => LockService.setProfile(r.path, { displayName: profile.username, installId: profile.installId })));
     }
     if (wasOffline !== (appSettings.get().offlineMode === true)) {
+      automaticCoordination.pause();
       waitingOnSomething = false;
       knownOthers.clear();
       netHealth.clear();
@@ -851,6 +873,7 @@ function shutdown() {
   shuttingDown = true;
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
   if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
+  automaticCoordination.dispose();
   try { updater.stop(); } catch { /* ignore */ }
   try { disposeLockWorkers(); } catch { /* ignore */ }
   // Usage scans live in their own persistent worker too. Reject pending IPC promptly and

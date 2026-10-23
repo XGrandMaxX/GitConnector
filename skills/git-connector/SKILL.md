@@ -1,6 +1,6 @@
 ---
 name: git-connector
-description: Coordinate file edits across machines when 2+ developers use Claude Code on the same git repo. Use at the START of any request that will modify files — check the shared lock registry, claim files you will edit, and defer/overwrite/ask on files another machine is already editing (even on a different branch, before push). Also use to view or update the shared project rules.
+description: Coordinate file edits across machines when 2+ developers use Claude Code on the same git repo. Use at the START of any request that will modify files — check the shared lock registry, claim files you will edit, and defer conflicting edits when another machine holds a lock (even on a different branch, before push). Also use to view or update the shared project rules.
 ---
 
 # git-connector — cross-machine file coordination
@@ -31,11 +31,9 @@ variable is set for you).
 4. **Act per file state:**
    - `free` / `stale` → **claim**: run `/git-connector:claim <paths...>` (add a short note).
    - `self` → already yours, proceed.
-   - `busy` → apply the **policy** from the check output:
-     - `defer` → do **not** edit; it is queued. Tell the user which file is blocked, by whom,
-       and that you will resume it after it is freed/merged. Continue with unblocked work.
-     - `overwrite` → you may edit, but warn the user you might clobber unpushed work.
-     - `ask` → ask the user whether to override the lock before editing.
+   - `busy` → do **not** edit; it is queued. Tell the user which file is blocked, by whom,
+     and that you will resume it after it is freed/merged. Continue with unblocked work.
+     Foreign Full Locks block the whole file; Lite claims block overlapping line ranges.
 5. **Do the work.** The PreToolUse hook is a safety net; claiming first just avoids surprises.
 6. **Finish.** Locks auto-release once your file matches the shared branch again (you reverted
    or your change got merged). The Stop hook pushes the registry automatically; you can also
@@ -73,8 +71,10 @@ For a full rewrite of the rules, write the new document to a temp file and run t
 
 ## Guardrails
 - Never edit files under `.claude-connector/` as part of user work — that's machine-local state.
+- Online automatic claims include eligible modified and new files without extra switches.
+  Only Profile → Offline mode pauses coordination and disables its write protections.
 - Coordination is best-effort and eventually-consistent; it prevents *most* collisions, not a
-  hard mutex. If offline, it degrades to local-only and re-syncs later.
+  hard mutex. Do not claim that Offline mode protects edits from other participants.
 - Local hooks cover supported edit/apply_patch tools. Arbitrary shell writers, external editors,
   and Codex/ChatGPT sessions running in another browser/cloud environment are not intercepted.
 - Do not disable the plugin or override a lock without telling the user.

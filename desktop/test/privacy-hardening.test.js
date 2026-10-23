@@ -37,11 +37,10 @@ function write(file, content) {
   git(repo, ['config', 'user.name', 'Privacy Test']);
 
   const defaults = config.defaults(repo, { lazy: true });
-  check('local-change auto-claim defaults off', defaults.autoClaimLocalChanges === false);
-  check('new untracked paths require separate explicit consent', defaults.autoClaimNewFiles === false && defaults.autoClaimNewFilesConsent === false);
+  check('online local-change coordination is automatic', defaults.autoClaimLocalChanges === true);
+  check('eligible new files are coordinated by default without an opt-in', defaults.autoClaimNewFiles === true && !('autoClaimNewFilesConsent' in defaults));
   check('working-copy preview sharing defaults off', defaults.publishWorkingCopy === false);
-  check('legacy true values still need a separate consent bit',
-    defaults.autoClaimLocalChangesConsent === false && defaults.publishWorkingCopyConsent === false);
+  check('sharing file contents still requires explicit consent', defaults.publishWorkingCopyConsent === false);
   appSettings.init(path.join(tmp, 'user-data'));
   check('commit-email avatar lookup defaults off', appSettings.get().avatarsEnabled === false);
 

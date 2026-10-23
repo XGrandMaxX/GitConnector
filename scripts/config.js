@@ -20,6 +20,20 @@ const SETTINGS_STORE_PATH = 'settings/coordination.json';
 const OWNER_STORE_PATH = 'settings/owner.json';
 const REMOTE_MOVE_STORE_PATH = 'settings/remote-move.json';
 const CONFIG_FILE = 'config.json';
+// Coordination is mandatory online. Legacy switches are read-only compatibility
+// values, never an alternative to the profile's shared Offline preference.
+const AUTOMATIC_COORDINATION = Object.freeze({ enabled: true, autoInit: true, autoClaimOnEdit: true,
+  autoClaimLocalChanges: true, autoClaimNewFiles: true, policy: 'defer' });
+const LEGACY_CLAIM_CONSENTS = ['autoClaimLocalChangesConsent', 'autoClaimNewFilesConsent'];
+function automaticConfig(cfg) {
+  const out = { ...cfg, ...AUTOMATIC_COORDINATION };
+  for (const key of LEGACY_CLAIM_CONSENTS) delete out[key];
+  return out;
+}
+function coordinationSettingAllowed(key, value) {
+  if (LEGACY_CLAIM_CONSENTS.includes(key)) return value === true;
+  return !Object.prototype.hasOwnProperty.call(AUTOMATIC_COORDINATION, key) || value === AUTOMATIC_COORDINATION[key];
+}
 
 function dataDir(root) {
   return path.join(root, DATA_DIR);
@@ -114,17 +128,10 @@ function defaults(root, opts = {}) {
     autoInit: true,
     // Automatically create a soft claim the first time Claude edits a free file.
     autoClaimOnEdit: true,
-    // Desktop app: auto-claim tracked files that appear in Local Changes (so human
-    // edits made outside Claude are locked too), except files matching lockIgnore.
-    // Privacy-sensitive automation is opt-in.  The separate consent bit deliberately
-    // keeps upgrades safe: old config files persisted the former default `true`, which
-    // must not silently become a user's consent after this behaviour changes.
-    autoClaimLocalChanges: false,
-    autoClaimLocalChangesConsent: false,
-    // New/untracked names can be private drafts. Separate opt-in; never inherit consent
-    // from the older tracked-files setting. No file contents are published by claims.
-    autoClaimNewFiles: false,
-    autoClaimNewFilesConsent: false,
+    // Read-only compatibility fields. All eligible local changes, including new paths,
+    // are coordinated online. Git-ignored new paths and lockIgnore remain excluded.
+    autoClaimLocalChanges: true,
+    autoClaimNewFiles: true,
     // Publishing working-copy bytes to refs/gitconnector/wip is a separate choice from
     // publishing a claim.  Off by default; a claim remains useful without sharing bytes.
     publishWorkingCopy: false,
@@ -366,18 +373,20 @@ function buildConfig(root) {
   // else - a forged one, or a stale race - is carried for display reasoning but never
   // trusted, so no banner and no set-url.
   cfg.remoteMoveTrusted = !!(move && cfg.remoteMoveOwnerId && move.announcedBy === cfg.remoteMoveOwnerId);
-  return cfg;
+  return automaticConfig(cfg);
 }
 
 function saveConfig(root, cfg) {
-  writeJson(configPath(root), cfg);
+  const saved = automaticConfig(cfg);
+  for (const key of Object.keys(AUTOMATIC_COORDINATION)) delete saved[key];
+  writeJson(configPath(root), saved);
   invalidateConfig(root); // a write must be visible to the very next read
   return cfg;
 }
 
 // Offline preferences must not resolve the registry ref, remote owner or branch.
 function loadLocalConfig(root) {
-  return { ...defaults(root, { lazy: true }), ...(readJson(configPath(root), {}) || {}) };
+  return automaticConfig({ ...defaults(root, { lazy: true }), ...(readJson(configPath(root), {}) || {}) });
 }
 
 /** Profile saves remain local and work offline; publication rides the next verified sync. */
@@ -408,6 +417,7 @@ function isInitialized(root) {
 }
 
 module.exports = {
+  coordinationSettingAllowed,
   invalidateConfig,
   DATA_DIR,
   SETTINGS_STORE_PATH,

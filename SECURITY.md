@@ -10,7 +10,9 @@ and publication; it is not a protected-work mode.
 Enabled editor hooks refresh the registry once before a write. A stale free result,
 failed refresh or internal preflight error cannot authorize the write. Explicit
 whole-file locks block the file and its Unity sidecar; Lite claims protect overlapping
-line ranges. Explicit overwrite policy remains an intentional user-controlled bypass.
+line ranges. Online protection always defers to foreign locks; legacy overwrite and
+disabled-hook flags cannot bypass it. Profile Offline mode is the only coordination
+pause and also disables these protections deliberately.
 Cleanup and queue promotion require fresh registry and integration-branch evidence.
 AI preflight fetches only the registry, not integration history. A verified registry
 can be displayed even when integration cleanup must wait. A new/missing registry is
@@ -18,9 +20,9 @@ distinguished from an unreachable server; successful publication is still requir
 Registry-only preflight never dismisses active claims using cached integration blobs;
 it waits for an explicit release rather than inferring completion from old history.
 
-Automatic claims for new, untracked files require two separate explicit choices in
-Settings > Project: local-change auto-claim and inclusion of new files. Both remain
-off by default, and legacy tracked-file consent never enables new-file publication.
+Online coordination automatically claims eligible modified and new, untracked files.
+There are no project opt-in switches; legacy false values do not disable it. Ignored
+and service paths remain excluded. Profile Offline mode stops automatic publication.
 The backend verifies Git eligibility; ignored untracked paths are excluded. Claims
 publish paths, ownership and coordination metadata, not working-copy file contents.
 Seeing a new path in Coordination does not create that file in another worktree.

@@ -86,16 +86,22 @@ Machine-local, in `.claude-connector/config.json` inside each coordinated reposi
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `owner` | `email@host` | Identity in the registry. |
-| `policy` | `defer` | What happens on a busy file: `defer` / `overwrite` / `ask`. |
+| `policy` | `defer` | Read-only online protection: block and queue when a foreign lock conflicts. |
 | `integrationBranch` | `main` | The branch everyone merges into; releasing a lock is judged against it. |
 | `remote` | `origin` | Remote used to exchange the registry. |
 | `syncBranch` | `claude-connector` | Ref holding the registry. |
-| `autoClaimOnEdit` | `true` | Claim a free file on first edit. |
+| `autoClaimOnEdit` | `true` | Read-only: claim a free file on first supported edit. |
 | `ttlHours` | `72` | Local threshold: a claim older than this is treated as stale. |
 
 `integrationBranch` is the one setting shared by the whole team rather than the machine.
 If two machines disagree about it they disagree about whether work is finished, and
 whichever has the wrong one holds every lock forever.
+
+Online automatic claims always include eligible modified and new files. The desktop
+app observes filesystem changes even with its window hidden. Only Profile → Offline
+mode pauses coordination; it also disables AI lock enforcement. Claims exchange paths,
+owners and ranges, not file contents. Ignored/service files remain excluded, and
+working-copy content previews still require separate consent.
 
 ## How it compares
 

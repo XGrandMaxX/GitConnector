@@ -291,6 +291,12 @@ const core = {
   },
 
   init(repo, opts = {}) {
+    // Two background callers may both observe an uninitialised repository. Keep
+    // the ownership key minted by the first caller when the queued second runs.
+    if (isInitialized(repo)) {
+      const cfg = eng.config.loadLocalConfig(repo);
+      return { ok: true, owner: cfg.owner, policy: cfg.policy };
+    }
     const { cfg } = engine.initRepo(repo, opts);
     return { ok: true, owner: cfg.owner, policy: cfg.policy };
   },
@@ -548,10 +554,9 @@ const core = {
         })),
       deferred: deferred.pending(repo),
       members: core._members(store, cfg),
-      // Both bits are required so a persisted value from the old default-on builds is
-      // not mistaken for informed consent after upgrading.
-      autoClaimLocalChanges: cfg.autoClaimLocalChanges === true && cfg.autoClaimLocalChangesConsent === true,
-      autoClaimNewFiles: cfg.autoClaimNewFiles === true && cfg.autoClaimNewFilesConsent === true,
+      autoClaimLocalChanges: true,
+      autoClaimNewFiles: true,
+      // Content publication remains a separate, explicit consent after upgrading.
       publishWorkingCopy: cfg.publishWorkingCopy === true && cfg.publishWorkingCopyConsent === true,
       notifications: cfg.notifications !== false,
       lockIgnore: cfg.lockIgnore || [],
@@ -782,15 +787,11 @@ const core = {
    * One batched write + push. Returns the list actually claimed.
    */
   autoClaimChanges(repo, changedPaths) {
+    if (eng.coordinationMode.isOffline()) return { ok: false, offline: true, claimed: [], regioned: [], errorCode: 'COORDINATION_OFFLINE' };
     if (!Array.isArray(changedPaths) || !changedPaths.length) return { ok: true, claimed: [], skipped: [] };
     if (!isInitialized(repo)) core.init(repo);
-    const cfg = loadConfig(repo);
-    if (cfg.autoClaimLocalChanges !== true || cfg.autoClaimLocalChangesConsent !== true) {
-      return { ok: true, claimed: [], skipped: changedPaths };
-    }
-    // Enforce consent in the backend too, not just in the renderer's candidate list.
-    const includeNew = cfg.autoClaimNewFiles === true && cfg.autoClaimNewFilesConsent === true;
-    const eligible = eng.util.runGit(['ls-files', '--cached', ...(includeNew ? ['--others', '--exclude-standard'] : []), '-z'], { cwd: repo });
+    const cfg = { ...loadConfig(repo), _registryOnlyPreflight: true };
+    const eligible = eng.util.runGit(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: repo });
     if (!eligible.ok) return { ok: false, claimed: [], skipped: changedPaths, reason: 'local-paths-unverified' };
     const allowed = new Set(eligible.stdout.split('\0').filter(Boolean));
     const withheld = changedPaths.filter((p) => !allowed.has(p));
@@ -871,32 +872,50 @@ const core = {
     // unconditionally, up front, so a pass that claimed nothing still paid two fetches.
     if (!changes.length && !regionChanges.length) return { ok: true, claimed, skipped, permanent, regioned };
 
-    store.fetch(cfg.hookNetTimeoutMs);
+    store.fetch(cfg.hookNetTimeoutMs, { registryOnly: true });
     store.reconcile();
-    // Re-check ONLY the whole-file claims: a teammate may have taken one in between.
+    if (eng.coordinationMode.isOffline() || !require(path.join(eng.base, 'coordination-safety')).freshness(store).registry) {
+      return { ok: false, claimed: [], regioned: [], skipped: changedPaths, errorCode: 'COORDINATION_UNAVAILABLE', hasRemote: store.hasRemote(), synchronized: false };
+    }
+    const decisionTip = store.captureSnapshotTip();
+    // All ownership decisions use this verified, guarded snapshot.
     const final = [];
     const kept = [];
     for (let i = 0; i < claimed.length; i++) {
-      if (locks.classify(store, cfg, claimed[i]).state === 'busy') continue;
+      if (locks.coordinationConflict(store, cfg, claimed[i], repo).conflict) continue;
       final.push(changes[i]);
       kept.push(claimed[i]);
     }
-    const batch = [...final, ...regionChanges];
+    const safeRegions = regionChanges.filter(ch => {
+      const rec = JSON.parse(ch.content);
+      return rec.regions.every(range => !locks.classifyRegionEdit(store, cfg, rec.path, range, repo).conflict) &&
+        !locks.relatedCoordinationPaths(rec.path).some(p => locks.foreignClaimOnPath(store, cfg, p, repo));
+    });
+    const safeRegionByPath = new Map(safeRegions.map(ch => { const record = JSON.parse(ch.content); return [record.path, record]; }));
+    const batch = [...final, ...safeRegions].map(ch => ({ ...ch, expectedTip: decisionTip }));
+    let pushed = { ok: true };
     if (batch.length) {
-      store.write(batch, `connector: auto-claim ${kept.length} lock(s), ${regionChanges.length} region(s) by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs, {
+      if (eng.coordinationMode.isOffline()) return { ok: false, offline: true, claimed: [], regioned: [], errorCode: 'COORDINATION_OFFLINE' };
+      store.write(batch, `connector: auto-claim ${kept.length} lock(s), ${safeRegions.length} region(s) by ${cfg.owner}`);
+      pushed = store.hasRemote() ? store.push(cfg.hookNetTimeoutMs, {
         claimGuards: final.map((ch) => ({ path: ch.path, owner: cfg.owner })),
-      });
-      store.fetch(cfg.hookNetTimeoutMs);
+      }) : { ok: true, skipped: true, reason: 'local-only' };
+      store.fetch(cfg.hookNetTimeoutMs, { registryOnly: true });
       store.reconcile();
     }
-    const finalFetchVerified = !batch.length || !!(store.lastFetchResult && store.lastFetchResult.registryFetched);
+    const finalFetchVerified = !store.hasRemote() || require(path.join(eng.base, 'coordination-safety')).freshness(store).registry;
     const verified = finalFetchVerified ? kept.filter((rel) => {
       const rec = locks.getLock(store, rel);
       return rec && rec.status === 'active' && rec.owner === cfg.owner;
     }) : [];
     for (const rel of kept) if (!verified.includes(rel)) skipped.push(rel);
-    return { ok: true, claimed: verified, skipped, permanent, regioned };
+    const verifiedRegions = finalFetchVerified && pushed?.ok ? regioned.filter(rel => {
+      const rec = locks.ownRegionRecord(store, rel, cfg.owner), expected = safeRegionByPath.get(rel);
+      return expected && rec?.status === 'active' && JSON.stringify(rec.regions) === JSON.stringify(expected.regions) &&
+        (rec.baselineBlob || null) === (expected.baselineBlob || null);
+    }) : [];
+    return { ok: finalFetchVerified && pushed?.ok === true, claimed: pushed?.ok ? verified : [], skipped, permanent, regioned: verifiedRegions,
+      hasRemote: store.hasRemote(), synchronized: finalFetchVerified && pushed?.ok === true, pushed };
   },
 
   /** Has the holder of `rel` stopped heartbeating? (surfaced, never acted on automatically) */
@@ -2117,6 +2136,7 @@ const core = {
    * where saving Settings waited out whatever sync was already running.
    */
   setConfig(repo, key, value) {
+    if (!eng.config.coordinationSettingAllowed(key, value)) return { ok: false, error: 'Online coordination is automatic. Use Offline mode in the profile to pause it.' };
     if (['identityOwner', 'displayName', 'displayNameUpdatedAt', 'profileInstallId', 'installId'].includes(key)) {
       return { ok: false, error: 'identity metadata requires the dedicated profile operation' };
     }

@@ -48,6 +48,9 @@ function check(condition, message) { assert(condition, message); passed++; }
   check(offlineProfile.ok && offlineProfile.owner === 'kept' && launches === 0, 'Offline profile edits never change ownership or launch Git');
   check((await LockService.sync(repo)).errorCode === 'COORDINATION_OFFLINE', 'Manual lock sync must not report false success');
   check((await LockService.claim(repo, ['file.cs'])).ok === false, 'Offline mode must not mint unpublished claims');
+  const direct = require('../src/main/lock-core').core.autoClaimChanges(repo, ['new.asset']);
+  check(direct.offline === true && direct.claimed.length === 0 && launches === 0,
+    'Direct core automatic claims also stop before Git while offline');
   for (let i = 0; i < 1000; i++) await LockService.summary(repo);
   check(process._getActiveHandles().length <= handles && launches === 0, 'Repeated offline reads must not create workers, timers or Git processes');
   for (const args of [['fetch', 'origin'], ['-c', 'foo=bar', 'push', 'origin'], ['ls-remote', 'origin']]) {

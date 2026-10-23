@@ -48,23 +48,12 @@ store.fetch(4000, { hasRemote: true, registryOnly: true });
 check(specs.length === 1 && specs[0].length === 2 && !specs[0].some(x => x.includes('/main')), 'registry-only fetch never requests integration history');
 check(store.lastFetchResult.registryFetched && !store.lastFetchResult.integrationFetched, 'registry-only proof does not authorize integration GC');
 const app = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-const autoStart = app.indexOf('function maybeAutoClaim()');
-const auto = app.slice(autoStart, app.indexOf('// Paths the engine told us', autoStart));
-function candidates(includeNew, offline = false, enabled = true, lock = null) {
-  const offered = [];
-  const context = { appCfg: { offlineMode: offline }, autoClaiming: false, autoClaimSkip: new Set(), autoClaimSkipRepo: 'fixture',
-    state: { repo: 'fixture', overview: { locks: lock ? { 'Tracked.asset': lock } : {}, coordination: { autoClaimLocalChanges: enabled, autoClaimNewFiles: includeNew },
-      status: { staged: [{ path: 'Tracked.asset' }], unstaged: [], conflicted: [], untracked: [{ path: 'New.asset' }] } } },
-    repositoryAccessDenied: () => false, matchesIgnore: () => false, setBusy() {},
-    invoke(channel, payload) { offered.push(...payload.changedPaths); return Promise.resolve({}); },
-  };
-  vm.runInNewContext(auto + ';maybeAutoClaim()', context);
-  return offered;
-}
-check(candidates(true).includes('New.asset'), 'renderer offers new files only with the new option');
-check(!candidates(false).includes('New.asset'), 'renderer preserves tracked-only consent');
-check(candidates(true, true).length === 0, 'offline renderer never publishes new-file claims');
-check(candidates(true, false, false).length === 0, 'new-files option still requires local-change auto-claim');
-check(candidates(false, false, true, { state: 'self', mergeable: true }).includes('Tracked.asset'), 'own Lite claims refresh after subsequent edits');
-check(!candidates(false, false, true, { state: 'busy' }).includes('Tracked.asset'), 'foreign Full Lock is never auto-acquired');
+const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+const automatic = fs.readFileSync(path.join(__dirname, '../src/main/automatic-coordination.js'), 'utf8');
+check(!app.includes('maybeAutoClaim'), 'renderer cannot run a duplicate automatic claim loop');
+check(main.includes('automaticCoordination.setRepo(activeRepo)'), 'main owns repository selection for automatic claims');
+check(main.includes('automaticCoordination.request(repo)'), 'filesystem and poll events request automatic claims');
+check(main.includes('automaticCoordination.pause()'), 'profile Offline transition invalidates queued automatic work');
+check(automatic.includes('snapshot.untracked'), 'automatic coordination always includes new files');
+check(!automatic.includes('autoClaimNewFiles') && !automatic.includes('autoClaimLocalChanges'), 'legacy switches cannot disable background coordination');
 console.log('ALL PASS: coordination sync status ' + checks + ' checks');

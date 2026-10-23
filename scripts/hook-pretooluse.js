@@ -6,7 +6,7 @@
  * Enforcement backbone. Two coordination modes per file (see config.liteLockTypes):
  *
  *  - "file" (scenes, prefabs, binaries, text git can't merge): whole-file lock.
- *      busy by someone else -> apply policy (defer/overwrite/ask).
+ *      busy by someone else -> deny and join the shared queue.
  *
  *  - "lite" (.cs, shaders, json, ... : git merges non-overlapping lines): LINE-LEVEL.
  *      Only blocks when this edit's line range OVERLAPS another owner's edited lines
@@ -449,14 +449,12 @@ function checkTarget(ctx, input, rel, target) {
  *
  *  - Only files coordinated as a WHOLE. Code that git merges line by line is a warning at
  *    most; the whole point of lite mode is that two people can work in one .cs file.
- *    Measured on the real Unity project this was built for: of 3598 whole-file-mode paths,
- *    36 are plain text git would merge fine, so the over-reach is about one percent and
- *    the way out - policy=overwrite - is named in the refusal.
+ *    The user may choose Lite coordination for mergeable file types; this guard
+ *    never silently overrides another version of a whole-file asset.
  *  - Only when the file is NOT already modified here. If there are local changes, the
  *    conflict already exists and blocking further edits protects nothing while taking
  *    away the person's ability to resolve it. Say it, allow it.
- *  - It obeys the same policy knob as a busy lock: overwrite proceeds, ask asks. Someone
- *    who has already chosen to work that way does not get a new kind of wall.
+ *  - Online protection always defers; legacy bypass settings are not actionable.
  */
 function staleGuard(ctx, input, rel, mode) {
   const { cfg, root } = ctx;
@@ -490,24 +488,13 @@ function staleGuard(ctx, input, rel, mode) {
       `coordinated as a whole file, so merging them is a manual job at best. Tell the user before doing ` +
       `anything else: they need to pull and reconcile the two by hand, or decide which version to keep.` };
   }
-  if (cfg.policy === 'overwrite') {
-    return { allowReason: `git-connector: ${why}, but policy=overwrite. Editing the old version means the newer one ` +
-      `is lost when this is merged; tell the user you proceeded on a stale file.` };
-  }
-  if (cfg.policy === 'ask') {
-    H.decide('ask', `git-connector: ${why}. Editing it now builds on a version nobody else has. Pull first, ` +
-      `or confirm with the user that you should proceed anyway.`, input);
-    return true;
-  }
   H.decide('deny',
     `git-connector: ${why} (policy=defer).\n\n` +
     `This is not a lock - nobody is holding the file. It is out of date here, and this file is coordinated as a ` +
     `whole rather than line by line, so an edit made on the old bytes is likely to need reconciling by hand.\n\n` +
     `DO: tell the user in one line: "${rel} changed on ${shared} - pull before editing it." Pulling clears this ` +
     `immediately, and the edit will then be allowed. Continue on OTHER files meanwhile.\n\n` +
-    `If the user says to go ahead without pulling, they can set policy=overwrite in Settings (or ` +
-    `.claude-connector/config.json) and you may retry the edit once after they have.\n\n` +
-    `DO NOT: retry this edit before then, or work around it by writing the file some other way - the problem is ` +
+    `DO NOT: retry this edit before pulling, or work around it by writing the file some other way - the problem is ` +
     `the base you would be editing, not the tool being used.`, input);
   return true;
 }
@@ -578,7 +565,7 @@ function fmtRanges(ranges) {
 }
 
 /**
- * Apply the busy policy (overwrite/ask/defer). Under every policy we join the shared
+ * Deny a conflicting write and join the shared
  * queue, so the holder can see who is waiting and the file gets claimed for us the
  * moment it frees. The deny text is the real product here: it has to leave the model
  * with nothing useful to do except move on, or it will burn tokens retrying.
@@ -591,13 +578,6 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
   const behind = q && q.ahead.length ? ` (behind ${q.ahead.join(', ')})` : '';
   const active = seen ? ` ${owner} was last active ${seen.text}.` : '';
 
-  if (cfg.policy === 'overwrite') {
-    return { allowReason: `git-connector: "${rel}" (${scope}) - ${why}, but policy=overwrite. Proceeding may clobber their unpushed work` +
-      (q && q.total > 1 ? ` and ${q.total - 1} other person(s) are queued for it` : '') + '; tell the user you overrode it.' };
-  }
-  if (cfg.policy === 'ask') {
-    H.decide('ask', `git-connector: "${rel}" (${scope}) - ${why}, not yet merged. Editing risks a conflict, and ${place}${behind} - overriding jumps the line. Confirm with the user.`, input);
-  }
   try {
     H.deferred.add(root, { path: rel, waitingOn: owner, note: `blocked while ${why}` });
   } catch { /* ignore */ }
@@ -614,7 +594,7 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
       'Retrying does not move you up the queue and wastes tokens.\n\n' +
       'DO: continue the task on OTHER files or OTHER line ranges - those are unaffected. If nothing else can proceed, STOP and tell ' +
       `the user in one line: "${rel} is held by ${owner}; you're #${q ? q.position : 1} in line and it will be claimed for you automatically." ` +
-      `The user can ask ${owner} to hand it off, or set policy=overwrite to override.\n\n` +
+      `The user can ask ${owner} to hand it off, or explicitly manage the lock in Coordination.\n\n` +
       'You will be told when it is yours - at the start of your next session, or simply by the edit being allowed.' +
       awayNote,
     input

@@ -574,14 +574,14 @@ function main() {
       hs.json ? hs.json.hookSpecificOutput.permissionDecision : 'passthrough');
   }
 
-  connector(A, ['config', 'set', 'policy', 'ask']);
+  fs.writeFileSync(path.join(A,'.claude-connector/config.json'), JSON.stringify({ ...loadConfig(A), policy:'ask' }));
   h = runHook(preHook, A, editPayload(A, 'src/app.js'));
-  check('ask -> ask', h.json && h.json.hookSpecificOutput.permissionDecision === 'ask',
+  check('legacy ask -> deny', h.json && h.json.hookSpecificOutput.permissionDecision === 'deny',
     h.json ? h.json.hookSpecificOutput.permissionDecision : 'no-json');
 
-  connector(A, ['config', 'set', 'policy', 'overwrite']);
+  fs.writeFileSync(path.join(A,'.claude-connector/config.json'), JSON.stringify({ ...loadConfig(A), policy:'overwrite' }));
   h = runHook(preHook, A, editPayload(A, 'src/app.js'));
-  check('overwrite -> allow', h.json && h.json.hookSpecificOutput.permissionDecision === 'allow',
+  check('legacy overwrite -> deny', h.json && h.json.hookSpecificOutput.permissionDecision === 'deny',
     h.json ? h.json.hookSpecificOutput.permissionDecision : 'no-json');
 
   // Free whole-file (.asset) -> PreToolUse allows; PostToolUse records the claim.

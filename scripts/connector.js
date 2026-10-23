@@ -113,7 +113,9 @@ function cmdInit(argv) {
 function initRepo(root, opts = {}) {
   const created = !isInitialized(root);
   const cfg = loadConfig(root);
-  if (opts.policy) cfg.policy = opts.policy;
+  if (opts.policy && !require('./config').coordinationSettingAllowed('policy', opts.policy)) {
+    throw new Error('Online coordination always defers to foreign locks. Use Offline mode to pause coordination.');
+  }
   if (opts.branch) cfg.integrationBranch = opts.branch;
   if (opts.remote) cfg.remote = opts.remote;
 
@@ -1027,6 +1029,7 @@ function cmdConfig(argv) {
     if (value === 'true') value = true;
     else if (value === 'false') value = false;
     else if (/^\d+$/.test(value)) value = parseInt(value, 10);
+    if (!require('./config').coordinationSettingAllowed(key, value)) fail('Online coordination is automatic. Use Offline mode in the profile to pause it.');
     cfg[key] = value;
     saveConfig(root, cfg);
     process.stdout.write(`set ${key} = ${JSON.stringify(value)}\n`);
