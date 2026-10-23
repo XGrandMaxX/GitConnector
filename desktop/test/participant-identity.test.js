@@ -9,6 +9,8 @@ if (process.env.GC_TEST_COORDINATION_ENGINE) {
 const eng = require('../src/main/engine'), { core } = require('../src/main/lock-core');
 let checks = 0;
 const check = (value, label) => { assert(value, label); checks++; };
+const { LockService, LANE_OF } = require('../src/main/lock-service');
+check(Object.keys(LockService).every(op => LANE_OF[op] && typeof core[op] === 'function') && LANE_OF.setProfile === 'read', 'every proxy operation is mapped to an engine lane and profile saves are local-only');
 const at = new Date(Date.now() - 60000).toISOString();
 const cfg = { owner: 'DemoCurrent#11111111', installId: '22222222', profileInstallId: '11111111', displayName: 'Тестовый участник', displayNameUpdatedAt: new Date().toISOString(), integrationBranch: 'main' };
 const old = 'DemoOld#11111111', legacy = 'demo@HOST#22222222', foreign = 'demo@OTHER#33333333';

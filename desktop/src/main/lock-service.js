@@ -216,7 +216,7 @@ const LANE_OF = {
   setIntegrationBranch: 'net',
   announceRemoteMove: 'net', clearRemoteMove: 'net',
   // Machine-local: one file write, so it must not queue behind the network.
-  setConfig: 'read',
+  setConfig: 'read', setProfile: 'read',
 };
 
 /**

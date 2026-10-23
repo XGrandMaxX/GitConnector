@@ -38,6 +38,15 @@ async function main() {
     await LockService.sync(repo, 20000);
     await LockService.getConfig(repo); // deliberately warm the read worker's short cfg cache
 
+    const ownerBeforeProfile = (await LockService.getConfig(repo)).owner;
+    const profile = await LockService.setProfile(repo, { displayName: 'Demo Worker', installId: '77777777' });
+    const afterProfile = await LockService.getConfig(repo);
+    check('local profile saves preserve ownership and invalidate the read config immediately',
+      profile.ok && afterProfile.owner === ownerBeforeProfile && afterProfile.displayName === 'Demo Worker');
+    await LockService.sync(repo, 20000);
+    check('network worker publishes the selected profile without a stale cached label',
+      (await LockService.summary(repo)).members.some(m => m.self && m.owner === ownerBeforeProfile && m.ownerName === 'Demo Worker'));
+
     const firstUrl = 'https://gitlab.com/team/first.git';
     const first = await LockService.announceRemoteMove(repo, firstUrl);
     const afterFirst = await LockService.getConfig(repo);
