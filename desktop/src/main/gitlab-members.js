@@ -133,6 +133,12 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
   async function sameRemote(repo, c) {
     if (projectPath(await remote(repo)) !== c.location || c.authRevision !== authRevision) fail('CHANGED');
   }
+  async function sameAuthority(repo, previous) {
+    const fresh = await ownerContext(repo);
+    if (fresh.user.id !== previous.user.id || fresh.project.id !== previous.project.id ||
+        fresh.location !== previous.location || fresh.authRevision !== previous.authRevision) fail('CHANGED');
+    await sameRemote(repo, fresh);
+  }
   function challenge(value) {
     for (const [key, c] of challenges) if (c.expires < now()) challenges.delete(key);
     if (challenges.size >= 32) fail('LIMIT');
@@ -221,6 +227,9 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
         if (removed.status !== 204) fail('REMOVE_UNVERIFIED');
         const effective = await call('GET', `/projects/${c.project.id}/members/all/${target.id}`, c.token);
         if (effective.status !== 404) fail('ACCESS_REMAINS');
+        // A 404 can also hide a project the actor just lost access to. Confirm
+        // continuing Owner access before treating absence as a membership verdict.
+        await sameAuthority(repo, c);
       }
       await sameRemote(repo, c); guard();
       const result = await retire(repo, plan, pending.emptyOnly);
@@ -236,6 +245,7 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
       if (!p || p.project !== c.location || p.actorId !== c.user.id) fail('NO_PENDING');
       const effective = await call('GET', `/projects/${c.project.id}/members/all/${p.user.id}`, c.token);
       if (effective.status !== 404) fail('ACCESS_REMAINS');
+      await sameAuthority(repo, c);
       await sameRemote(repo, c);
       // Core checks the original fingerprint (or its already-written tombstones).
       // A retry must not silently expand the confirmed target to renewed work.

@@ -203,6 +203,24 @@ const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
     assert(removedAt >= 0 && verifiedAt > removedAt && f.state.events.indexOf('retire') > verifiedAt);
     assert(result.removed && result.cleaned); assert.deepEqual(f.state.vault.pending, {});
   });
+  await test('a hidden-project 404 is not proof after the actor loses Owner rights', async () => {
+    const f = fixture(), second = await confirmed(f);
+    f.state.onApi = async (method, endpoint) => {
+      if (endpoint === '/projects/101/members/all/22') { f.state.personalOwner = 33; f.state.actorRole = 40; }
+    };
+    await denied(() => f.manager.execute(REPO, second.challenge), 'OWNER_REQUIRED');
+    assert.equal(f.state.retired, undefined); assert(f.state.vault.pending['101']);
+  });
+  await test('cleanup retry re-verifies continuing project authority after an absent member response', async () => {
+    const f = fixture(), second = await confirmed(f); f.state.retireOk = false;
+    await denied(() => f.manager.execute(REPO, second.challenge), 'CLEANUP_PENDING');
+    f.state.retired = null; f.state.retireOk = true;
+    f.state.onApi = async (method, endpoint) => {
+      if (endpoint === '/projects/101/members/all/22') { f.state.personalOwner = 33; f.state.actorRole = 40; }
+    };
+    await denied(() => f.manager.retryCleanup(REPO), 'OWNER_REQUIRED');
+    assert.equal(f.state.retired, null); assert.equal(deletes(f.state).length, 1);
+  });
   await test('unverified DELETE outcome retains recovery intent and never retires locks', async () => {
     const f = fixture(), second = await confirmed(f); f.state.deleteStatus = 200;
     await denied(() => f.manager.execute(REPO, second.challenge), 'REMOVE_UNVERIFIED');
