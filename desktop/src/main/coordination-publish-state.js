@@ -7,11 +7,19 @@ function createCoordinationPushTracker(maxRepos = 48) {
   return {
     note(repo, result) {
       const p = result && result.pushed;
-      if (result?.synchronized === false && result?.hasRemote && !result.registryFetched && p?.ok !== false) {
+      const verified = result?.registryVerified ?? result?.registryFetched;
+      if (result?.synchronized === false && result?.hasRemote && !verified &&
+          (p?.ok !== false || !['rejected', 'exhausted-retries', 'access-denied'].includes(p.reason))) {
         if (failures.get(repo) === 'unverified') return null;
         failures.delete(repo); failures.set(repo, 'unverified');
         while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
         return { repo, syncUnverified: true, detail: '' };
+      }
+      if (result?.syncIssue === 'publish-failed' && p?.ok === false && !['rejected', 'exhausted-retries'].includes(p.reason)) {
+        if (failures.get(repo) === 'publish') return null;
+        failures.delete(repo); failures.set(repo, 'publish');
+        while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
+        return { repo, syncPublishFailed: true, detail: '' };
       }
       if ((result?.synchronized === true) || (p && p.ok === true && !p.skipped && result?.synchronized !== false)) { failures.delete(repo); return null; }
       if (!p || p.ok !== false || !['rejected', 'exhausted-retries'].includes(p.reason)) return null;

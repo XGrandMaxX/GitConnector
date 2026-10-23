@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.5
+
+<!-- short
+- New-file locks can appear before the first commit, with explicit opt-in.
+- AI lock checks no longer download integration history.
+- Fresh locks are distinguished from delayed cleanup and failed publication.
+-->
+<!-- short-ru
+- Замки новых файлов видны до первого коммита при явном согласии.
+- Проверка AI не загружает историю основной ветки.
+- Актуальные замки, отложенная очистка и сбой отправки различаются.
+-->
+<!-- ru
+- **Новые файлы в координации.** В Настройки → Проект добавлена отдельная опция включения новых, ещё не отслеживаемых файлов в автозахват. Нужен также включённый автозахват локальных изменений. Передаются только пути и метаданные замков, не содержимое. Обе опции требуют согласия; игнорируемые Git файлы исключаются на стороне движка. Собственные Lite-замки обновляют диапазоны при последующих правках.
+- **⚡ Небольшая проверка перед записью AI.** Обработчик получает только реестр замков, без загрузки истории основной ветки. Повторная отправка реестра после конфликта также не загружает эту историю.
+- **Точные состояния синхронизации.** Свежий реестр больше не считается устаревшим из-за задержки основной ветки; очистка замков при этом безопасно откладывается. Подтверждённое отсутствие нового реестра и успешный повторный запрос учитываются корректно. Ошибки чтения и отправки замков показываются раздельно; сбой проверки по-прежнему запрещает поддерживаемые правки AI.
+-->
+
+- **New files in Coordination.** Settings → Project has a separate opt-in to include new, untracked files in automatic claims. Local-change auto-claim must also be enabled. Only paths and lock metadata are shared, not contents. Both choices require consent; the engine excludes Git-ignored untracked files. Own Lite claims update their ranges after subsequent edits.
+- **⚡ Smaller checks before AI writes.** Preflight fetches only the lock registry, without downloading integration history. Registry push conflict retries also avoid that history.
+- **Accurate synchronization states.** A fresh registry is no longer considered stale because integration refresh is delayed; destructive cleanup safely waits. Confirmed missing new registries and successful retries are recognized correctly. Lock read and publication failures are reported separately; failed verification still denies supported AI edits.
+
 ## 0.39.4
 
 <!-- short

@@ -38,6 +38,8 @@ function write(p, c) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.wr
 function enableAutoClaim(repo) {
   LockService.setConfig(repo, 'autoClaimLocalChanges', true);
   LockService.setConfig(repo, 'autoClaimLocalChangesConsent', true);
+  LockService.setConfig(repo, 'autoClaimNewFiles', true);
+  LockService.setConfig(repo, 'autoClaimNewFilesConsent', true);
 }
 
 async function main() {

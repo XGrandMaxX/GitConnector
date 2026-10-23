@@ -222,7 +222,7 @@ function refreshBeforeRefusing(ctx) {
   try {
     const hasRemote = ctx.store.hasRemote();
     if (!hasRemote) { ctx._registryFresh = true; return true; }
-    ctx.store.fetch(ctx.cfg.hookNetTimeoutMs || 4000);
+    ctx.store.fetch(ctx.cfg.hookNetTimeoutMs || 4000, { registryOnly: true });
     ctx.store.reconcile();
     ctx._registryFresh = require('./coordination-safety').freshness(ctx.store, hasRemote).registry;
   } catch { /* offline, or no permission: the claim we already have stands */ }

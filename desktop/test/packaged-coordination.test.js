@@ -10,8 +10,8 @@ try{
  const env={...process.env,GC_TEST_COORDINATION_ENGINE:installed};
  for(const key of Object.keys(env))if(/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key))delete env[key];
  require('../src/main/git-runtime').activateBundledGit({packaged:true,resourcesPath:resources,env});
- const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'coordination-e2e','coordination-hook-safety','coordination-publish-state'],{cwd:desktop,env,windowsHide:true,timeout:300000,encoding:'utf8',maxBuffer:24000});
+ const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'coordination-e2e','coordination-hook-safety','coordination-publish-state','coordination-sync-status'],{cwd:desktop,env,windowsHide:true,timeout:420000,encoding:'utf8',maxBuffer:24000});
  console.log((result.stdout||'').slice(-16000));
- if(result.status!==0||!/3\/3 passed/.test(result.stdout)||!/21 checks/.test(result.stdout))throw Error('Packaged coordination test failed');
+ if(result.status!==0||!/4\/4 passed/.test(result.stdout)||!/30 checks/.test(result.stdout))throw Error('Packaged coordination test failed');
  console.log('PACKAGED COORDINATION: script integrity, real peer lock/release and AI deny/recovery passed');
 }catch(error){console.error(String(error.message).slice(0,300));process.exitCode=1;}

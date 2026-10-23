@@ -37,6 +37,21 @@ try{
  check(pre(a,'Assets/Scene.asset.meta').permissionDecision==='deny','asset lock also blocks the Unity meta sidecar');
  put(b,'src/demo.cs','value: held code\n');core.claim(b,['src/demo.cs'],'Full code lock',{full:true});
  check(pre(a,'src/demo.cs').permissionDecision==='deny','explicit full code lock is enforced');
+ // New files are metadata-only and require separate consent on their owner's client.
+ const draft='Assets/NewScene.asset';put(b,draft,'value: new private draft\n');
+ core.autoClaimChanges(b,[draft]);check(!core.lockMap(b)[draft],'new files are private by default');
+ core.setConfig(b,'autoClaimLocalChanges',true);core.setConfig(b,'autoClaimLocalChangesConsent',true);
+ core.autoClaimChanges(b,[draft]);check(!core.lockMap(b)[draft],'tracked-files consent alone cannot publish untracked names');
+ core.setConfig(b,'autoClaimNewFiles',true);
+ core.autoClaimChanges(b,[draft]);check(!core.lockMap(b)[draft],'new-files opt-in still requires its own consent bit');
+ core.setConfig(b,'autoClaimNewFilesConsent',true);
+ const newClaim=core.autoClaimChanges(b,[draft]);check(newClaim.claimed.includes(draft),'consented new file publishes a real lock before its first commit');
+ core.sync(a,4000);check(core.summary(a).others.some(x=>x.path===draft),'peer coordination lists the new file without needing its bytes');
+ check(!fs.existsSync(path.join(a,draft)),'synchronizing claims does not silently transfer new file content');
+ check(pre(a,draft).permissionDecision==='deny','peer cannot overwrite the new claimed path');
+ git(b,['config','core.excludesFile',path.join(temp,'empty-ignore')]);
+ put(b,'.gitignore','*.private\n');put(b,'Hidden.private','value: private\n');
+ core.autoClaimChanges(b,['Hidden.private']);check(!core.lockMap(b)['Hidden.private'],'Git-ignored untracked files remain unpublished even after consent');
  core.release(b,['Assets/Scene.asset']);core.sync(b,4000);
  const released=pre(a,'Assets/Scene.asset');check(released.permissionDecision!=='deny','remote release is observed before the next edit');
  const before=fs.readFileSync(path.join(a,'Assets/Scene.asset'),'utf8');

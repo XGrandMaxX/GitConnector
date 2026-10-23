@@ -1024,8 +1024,10 @@ async function openSettings() {
   ign.value = cur && cur.lockIgnore ? cur.lockIgnore.join('\n') : '';
   ign.disabled = !state.repo || appCfg.offlineMode === true;
   $('set-autoclaim-local').checked = !!(cur && cur.autoClaimLocalChanges === true);
+  $('set-autoclaim-new').checked = !!(cur && cur.autoClaimNewFiles === true && cur.autoClaimNewFilesConsent !== false);
   $('set-share-wip').checked = !!(cur && cur.publishWorkingCopy === true);
   $('set-autoclaim-local').disabled = !state.repo || appCfg.offlineMode === true;
+  $('set-autoclaim-new').disabled = !state.repo || appCfg.offlineMode === true;
   $('set-share-wip').disabled = !state.repo || appCfg.offlineMode === true;
   showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
@@ -1782,6 +1784,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
 /** Auto-claim every changed file that isn't ignored or already locked, in one batch. */
 function maybeAutoClaim() {
   if (appCfg.offlineMode === true || autoClaiming || !state.overview) return;
+  if (autoClaimSkipRepo !== state.repo) { autoClaimSkip.clear(); autoClaimSkipRepo = state.repo; }
   // A denied client must not keep minting local-only claims under a repository it can no
   // longer coordinate with. Existing working-tree changes remain visible and untouched.
   if (repositoryAccessDenied()) return;
@@ -1791,6 +1794,7 @@ function maybeAutoClaim() {
   const changed = [
     ...s.staged.map((f) => f.path),
     ...s.unstaged.map((f) => f.path),
+    ...(c.autoClaimNewFiles === true ? (s.untracked || []).map((f) => f.path) : []),
     ...s.conflicted,
   ];
   const seen = new Set();
@@ -1800,7 +1804,8 @@ function maybeAutoClaim() {
     if (seen.has(p)) return false;
     seen.add(p);
     const l = state.overview.locks[p];
-    if (l && (l.state === 'self' || l.state === 'busy')) return false;
+    // Own Lite ranges must follow subsequent edits, not stay at the first diff forever.
+    if (l && (l.state === 'busy' || (l.state === 'self' && !l.mergeable))) return false;
     if (exceptions.has(p)) return false; // user manually unlocked it
     if (matchesIgnore(p, patterns)) return false;
     // The engine refuses some paths for reasons this side cannot see (mergeable
@@ -1833,6 +1838,7 @@ function maybeAutoClaim() {
 }
 // Paths the engine told us it will never auto-claim (per session).
 const autoClaimSkip = new Set();
+let autoClaimSkipRepo = null;
 /**
  * Status bar + the ahead/behind badges on Pull and Push.
  *
@@ -8796,6 +8802,9 @@ async function renderCoord() {
       preview: t(c.publishWorkingCopy === true ? 'coord.on' : 'coord.off'),
     });
     $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(c.owner)}</b> · ${esc(privacy)}`;
+    if (c.autoClaimLocalChanges !== true || c.autoClaimNewFiles !== true) {
+      $('coord-meta').append(document.createElement('br'), document.createTextNode(t('coord.newFilesHint')));
+    }
     $('policy-select').value = c.policy;
     fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
   }
@@ -9092,9 +9101,12 @@ async function saveProjectPrivacy({ quiet = false } = {}) {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
   await invoke('lock:setConfig', { repo: state.repo, key: 'lockIgnore', value: patterns });
   const autoClaimLocalChanges = $('set-autoclaim-local').checked;
+  const autoClaimNewFiles = $('set-autoclaim-new').checked;
   const publishWorkingCopy = $('set-share-wip').checked;
   await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimLocalChanges', value: autoClaimLocalChanges });
   await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimLocalChangesConsent', value: autoClaimLocalChanges });
+  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimNewFiles', value: autoClaimNewFiles });
+  await invoke('lock:setConfig', { repo: state.repo, key: 'autoClaimNewFilesConsent', value: autoClaimNewFiles });
   await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopy', value: publishWorkingCopy });
   await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopyConsent', value: publishWorkingCopy });
   if (!quiet) toast('Project privacy settings saved', 'ok');
@@ -10424,7 +10436,7 @@ async function toolbar(act) {
       if (r && r.access && r.access.state === 'denied') {
         toast(t('access.noRepository'), 'err');
       } else if (r?.ok === false || r?.synchronized === false || r?.pushed?.ok === false) {
-        toast(t('coord.syncUnverified'), 'warn');
+        toast(t(r?.syncIssue === 'publish-failed' ? 'coord.syncPublishFailed' : 'coord.syncUnverified'), 'warn');
       } else {
         toastCompleted(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, r);
       }
@@ -10956,11 +10968,11 @@ function wire() {
     paintOperationTime();
   });
   window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true});
-  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, syncUnverified, detail } = {}) => {
+  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, syncUnverified, syncPublishFailed, detail } = {}) => {
     if (appCfg.offlineMode === true) return;
-    const msg = syncUnverified ? t('coord.syncUnverified') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
-    toast(msg, syncUnverified ? 'warn' : 'err');
-    logEvent(syncUnverified ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
+    const msg = syncUnverified ? t('coord.syncUnverified') : syncPublishFailed ? t('coord.syncPublishFailed') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
+    toast(msg, syncUnverified || syncPublishFailed ? 'warn' : 'err');
+    logEvent(syncUnverified || syncPublishFailed ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
   window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
     if (repo === state.repo) {if(localOnly)recency.invalidate(changedPaths);refreshActive({ localOnly: !!localOnly });}

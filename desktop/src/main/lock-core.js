@@ -31,7 +31,7 @@ function displayName(owner) {
 }
 
 /**
- * Hooks must fail open quickly, but these operations are explicit button clicks already
+ * Hooks must return a supported decision quickly, but these operations are explicit clicks
  * isolated in the network worker. Reusing the 4s hook ceiling here caused healthy local
  * pushes to be rolled back on busy/virus-scanned Windows machines. A larger ceiling does
  * not slow a successful command; it only stops a transiently slow one being called a
@@ -548,6 +548,7 @@ const core = {
       // Both bits are required so a persisted value from the old default-on builds is
       // not mistaken for informed consent after upgrading.
       autoClaimLocalChanges: cfg.autoClaimLocalChanges === true && cfg.autoClaimLocalChangesConsent === true,
+      autoClaimNewFiles: cfg.autoClaimNewFiles === true && cfg.autoClaimNewFilesConsent === true,
       publishWorkingCopy: cfg.publishWorkingCopy === true && cfg.publishWorkingCopyConsent === true,
       notifications: cfg.notifications !== false,
       lockIgnore: cfg.lockIgnore || [],
@@ -784,6 +785,14 @@ const core = {
     if (cfg.autoClaimLocalChanges !== true || cfg.autoClaimLocalChangesConsent !== true) {
       return { ok: true, claimed: [], skipped: changedPaths };
     }
+    // Enforce consent in the backend too, not just in the renderer's candidate list.
+    const includeNew = cfg.autoClaimNewFiles === true && cfg.autoClaimNewFilesConsent === true;
+    const eligible = eng.util.runGit(['ls-files', '--cached', ...(includeNew ? ['--others', '--exclude-standard'] : []), '-z'], { cwd: repo });
+    if (!eligible.ok) return { ok: false, claimed: [], skipped: changedPaths, reason: 'local-paths-unverified' };
+    const allowed = new Set(eligible.stdout.split('\0').filter(Boolean));
+    const withheld = changedPaths.filter((p) => !allowed.has(p));
+    changedPaths = [...new Set(changedPaths.filter((p) => allowed.has(p)))];
+    if (!changedPaths.length) return { ok: true, claimed: [], skipped: withheld };
     const { store } = ctx(repo);
     const ignore = cfg.lockIgnore || [];
     const exceptions = readExceptions(repo);
@@ -796,7 +805,7 @@ const core = {
     // Paths we will never claim. Reported back so the caller can stop offering them:
     // otherwise it re-sends the same list forever and every pass costs a network round
     // trip for zero claims.
-    const skipped = [];
+    const skipped = [...withheld];
     // The subset of  that can never change: safe for the caller to cache.
     const permanent = [];
     // Kept apart from `changes`: whole-file claims are re-checked against teammates
@@ -1697,7 +1706,8 @@ const core = {
   /** fetch -> auto-release resolved -> refresh deferred -> push. timeout bounds network. */
   sync(repo, timeout = 0) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
-    let { cfg, store } = ctx(repo);
+    // Fetch explicitly below: seeding a read-worker cache must not hide an extra fetch.
+    let { cfg, store } = ctx(repo, false);
     const fetchedIntegrationBranch = cfg.integrationBranch;
     const hasRemote = store.hasRemote();
     const fetched = store.fetch(timeout, { hasRemote });
@@ -1711,9 +1721,20 @@ const core = {
     let registryFetched = fetchResult && typeof fetchResult.registryFetched === 'boolean'
       ? fetchResult.registryFetched
       : !!fetched;
+    let registryVerified = registryFetched || fetchResult?.registryMissing === true;
     let integrationFetched = fetchResult && typeof fetchResult.integrationFetched === 'boolean'
       ? fetchResult.integrationFetched
       : !!fetched;
+    // Combined fetch may spend its ceiling downloading integration history. Retry only
+    // the tiny registry; a slow/missing work branch must not hide current team locks.
+    if (hasRemote && !registryVerified && !fetchResult?.accessDenied) {
+      store.fetch(timeout, { hasRemote: true, registryOnly: true });
+      const retry = store.lastFetchResult;
+      registryFetched = registryFetched || retry?.registryFetched === true;
+      registryVerified = registryFetched || retry?.registryMissing === true;
+      accessProven = accessProven || retry?.accessProven === true;
+      fetchResult = retry || fetchResult;
+    }
     // Only explicit server/auth failures mean revoked access. DNS, timeout and an offline
     // laptop remain unknown and keep the last proven UI verdict.
     if (!accessProven && fetchResult && fetchResult.accessDenied) {
@@ -1726,6 +1747,9 @@ const core = {
         ok: false,
         hasRemote,
         fetched: false,
+        synchronized: false,
+        registryVerified: false,
+        syncIssue: 'access-denied',
         freed: retired.released,
         granted: [],
         pushed: { ok: false, skipped: true, reason: 'access-denied' },
@@ -1755,6 +1779,7 @@ const core = {
       if (branchFetch) {
         accessProven = accessProven || !!branchFetch.accessProven;
         registryFetched = registryFetched || !!branchFetch.registryFetched;
+        registryVerified = registryVerified || branchFetch.registryMissing === true || !!branchFetch.registryFetched;
         integrationFetched = !!branchFetch.integrationFetched;
         if (branchFetch.registryFetched) {
           store.reconcile();
@@ -1793,12 +1818,20 @@ const core = {
     const beat = eng.presence.touch(store, cfg, undefined, { verified: accessProven });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
     const pushed = store.push(timeout, { hasRemote });
+    // A lease retry can fetch the registry successfully after the initial read failed.
+    // Report that actual final proof, not the stale flags from the first network call.
+    registryFetched = registryFetched || store.lastFetchResult?.registryFetched === true;
+    registryVerified = registryVerified || registryFetched || store.lastFetchResult?.registryMissing === true;
     const grantedAccess = accessProven || !!(pushed && pushed.ok && !pushed.skipped);
     return {
       ok: true,
       hasRemote,
       fetched: accessProven,
-      synchronized: !hasRemote || (registryFetched && integrationFetched && pushed?.ok === true),
+      // Integration freshness gates destructive GC above, NOT visibility of team claims.
+      synchronized: !hasRemote || (registryVerified && pushed?.ok === true),
+      registryVerified,
+      syncIssue: !hasRemote ? null : !registryVerified ? 'registry-unverified' : pushed?.ok !== true ? 'publish-failed' : null,
+      cleanupDeferred: hasRemote && !(registryFetched && integrationFetched),
       registryFetched,
       integrationFetched,
       freed: [...new Set([...(freed || []), ...(retired.released || [])])],

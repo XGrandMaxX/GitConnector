@@ -38,6 +38,7 @@ function write(file, content) {
 
   const defaults = config.defaults(repo, { lazy: true });
   check('local-change auto-claim defaults off', defaults.autoClaimLocalChanges === false);
+  check('new untracked paths require separate explicit consent', defaults.autoClaimNewFiles === false && defaults.autoClaimNewFilesConsent === false);
   check('working-copy preview sharing defaults off', defaults.publishWorkingCopy === false);
   check('legacy true values still need a separate consent bit',
     defaults.autoClaimLocalChangesConsent === false && defaults.publishWorkingCopyConsent === false);

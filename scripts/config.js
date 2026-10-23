@@ -115,6 +115,10 @@ function defaults(root, opts = {}) {
     // must not silently become a user's consent after this behaviour changes.
     autoClaimLocalChanges: false,
     autoClaimLocalChangesConsent: false,
+    // New/untracked names can be private drafts. Separate opt-in; never inherit consent
+    // from the older tracked-files setting. No file contents are published by claims.
+    autoClaimNewFiles: false,
+    autoClaimNewFilesConsent: false,
     // Publishing working-copy bytes to refs/gitconnector/wip is a separate choice from
     // publishing a claim.  Off by default; a claim remains useful without sharing bytes.
     publishWorkingCopy: false,

@@ -457,7 +457,8 @@ class GitStore {
     }
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
     const sync = `+${this.branch}:${this.remoteRef}`;
-    const integ = this.integrationBranch
+    // AI preflight only needs current claims, never a potentially huge game history.
+    const integ = !opts.registryOnly && this.integrationBranch
       ? `+${this.integrationBranch}:refs/remotes/${this.remote}/${this.integrationBranch}`
       : null;
     const tried = [];
@@ -606,7 +607,7 @@ class GitStore {
       if (r.ok) return success();
       if (r.timedOut) return { ok: false, reason: 'timeout' };
       // Lease failed or rejected: pull the other side in, union, and retry.
-      this.fetch(t, { hasRemote: true });
+      this.fetch(t, { hasRemote: true, registryOnly: true });
       const merged = this.reconcile();
       // Whole-file conflicts are resolved remote-incumbent-first below. Inspect the
       // reconciled snapshot before retrying so callers get an explicit losing owner,
