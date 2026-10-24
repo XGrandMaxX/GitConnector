@@ -409,7 +409,9 @@ class GitStore {
    */
   resetLocal(sha) {
     if (!sha) return false;
-    return runGit(['update-ref', this.localRef, sha], { cwd: this.root }).ok;
+    const ok = runGit(['update-ref', this.localRef, sha], { cwd: this.root }).ok;
+    if (ok) this._invalidate();
+    return ok;
   }
 
   /** Compare-and-swap the local registry ref. Kept separate for deterministic race tests. */
@@ -636,7 +638,9 @@ class GitStore {
    * Returns { changed: bool }.
    */
   reconcile() {
-    this._invalidate();
+    // A fetch need not change either tip. Keep the immutable snapshot until a real
+    // local-ref change; _snapshot checks its tip/stamp before reuse. Dropping it on
+    // every idle sync re-read the entire registry and every blob for no new data.
     // Not only at startup. ensureBranch runs once per repo per process, so a registry that
     // breaks while the app is open would stay broken until a restart - and in that state the
     // app reports success while doing nothing: localTip() returns the dead sha, every lock

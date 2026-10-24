@@ -7,14 +7,17 @@
 
 const { parentPort, workerData } = require('worker_threads');
 const eng = require('./engine');
+const { localReadFailure } = require('./coordination-read-error');
 
 // The read lane is a strict local-only safety boundary.  Its engine is synchronous, so
 // cap every git.exe and also the aggregate time spent in git for one request.  The latter
 // expires before LockService's 30-second watchdog, allowing this worker to report an
 // ordinary operation error instead of being killed with all queued reads behind it.
+// A timed-out immutable ls-tree may retry once, but both attempts share that same
+// request deadline. No network command or write is replayed by this policy.
 const isReadLane = !!workerData && workerData.lane === 'read';
 if (isReadLane) {
-  eng.util.configureGitExecution({ defaultTimeoutMs: 5000, throwOnTimeout: true });
+  eng.util.configureGitExecution({ defaultTimeoutMs: 5000, treeReadRetryTimeoutMs: 10000, throwOnTimeout: true });
 }
 const { core } = require('./lock-core');
 
@@ -61,6 +64,7 @@ parentPort.on('message', (msg) => {
     const data = eng.util.withGitDeadline(Math.min(isReadLane ? 20000 : 110000, remaining), () => fn(...callArgs));
     parentPort.postMessage({ id, ok: true, data });
   } catch (err) {
-    parentPort.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) });
+    const failure = localReadFailure(err, isReadLane);
+    parentPort.postMessage({ id, ok: false, ...(failure || { error: err && err.message ? err.message : String(err) }) });
   }
 });

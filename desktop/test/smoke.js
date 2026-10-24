@@ -255,13 +255,14 @@ const windowControlCalls = [];
 let stageDelay = 0;
 let unstageDelay = 0;
 let modelReadFailure = null;
+let modelReadFailureChannel = 'git:status';
 let overviewDelay = 0, historyDelay = 0;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
   windowControlCalls: () => windowControlCalls.slice(),
   resetWindowControlCalls: () => { windowControlCalls.length = 0; },
-  setModelReadFailure: (failure) => { modelReadFailure = failure; },
+  setModelReadFailure: (failure, channel = 'git:status') => { modelReadFailure = failure; modelReadFailureChannel = channel; },
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
   fullFileCalls: () => fullFileCalls,
@@ -330,7 +331,7 @@ contextBridge.exposeInMainWorld('api', {
       const reply=CANNED[ch],delay=ch==='repo:overview'?overviewDelay:historyDelay;
       return new Promise(resolve=>setTimeout(()=>resolve({ok:true,data:reply}),delay));
     }
-    if (ch === 'git:status' && modelReadFailure) return Promise.resolve(modelReadFailure);
+    if (ch === modelReadFailureChannel && modelReadFailure) return Promise.resolve(modelReadFailure);
     if (ch === 'app:readFile') {
       const statOnly = !!(payload && payload.statOnly);
       readFileCalls.push(statOnly ? 'stat' : 'full');

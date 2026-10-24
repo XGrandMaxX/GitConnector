@@ -24,8 +24,10 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const repoAccess = require('./repo-access');
 const operationDeadline = require('./operation-deadline');
+const { CODE: LOCAL_READ_TIMEOUT, localReadFailure } = require('./coordination-read-error');
 
 const LANES = { read: null, net: null };
+const stopReasons = new WeakMap();
 const pending = new Map();
 let seq = 0;
 const READ_TIMEOUT_MS = 30000;
@@ -53,19 +55,24 @@ function ensureWorker(lane) {
   w.on('message', (m) => {
     finishPending(m.id, (p) => {
       if (m.ok) p.resolve(m.data);
-      else p.reject(new Error(m.error));
+      else {
+        const failure = localReadFailure(m);
+        const error = new Error(failure?.error || m.error);
+        if (failure) Object.assign(error, failure, { code: failure.errorCode });
+        p.reject(error);
+      }
     });
   });
   w.on('error', (err) => {
     // Reject only the calls that belong to THIS lane; the other lane is unaffected.
-    rejectLane(lane, err, w);
+    rejectLane(lane, stopReasons.get(w) || err, w);
     if (LANES[lane] === w) LANES[lane] = null; // recreated on the next call
   });
   w.on('exit', (code) => {
     // A clean worker exit is still a failure for requests it had accepted. Previously those
     // Promises stayed in `pending` forever, retaining IPC closures and leaving UI actions
     // permanently busy until the whole app restarted.
-    rejectLane(lane, new Error(`lock worker stopped${code ? ` (${code})` : ''}`), w);
+    rejectLane(lane, stopReasons.get(w) || new Error(`lock worker stopped${code ? ` (${code})` : ''}`), w);
     if (LANES[lane] === w) LANES[lane] = null;
   });
   // A worker is a servant, never a reason for the app to be alive: unref'd, it still takes
@@ -87,10 +94,14 @@ function call(lane, op, ...args) {
     const id = ++seq;
     const timeoutMs = lane === 'net' ? NET_TIMEOUT_MS : READ_TIMEOUT_MS;
     const timer = setTimeout(() => {
-      if (!finishPending(id, (p) => p.reject(new Error(`${op} timed out after ${timeoutMs} ms`)))) return;
+      const failure = lane === 'read' ? localReadFailure({ code: LOCAL_READ_TIMEOUT, timeoutMs }) : null;
+      const error = new Error(failure?.error || `${op} timed out after ${timeoutMs} ms`);
+      if (failure) Object.assign(error, failure, { code: failure.errorCode });
+      if (!finishPending(id, (p) => p.reject(error))) return;
       // A worker that stopped answering must not receive more work. Termination is best
       // effort; the app-wide quit deadline still handles a synchronous native call.
       if (LANES[lane] === w) LANES[lane] = null;
+      stopReasons.set(w, error);
       try { w.terminate(); } catch { /* already stopped */ }
     }, timeoutMs);
     if (timer && typeof timer.unref === 'function') timer.unref();

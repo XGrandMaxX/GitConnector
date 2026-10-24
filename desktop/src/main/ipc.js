@@ -18,6 +18,7 @@ const operationObserver = require('./operation-observer').createObserver();
 const STOP_BETWEEN_STEPS = new Set(['git:stage','git:unstage','git:commit','git:fetch','git:push','git:inspectLargePush','git:prepareLargePush']);
 const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
+const { localReadFailure } = require('./coordination-read-error');
 const claudeSetup = require('./claude-setup');
 const { registeredRepo, validateUserGitArgv, validateGitPayload } = require('./ipc-security');
 
@@ -152,6 +153,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
         return { ok: true, data, durationMs: Date.now() - started, ...(observed ? {steps:observed.steps} : {}) };
       } catch (err) {
         const failure = { ok: false, error: err && err.message ? err.message : String(err) };
+        Object.assign(failure, localReadFailure(err) || {});
         failure.durationMs = Date.now() - started;
         if (err && err.code === 'OPERATION_TIMEOUT') {
           Object.assign(failure, { errorCode: err.code, timedOut: true,

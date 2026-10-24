@@ -26,6 +26,27 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.11
+
+<!-- short
+- Faster coordination recovery after temporary local or network timeouts.
+- Less repeated registry work and adaptive bulk claims, with foreign locks still protected.
+-->
+<!-- short-ru
+- Быстрее восстановление координации после временных сбоев.
+- Меньше повторных проверок и быстрее массовое занятие файлов; чужие замки защищены.
+-->
+<!-- ru
+- ⚡ **Восстановление синхронизации.** После временной ошибки активный проект перепроверяется через секунду; при повторных сбоях интервал постепенно растёт до 30 секунд. Успешная полная проверка сбрасывает задержку. Офлайн-режим, смена проекта и закрытие отменяют отложенную перепроверку. Повторяются проверки, а не правки файлов.
+- ⚡ **Меньше лишней работы.** Неизменившийся реестр замков повторно использует проверенный снимок. Проверка перед правкой ИИ не читает ненужные ей настройки интерфейса. Размер пакета автоматического занятия файлов адаптируется к скорости обработки от 32 до 128 путей; при замедлении пакеты уменьшаются.
+- **Понятнее временные ошибки.** Задержка локального чтения Git показывается одним предупреждением, без ошибочного совета заново войти на сервер. Только безопасное чтение неизменяемого дерева может повториться один раз в общем ограниченном бюджете времени; сетевые и пишущие команды этим механизмом не повторяются.
+- **Защита замков сохранена.** Непроверенное состояние не считается свободным. Подтверждённый серверный захват нельзя вытеснить более ранней локальной датой файла; чужие Full-замки и занятые строки Lite остаются защищены. Автоматическая перепроверка не восстанавливает потерянное содержимое файлов и не заменяет резервное копирование.
+-->
+- ⚡ **Synchronization recovery.** After a temporary failure, the active project is rechecked after one second; repeated failures gradually back off to 30 seconds. Only a complete successful check resets recovery. Offline mode, project changes and shutdown cancel pending retries. Checks are retried, never filesystem edits.
+- ⚡ **Less redundant work.** An unchanged lock registry reuses its verified snapshot. AI edit preflight skips unrelated UI configuration reads. Automatic claim batches adapt from 32 to 128 paths and shrink when processing slows down.
+- **Clearer temporary errors.** A slow local Git read produces one warning instead of misleading sign-in advice. Only an immutable tree read may retry once within the shared deadline; network and write commands are not replayed by that mechanism.
+- **Lock safety retained.** Unverified state is never treated as free. An earlier local file timestamp cannot displace a confirmed server claim; foreign Full Locks and occupied Lite lines remain protected. Recovery checks cannot restore lost file contents or replace backups.
+
 ## 0.39.10
 
 <!-- short

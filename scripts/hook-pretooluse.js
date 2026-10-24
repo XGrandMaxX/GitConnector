@@ -230,7 +230,7 @@ function refreshBeforeRefusing(ctx) {
 }
 
 function main(input = H.readInput()) {
-  const ctx = H.activeContext(input, { ensure: false });
+  const ctx = H.activeContext(input, { ensure: false, preflight: true });
   if (!ctx) H.passThrough();
   // Cached integration history cannot prove that a current foreign claim was released.
   ctx.cfg = { ...ctx.cfg, _registryOnlyPreflight: true };

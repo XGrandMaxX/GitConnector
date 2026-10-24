@@ -37,18 +37,32 @@ function fixture(overrides = {}) {
   unchanged.worker.dispose();
 
   const all = Array.from({ length: 1001 }, (_, i) => ({ path: 'File-' + i + '.asset' }));
-  const bulk = fixture({ status: async () => ({ staged: all.slice(0, 2), unstaged: all, untracked: all.map(row => row.path), conflicted: ['Conflict.asset'] }),
+  const bulk = fixture({ now: () => 0, status: async () => ({ staged: all.slice(0, 2), unstaged: all, untracked: all.map(row => row.path), conflicted: ['Conflict.asset'] }),
     lockMap: async () => ({ 'File-0.asset': { state: 'busy' }, 'File-1.asset': { state: 'self', mergeable: false },
       'File-2.asset': { state: 'self', mergeable: true, escalated: true },
       'File-3.asset': { state: 'self', mergeable: true }, 'File-4.asset': { state: 'lines', mergeable: true } }) });
-  bulk.worker.setRepo('demo'); await until(() => bulk.calls.results.length === 32);
+  bulk.worker.setRepo('demo'); await until(() => bulk.calls.batches.flatMap(batch => batch.paths).length === 999);
   const offered = bulk.calls.batches.flatMap(batch => batch.paths);
-  check(bulk.calls.batches.every(batch => batch.paths.length <= 32), 'large snapshots use bounded batches');
+  check(bulk.calls.batches[0].paths.length === 32 && bulk.calls.batches.every(batch => batch.paths.length <= 128), 'large snapshots start small and use bounded adaptive batches');
+  check(bulk.calls.batches.length < 16, 'fast bulk acquisition uses fewer than half the old network batches');
   check(new Set(offered).size === 999 && offered.length === 999, 'duplicate status entries are offered only once');
   check(!offered.includes('File-0.asset') && !offered.includes('File-1.asset') && !offered.includes('File-2.asset'), 'foreign and own Full Locks are not reacquired');
   check(offered.includes('File-3.asset') && offered.includes('File-4.asset'), 'own Lite ranges refresh and foreign Lite ranges reach backend overlap checks');
   check(offered.includes('Conflict.asset'), 'conflicted paths also reach backend coordination checks');
   bulk.worker.dispose();
+
+  let clock = 0, observed = 0;
+  const pressure = fixture({ now: () => clock, status: async () => ({ untracked: all }),
+    claim: async (repo, paths) => {
+      pressure.calls.batches.push({ repo, paths }); observed++;
+      clock += observed < 3 ? 1000 : 16000;
+      return { ok: true };
+    } });
+  pressure.worker.setRepo('demo'); await until(() => pressure.calls.batches.flatMap(batch => batch.paths).length === all.length);
+  check(pressure.calls.batches.slice(0, 5).map(batch => batch.paths.length).join() === '32,64,128,64,32', 'a slow disk/network shrinks the next batch back to its safe initial size');
+  check(new Set(pressure.calls.batches.flatMap(batch => batch.paths)).size === all.length, 'adaptive growth and shrink never duplicate or drop files');
+  pressure.worker.dispose();
+  console.log('AUTOMATIC_BATCH_BENCHMARK ' + JSON.stringify({ paths: offered.length, fixedBatches: Math.ceil(offered.length / 32), adaptiveBatches: bulk.calls.batches.length }));
 
   const disabled = fixture(); disabled.setOffline(true); disabled.worker.setRepo('demo'); disabled.worker.request('demo'); await wait(20);
   check(disabled.calls.status === 0, 'Offline starts no automatic repository reads');

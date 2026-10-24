@@ -97,6 +97,23 @@ const drive = String.raw`(async () => {
 async function run(check, window, executeRenderer) {
   const original = window.getSize();
   try {
+    const localRead = await executeRenderer(`(async()=>{
+      const stack=$('toast-stack'), clear=()=>[...stack.children].forEach(dismissToast);
+      const language=window.i18n.getLanguage();clear();applyLanguage('ru');
+      try {
+        await window.probe.setModelReadFailure({ok:false,error:'raw ls-tree diagnostic',errorCode:'COORDINATION_LOCAL_TIMEOUT',transient:true,timedOut:true,command:'ls-tree',timeoutMs:10000});
+        let rejected=false;
+        try { await invoke('git:status',{repo:state.repo}); } catch(error) { rejected=error.code==='COORDINATION_LOCAL_TIMEOUT'&&error.transient; }
+        await window.probe.setModelReadFailure({ok:false,error:'raw ls-tree diagnostic',errorCode:'COORDINATION_LOCAL_TIMEOUT',transient:true,timedOut:true,command:'ls-tree',timeoutMs:10000},'lock:release');
+        let actionRejected=false;
+        try { await invoke('lock:release',{repo:state.repo,files:['shared.prefab']}); } catch(error) { actionRejected=error.code==='COORDINATION_LOCAL_TIMEOUT'&&error.transient; }
+        await window.probe.emit('coord:pushRefused',{localReadTimeout:true});
+        const cards=[...stack.children],text=cards.map(card=>card.textContent).join(' ');
+        return {rejected,actionRejected,oneWarning:cards.length===1&&cards[0].classList.contains('warn')&&cards[0].dataset.toastCritical!=='1',
+          honest:text.includes('Локальное чтение')&&!/raw ls-tree|Git-сервер|соединение|[a-f0-9]{40}/.test(text)};
+      } finally { await window.probe.setModelReadFailure(null);clear();applyLanguage(language); }
+    })()`);
+    for (const key of ['rejected','actionRejected','oneWarning','honest']) check('local coordination timeout notification: '+key,localRead[key],JSON.stringify(localRead));
     for (const [width, height] of [[1280, 800], [720, 700]]) {
       window.setSize(width, height);
       await new Promise(resolve => setTimeout(resolve, 100));

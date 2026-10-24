@@ -17,7 +17,7 @@ const {
 const { LockService, dispose: disposeLockWorkers } = require('./lock-service');
 const gitSvc = require('./git-service');
 const repoAccess = require('./repo-access');
-const { createCoordinationPushTracker } = require('./coordination-publish-state');
+const { createCoordinationPushTracker, coordinationFailureResult } = require('./coordination-publish-state');
 const appSettings = require('./app-settings');
 const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
@@ -365,9 +365,14 @@ function notifyQueue(repo, granted, summary) {
  * throughout - only the trip to the server is postponed - and one success resets it.
  */
 const netHealth = new Map(); // repo -> { fails, nextAt }
+const coordinationRecovery = require('./coordination-recovery').createRecovery({
+  currentRepo: () => activeRepo,
+  isOffline: () => require('./engine').coordinationMode.isOffline(),
+  retry: () => { pollActiveRepo(); },
+});
 function netReady(repo) {
   const h = netHealth.get(repo);
-  return !h || Date.now() >= h.nextAt;
+  return !h || performance.now() >= h.nextAt;
 }
 function noteNetResult(repo, r) {
   if (!r || !r.hasRemote) return; // no remote configured: nothing to back off from
@@ -375,13 +380,20 @@ function noteNetResult(repo, r) {
   const reached = r.fetched || (r.pushed && r.pushed.ok && !r.pushed.skipped);
   if (reached) {
     netHealth.delete(repo);
+    if (r.syncIssue === 'publish-failed' && r.pushed?.reason === 'timeout') coordinationRecovery.schedule(repo);
     return;
   }
   const h = netHealth.get(repo) || { fails: 0, nextAt: 0 };
   h.fails++;
-  // 8s, 16s, 32s ... capped at 2 minutes.
-  h.nextAt = Date.now() + Math.min(120000, 8000 * 2 ** (h.fails - 1));
+  // Recover transient outages promptly; persistent failures still back off to 30s.
+  const retryable = r.access?.state !== 'denied' && !['rejected', 'exhausted-retries', 'access-denied'].includes(r.pushed?.reason);
+  const delay = retryable ? Math.min(30000, 1000 * 2 ** Math.min(h.fails - 1, 5)) :
+    Math.min(120000, 8000 * 2 ** Math.min(h.fails - 1, 4));
+  h.nextAt = performance.now() + delay;
   netHealth.set(repo, h);
+  if (retryable) {
+    coordinationRecovery.schedule(repo, delay);
+  }
 }
 
 /**
@@ -407,6 +419,15 @@ function notePushRefused(repo, r) {
   }
 }
 
+function noteCoordinationError(repo, error) {
+  const result = coordinationFailureResult(error);
+  // A slow local disk/process is not evidence of a network failure. In particular it
+  // must not postpone the next server sync for up to two minutes via netHealth backoff.
+  if (result.syncIssue !== 'local-read-timeout') noteNetResult(repo, result);
+  else coordinationRecovery.schedule(repo);
+  notePushRefused(repo, result);
+}
+
 let polling = false;
 let pollAgain = false;
 const automaticCoordination = require('./automatic-coordination').createAutomaticCoordination({
@@ -425,13 +446,14 @@ const automaticCoordination = require('./automatic-coordination').createAutomati
     if (result?.ok === false) { noteNetResult(repo, { hasRemote: true, synchronized: false }); notePushRefused(repo, result); }
     if (win && !win.isDestroyed() && ((result?.claimed || []).length || (result?.regioned || []).length)) win.webContents.send('repo:changed', { repo, localOnly: true });
   },
-  onError: repo => { noteNetResult(repo, { hasRemote: true, synchronized: false }); notePushRefused(repo, { hasRemote: true, synchronized: false }); },
+  onError: (repo, error) => noteCoordinationError(repo, error),
 });
 // Watch the working tree of whichever repo is on screen, so a save in Rider or Unity
 // reaches Local Changes when it happens rather than at the next tick of the poll. The
 // poll is paced for SHARED state, which has to come over the network; the file list is
 // on this disk, and had no reason to wait for it.
 function watchActiveRepo() {
+  coordinationRecovery.reset();
   if (unwatch) { unwatch(); unwatch = null; }
   automaticCoordination.setRepo(activeRepo);
   if (!activeRepo) return;
@@ -458,6 +480,7 @@ async function pollActiveRepo() {
   polling = true;
   try {
     let granted = [];
+    let synchronized = false;
     const initialized = require('./engine').coordinationMode.isOffline()
       ? !!await LockService.getConfig(repo) : await LockService.isInitialized(repo);
     if (initialized) {
@@ -470,6 +493,7 @@ async function pollActiveRepo() {
       // delay the UI). gc is also where the queue promotes us, so `granted` is
       // "files that just became yours".
       const r = await LockService.sync(repo, 4000);
+      synchronized = r?.synchronized === true;
       granted = (r && r.granted) || [];
       noteNetResult(repo, r);
       notePushRefused(repo, r);
@@ -531,10 +555,12 @@ async function pollActiveRepo() {
       knownOthers.set(repo, now);
     }
     if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo });
-  } catch {
+    // Network success alone cannot clear a repeating local-read timeout. Reset only
+    // after the complete pass, including summary/lock reads, has actually succeeded.
+    if (synchronized) coordinationRecovery.success(repo);
+  } catch (error) {
     if (!require('./engine').coordinationMode.isOffline()) {
-      noteNetResult(repo, {hasRemote:true,fetched:false});
-      notePushRefused(repo, {hasRemote:true,synchronized:false,registryFetched:false});
+      noteCoordinationError(repo, error);
     }
   } finally {
     polling = false;
@@ -661,6 +687,7 @@ app.whenReady().then(() => {
       waitingOnSomething = false;
       knownOthers.clear();
       netHealth.clear();
+      coordinationRecovery.reset();
       pollAgain = false;
       if (!appSettings.get().offlineMode) pollActiveRepo();
       if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo: activeRepo });
@@ -888,6 +915,7 @@ function shutdown() {
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
   if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
   automaticCoordination.dispose();
+  coordinationRecovery.dispose();
   try { updater.stop(); } catch { /* ignore */ }
   try { disposeLockWorkers(); } catch { /* ignore */ }
   // Usage scans live in their own persistent worker too. Reject pending IPC promptly and

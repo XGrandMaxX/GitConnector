@@ -59,6 +59,7 @@ function gitEnvironment(overrides) {
  */
 const gitExecution = {
   defaultTimeoutMs: 0,
+  treeReadRetryTimeoutMs: 0,
   throwOnTimeout: false,
   deadlineAt: 0,
 };
@@ -71,6 +72,10 @@ function configureGitExecution(options = {}) {
   }
   if (Object.prototype.hasOwnProperty.call(options, 'throwOnTimeout')) {
     gitExecution.throwOnTimeout = options.throwOnTimeout === true;
+  }
+  if (Object.prototype.hasOwnProperty.call(options, 'treeReadRetryTimeoutMs')) {
+    const n = Number(options.treeReadRetryTimeoutMs);
+    gitExecution.treeReadRetryTimeoutMs = Number.isFinite(n) && n > 0 ? Math.min(10000, Math.floor(n)) : 0;
   }
   return () => Object.assign(gitExecution, previous);
 }
@@ -108,8 +113,28 @@ function throwTimedOut(args, out, timeoutMs) {
   if (!out.timedOut || !gitExecution.throwOnTimeout) return;
   const err = new Error(`git ${args.join(' ')} timed out after ${timeoutMs} ms`);
   err.code = 'GIT_PROCESS_TIMEOUT';
+  err.command = /^[a-z][a-z-]{0,31}$/.test(args[0]) ? args[0] : 'Git';
+  err.timeoutMs = timeoutMs;
   err.gitResult = out;
   throw err;
+}
+
+/**
+ * Only the read worker opts in. Retry one immutable tree read, never a ref lookup,
+ * network command or write (even when a caller supplies a generous explicit timeout).
+ * Reuse the exact object id/options, discard the timed-out process's partial stdout,
+ * and charge both attempts to the original request deadline. No sleep/timer or cache
+ * of an incomplete tree: persistent failures must still fail closed.
+ */
+function spawnGit(args, options, timeoutMs) {
+  let result = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], options);
+  const immutableTree = args.length === 4 && args[0] === 'ls-tree' && args[1] === '-r' &&
+    args[2] === '-z' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args[3]);
+  if (result.error?.code === 'ETIMEDOUT' && immutableTree && gitExecution.treeReadRetryTimeoutMs > 0) {
+    timeoutMs = processTimeout(args, gitExecution.treeReadRetryTimeoutMs);
+    result = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], { ...options, timeout: timeoutMs });
+  }
+  return { result, timeoutMs };
 }
 
 function networkPaused(args) {
@@ -138,8 +163,8 @@ function runGit(args, opts = {}) {
     maxBuffer = 64 * 1024 * 1024,
   } = opts;
 
-  const processTimeoutMs = processTimeout(args, timeoutMs);
-  const res = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], {
+  let processTimeoutMs = processTimeout(args, timeoutMs);
+  const spawned = spawnGit(args, {
     cwd,
     input,
     env: gitEnvironment(env),
@@ -148,7 +173,9 @@ function runGit(args, opts = {}) {
       ? Math.min(maxBuffer, 64 * 1024 * 1024) : 64 * 1024 * 1024,
     timeout: processTimeoutMs > 0 ? processTimeoutMs : undefined,
     windowsHide: true,
-  });
+  }, processTimeoutMs);
+  const res = spawned.result;
+  processTimeoutMs = spawned.timeoutMs;
 
   const out = {
     code: res.status == null ? -1 : res.status,
@@ -180,8 +207,8 @@ function runGitBuffer(args, opts = {}) {
   if (networkPaused(args)) return { code: -1, ok: false, stdout: Buffer.alloc(0), stderr: Buffer.from('Team coordination is paused in Offline mode.'), errorCode: 'COORDINATION_OFFLINE' };
   const { cwd = process.cwd(), input = undefined, env = undefined, timeoutMs = 0,
     maxBuffer = 64 * 1024 * 1024 } = opts;
-  const processTimeoutMs = processTimeout(args, timeoutMs);
-  const res = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], {
+  let processTimeoutMs = processTimeout(args, timeoutMs);
+  const spawned = spawnGit(args, {
     cwd,
     input,
     env: gitEnvironment(env),
@@ -189,7 +216,9 @@ function runGitBuffer(args, opts = {}) {
       ? Math.min(maxBuffer, 64 * 1024 * 1024) : 64 * 1024 * 1024,
     timeout: processTimeoutMs > 0 ? processTimeoutMs : undefined,
     windowsHide: true,
-  });
+  }, processTimeoutMs);
+  const res = spawned.result;
+  processTimeoutMs = spawned.timeoutMs;
   const out = {
     ok: res.status === 0,
     stdout: res.stdout || Buffer.alloc(0),

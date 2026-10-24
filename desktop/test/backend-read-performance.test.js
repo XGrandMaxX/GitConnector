@@ -172,6 +172,21 @@ function configReads(repo) {
   assert.strictEqual(bounded.integrationBranch, 'bounded-team');
   assert.strictEqual(bounded.remoteMove, null, 'oversized remote config must not be parsed or retained');
   assert.strictEqual(config.sharedOwner(repo), null);
+  const guardTip = registryCommit(repo, 'guard-team', 'guard-owner');
+  git(repo, ['update-ref', 'refs/claude-connector/registry', guardTip]);
+  config.invalidateConfig(repo); syncCalls = [];
+  const guard = config.loadGuardConfig(repo);
+  assert.strictEqual(syncCalls.length, 2, 'cold edit preflight only reads its registry tip and shared settings');
+  assert.strictEqual(guard.integrationBranch, 'guard-team');
+  assert.strictEqual(guard.owner, 'one');
+  assert.strictEqual(guard.policy, 'defer');
+  assert.strictEqual(guard.remoteMove, undefined, 'guard must not query unused ownership/UI data');
+  syncCalls = [];
+  const full = config.loadConfig(repo);
+  assert.strictEqual(full.remoteMoveOwnerId, 'guard-owner', 'lean guard config never poisons the full UI config cache');
+  assert.strictEqual(full.integrationBranch, 'guard-team');
+  config.saveConfig(repo, { owner: 'updated-owner', integrationBranch: 'local' });
+  assert.strictEqual(config.loadGuardConfig(repo).owner, 'updated-owner', 'config writes invalidate both views immediately');
   console.log('backend config: one registry-tip check, cache invalidation and consistent shared snapshot passed');
 }
 

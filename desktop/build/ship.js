@@ -841,6 +841,10 @@ async function main() {
     path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked'),
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
   if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
+  const coordinationRecoverySmoke = spawnSync(process.execPath, [
+    path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance',
+  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:180000});
+  if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache safety tests failed. Nothing was uploaded.');
 
   // --ask keeps the old behaviour on top: useful when the change is visual and no
   // assertion can judge it.

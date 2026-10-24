@@ -310,9 +310,10 @@ function redactRemoteCredentials(url) {
  */
 const CFG_TTL_MS = 500;
 const cfgCache = new Map();
+const guardCfgCache = new Map();
 function invalidateConfig(root) {
-  if (root) cfgCache.delete(root);
-  else cfgCache.clear();
+  if (root) { cfgCache.delete(root); guardCfgCache.delete(root); }
+  else { cfgCache.clear(); guardCfgCache.clear(); }
 }
 
 function loadConfig(root) {
@@ -324,7 +325,17 @@ function loadConfig(root) {
   return { ...cfg };
 }
 
-function buildConfig(root) {
+// Editing preflight needs identity and shared integration settings, not the owner/UI
+// remote-move announcement. Avoid a cold Git process for data the guard never uses.
+function loadGuardConfig(root) {
+  const hit = guardCfgCache.get(root);
+  if (hit && Date.now() - hit.at < CFG_TTL_MS) return { ...hit.cfg };
+  const cfg = buildConfig(root, { guardOnly: true });
+  rememberBounded(guardCfgCache, root, { at: Date.now(), cfg }, MAX_CONFIG_REPOS);
+  return { ...cfg };
+}
+
+function buildConfig(root, { guardOnly = false } = {}) {
   const stored = readJson(configPath(root), {}) || {};
   // All fields in one config must refer to the same registry snapshot. Resolve its
   // tip once, not twice for each field; on Windows those six process launches alone
@@ -351,6 +362,7 @@ function buildConfig(root) {
     cfg.integrationBranch = detectIntegrationBranch(root);
   }
   if (!cfg.owner) cfg.owner = defaultOwner(root);
+  if (guardOnly) return automaticConfig(cfg);
 
   // The repo owner and any pending "origin moved" announcement.
   //
@@ -417,6 +429,7 @@ function isInitialized(root) {
 }
 
 module.exports = {
+  loadGuardConfig,
   coordinationSettingAllowed,
   invalidateConfig,
   DATA_DIR,

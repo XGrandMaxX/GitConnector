@@ -1,4 +1,10 @@
 'use strict';
+const { localReadFailure } = require('./coordination-read-error');
+
+function coordinationFailureResult(error) {
+  return { hasRemote: true, synchronized: false, registryFetched: false,
+    ...(localReadFailure(error) ? { syncIssue: 'local-read-timeout' } : {}) };
+}
 
 // A skipped poll says nothing about recovery. Reset only after an actual successful
 // publication; otherwise auth failures were announced again on every other poll.
@@ -6,6 +12,12 @@ function createCoordinationPushTracker(maxRepos = 48) {
   const failures = new Map();
   return {
     note(repo, result) {
+      if (result?.syncIssue === 'local-read-timeout') {
+        if (failures.get(repo) === 'local-read-timeout') return null;
+        failures.delete(repo); failures.set(repo, 'local-read-timeout');
+        while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
+        return { repo, localReadTimeout: true, detail: '' };
+      }
       const p = result && result.pushed;
       const verified = result?.registryVerified ?? result?.registryFetched;
       if (result?.synchronized === false && result?.hasRemote && !verified &&
@@ -37,4 +49,4 @@ function createCoordinationPushTracker(maxRepos = 48) {
   };
 }
 
-module.exports = { createCoordinationPushTracker };
+module.exports = { createCoordinationPushTracker, coordinationFailureResult };

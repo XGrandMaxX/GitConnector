@@ -166,6 +166,7 @@ async function invoke(channel, payload) {
       }
     }
   }
+  const localReadTimeout = r?.errorCode === 'COORDINATION_LOCAL_TIMEOUT';
   if (tracked) {
     const result = r && r.ok ? r.data : r;
     const durationMs = performance.now() - started;
@@ -178,12 +179,14 @@ async function invoke(channel, payload) {
         (Number.isFinite(x.outputWaitMs) && x.outputWaitMs >= 1000 ? ` · ${t('operation.outputWait')}: ${formatDuration(x.outputWaitMs)}` : '')).join('');
     const rawDetail = failed ? window.pushDiagnostics.detail(result) : '';
     const fullLine = line + (rawDetail ? '\n' + rawDetail : '');
-    const diagnosticEntry = termWrite(fullLine, failed ? 'err' : 'ok');
+    const diagnosticEntry = termWrite(fullLine, localReadTimeout ? 'warn' : failed ? 'err' : 'ok');
     if (failed && result && typeof result === 'object') result._diagnosticEntry = diagnosticEntry;
-    if (result && (result.timedOut || /timed out|deadline expired/i.test(rawGitError(result)))) {
+    // Local preflight failures use the translated warning below, not the unrelated
+    // process-stop/timeout card (including when the caller is an explicit lock action).
+    if (!localReadTimeout && result && (result.timedOut || /timed out|deadline expired/i.test(rawGitError(result)))) {
       result.timedOut = true;
       showOperationTimeout(result);
-    } else logEvent(failed ? 'err' : 'info', fullLine);
+    } else if (!localReadTimeout) logEvent(failed ? 'err' : 'info', fullLine);
   }
   if (!r || !r.ok) {
     if (r?.stopped) {
@@ -193,13 +196,17 @@ async function invoke(channel, payload) {
       throw error;
     }
     const modelFailure = r && /^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(r.errorCode || '');
-    const message = modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
+    const message = localReadTimeout ? t('coord.localReadTimeout') : modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
     // A read cancelled by the repository write barrier carries no user-actionable failure.
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
     const quietBarrierAbort = !!(r && r.transient && r.aborted && !r.timedOut);
     if (!quietBarrierAbort && !(r && r._timeoutShown) && !channel.startsWith('team:')) {
-      if (modelFailure) {
+      if (localReadTimeout) {
+        const diagnostic = typeof r.command === 'string' && /^[a-z][a-z-]{0,31}$/.test(r.command)
+          ? `\nGit ${r.command}${Number.isSafeInteger(r.timeoutMs) && r.timeoutMs > 0 ? ' · ' + r.timeoutMs + ' ms' : ''}` : '';
+        toast(message, 'warn', { logMessage: message + diagnostic }, { messageKey: 'coord.localReadTimeout' });
+      } else if (modelFailure) {
         const detail = String(r.error || r.stderr || message);
         const entry = termWrite(detail, 'err');
         toast(message, 'err', {messageKey:'git.modelReadFailed', logMessage:detail,
@@ -10974,11 +10981,12 @@ function wire() {
     paintOperationTime();
   });
   window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true});
-  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, syncUnverified, syncPublishFailed, detail } = {}) => {
+  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, syncUnverified, syncPublishFailed, localReadTimeout, detail } = {}) => {
     if (appCfg.offlineMode === true) return;
-    const msg = syncUnverified ? t('coord.syncUnverified') : syncPublishFailed ? t('coord.syncPublishFailed') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
-    toast(msg, syncUnverified || syncPublishFailed ? 'warn' : 'err');
-    logEvent(syncUnverified || syncPublishFailed ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
+    const msg = localReadTimeout ? t('coord.localReadTimeout') : syncUnverified ? t('coord.syncUnverified') : syncPublishFailed ? t('coord.syncPublishFailed') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
+    const warning = localReadTimeout || syncUnverified || syncPublishFailed;
+    toast(msg, warning ? 'warn' : 'err');
+    logEvent(warning ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
   window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
     if (repo === state.repo) {if(localOnly)recency.invalidate(changedPaths);refreshActive({ localOnly: !!localOnly });}

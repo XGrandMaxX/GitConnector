@@ -2338,7 +2338,8 @@ async function main() {
     JSON.stringify(forbiddenWorkerReply));
   check('the read worker reports ETIMEDOUT before the outer 30-second watchdog',
     timeoutWorkerReply && timeoutWorkerReply.ok === false &&
-      /timed out after 5000 ms/.test(timeoutWorkerReply.error || '') && timeoutWorkerMs < 10000,
+      timeoutWorkerReply.errorCode === 'COORDINATION_LOCAL_TIMEOUT' && timeoutWorkerReply.timeoutMs === 5000 &&
+      timeoutWorkerReply.error === 'Local coordination read timed out.' && timeoutWorkerMs < 10000,
     JSON.stringify({ reply: timeoutWorkerReply, ms: timeoutWorkerMs }));
 
   // ---- a deleted file is still previewable ----

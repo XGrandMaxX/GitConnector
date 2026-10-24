@@ -9,7 +9,7 @@
 const util = require('./util');
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, isInitialized } = require('./config');
+const { loadConfig, loadGuardConfig, isInitialized } = require('./config');
 const { GitStore } = require('./gitstore');
 const locks = require('./locks');
 const queue = require('./queue');
@@ -36,12 +36,12 @@ function resolveRoot(input) {
 }
 
 /** Load an active context: {root, cfg, store} or null if the plugin is inactive here. */
-function activeContext(input, { ensure = true } = {}) {
+function activeContext(input, { ensure = true, preflight = false } = {}) {
   if (require('./coordination-mode').isOffline()) return null;
   const root = resolveRoot(input);
   if (!root) return null;
   if (!isInitialized(root)) return null;
-  const cfg = loadConfig(root);
+  const cfg = preflight ? loadGuardConfig(root) : loadConfig(root);
   if (cfg.enabled === false) return null;
   const store = locks.attachIndex(new GitStore(root, cfg));
   if (ensure) store.ensureBranch();
