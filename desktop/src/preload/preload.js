@@ -12,7 +12,7 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron');
 const INVOKE_CHANNELS = new Set([
   'agents:install', 'agents:status', 'agents:check', 'agents:uninstall', 'ai:usage',
   'app:avatars', 'app:getSettings', 'app:openExternal', 'app:readFile', 'app:reveal',
-  'app:setSettings', 'app:titleBarTheme', 'app:textScale', 'app:version', 'app:whatsNew',
+  'app:setSettings', 'app:textScale', 'app:version', 'app:whatsNew', 'app:windowState', 'app:windowAction',
   'claude:install', 'claude:status', 'claude:uninstall',
   'git:addRemote', 'git:aheadBehind', 'git:apply', 'git:applyLines', 'git:blobBase64',
   'git:branchInfo', 'git:branches', 'git:cancelWorkingSymbol', 'git:checkout',
@@ -44,7 +44,7 @@ const INVOKE_CHANNELS = new Set([
   'update:installBuild', 'update:state',
 ]);
 const EVENT_CHANNELS = new Set([
-  'app:visibility',
+  'app:visibility', 'app:windowState',
   'coord:pushRefused', 'git:stageProgress', 'git:operationState', 'repo:changed', 'update:available', 'update:downloaded',
   'update:progress', 'update:state', 'update:waiting',
 ]);
@@ -57,6 +57,7 @@ function invoke(channel, payload) {
 }
 
 contextBridge.exposeInMainWorld('api', Object.freeze({
+  customWindowControls: process.platform === 'win32' || process.platform === 'linux',
   // Request/response to an explicitly allowed main-process handler.
   invoke,
 

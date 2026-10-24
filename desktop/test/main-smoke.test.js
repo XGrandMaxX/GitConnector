@@ -210,6 +210,51 @@ Module._load = originalLoad;
     Math.abs(window.webContents.getZoomFactor()-2)<.001,
     'Real preload must clamp former 400% values to 200%');
   await window.webContents.executeJavaScript(`window.api.setTextScale(100)`);
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    const caption = await invoke('app:windowState');
+    check(caption.ok && caption.data.customControls && caption.data.available,
+      'Custom caption state must cross only the trusted preload/IPC');
+    for (const percent of [15,75,100,200]) {
+      await window.webContents.executeJavaScript(`window.api.setTextScale(${percent})`);
+      const geometry = await window.webContents.executeJavaScript(`(()=>{const r=document.getElementById('window-controls').getBoundingClientRect(),h=document.getElementById('tabbar').getBoundingClientRect(),s=Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale'));return{height:r.height*s,width:r.width*s,fits:r.bottom<=h.bottom+1&&Math.abs(r.right-innerWidth)<1,nativeOverlayHeight:navigator.windowControlsOverlay?.getTitlebarAreaRect().height||0};})()`);
+      check(Math.abs(geometry.height-38*percent/100)<.8 && Math.abs(geometry.width-138*percent/100)<.8 && geometry.fits && geometry.nativeOverlayHeight === 0,
+        'Actual caption controls and native overlay must fit at '+percent+'%: '+JSON.stringify(geometry));
+    }
+    await window.webContents.executeJavaScript(`window.api.setTextScale(100)`);
+    check(!(await invoke('app:windowAction',{action:'destroy'})).ok &&
+      !(await invoke('app:windowAction',{action:'close',windowId:window.id})).ok,
+      'Caption IPC must reject arbitrary methods and renderer-selected windows');
+    const wasVisible = window.isVisible();
+    const waitForCaption = async predicate => {
+      for (let attempt=0;attempt<80;attempt++) {
+        if (await predicate()) return true;
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }
+      return false;
+    };
+    try {
+      window.showInactive();
+      await evaluate(`document.getElementById('window-maximize').click()`);
+      check(await waitForCaption(()=>window.isMaximized()), 'Caption click must maximize the actual OS window');
+      check(await waitForCaption(()=>evaluate(`document.getElementById('window-controls').classList.contains('maximized')`)),
+        'Actual OS maximize events must reach the Restore icon through the sandbox');
+      await evaluate(`document.getElementById('window-maximize').click()`);
+      check(await waitForCaption(()=>!window.isMaximized()),'Caption Restore click must restore the actual OS window');
+      await evaluate(`document.getElementById('window-minimize').click()`);
+      check(await waitForCaption(()=>window.isMinimized()),'Caption Minimize click must minimize the actual OS window');
+    } finally {
+      window.restore();
+      await waitForCaption(()=>!window.isMinimized());
+      if (!wasVisible) window.hide();
+    }
+    let vetoed = false;
+    const veto = event => { vetoed = true; event.preventDefault(); };
+    window.on('close',veto);
+    try {
+      const closed = await invoke('app:windowAction',{action:'close'});
+      check(closed.ok && vetoed && !window.isDestroyed(),'Caption Close must honor native close veto/unsaved-edit lifecycle');
+    } finally { window.removeListener('close',veto); }
+  }
   const savedDock = await invoke('app:setSettings', { layout: { ...initialSettings.layout, commitDock: 'right' } });
   check(savedDock.ok && savedDock.data.layout.commitDock === 'right' &&
     JSON.parse(fs.readFileSync(path.join(userData, 'app-settings.json'), 'utf8')).layout.commitDock === 'right',

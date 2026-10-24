@@ -153,6 +153,7 @@ const CANNED = {
   'repos:list': [],
   'claude:status': { installed: true },
   'app:version': '0.0.0-test',
+  'app:windowState': { customControls:true, available:true, maximized:false, fullscreen:false, minimizable:true, maximizable:true, closable:true },
   'update:state': { enabled: false, log: [] },
   'update:builds': { ok: true, current: '0.17.2', builds: [
     { version: '0.18.0-beta.1', channel: 'beta', file: 'GitConnector-Setup-0.18.0-beta.1.exe', size: 9 },
@@ -250,6 +251,7 @@ let workingFileWrites = [];
 let workingSymbolCalls = [];
 let indexLockRecoveryCalls = [];
 const eventListeners = new Map();
+const windowControlCalls = [];
 let stageDelay = 0;
 let unstageDelay = 0;
 let modelReadFailure = null;
@@ -257,6 +259,8 @@ let overviewDelay = 0, historyDelay = 0;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
+  windowControlCalls: () => windowControlCalls.slice(),
+  resetWindowControlCalls: () => { windowControlCalls.length = 0; },
   setModelReadFailure: (failure) => { modelReadFailure = failure; },
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
@@ -308,6 +312,7 @@ contextBridge.exposeInMainWorld('probe', {
   ),
 });
 contextBridge.exposeInMainWorld('api', {
+  customWindowControls: true,
   setTextScale: percent => {
     const n=Math.max(15,Math.min(200,percent)),zoom=Math.max(25,n)/100,style=document.documentElement.style;
     style.setProperty('--fs','1');style.setProperty('--ui-scale',String(zoom));
@@ -315,6 +320,12 @@ contextBridge.exposeInMainWorld('api', {
     webFrame.setZoomFactor(zoom);return true;
   },
   invoke: (ch, payload) => {
+    if(ch==='app:windowAction'){
+      windowControlCalls.push(payload.action);
+      if(payload.action==='maximize')CANNED['app:windowState'].maximized=!CANNED['app:windowState'].maximized;
+      for(const listener of eventListeners.get('app:windowState')||[])listener({...CANNED['app:windowState']});
+      return Promise.resolve({ok:true,data:{...CANNED['app:windowState']}});
+    }
     if ((ch==='repo:overview'&&overviewDelay) || (ch==='git:log'&&historyDelay)) {
       const reply=CANNED[ch],delay=ch==='repo:overview'?overviewDelay:historyDelay;
       return new Promise(resolve=>setTimeout(()=>resolve({ok:true,data:reply}),delay));

@@ -813,8 +813,6 @@ function syncRecentVisibility(){
 let appSettingsReady = Promise.resolve();
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', window.appearance.theme(theme));
-  // The window buttons are drawn by the OS, so they cannot pick the theme up from CSS.
-  invoke('app:titleBarTheme', { theme }).catch(() => {});
 }
 const textScaleTransition = window.appearance.scaleTransition({
   apply: n => window.api.setTextScale(n),
@@ -906,6 +904,7 @@ function applyCoordinationMode() {
 function applyLanguage(lang) {
   window.i18n.setLanguage(lang || 'en');
   window.i18n.applyI18n();
+  paintCaptionLabels();
   document.documentElement.lang=window.i18n.getLanguage();
   paintLanguagePicker();paintChangeSort();paintRecentFileIcons();
   paintChangeFilters();
@@ -3364,10 +3363,50 @@ function wireCommitTabs() {
  * NO draggable strip at all. That was the sharp edge: on a fresh install the setup gate
  * covers everything, and the window would simply refuse to move.
  */
+let titlebarWired = false;
+let captionState = { maximized: false, fullscreen: false };
+function paintCaptionLabels() {
+  const host = $('window-controls');
+  if (!host) return;
+  host.setAttribute('aria-label', t('window.controls'));
+  for (const [id, key] of [['window-minimize', 'window.minimize'],
+    ['window-maximize', captionState.maximized || captionState.fullscreen ? 'window.restore' : 'window.maximize'],
+    ['window-close', 'ui.close']]) {
+    const button = $(id);
+    button.setAttribute('aria-label', t(key));
+    button.setAttribute('data-tip', t(key));
+  }
+}
+function paintCaptionState(data) {
+  if (!data || data.customControls !== true) return;
+  captionState = data;
+  $('window-controls').classList.toggle('maximized', !!(data.maximized || data.fullscreen));
+  for (const [id, capability] of [['window-minimize', 'minimizable'], ['window-maximize', 'maximizable'], ['window-close', 'closable']]) {
+    $(id).disabled = data.available === false || data[capability] === false;
+  }
+  paintCaptionLabels();
+}
 function wireTitlebar() {
   // Only where the header actually is the title bar. On macOS the window keeps its
   // normal frame, so a drag strip there would swallow clicks and buy nothing.
-  if (!navigator.windowControlsOverlay) return;
+  if (!window.api.customWindowControls || titlebarWired) return;
+  titlebarWired = true;
+  document.documentElement.classList.add('custom-window-controls');
+  $('window-controls').classList.remove('hidden');
+  paintCaptionLabels();
+  for (const action of ['minimize', 'maximize', 'close']) {
+    $('window-' + action).onclick = () => {
+      // Only native state events paint Maximize/Restore. A delayed command reply
+      // must not overwrite a newer OS resize, double-click or restore event.
+      window.api.invoke('app:windowAction', { action }).catch(() => {});
+    };
+  }
+  let stateEvents = 0;
+  const remove = window.api.on('app:windowState', data => { stateEvents++; paintCaptionState(data); });
+  window.addEventListener('pagehide', remove, { once: true });
+  window.api.invoke('app:windowState').then(result => {
+    if (result?.ok && stateEvents === 0) paintCaptionState(result.data);
+  }).catch(() => {});
   // Give every full-viewport overlay its own drag strip along the top.
   const overlays = [...document.querySelectorAll('.modal-backdrop'), $('setup-gate')].filter(Boolean);
   for (const o of overlays) {
@@ -8531,7 +8570,7 @@ function toggleUsagePop(id) {
   state.usagePopFor = id;
   paintUsagePop();
   // Anchored off the chip's real box rather than a hard-coded header height: the title bar
-  // grows with the text-size setting, and the window-controls overlay moves the right edge.
+  // and its reserved window-control area both follow the interface scale.
   const chip = $('usage-chips').querySelector('[data-id="' + id + '"]');
   const r = (chip || $('usage-chips')).getBoundingClientRect();
   pop.style.top = Math.round(r.bottom + 6) + 'px';
@@ -10948,6 +10987,7 @@ function wire() {
 
 // Splitters wait for the saved sizes to arrive, otherwise the first paint would use
 // defaults and then jump.
+wireTitlebar(); // Caption controls must not wait on settings, Git or network work.
 appSettingsReady = loadAppSettings();
 appSettingsReady.then(() => {
   wireSplitters();
@@ -10956,7 +10996,6 @@ appSettingsReady.then(() => {
   wireCommitTabs();
   wireHiddenPanel();
   wireCodeTheme();
-  wireTitlebar();
   if (appCfg.termOpen) toggleTerminal(true); // reopen the console if it was left open
 }); // apply theme ASAP
 wire();

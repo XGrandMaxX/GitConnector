@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
-  'appearance', 'text-scale', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
+  'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
   'large-files', 'lfs-state', 'git-lfs-runtime', 'automatic-coordination', 'coordination-e2e', 'coordination-hook-safety', 'coordination-sync-status', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'gitlab-members', 'participant-removal', 'safe-quit', 'crash-file-safety', 'index-lock-recovery',

@@ -19,6 +19,10 @@
 
 const BUNDLES = {
   en: {
+    'window.controls': 'Window controls',
+    'window.minimize': 'Minimize',
+    'window.maximize': 'Maximize',
+    'window.restore': 'Restore window',
     'ui.pink': 'Rose',
     'language.search': 'Search languages…',
     'language.empty': 'No languages found',
@@ -994,6 +998,10 @@ const BUNDLES = {
   },
 
   ru: {
+    'window.controls': 'Управление окном',
+    'window.minimize': 'Свернуть',
+    'window.maximize': 'Развернуть',
+    'window.restore': 'Восстановить размер окна',
     'ui.pink': 'Розовая',
     'language.search': 'Найти язык…',
     'language.empty': 'Языки не найдены',

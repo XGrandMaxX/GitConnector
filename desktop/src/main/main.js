@@ -23,6 +23,7 @@ const updater = require('./updater');
 const { watchRepo } = require('./fs-watch');
 const { trackRenderer, forceRendererShutdown } = require('./renderer-lifecycle');
 const { secureWindow } = require('./window-security');
+const windowControls = require('./window-controls');
 const {
   APP_FILE_READ_MAX_BYTES,
   readRegisteredFile,
@@ -153,34 +154,13 @@ const TRAY_ICON = (() => {
   }
 })();
 
-// The header is 39px: this 38px overlay plus the 1px separator underneath it. The
-// overlay paints over anything below it, so the separator has to sit outside its box or
-// it would stop short of the right edge wherever the buttons are.
-const TITLEBAR_H = 38;
-
-/** Window-control colours per theme. These go to the OS, so they cannot be CSS vars. */
-const OVERLAY_THEME = {
-  dark: { color: '#14171c', symbolColor: '#d6dae1' },
-  light: { color: '#e4e4e7', symbolColor: '#2b2b2d' },
-  pink: { color: '#f3d8e5', symbolColor: '#442336' },
-};
-
-/** Only Windows and Linux draw a controls overlay. On macOS this would drop the traffic
- *  lights on top of the brand text, so the app keeps its normal frame there. */
-const USE_OVERLAY = process.platform === 'win32' || process.platform === 'linux';
-
-function applyOverlayTheme(theme) {
-  if (!USE_OVERLAY || !win || win.isDestroyed()) return;
-  const t = OVERLAY_THEME[theme] || OVERLAY_THEME.dark;
-  // Throws unless the window was built with an overlay - defensive, in case a future
-  // platform check changes that without this call being updated with it.
-  try { win.setTitleBarOverlay({ ...t, height: TITLEBAR_H }); } catch { /* no overlay here */ }
-}
+// DOM caption controls share the exact renderer zoom, including the sub-25% CSS
+// compensation. Native overlay glyphs do not follow web zoom. macOS keeps its frame.
+const USE_CUSTOM_TITLEBAR = windowControls.usesCustomControls(process.platform);
 
 function createWindow() {
-  // The window buttons and the pre-paint background are decided BEFORE the renderer
-  // gets a chance to say which theme it is on; reading the saved setting here stops a
-  // light-theme user opening a dark caption bar on every launch.
+  // Choose the pre-paint background before loading the renderer, avoiding a dark
+  // flash on a light/Rose installation. Caption colours inherit the renderer theme.
   const saved = (() => { try { return appSettings.get().theme; } catch { return 'dark'; } })();
   const isLight = saved === 'light' || saved === 'pink';
   win = new BrowserWindow({
@@ -197,9 +177,9 @@ function createWindow() {
     backgroundColor: saved==='pink'?'#faedf3':isLight ? '#e9e9ec' : '#171a1f',
     title: 'GitConnector Desktop',
     icon: ICON,
-    ...(USE_OVERLAY ? {
+    ...(USE_CUSTOM_TITLEBAR ? {
       titleBarStyle: 'hidden',
-      titleBarOverlay: { ...(OVERLAY_THEME[saved]||OVERLAY_THEME.dark), height: TITLEBAR_H },
+      titleBarOverlay: false,
     } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -216,6 +196,15 @@ function createWindow() {
   };
   for(const event of ['show','hide','minimize','restore'])visibilityWindow.on(event,publishVisibility);
   visibilityWindow.webContents.on('did-finish-load',publishVisibility);
+  const publishWindowState = () => {
+    if (!visibilityWindow.isDestroyed() && !visibilityWindow.webContents.isDestroyed()) {
+      visibilityWindow.webContents.send('app:windowState', windowControls.state(visibilityWindow));
+    }
+  };
+  for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore']) {
+    visibilityWindow.on(event, publishWindowState);
+  }
+  visibilityWindow.webContents.on('did-finish-load', publishWindowState);
   win.webContents.setZoomFactor(Math.max(25,appSettings.get().textScale)/100);
   trackRenderer(win.webContents);
   secureWindow(win.webContents, RENDERER_URL);
@@ -595,12 +584,9 @@ app.whenReady().then(() => {
     if (r && r.refreshed) console.log(`[claude] engine refreshed ${r.from} -> ${r.to}`);
   } catch { /* never let this stop the app starting */ }
 
-  // App-only settings (theme, display name, notifications) - never touches git/Fork.
-  // The renderer owns the theme; the OS-drawn window buttons have to be told about it.
-  handleTrusted('app:titleBarTheme', (_e, payload) => {
-    applyOverlayTheme(payload && payload.theme);
-    return { ok: true };
-  });
+  // No renderer-provided window ID, method name or arbitrary Electron invocation.
+  handleTrusted('app:windowState', () => ({ ok: true, data: windowControls.state(win) }));
+  handleTrusted('app:windowAction', (_e, payload) => windowControls.perform(win, payload));
   handleTrusted('app:textScale', (event, {percent}={}) => {
     const value=require('../renderer/appearance').scale(percent);
     event.sender.setZoomFactor(Math.max(25,value)/100);

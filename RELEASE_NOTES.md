@@ -26,6 +26,23 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.10
+
+<!-- short
+- Window buttons and icons scale with the interface and stay inside the header.
+- Controls remain reachable above Settings; normal close and unsaved-edit protection are preserved.
+-->
+<!-- short-ru
+- Кнопки окна и значки масштабируются вместе с интерфейсом и не выходят за заголовок.
+- Кнопки доступны поверх настроек; сохранена защита несохранённых правок при закрытии.
+-->
+<!-- ru
+- **Кнопки окна без наложений.** Свернуть, развернуть/восстановить и закрыть масштабируются вместе с интерфейсом от 15% до 200%, включая плавный переход размера. Место справа резервируется и для кнопок, и для индикаторов AI; значки не перекрывают содержимое. Поддерживаются тёмная, светлая и розовая темы.
+- **Обычное поведение окна.** Кнопки остаются доступны поверх настроек и стартового экрана; значок восстановления обновляется при изменении состояния окна. Закрытие проходит через обычный механизм с защитой несохранённых правок, без принудительного завершения. На macOS сохранена системная рамка окна.
+-->
+- **Window controls without overlaps.** Minimize, Maximize/Restore and Close scale with the interface from 15% to 200%, including smooth size transitions. Header space is reserved for the buttons and AI indicators, keeping the controls clear of content in dark, light and Rose themes.
+- **Normal window behavior.** Controls remain reachable above Settings and setup; the Restore icon follows actual window state. Close follows the normal unsaved-edit protection rather than forcibly terminating the window. macOS retains its native frame.
+
 ## 0.39.9
 
 <!-- short

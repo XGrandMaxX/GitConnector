@@ -43,6 +43,7 @@ async function testPreloadAllowlist() {
     Object,
     Error,
     String,
+    process: { platform: 'win32' },
     document: {documentElement:{style:{setProperty(key,value){styles.push([key,value]);}}}},
   }, { filename: 'preload.js' });
 
@@ -52,6 +53,10 @@ async function testPreloadAllowlist() {
   assert.strictEqual(calls[1].channel, 'git:statusAndBranch');
   await assert.rejects(api.invoke('electron:arbitrary', {}), /not available/);
   assert.strictEqual(calls.length, 2, 'denied invoke reached ipcRenderer');
+  assert.strictEqual(api.customWindowControls, true);
+  await api.invoke('app:windowState');
+  await api.invoke('app:windowAction', {action:'maximize'});
+  assert.deepStrictEqual(calls.slice(-2).map(x=>x.channel), ['app:windowState', 'app:windowAction']);
   const unsubscribe = api.on('not:an:event', () => {});
   assert.strictEqual(typeof unsubscribe, 'function');
   assert.strictEqual(listeners.length, 0, 'denied subscription reached ipcRenderer');
