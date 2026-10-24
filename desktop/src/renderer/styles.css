@@ -1302,11 +1302,15 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
    still while one page scrolls; adding another group later does not make today's controls
    harder to find. */
 #settings-modal .settings-window {
-  width: min(880px, calc(100vw * var(--ui-scale) - 48px)); height: min(650px, calc(100vh * var(--ui-scale) - 48px));
+  width: min(880px, calc(100vw * var(--ui-scale) - 48px)); height: min(650px, calc(100vh * var(--ui-scale) - var(--caption-inset) - 24px));
   max-width: none; max-height: none;
   container-type: inline-size; container-name: settings;
 }
-#settings-modal { --fs: 1; zoom: var(--zoom-inverse); right: auto; bottom: auto; width: calc(100vw * var(--ui-scale)); height: calc(100vh * var(--ui-scale)); }
+#settings-modal { --fs: 1; --caption-inset: 24px; zoom: var(--zoom-inverse); right: auto; bottom: auto; width: calc(100vw * var(--ui-scale)); height: calc(100vh * var(--ui-scale)); }
+:root.custom-window-controls #settings-modal {
+  --caption-inset: max(24px, calc(38px * var(--ui-scale) * var(--shell-scale) + 12px));
+  padding-top: var(--caption-inset); padding-bottom: 24px;
+}
 .settings-head { min-height: 59px; padding: 10px 16px 10px 20px; }
 .settings-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .settings-title > span { font-size: calc(14px * var(--fs)); }

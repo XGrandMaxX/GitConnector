@@ -4,7 +4,7 @@ async function run(check, win, execute) {
   const saved = await execute(`({scale:settingsTextScale,theme:document.documentElement.dataset.theme,language:window.i18n.getLanguage()})`);
   const bounds = win.getBounds(), visible = win.isVisible();
   try {
-    await execute(`(()=>{closeSettings();return true;})()`);
+    await execute(`(async()=>{closeSettings();await openSettings();return true;})()`);
     win.setSize(960, 600);
     for (const theme of ['dark', 'light', 'pink']) for (const percent of [15, 50, 75, 100, 125, 150, 200]) {
       const result = await execute(`(()=>{
@@ -13,11 +13,13 @@ async function run(check, win, execute) {
         const zoom=Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale'));
         const buttons=[...host.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
         const icon=host.querySelector('svg').getBoundingClientRect(),usage=$('usage-chips').getBoundingClientRect();
+        const dialog=document.querySelector('.settings-window').getBoundingClientRect();
         return {fits:r.left>=0&&Math.abs(r.right-innerWidth)<1&&r.top===0&&r.bottom<=h.bottom+.5,
           height:r.height*zoom,width:r.width*zoom,icon:icon.width*zoom,usageFits:usage.right<=r.left+1,
+          settingsBelowCaption:dialog.top>=r.bottom+.5,
           buttonsFit:buttons.every(b=>b.top>=r.top-.1&&b.bottom<=r.bottom+.1&&b.left>=r.left-.1&&b.right<=r.right+.1)};
       })()`);
-      check('caption: '+theme+' controls and glyphs fit at '+percent+'%', result.fits && result.buttonsFit && result.usageFits &&
+      check('caption: '+theme+' controls and glyphs fit at '+percent+'%', result.fits && result.buttonsFit && result.usageFits && result.settingsBelowCaption &&
         Math.abs(result.height-38*percent/100)<.8 && Math.abs(result.width-138*percent/100)<.8 && Math.abs(result.icon-12*percent/100)<.5,
       JSON.stringify(result));
       if (process.env.GC_RENDERER_CAPTION_CAPTURE === '1' && ((theme === 'dark' && percent === 75) || (theme === 'pink' && percent === 200))) {
