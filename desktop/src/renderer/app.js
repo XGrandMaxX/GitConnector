@@ -826,6 +826,7 @@ const repositoryAuthentication = window.gitAuthPrompt.create({
 window.addEventListener('beforeunload', () => repositoryAuthentication.dispose(), { once: true });
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', window.appearance.theme(theme));
+  profileEditor.repaint();
 }
 const textScaleTransition = window.appearance.scaleTransition({
   apply: n => window.api.setTextScale(n),
@@ -986,6 +987,7 @@ function paintSettingsProfile() {
     ? words.slice(0, 2).map((word) => [...word][0])
     : [...(words[0] || '')].slice(0, 2);
   avatar.textContent = letters.join('').toUpperCase() || 'GC';
+  profileEditor.preview();
 }
 
 /** The ignore list is project-local, so name the repository it will actually modify. */
@@ -1023,6 +1025,7 @@ async function openSettings() {
   $('set-username').value = appCfg.username || '';
   $('set-git-signin').disabled = appCfg.offlineMode === true || !state.repo;
   paintSettingsProfile();
+  profileEditor.open(appCfg.profileStyle);
   paintSettingsProject();
   $('set-notif').checked = appCfg.notifications !== false;
   $('set-avatars').checked = appCfg.avatarsEnabled === true;
@@ -1144,6 +1147,8 @@ async function saveSettings() {
   $('set-cancel').disabled = true;
   try {
     appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
+    if (!modeChanged) await profileEditor.save();
+    else profileEditor.modeChanged();
     if (modeChanged) {
       overviewFreshness++;
       repoModels.clear();
@@ -6614,6 +6619,8 @@ function rememberAvatar(email, uri, repo = state.repo) {
 }
 
 function avatarHTML(author, email) {
+  const customized = profileEditor.avatar(author, email);
+  if (customized) return customized;
   const key = String(email || '').trim().toLowerCase();
   const color = AVATAR_COLORS[hashHue(author || '?') % AVATAR_COLORS.length];
   const at = key ? ` data-av="${esc(key)}"` : '';
@@ -6628,6 +6635,7 @@ function avatarHTML(author, email) {
 
 /** Ask for the ones we have not asked about, then swap them in wherever they are drawn. */
 async function loadAvatars(emails) {
+  profileEditor.load(emails);
   const repo = state.repo;
   const now = Date.now();
   for (const [email, askedAt] of avatarAsked) {
@@ -6646,6 +6654,7 @@ async function loadAvatars(emails) {
     if (!want.includes(email) || !rememberAvatar(email, uri, repo)) continue;
     any = true;
     for (const el of document.querySelectorAll(`.avatar[data-av="${CSS.escape(email)}"]`)) {
+      if (el.classList.contains('profile-avatar')) continue;
       el.classList.add('has-pic');
       el.style.background = '';
       el.innerHTML = `<img src="${esc(uri)}" alt="" />`;
@@ -7609,7 +7618,7 @@ function commitRowEl(c, i, gw) {
   tr.innerHTML =
     `<td class="c-graph">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
     `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${subjHtml}</span></td>` +
-    `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}<span class="an">${authHtml}</span></span></td>` +
+    `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}${profileEditor.nameHTML(c.author, c.email, authHtml)}</span></td>` +
     `<td class="c-sha">${syncDot(c)}${shaHtml}</td>` +
     `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
   // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
@@ -7717,7 +7726,7 @@ async function renderCommitTab(c, files) {
     // identifying rows, then the message. The message last means it can run as long as it
     // likes without pushing anything the reader needs above it off the top.
     `<div class="ci-head">${avatarHTML(det.author || c.author, det.email || c.email)}<div class="ci-who">` +
-      `<div><b>${esc(det.author || c.author)}</b> <span class="muted">${esc(det.email || '')}</span></div>` +
+      `<div><b>${profileEditor.nameHTML(det.author || c.author, det.email || c.email, esc(det.author || c.author))}</b> <span class="muted">${esc(det.email || '')}</span></div>` +
       `<div class="muted ci-when">${esc(when)}</div></div></div>` +
     (det.refs && det.refs.length ? `<div class="ci-row"><span class="ci-k">Refs</span><span class="ci-v">${reflabelHTML(det.refs)}</span></div>` : '') +
     `<div class="ci-row"><span class="ci-k">SHA</span><span class="ci-v mono">${esc(det.sha || c.sha)}</span></div>` +
@@ -9600,11 +9609,19 @@ function teamIntegration() {
 }
 
 const teamMembers = window.createTeamMembers({ invoke, t, confirm: confirmDialog, toast,
+  accountChanged: () => profileEditor.modeChanged(),
   changed: () => {
+    profileEditor.refreshTeam();
     if (state.view !== 'coord') return;
     const c = state.overview?.coordination;
     if (c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
   },
+});
+const profileEditor = window.createProfileEditor({ invoke, t, toast, confirm: confirmDialog,
+  scope: () => ({ repo: state.repo, offline: appCfg.offlineMode === true, style: appCfg.profileStyle, username: appCfg.username }),
+  account: teamMembers.account, verify: teamMembers.verify,
+  saved: style => { appCfg.profileStyle = style; },
+  changed: () => { const c = state.overview?.coordination; if (state.view === 'coord' && c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]); },
 });
 function renderRoster(members, others) {
   const ul = $('roster');
@@ -9645,6 +9662,7 @@ function renderRoster(members, others) {
         : '') +
       `<span class="who">${o.count ? o.count + ' ' + window.i18n.plural(o.count, [t('coord.lockOne'), t('coord.lockFew'), t('coord.lockMany')]) : t('coord.noLocks')}</span>`;
     teamMembers.decorate(li, owner, o.ownerName || shortOwner(owner), o.self, o.count);
+    profileEditor.decorate(li, owner, o.self);
     if (!o.count || o.self) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
@@ -10568,6 +10586,7 @@ function wire() {
   $('integration-select').onchange = (e) => setIntegrationBranch(e.target.value);
   $('btn-unlock-all').onclick = unlockAllMine;
   teamMembers.bind(() => ({ repo: state.repo, offline: appCfg.offlineMode === true }));
+  profileEditor.bind();
   $('btn-commit').onclick = doCommit;
   // Ticking Amend makes an empty stage committable, so the button has to be told.
   $("amend").onchange = () => renderChanges();

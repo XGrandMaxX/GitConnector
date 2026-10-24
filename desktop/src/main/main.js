@@ -598,8 +598,12 @@ app.whenReady().then(() => {
     snapshot: (...args) => LockService.participantSnapshot(...args),
     retire: (...args) => LockService.retireParticipant(...args),
     offline: () => require('./engine').coordinationMode.isOffline(),
+    credential: require('./gitlab-credential').createReader(gitSvc.runGit),
   });
-  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers,
+  const profiles = require('./profile-manager').createManager({ members: gitlabMembers, settings: appSettings,
+    nativeImage: require('electron').nativeImage, config: LockService.getConfig,
+    offline: () => require('./engine').coordinationMode.isOffline() });
+  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers, profiles,
     onAuthenticationVerified: repo => {
       netHealth.delete(repo);
       coordinationRecovery.success(repo);
@@ -678,17 +682,20 @@ app.whenReady().then(() => {
   handleTrusted('app:setSettings', async (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
     // by getPublic, and a bulk patch must not be able to put one back.
-    const { gitlabTokens, gitlabHosts, ...safe } = patch || {};
+    const { gitlabTokens, gitlabHosts, profileStyle, profileStyleSavedAt, profileStyleLocalDirty, profileStyleRemoteVersion, ...safe } = patch || {};
     const wasOffline = appSettings.get().offlineMode === true;
     if (Object.prototype.hasOwnProperty.call(safe, 'offlineMode')) {
       require('./engine').coordinationMode.setOffline(safe.offlineMode);
     }
     appSettings.set(safe);
+    if (Object.prototype.hasOwnProperty.call(safe, 'username')) profiles.clear();
     if (Object.prototype.hasOwnProperty.call(safe, 'username')) {
       const profile = appSettings.get();
       await Promise.allSettled(repoManager.list().map(r => LockService.setProfile(r.path, { displayName: profile.username, installId: profile.installId })));
     }
     if (wasOffline !== (appSettings.get().offlineMode === true)) {
+      gitlabMembers.invalidate();
+      profiles.clear();
       require('./ipc').cancelAuthentication();
       automaticCoordination.pause();
       waitingOnSomething = false;

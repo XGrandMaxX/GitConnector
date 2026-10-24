@@ -64,6 +64,7 @@ function fixture() {
     throw new Error('Unrecognized injected endpoint');
   };
   const manager = createManager({ vault, api, remote: async () => state.remote, offline: () => state.offline,
+    credential: async () => { state.events.push('credential'); if (state.onCredential) await state.onCredential(); return state.credential || TOKEN; },
     now: () => state.time,
     snapshot: async (repo, owner, emptyOnly) => {
       state.events.push('snapshot');
@@ -95,6 +96,30 @@ const base = path.resolve(__dirname, '../../.cache');
 fs.mkdirSync(base, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
 (async () => {
+  await test('existing Git sign-in is reused only through the explicit account action', async () => {
+    const f = fixture(); f.state.vault.token = '';
+    assert.equal((await f.manager.state(REPO)).connected, false);
+    assert(!f.state.events.includes('credential'));
+    const r = await f.manager.reuse(REPO); assert(r.connected); assert.equal(r.user.id,11);
+    assert.equal(f.state.vault.token,''); assert.equal(f.state.vault.credentialSource,true); assert(f.state.events.includes('credential'));
+    assert(!JSON.stringify(r).includes(TOKEN));
+    f.state.credential='fixture-refreshed-credential'; f.state.calls=[];
+    assert((await f.manager.state(REPO)).connected);
+    assert(f.state.calls.every(x=>x.token==='fixture-refreshed-credential'));
+    assert.equal(f.state.vault.token,'');
+  });
+  await test('reuse never persists an insufficient credential or races an offline transition', async () => {
+    const f = fixture(); f.state.vault.token = '';
+    f.state.onApi = async () => { throw new Error('GITLAB_PERMISSION'); };
+    await denied(()=>f.manager.reuse(REPO),'PERMISSION'); assert.equal(f.state.vault.token,'');
+    f.state.onApi = null; f.state.onCredential = async () => { f.state.offline = true; };
+    await denied(()=>f.manager.reuse(REPO),'OFFLINE'); assert.equal(f.state.vault.token,'');
+  });
+  await test('changed remote during helper reuse cannot authorize another project', async () => {
+    const f = fixture(); f.state.vault.token = '';
+    f.state.onCredential = async () => { f.state.remote='https://gitlab.com/other/project'; };
+    await denied(()=>f.manager.reuse(REPO),'CHANGED'); assert.equal(f.state.vault.token,'');
+  });
   await test('supported remote formats pin the exact GitLab host and nested project', () => {
     for (const remote of ['https://gitlab.com/demo-team/demo-project.git', 'git@gitlab.com:demo-team/demo-project.git',
       'ssh://git@gitlab.com/demo-team/demo-project', 'https://gitlab.com/demo-team/subgroup/demo-project']) {
@@ -452,7 +477,7 @@ const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
     await transport(302, RAW, async calls => {
       await denied(() => request('GET', '/user', TOKEN), 'HTTP');
       assert.equal(calls.length, 1); assert.equal(calls[0].hostname, 'gitlab.com'); assert.equal(calls[0].port, 443);
-      assert.equal(calls[0].headers['PRIVATE-TOKEN'], TOKEN); assert.equal(calls[0].path, '/api/v4/user');
+      assert.equal(calls[0].headers.Authorization, 'Bearer ' + TOKEN); assert.equal(calls[0].path, '/api/v4/user');
     });
   });
   await test('HTTP errors never echo server bodies and absent access stays an explicit 404', async () => {

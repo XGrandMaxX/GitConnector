@@ -429,7 +429,7 @@
                 </section>
               </div>
               <div class="roster-block">
-                <div class="rules-head"><h3 data-i18n="coord.teamRoster">Team roster (admin)</h3>
+                <div class="rules-head"><h3 data-i18n="coord.teamRoster">Participants</h3>
                   <button id="team-connect" data-i18n="team.connect">Connect GitLab</button>
                   <button id="team-refresh" data-i18n="team.refresh">Refresh access</button>
                 </div>
@@ -865,6 +865,27 @@
                     <div id="set-profile-avatar" class="settings-avatar" aria-hidden="true">GC</div>
                     <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
                   </div>
+                  <div class="settings-card profile-editor">
+                    <h3 data-i18n="profile.title">Profile appearance</h3>
+                    <div id="profile-preview" class="profile-preview" aria-live="polite"></div>
+                    <div class="profile-controls">
+                      <label><span data-i18n="profile.color">Nickname colour</span><input id="profile-color" type="color" value="#6288db" /></label>
+                      <label><span data-i18n="profile.background">Avatar gradient</span><span><input id="profile-background" type="color" value="#526ce0" /><input id="profile-backgroundEnd" type="color" value="#aa78da" /></span></label>
+                      <label><span data-i18n="profile.frameColor">Frame gradient</span><span><input id="profile-frameColor" type="color" value="#8d90ed" /><input id="profile-frameEnd" type="color" value="#62c9ba" /></span></label>
+                      <label><span data-i18n="profile.frame">Frame</span><select id="profile-frame"><option value="none" data-i18n="profile.frame.none">None</option><option value="solid" data-i18n="profile.frame.solid">Gradient</option><option value="double" data-i18n="profile.frame.double">Double</option><option value="dashed" data-i18n="profile.frame.dashed">Dashed</option><option value="glow" data-i18n="profile.frame.glow">Glow</option></select></label>
+                      <label><span data-i18n="profile.angle">Gradient angle</span><input id="profile-angle" type="range" min="0" max="360" value="135" /></label>
+                      <label><span data-i18n="profile.width">Frame width</span><input id="profile-width" type="range" min="1" max="5" value="2" /></label>
+                      <label><span data-i18n="profile.radius">Rounded corners</span><input id="profile-radius" type="range" min="0" max="50" value="35" /></label>
+                      <label class="profile-pulse-control"><input id="profile-pulse" type="checkbox" disabled /><span data-i18n="profile.pulse">Owner text pulse</span></label>
+                    </div>
+                    <p class="set-hint" data-i18n="profile.ownerOnly">Red nickname shades and text pulse are reserved for the verified project owner.</p>
+                    <label class="profile-image-label"><span data-i18n="profile.image">Avatar image</span><input id="profile-image" type="file" accept="image/png,image/jpeg" /></label>
+                    <p class="set-hint" data-i18n="profile.imageHint">PNG or JPEG, up to 2 MB and 2048 × 2048. Metadata is removed before saving.</p>
+                    <div class="profile-actions"><button id="profile-remove-image" type="button" data-i18n="profile.removeImage">Remove image</button><button id="profile-reset" type="button" data-i18n="profile.reset">Reset appearance</button></div>
+                    <p id="profile-status" class="set-hint" role="status"></p>
+                    <div class="profile-actions"><button id="profile-verify" type="button" data-i18n="profile.verify">Confirm GitLab account</button><button id="profile-publish" type="button" class="primary" data-i18n="profile.publish">Share appearance with team</button></div>
+                    <p class="set-hint" data-i18n="profile.sharingHint">Appearance is stored in a separate project Snippet. Commits and Git authorship are never rewritten. Unmatched authors keep their original appearance.</p>
+                  </div>
                   <div class="settings-card">
                     <div class="set-row">
                       <label data-i18n="auth.settingsTitle">Git access for coordination</label>
@@ -1186,6 +1207,8 @@
     <script src="index-progress.js"></script>
     <script src="push-diagnostics.js"></script>
     <script src="team-members.js"></script>
+    <script src="profile-style.js"></script>
+    <script src="profile-editor.js"></script>
     <script src="auth-prompt.js"></script>
     <script src="app.js"></script>
   </body>

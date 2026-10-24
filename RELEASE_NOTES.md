@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.0
+
+<!-- short
+- Custom avatars, gradient frames and nickname colours in commit history and Coordination.
+- Verified owner styling and one-time reuse of the existing GitLab account.
+-->
+<!-- short-ru
+- Свои аватары, градиентные рамки и цвет ника в коммитах и координации.
+- Оформление владельца с проверкой прав и однократное подтверждение входа GitLab.
+-->
+<!-- ru
+- **Свой профиль.** Картинка аватара, градиенты, форма и толщина рамки, скругление и цвет ника видны в истории и деталях коммитов. Исходное авторство Git остаётся неизменным.
+- **Оформление команды.** Профиль можно отправить в отдельный приватный Snippet проекта. Изменения читаются другими обновлёнными клиентами, не добавляя файлов в рабочую копию. Для сопоставления используются хеши подтверждённых email; картинки очищаются от метаданных и уменьшаются перед отправкой.
+- **Подтверждённый владелец.** Красные оттенки ника и пульсация доступны только владельцу проекта, чьи права проверены через GitLab API. В координации заголовок сокращён до «Участники», а возле владельца отображается подпись цветом ника.
+- **Понятный вход.** Существующую авторизацию Git можно использовать после однократного подтверждения. Токены не попадают в окно интерфейса и не копируются из Git-хранилища в настройки. Если прав API не хватает, показывается явный запрос API-авторизации.
+- ⚡ **Спокойная история.** Анимация работает только для видимых элементов, останавливается в скрытом окне и учитывает системное уменьшение движения. История по-прежнему отрисовывает только нужные строки, а повторные запросы профилей объединяются и кешируются.
+-->
+
+- **Your own profile.** Choose an avatar image, gradients, frame shape and width, rounded corners and a nickname colour for commit history and details. Original Git authorship is preserved.
+- **Team appearance.** Share appearance through a separate private project Snippet. Other updated clients read it without adding working-copy files. Matching uses confirmed-email hashes; images are resized and stripped of metadata before upload.
+- **Verified owner.** Red nickname shades and text pulse require project ownership verified through the GitLab API. Coordination now says “Participants” and labels the owner in their nickname colour.
+- **Clear account verification.** Reuse the existing Git sign-in after one confirmation. Credentials never reach the interface or get copied from Git storage into settings. Insufficient API permissions produce an explicit API sign-in prompt.
+- ⚡ **Quiet history.** Animations run only on visible elements, pause in hidden windows and respect reduced motion. History still renders only necessary rows; duplicate profile reads are coalesced and cached.
+
 ## 0.40.0
 
 <!-- major -->

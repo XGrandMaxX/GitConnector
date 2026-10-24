@@ -9,6 +9,8 @@
   --ui-scale: 1;
   --zoom-inverse: 1;
   --shell-scale: 1;
+  --profile-width: 2px; --profile-radius: 35%; --profile-angle: 135deg;
+  --profile-f: #8d90ed; --profile-g: #62c9ba; --profile-a: #526ce0; --profile-b: #aa78da;
   --recent-fresh: #6cceef; --recent-recent: #bc9af4; --recent-fading: #a5afbc;
   --recent-clock-animation: recent-clock-tick;
   --panel-2: #232830;
@@ -71,6 +73,7 @@
 
 /* ===== Light theme ===== */
 :root[data-theme="light"] {
+  --profile-f: #8d90ed; --profile-g: #62c9ba; --profile-a: #526ce0; --profile-b: #aa78da;
   --recent-fresh: #056580; --recent-recent: #6738a8; --recent-fading: #687382;
   --panel-2: #f6f7f9;
  --unsynced-bg: #eaeaee;
@@ -124,6 +127,7 @@
 
 /* Rose is a complete light palette, not a colour filter over the dark theme. */
 :root[data-theme="pink"] {
+  --profile-f: #8d90ed; --profile-g: #62c9ba; --profile-a: #526ce0; --profile-b: #aa78da;
   --bg: #faedf3; --panel: #fff9fc; --panel-2: #fceff5; --sidebar: #f8e6ef; --tabbar: #f3d8e5;
   --hover: #f2dce8; --sel: #efd1e2; --sel-strong: #e6b9d1; --line: #dec1d0; --line-2: #bb899f;
   --text: #442336; --text-dim: #684555; --text-faint: #755466;
@@ -698,6 +702,43 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 /* A real picture replaces the initial in the same circle, so nothing shifts when it lands. */
 .avatar.has-pic { background: none !important; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar.profile-avatar {
+  display: inline-flex; padding: var(--profile-width); box-sizing: border-box; flex-shrink: 0;
+  border: 0; border-radius: var(--profile-radius); overflow: visible;
+  background: linear-gradient(var(--profile-angle),var(--profile-f),var(--profile-g));
+}
+.profile-avatar-face {
+  width: 100%; height: 100%; min-width: 0; display: flex; align-items: center; justify-content: center;
+  overflow: hidden; border-radius: inherit; color: white; text-shadow: 0 1px 2px #182139;
+  background: linear-gradient(var(--profile-angle),var(--profile-a),var(--profile-b));
+}
+.profile-avatar.frame-none { padding: 0; }
+.profile-avatar.frame-double { outline: 1px solid var(--profile-f); outline-offset: 2px; }
+.profile-avatar.frame-dashed { background: none; border: var(--profile-width) dashed var(--profile-f); padding: 0; }
+.profile-avatar.frame-glow { box-shadow: 0 0 5px var(--profile-f); }
+.profile-owner-label { color: inherit; font-weight: 600; font-size: .92em; white-space: nowrap; }
+.profile-pulse { animation: profile-text-pulse 2.8s ease-in-out infinite; animation-play-state: paused; }
+.profile-pulse.profile-in-view { animation-play-state: running; }
+.profile-motion-paused .profile-pulse { animation-play-state: paused; }
+@keyframes profile-text-pulse { 0%,100% { text-shadow: 0 0 0 transparent; } 50% { text-shadow: 0 0 5px currentColor; } }
+@media (prefers-reduced-motion: reduce) { .profile-pulse { animation: none !important; } }
+.profile-preview { display: flex; align-items: center; gap: 16px; min-height: 82px; padding: 16px; margin-bottom: 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+.profile-preview .avatar { width: 52px; height: 52px; font-size: 16px; }
+.profile-preview-name { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.profile-controls { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 20px; }
+.profile-controls label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; min-width: 0; }
+.profile-controls input[type="color"] { width: 30px; height: 28px; padding: 2px; cursor: pointer; }
+.profile-controls input[type="range"] { width: min(120px,45%); }
+.profile-controls select { max-width: 55%; }
+.profile-controls .profile-pulse-control { justify-content: flex-start; }
+.profile-image-label { display: flex; gap: 14px; align-items: center; margin-top: 16px; font-size: 12px; flex-wrap: wrap; }
+.profile-image-label input { max-width: 100%; }
+.profile-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.settings-avatar:has(.profile-avatar) { background: none; padding: 0; }
+.settings-avatar > .profile-avatar { width: 44px; height: 44px; font-size: 14px; }
+#roster .lp:has(.profile-avatar) { display: grid; grid-template-columns: 28px minmax(0,1fr); column-gap: 7px; }
+#roster .lp > .profile-avatar { width: 24px; height: 24px; grid-row: span 2; }
+@media (max-width: 700px) { .profile-controls { grid-template-columns: minmax(0,1fr); } }
 .commit-table .c-author .an { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
 .commit-table .col-sha { width: 100px; }
 .commit-table .c-sha { color: var(--text-faint); font-family: var(--mono); }

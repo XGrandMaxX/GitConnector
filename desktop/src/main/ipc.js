@@ -129,14 +129,14 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, onAuthenticationVerified = () => {} }) {
+function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, profiles, onAuthenticationVerified = () => {} }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {
       const started = Date.now();
       let observed = null;
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
-        if (/^(?:repo|git|hidden|hooks|lock|team):/.test(channel) ||
+        if (/^(?:repo|git|hidden|hooks|lock|team|profile):/.test(channel) ||
             (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
           const saved = registeredRepo(repoManager, payload && payload.repo);
           if (!saved) throw new Error('IPC request rejected: repository is not saved in GitConnector');
@@ -798,12 +798,19 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   if (gitlabMembers) {
     handle('team:gitlabState', ({ repo }) => gitlabMembers.state(repo));
     handle('team:gitlabConnect', ({ repo, token }) => gitlabMembers.connect(repo, token));
+    handle('team:gitlabReuse', ({ repo }) => gitlabMembers.reuse(repo));
     handle('team:gitlabDisconnect', () => gitlabMembers.disconnect());
     handleCoordinationMut('team:gitlabLink', ({ repo, owner, userId }) => gitlabMembers.link(repo, owner, userId));
     handleCoordinationMut('team:gitlabPrepare', ({ repo, owner, userId, emptyOnly }) => gitlabMembers.prepare(repo, owner, userId, emptyOnly === true));
     handle('team:gitlabConfirm', ({ repo, challenge }) => gitlabMembers.confirm(repo, challenge));
     handleCoordinationMut('team:gitlabRemove', ({ repo, challenge }) => gitlabMembers.execute(repo, challenge));
     handleCoordinationMut('team:gitlabRetry', ({ repo }) => gitlabMembers.retryCleanup(repo));
+  }
+  if (profiles) {
+    handle('profile:state', ({ repo, force }) => profiles.state(repo, force === true));
+    handleCoordinationMut('profile:save', ({ repo, style, publish }) => profiles.save(repo, style, publish === true));
+    handle('profile:resolve', ({ repo, emails }) => profiles.resolve(repo, emails));
+    handle('profile:image', ({ image }) => require('./profile-images').normalizeImage(image, require('electron').nativeImage));
   }
   handle('lock:summary', ({ repo }) => LockService.summary(repo));
   handle('lock:map', ({ repo }) => LockService.lockMap(repo));

@@ -34,6 +34,7 @@ const statusUxFixture = require('./renderer-status-ux-fixture');
 const appearanceFixture = require('./renderer-appearance-fixture');
 const teamFixture = require('./renderer-team-fixture');
 const deliveryFixture = require('./renderer-delivery-fixture');
+const profileFixture = require('./renderer-profile-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -263,6 +264,7 @@ const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8
 contextBridge.exposeInMainWorld('probe', {
   windowControlCalls: () => windowControlCalls.slice(),
   resetWindowControlCalls: () => { windowControlCalls.length = 0; },
+  setProfileReply: (state, resolved) => { CANNED['profile:state'] = state; CANNED['profile:resolve'] = resolved; CANNED['team:gitlabState'] = state; },
   setModelReadFailure: (failure, channel = 'git:status') => { modelReadFailure = failure; modelReadFailureChannel = channel; },
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
@@ -2324,10 +2326,10 @@ const DRIVE = `(() => {
   out.settingsGeneralActive = !!document.querySelector('.settings-nav-item[data-settings-page="general"].active');
   showSettingsPage('profile');
   out.settingsProfileVisible = !document.querySelector('[data-settings-panel="profile"]').classList.contains('hidden');
-  out.settingsProfileIsLocal = /local team profile|локальн/.test(
+  out.settingsProfileHasAccountExplanation = /account verification|Проверка аккаунта/.test(
     document.querySelector('[data-i18n="settings.identityDesc"]').textContent || '');
   var profileName = document.getElementById('set-username');
-  profileName.value = 'Maxim Developer';
+  profileName.value = 'Demo Developer';
   profileName.dispatchEvent(new Event('input', { bubbles: true }));
   out.settingsProfileInitials = document.getElementById('set-profile-avatar').textContent;
   out.settingsNoProjectNamed = (document.getElementById('settings-project-name').textContent || '').trim();
@@ -2646,6 +2648,16 @@ app.whenReady().then(async () => {
     await appearanceFixture.run(check,w,executeRenderer);
     console.log('APPEARANCE: '+PASS+' passed, '+FAIL+' failed');
     w.destroy();app.exit(FAIL?1:0);return;
+  }
+  if (process.env.GC_RENDERER_PROFILE_ONLY === '1') {
+    profileFixture.verifyImage(check, require('electron').nativeImage);
+    profileFixture.verify(check, await executeRenderer(profileFixture.drive));
+    if (process.env.GC_RENDERER_PROFILE_CAPTURE === '1') {
+      const shot = await w.webContents.capturePage();
+      fs.writeFileSync(path.join(DESKTOP,'../.cache/profile-preview.png'),shot.toPNG());
+    }
+    console.log('PROFILE UX: '+PASS+' passed, '+FAIL+' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
   }
 
   if (process.env.GC_RENDERER_DELIVERY_ONLY === '1') {
@@ -3091,9 +3103,9 @@ app.whenReady().then(async () => {
   check('Settings is organised into six navigable sections',
     out.settingsSectionCount === 6 && out.settingsGeneralActive === true && out.settingsProfileVisible === true,
     JSON.stringify({ sections: out.settingsSectionCount, general: out.settingsGeneralActive, profile: out.settingsProfileVisible }));
-  check('the profile is explicitly local and previews the entered initials',
-    out.settingsProfileIsLocal === true && out.settingsProfileInitials === 'MD',
-    JSON.stringify({ local: out.settingsProfileIsLocal, initials: out.settingsProfileInitials }));
+  check('the profile separates GitLab account verification and previews the entered initials',
+    out.settingsProfileHasAccountExplanation === true && out.settingsProfileInitials === 'DD',
+    JSON.stringify({ accountExplanation: out.settingsProfileHasAccountExplanation, initials: out.settingsProfileInitials }));
   check('project settings name the repository their rules will modify',
     out.settingsProjectRepo
       ? !!out.settingsNoProjectNamed && out.settingsProjectTitle === out.settingsProjectRepo
@@ -3572,6 +3584,8 @@ app.whenReady().then(async () => {
   const scroll = await executeRenderer(scrollFixture.drive);
   scrollFixture.verify(check, scroll);
   await toastFixture.run(check, w, executeRenderer);
+  profileFixture.verifyImage(check, require('electron').nativeImage);
+  profileFixture.verify(check, await executeRenderer(profileFixture.drive));
   // [stall] is the app correctly reporting a long task - and in here the long task is this
   // test: the whole driver arrives as one synchronous burst of work through
   // executeJavaScript, which is not something anybody does by hand. Real stalls are what the

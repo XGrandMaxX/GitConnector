@@ -22,6 +22,7 @@ function defaults() {
   return {
     theme: 'dark',
     username: '',
+    profileStyle: require('../renderer/profile-style').defaults(),
     notifications: true,
     // Default online; pausing coordination never disables manual repository Git.
     offlineMode: false,
@@ -76,11 +77,19 @@ function defaults() {
 }
 
 function save() {
+  let temporary, fd;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(cache, null, 2));
+    temporary = file + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+    fd = fs.openSync(temporary, 'wx', 0o600);
+    fs.writeFileSync(fd, JSON.stringify(cache, null, 2)); fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = undefined; fs.renameSync(temporary, file); return true;
   } catch {
     /* best effort */
+    return false;
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+    if (temporary) { try { fs.unlinkSync(temporary); } catch {} }
   }
 }
 
@@ -109,14 +118,15 @@ function normalize() {
   cache.recentFilter=appearance.recentFilter(cache.recentFilter);
 }
 
-function set(patch) {
-  cache = { ...get(), ...(patch || {}) };
+function set(patch, { strict = false } = {}) {
+  const previous = get();
+  cache = { ...previous, ...(patch || {}) };
   cache.offlineMode = cache.offlineMode === true;
   // Clamped here as well as in the renderer, because this value is persisted and read
   // back at startup: a bad one written by an older build, a hand edit, or a future caller
   // would otherwise leave a window whose text is too small to reach this setting again.
   normalize();
-  save();
+  if (!save() && strict) { cache = previous; throw new Error('PROFILE_SAVE'); }
   return cache;
 }
 

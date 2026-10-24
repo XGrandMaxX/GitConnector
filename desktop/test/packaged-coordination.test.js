@@ -27,11 +27,17 @@ async function main(){try{
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src/main',file)))throw Error('Packaged membership/safety module differs from staging');
    fs.writeFileSync(path.join(extracted,file),bytes);
   }
-  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted};
-  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:240000,encoding:'utf8',maxBuffer:32000});
+  for(const relative of ['main/profile-manager.js','main/profile-images.js','main/gitlab-credential.js','renderer/profile-style.js']){
+   const bytes=await asar.extractFile(path.join(resources,'app.asar'),path.join('src',relative));
+   if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src',relative)))throw Error('Packaged profile module differs from staging');
+   const target=path.join(extracted,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);
+  }
+  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted,GC_TEST_PROFILE_ROOT:extracted};
+  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:240000,encoding:'utf8',maxBuffer:32000});
   console.log((proof.stdout||'').slice(-12000));
-  if(proof.status!==0||!/4\/4 passed/.test(proof.stdout))throw Error('Packaged membership/crash safety qualification failed');
+  if(proof.status!==0||!/5\/5 passed/.test(proof.stdout))throw Error('Packaged membership/profile/crash safety qualification failed');
   console.log('PACKAGED MEMBERSHIP SAFETY: encrypted credentials, double confirmation, local peers and crash recovery passed');
+  console.log('PACKAGED PROFILE: image bounds, authenticated roles, publication readback and cache safety passed');
  }finally{
   if(path.dirname(extracted)!==scratch||fs.lstatSync(extracted).isSymbolicLink())throw Error('Unsafe packaged fixture cleanup');
   fs.rmSync(extracted,{recursive:true,force:true,maxRetries:8,retryDelay:200});

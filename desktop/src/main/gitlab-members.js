@@ -28,8 +28,10 @@ function createRemoteResolver({ getConfig, runGit }) {
     return from[0];
   };
 }
-function request(method, endpoint, token) {
+function request(method, endpoint, token, body, raw = false) {
   if (!/^\/(?:user|projects(?:\/|\?))/.test(endpoint) || /[\r\n#]/.test(endpoint)) fail('REQUEST');
+  const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+  if (payload && payload.length > 512000) fail('REQUEST');
   return new Promise((resolve, reject) => {
     let done = false;
     const finish = (error, value) => {
@@ -38,7 +40,8 @@ function request(method, endpoint, token) {
       error ? reject(new Error('GITLAB_' + error)) : resolve(value);
     };
     const req = https.request({ hostname: 'gitlab.com', port: 443, path: '/api/v4' + endpoint,
-      method, agent: false, headers: { 'PRIVATE-TOKEN': token, Accept: 'application/json' } }, res => {
+      method, agent: false, headers: { Authorization: 'Bearer ' + token, Accept: 'application/json',
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {}) } }, res => {
       let bytes = 0; const chunks = [];
       res.on('data', chunk => {
         bytes += chunk.length;
@@ -51,15 +54,15 @@ function request(method, endpoint, token) {
         if (res.statusCode === 404) return finish(null, { status: 404, data: null });
         if (res.statusCode === 401) return finish('AUTH');
         if (res.statusCode === 403) return finish('PERMISSION');
-        if (![200, 204].includes(res.statusCode)) return finish('HTTP');
+        if (![200, 201, 204].includes(res.statusCode)) return finish('HTTP');
         try { finish(null, { status: res.statusCode,
-          data: res.statusCode === 204 ? null : JSON.parse(Buffer.concat(chunks).toString('utf8')) }); }
+          data: res.statusCode === 204 ? null : raw ? Buffer.concat(chunks).toString('utf8') : JSON.parse(Buffer.concat(chunks).toString('utf8')) }); }
         catch { finish('RESPONSE'); }
       });
     });
     const timer = setTimeout(() => { finish('TIMEOUT'); req.destroy(); }, 15000);
     req.on('error', () => finish('NETWORK'));
-    req.end();
+    req.end(payload);
   });
 }
 
@@ -99,14 +102,14 @@ function createVault(directory, safeStorage) {
   };
 }
 
-function createManager({ vault, remote, snapshot, retire, offline, api = request, now = Date.now }) {
+function createManager({ vault, remote, snapshot, retire, offline, credential, api = request, now = Date.now }) {
   const challenges = new Map();
   let authRevision = 0;
   const guard = () => { if (offline()) { challenges.clear(); fail('OFFLINE'); } };
-  const call = async (method, endpoint, token) => {
+  const call = async (method, endpoint, token, body, raw) => {
     guard(); const revision = authRevision;
     let r;
-    try { r = await api(method, endpoint, token); }
+    try { r = await api(method, endpoint, token, body, raw); }
     catch (e) {
       // Test adapters and future transports must not expose arbitrary response bodies.
       if (/^GITLAB_[A-Z_]+$/.test(e?.message || '')) throw e;
@@ -117,8 +120,18 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
   async function context(repo, supplied) {
     guard();
     const revision = authRevision, location = projectPath(await remote(repo));
-    const token = supplied || vault.get().token;
+    const stored = vault.get();
+    let token = supplied || stored.token;
+    // One-time reuse consent stores a reference to Git's credential helper, not a
+    // duplicate OAuth access token which would expire independently of that helper.
+    if (!supplied && stored.credentialSource === true) {
+      if (typeof credential !== 'function') fail('CREDENTIAL');
+      try { token = await credential(repo, location); } catch { fail('CREDENTIAL'); }
+      guard();
+      if (revision !== authRevision || projectPath(await remote(repo)) !== location) fail('CHANGED');
+    }
     if (!token) fail('CONNECT');
+    if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('TOKEN');
     const user = (await call('GET', '/user', token)).data;
     const project = (await call('GET', '/projects/' + encodeURIComponent(location), token)).data;
     if (!id(user?.id) || !/^[\w.-]{1,255}$/.test(user.username || '') || !id(project?.id) || project.path_with_namespace !== location) fail('RESPONSE');
@@ -127,7 +140,9 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
       (project.namespace?.kind === 'group' && role?.id === user.id && role.access_level === 50);
     if (revision !== authRevision) fail('CHANGED');
     return { token, location, authRevision: revision, user: { id: user.id, username: user.username },
-      project: { id: project.id, label: location, visibility: project.visibility }, owner };
+      project: { id: project.id, label: location, visibility: project.visibility }, owner,
+      accessLevel: role?.id === user.id && level(role.access_level) ? role.access_level : 0,
+      ownerId: id(project.owner?.id) ? project.owner.id : null };
   }
   async function ownerContext(repo) {
     const c = await context(repo);
@@ -165,16 +180,39 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
   }
   function publicPlan(c, target) { return { project: c.project, user: target, publicReadRemains: c.project.visibility === 'public' }; }
   return {
+    revision: () => authRevision,
+    invalidate() { authRevision++; challenges.clear(); },
+    async withAccount(repo, work) {
+      const c = await context(repo); await sameRemote(repo, c);
+      const result = await work({ ...c, call: async (method, endpoint, body, raw) => {
+        if (method !== 'GET') await sameRemote(repo, c);
+        return call(method, endpoint, c.token, body, raw);
+      } });
+      guard(); await sameRemote(repo, c); return result;
+    },
+    async reuse(repo) {
+      guard();
+      if (typeof credential !== 'function') fail('CREDENTIAL');
+      const revision = authRevision, location = projectPath(await remote(repo));
+      let token;
+      try { token = await credential(repo, location); } catch { fail('CREDENTIAL'); }
+      guard();
+      if (authRevision !== revision || projectPath(await remote(repo)) !== location) fail('CHANGED');
+      if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('CREDENTIAL');
+      const c = await context(repo, token); await sameRemote(repo, c);
+      vault.set({ ...vault.get(), token: '', credentialSource: true }); authRevision++; challenges.clear();
+      return { connected: true, user: c.user };
+    },
     async connect(repo, token) {
       if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('TOKEN');
       const c = await context(repo, token); await sameRemote(repo, c);
-      vault.set({ ...vault.get(), token }); authRevision++; challenges.clear();
+      vault.set({ ...vault.get(), token, credentialSource: false }); authRevision++; challenges.clear();
       return { connected: true, user: c.user };
     },
-    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', links: {} }); authRevision++; challenges.clear(); return { connected: false }; },
+    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', credentialSource: false, links: {} }); authRevision++; challenges.clear(); return { connected: false }; },
     async state(repo) {
       guard(); projectPath(await remote(repo));
-      if (!vault.get().token) return { connected: false };
+      if (!vault.get().token && vault.get().credentialSource !== true) return { connected: false };
       const c = await context(repo); const members = [];
       if (c.owner) {
         for (let page = 1; page <= 20; page++) {
@@ -190,7 +228,8 @@ function createManager({ vault, remote, snapshot, retire, offline, api = request
       const byId = new Map(members.map(m => [m.id, m]));
       const links = Object.fromEntries(Object.entries(v.links[String(c.project.id)] || {})
         .filter(([, linked]) => byId.has(linked.id)).map(([owner, linked]) => [owner, byId.get(linked.id)]));
-      return { connected: true, user: c.user, project: c.project, canManage: c.owner, members,
+      return { connected: true, user: c.user, project: c.project, canManage: c.owner, isOwner: c.owner,
+        accessLevel: c.accessLevel, ownerId: c.ownerId, members,
         links, cleanupPending: !!v.pending[String(c.project.id)] };
     },
     async link(repo, owner, userId) {

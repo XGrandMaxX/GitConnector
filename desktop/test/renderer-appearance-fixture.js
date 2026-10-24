@@ -10,7 +10,9 @@ const drive=String.raw`(async()=>{
     const stamps={'a/older.cs':base-900000,'z/newest.cs':base,'b/middle.cs':base-70000,'copied.txt':base-10000};
     invoke=async(channel,payload)=>{
       if(channel==='repo:fileTimes'){reads++;return{files:payload.paths.map(path=>({path,modifiedMs:path==='copied.txt'?base-900000:stamps[path],createdMs:path==='copied.txt'?base-10000:0}))};}
-      if(channel==='app:setSettings'){patch=payload;return{...appCfg,...payload};}
+      // Match the real settings store: unrelated layout patches do not erase the
+      // previously persisted sort preference during a compositor frame.
+      if(channel==='app:setSettings'){patch={...patch,...payload};return{...appCfg,...payload};}
       return saved.invoke(channel,payload);
     };
     renderChanges();await tick();out.offHasNoReads=reads===0&&document.querySelectorAll('.recent-badge').length===0&&$('change-sort').classList.contains('hidden');
