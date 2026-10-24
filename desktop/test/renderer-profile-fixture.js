@@ -1,10 +1,14 @@
 'use strict';
 const drive = String.raw`(async () => {
   const out = {}, tick = () => new Promise(r => setTimeout(r,50));
+  // IntersectionObserver runs after a compositor frame, not after a fixed 50 ms.
+  // Loaded/hidden Windows builders can deliver that frame considerably later.
+  const until = async predicate => { const end=performance.now()+2500; while(!predicate()&&performance.now()<end)await tick();return predicate(); };
   const style = {...ProfileStyle.defaults(),color:'#db1744',pulse:true,frame:'double'};
   const profile = {name:'DemoDisplay',user:{id:10,username:'demo-owner'},isOwner:true,installationId:'abcdef12',style};
+  const peer = {name:'DemoPeer',user:{id:20,username:'demo-peer'},isOwner:false,role:'maintainer',installationId:'abcdef34',style:ProfileStyle.defaults()};
   const resolved = {authors:{'author@example.test':'10'},profiles:{'10':profile}};
-  const account = {connected:true,isOwner:true,canManage:true,role:'owner',accessLevel:50,user:profile.user,profiles:[profile],members:[],links:{},style};
+  const account = {connected:true,isOwner:true,canManage:true,role:'owner',accessLevel:50,user:profile.user,profiles:[profile,peer],members:[],links:{},style};
   state.repo='D:/Projects/DemoGame'; appCfg={...appCfg,username:'DemoDisplay',offlineMode:false,profileStyle:style};
   probe.setProfileReply(account,resolved);
   await teamMembers.refresh(state.repo,false,true);
@@ -12,8 +16,9 @@ const drive = String.raw`(async () => {
   out.editorVisible=!$('settings-modal').classList.contains('hidden')&&$('profile-preview').textContent.includes('DemoDisplay');
   out.ownerControls=!$('profile-pulse').disabled&&$('profile-pulse').checked;
   out.previewFrame=!!document.querySelector('#profile-preview .frame-double');
-  const preview=$('profile-preview');preview.scrollIntoView({block:'center'});await tick();
-  out.visiblePulse=preview.querySelector('.profile-pulse').classList.contains('profile-in-view');
+  const preview=$('profile-preview');preview.scrollIntoView({block:'center'});
+  out.visiblePulse=await until(()=>preview.querySelector('.profile-pulse').classList.contains('profile-in-view'));
+  if(!out.visiblePulse)console.log('PROFILE_VISIBILITY_DIAGNOSTIC '+JSON.stringify({rect:preview.getBoundingClientRect().toJSON(),viewport:[innerWidth,innerHeight],hidden:document.hidden,panelHidden:document.querySelector('[data-settings-panel="profile"]').classList.contains('hidden')}));
   out.noUnsafeImage=![...preview.querySelectorAll('img')].some(x=>!x.src.startsWith('data:image/png;base64,'));
   out.themeLayout=true;
   for(const theme of ['dark','light','pink'])for(const scale of [100,200]) {
@@ -31,7 +36,7 @@ const drive = String.raw`(async () => {
   $('view-history').classList.remove('hidden');renderCommitRows(true);
   await profileEditor.load(['author@example.test']);await tick();
   const rows=[...$('commit-rows').querySelectorAll('tr:not(.vspace)')];
-  out.hiddenPreviewPaused=!preview.querySelector('.profile-pulse').classList.contains('profile-in-view');
+  out.hiddenPreviewPaused=await until(()=>!preview.querySelector('.profile-pulse').classList.contains('profile-in-view'));
   out.historyVirtualized=rows.length>0&&rows.length<150;
   out.allVisibleAuthors=rows.length>0&&rows.every(x=>x.querySelector('.profile-author')?.textContent==='DemoDisplay'&&x.querySelector('.frame-double'));
   out.originalAuthorPreserved=rows.every(x=>x.querySelector('.profile-author')?.dataset.originalAuthor==='Original Git author');
@@ -42,6 +47,9 @@ const drive = String.raw`(async () => {
   const li=document.createElement('li');li.innerHTML='<span class="lp"><span class="lock-name">DemoDisplay</span></span>';
   teamMembers.decorate(li,'Demo#abcdef12','DemoDisplay',true,0);profileEditor.decorate(li,'Demo#abcdef12',true);
   out.ownerLabel=li.textContent.includes('('+t('profile.owner')+')')&&!!li.querySelector('.profile-owner-label')&&li.querySelector('.profile-owner-label').style.color==='';
+  const peerRow=document.createElement('li');peerRow.innerHTML='<span class="lp"><span class="lock-name">DemoPeer</span></span>';
+  profileEditor.decorate(peerRow,'DemoPeer#abcdef34',false);
+  out.verifiedPeerRole=peerRow.querySelector('.profile-role-label')?.textContent===' ('+t('profile.role.maintainer')+')';
   out.noAdminHeading=t('coord.teamRoster')==='Participants';
   appCfg.offlineMode=true;profileEditor.modeChanged();await tick();
   out.offlineClearsCosmetics=$('commit-rows').querySelectorAll('.profile-avatar,.profile-custom-name,.profile-pulse').length===0;

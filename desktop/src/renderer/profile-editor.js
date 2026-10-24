@@ -145,6 +145,10 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
     if (!self && p.isOwner && !name.querySelector('.profile-owner-label')) {
       const badge = document.createElement('span'); badge.className = 'profile-owner-label'; badge.textContent = ' (' + t('profile.owner') + ')'; name.appendChild(badge);
     }
+    if (!p.isOwner && ['maintainer', 'developer', 'reporter', 'planner', 'guest'].includes(p.role)) {
+      const badge = document.createElement('span'); badge.className = 'profile-owner-label profile-role-label';
+      badge.textContent = ' (' + t('profile.role.' + p.role) + ')'; name.appendChild(badge);
+    }
     motion();
   }
   async function refreshTeam() {
