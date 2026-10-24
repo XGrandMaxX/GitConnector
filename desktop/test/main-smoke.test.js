@@ -271,6 +271,16 @@ Module._load = originalLoad;
   const profileSave = await invoke('lock:profile', { repo, displayName: 'Untrusted renderer label', installId: 'ffffffff' });
   const profileConfig = JSON.parse(fs.readFileSync(path.join(configDir, 'config.json'), 'utf8'));
   check(profileSave.ok && profileSave.data.ok && profileConfig.owner === 'fixture' && profileConfig.identityOwner === 'fixture' && profileConfig.displayName === 'Demo profile', 'real sandboxed profile IPC keeps ownership and uses trusted app settings while offline');
+  const profileService = require(path.join(path.dirname(mainFile), 'lock-service')).LockService;
+  const previousSetProfile = profileService.setProfile; let identityWrites = 0;
+  profileService.setProfile = async () => { identityWrites++; return { ok: true }; };
+  try {
+    const unchanged = await invoke('app:setSettings', { username: 'Demo profile' });
+    check(unchanged.ok && identityWrites === 0, 'Unchanged names must not update profiles in every repository');
+    const renamed = await invoke('app:setSettings', { username: 'Demo updated profile' });
+    check(renamed.ok && identityWrites > 0, 'Changed names must still update coordination profiles');
+  } finally { profileService.setProfile = previousSetProfile; }
+  await invoke('app:setSettings', { username: 'Demo profile' });
   const offlineUi = await evaluate(`(async () => {
     await loadAppSettings(); state.repo = ${JSON.stringify(repo)};
     await openSettings();

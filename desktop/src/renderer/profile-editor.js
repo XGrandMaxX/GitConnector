@@ -4,7 +4,8 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   const $ = id => document.getElementById(id), P = window.ProfileStyle;
   const esc = value => String(value || '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   let draft = P.defaults(), initial = '', repo = '', authority = false, generation = 0, touched = false, teamAt = 0;
-  let sharingSupported = true, publishing = false;
+  let sharingSupported = true, publishing = false, saving = false, verifiedAccount = null, draftRevision = 0;
+  const edited = () => { touched = true; draftRevision++; };
   const authors = new Map(), asked = new Map(), inflight = new Set();
   let teamProfiles = [];
   const observed = new Set();
@@ -26,7 +27,7 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   window.addEventListener('pagehide', () => { disposed = true; observer.disconnect(); observed.clear(); }, { once: true });
   const current = () => {
     const s = scope();
-    if (repo !== s.repo) { repo = s.repo; generation++; authors.clear(); asked.clear(); teamProfiles = []; authority = false; teamAt = 0; }
+    if (repo !== s.repo) { repo = s.repo; generation++; authors.clear(); asked.clear(); teamProfiles = []; authority = false; teamAt = 0; verifiedAccount = null; }
     return s;
   };
   const bg = () => getComputedStyle(document.documentElement).getPropertyValue('--panel').trim() || '#1e222a';
@@ -97,29 +98,42 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   function fill() {
     for (const field of ['color', 'background', 'backgroundEnd', 'frameColor', 'frameEnd', 'frame', 'angle', 'width', 'radius']) $('profile-' + field).value = draft[field];
     $('profile-pulse').checked = authority && draft.pulse; $('profile-pulse').disabled = !authority;
-    $('profile-owner-hint').textContent = t(authority ? 'profile.ownerUnlocked' : account()?.connected ? 'profile.notOwner' : 'profile.confirmOwner');
-    $('profile-publish').disabled = publishing || !sharingSupported || !scope().repo || scope().offline;
+    $('profile-owner-hint').textContent = t(authority ? 'profile.ownerUnlocked' : verifiedAccount?.connected ? 'profile.notOwner' : 'profile.confirmOwner');
+    $('profile-publish').disabled = publishing || saving || !sharingSupported || !scope().repo || scope().offline;
+    accountStatus();
     preview();
+  }
+  function accountStatus() {
+    const connected = verifiedAccount?.connected === true && verifiedAccount.repo === scope().repo && !!scope().repo && !scope().offline;
+    const key = connected ? 'profile.reauthenticate' : 'profile.verify';
+    $('profile-verify').dataset.i18n = key;
+    $('profile-verify').textContent = t(key);
+    $('profile-account-badge').classList.toggle('hidden', !connected);
+    $('profile-status').classList.toggle('verified', connected);
   }
   async function open(style, useSaved = true) {
     const s = current(), id = ++generation;
     const keepDirty = !useSaved && touched, previousInitial = initial;
     sharingSupported = true;
+    verifiedAccount = !s.offline && account()?.repo === s.repo && account()?.connected === true ? account() : null;
+    $('profile-save-status').textContent = ''; $('profile-save-status').classList.remove('saved');
     $('profile-sharing-status').textContent = t('profile.sharingHint');
-    initial = JSON.stringify(style || P.defaults()); draft = P.sanitize(style, true); authority = false; touched = false;
-    $('profile-status').textContent = t(s.offline ? 'offline.label' : 'profile.checking'); fill();
+    initial = JSON.stringify(style || P.defaults()); draft = P.sanitize(style, true); authority = verifiedAccount?.isOwner === true; touched = false;
+    $('profile-status').textContent = s.offline ? t('offline.label') : verifiedAccount
+      ? '@' + verifiedAccount.user.username + ' · ' + t('profile.verified') : t('profile.checking'); fill();
     if (!s.repo || s.offline) { draft = P.sanitize(style); fill(); return; }
     try {
       const result = await invoke('profile:state', { repo: s.repo });
       if (id !== generation || current().repo !== s.repo || current().offline) return;
       authority = result.isOwner === true; teamProfiles = result.profiles || [];
+      verifiedAccount = result.connected === true ? { ...result, repo: s.repo } : null;
       draft = P.sanitize(touched ? draft : useSaved ? result.style || style : style, authority);
       if (useSaved && !touched) saved(draft);
-      $('profile-status').textContent = result.connected ? '@' + result.user.username + ' · ' + t('profile.role.' + result.role) : t('profile.needsAccount');
+      $('profile-status').textContent = result.connected ? (result.provider === 'github' ? 'GitHub' : 'GitLab') + ' · @' + result.user.username + ' · ' + t('profile.role.' + result.role) : t('profile.needsAccount');
       sharingSupported = result.sharingSupported !== false;
       $('profile-sharing-status').textContent = result.sharingSupported === false ? t('profile.githubSharing') : t('profile.sharingHint');
       fill();
-    } catch { if (id === generation) { $('profile-status').textContent = t('profile.needsAccount'); draft = P.sanitize(style); fill(); } }
+    } catch { if (id === generation) { verifiedAccount = null; $('profile-status').textContent = t('profile.needsAccount'); draft = P.sanitize(style); fill(); } }
     if (id === generation && keepDirty) { touched = true; initial = previousInitial; }
   }
   async function save(publish = false) {
@@ -137,9 +151,18 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
     }
     if (publish && !await confirm(t('profile.publishAsk'))) return;
     if (current().repo !== s.repo || publish && current().offline) return;
-    const result = await invoke('profile:save', { repo: s.repo, style: draft, publish });
-    if (current().repo !== s.repo) return;
-    draft = result.style; initial = JSON.stringify(draft); saved(draft);
+    const revision = draftRevision, id = generation;
+    const status = $('profile-save-status'); status.classList.remove('saved');
+    status.textContent = t(publish ? 'profile.publishing' : 'profile.saving');
+    let result; saving = true; $('profile-publish').disabled = true;
+    try { result = await invoke('profile:save', { repo: s.repo, style: draft, publish }); }
+    catch (e) { if (current().repo === s.repo && generation === id) status.textContent = t('profile.saveFailed'); throw e; }
+    finally { saving = false; $('profile-publish').disabled = publishing || !sharingSupported || !current().repo || current().offline; }
+    if (current().repo !== s.repo || generation !== id) return;
+    initial = JSON.stringify(result.style);
+    if (revision === draftRevision) { draft = result.style; touched = false; }
+    saved(result.style);
+    status.textContent = t(result.published ? 'profile.published' : 'profile.saved') + (touched ? ' ' + t('profile.unsavedChanges') : ''); status.classList.add('saved');
     authors.clear(); asked.clear(); fill();
     load([...document.querySelectorAll('[data-profile-email]')].map(x => x.dataset.profileEmail));
     if (publish) toast(t(result.published ? 'profile.published' : 'profile.saved'), 'ok');
@@ -168,6 +191,7 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
       const result = await invoke('profile:state', { repo: expected });
       if (id !== generation || current().repo !== expected || current().offline) return;
       authority = result.isOwner === true;
+      verifiedAccount = result.connected === true ? { ...result, repo: expected } : null;
       $('profile-status').textContent = result.connected ? '@' + result.user.username + ' · ' + t('profile.role.' + result.role) : t('profile.needsAccount');
       sharingSupported = result.sharingSupported !== false;
       $('profile-sharing-status').textContent = sharingSupported ? t('profile.sharingHint') : t('profile.githubSharing');
@@ -176,15 +200,15 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
     } catch { /* account status is explained by the shared account controls */ }
   }
   function bind() {
-    for (const field of ['color', 'background', 'backgroundEnd', 'frameColor', 'frameEnd', 'frame', 'angle', 'width', 'radius', 'pulse']) $('profile-' + field).addEventListener('input', () => { touched = true; read(); });
+    for (const field of ['color', 'background', 'backgroundEnd', 'frameColor', 'frameEnd', 'frame', 'angle', 'width', 'radius', 'pulse']) $('profile-' + field).addEventListener('input', () => { edited(); read(); });
     $('set-username').addEventListener('input', preview);
     $('profile-reset').onclick = async () => {
       const id = generation, s = current();
       if (!await confirm(t('profile.resetAsk'), { danger: true })) return;
       if (id !== generation || current().repo !== s.repo) return;
-      touched = true; draft = P.defaults(); fill();
+      edited(); draft = P.defaults(); fill();
     };
-    $('profile-remove-image').onclick = () => { touched = true; draft.image = ''; fill(); };
+    $('profile-remove-image').onclick = () => { edited(); draft.image = ''; fill(); };
     $('profile-image').onchange = async e => {
       const s = current(), id = generation, file = e.target.files[0]; e.target.value = '';
       if (!file) return;
@@ -193,25 +217,34 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
         const uri = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
         const image = await invoke('profile:image', { repo: s.repo, image: uri });
         if (id !== generation || current().repo !== s.repo) return;
-        touched = true; draft.image = image; fill();
+        edited(); draft.image = image; fill();
       } catch { toast(t('profile.imageHint'), 'warn'); }
     };
     $('profile-publish').onclick = async () => {
       if (publishing) return; publishing = true;
-      const button = $('profile-publish'); button.disabled = true;
+      const settingsSaveDisabled = $('set-save').disabled; $('set-save').disabled = true;
+      const button = $('profile-publish'); button.disabled = true; button.textContent = t('profile.publishing');
       try { await save(true); }
       catch (e) { toast(/^GITLAB_/.test(e.message) ? t('profile.apiAccess') : t('profile.saveFailed'), 'warn'); }
-      finally { publishing = false; button.disabled = !sharingSupported || !current().repo || current().offline; }
+      finally { publishing = false; $('set-save').disabled = settingsSaveDisabled; button.textContent = t('profile.publish'); button.disabled = !sharingSupported || !current().repo || current().offline; }
     };
     $('profile-verify').onclick = async () => {
       const button = $('profile-verify'); button.disabled = true;
-      try { if (await verify()) await open(draft, false); }
+      try {
+        if (await verify()) {
+          await open(draft, false);
+          if (verifiedAccount?.connected && !current().offline) toast(t('profile.verifiedToast', {
+            provider: verifiedAccount.provider === 'github' ? 'GitHub' : 'GitLab', user: verifiedAccount.user.username,
+          }), 'ok');
+        }
+      }
       catch { toast(t('profile.apiAccess'), 'warn'); }
       finally { button.disabled = !current().repo || current().offline; }
     };
   }
   function modeChanged() {
-    generation++; authors.clear(); asked.clear(); teamProfiles = []; authority = false; teamAt = 0;
+    generation++; authors.clear(); asked.clear(); teamProfiles = []; authority = false; teamAt = 0; verifiedAccount = null;
+    $('profile-status').textContent = t(scope().offline ? 'offline.label' : 'profile.needsAccount');
     fill();
     paint();
     for (const el of document.querySelectorAll('.profile-avatar[data-av]')) {

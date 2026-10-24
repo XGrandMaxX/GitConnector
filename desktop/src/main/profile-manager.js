@@ -144,11 +144,11 @@ function createManager({ members, settings, nativeImage, offline, config, now = 
         style = palette.sanitize(style, c.owner);
         if (!publish) return { style, published: false };
         if (c.provider === 'github') throw new Error('PROFILE_SHARING_UNSUPPORTED');
-        const cfg = await config(repo), name = settings.get().username || c.user.username;
+        const name = settings.get().username || c.user.username;
         if (!validName(name)) throw new Error('PROFILE_NAME');
-        const content = JSON.stringify({ version: 1, name: name.trim(), installationId: palette.actor(cfg?.owner), emails: await emails(c), style });
+        const [cfg, ownEmails, rows] = await Promise.all([config(repo), emails(c), listing(c)]);
+        const content = JSON.stringify({ version: 1, name: name.trim(), installationId: palette.actor(cfg?.owner), emails: ownEmails, style });
         // Use a fresh, server-authenticated list; never overwrite an arbitrary ID from IPC/cache.
-        const rows = await listing(c);
         const found = rows.filter(x => x.title === TITLE && x.file_name === FILE && x.project_id === c.project.id &&
           x.author?.id === c.user.id && Number.isSafeInteger(x.id) && x.id > 0).sort((a,b) => b.id-a.id)[0];
         const body = { title: TITLE, visibility: 'private', files: [{ ...(found ? { action: 'update' } : {}), file_path: FILE, content }] };

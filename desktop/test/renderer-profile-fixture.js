@@ -13,10 +13,21 @@ const drive = String.raw`(async () => {
   probe.setProfileReply(account,resolved);
   await teamMembers.refresh(state.repo,false,true);
   await openSettings();showSettingsPage('profile');await profileEditor.open(style);
+  probe.setProfileSaveDelay(250);
+  try {
+    const publishing=$('profile-publish').onclick();await tick();$('confirm-yes').click();await tick();
+    out.publishingProgress=$('profile-publish').disabled&&$('set-save').disabled&&$('profile-save-status').textContent===t('profile.publishing')&&!$('profile-save-status').classList.contains('saved');
+    $('profile-frame').value='dashed';$('profile-frame').dispatchEvent(new Event('input',{bubbles:true}));
+    await publishing;
+    out.publishKeepsNewerEdits=$('profile-frame').value==='dashed'&&$('profile-save-status').textContent.includes(t('profile.unsavedChanges'))&&!$('set-save').disabled;
+  } finally {probe.setProfileSaveDelay(0);}
+  await profileEditor.open(style);
   out.editorVisible=!$('settings-modal').classList.contains('hidden')&&$('profile-preview').textContent.includes('DemoDisplay');
   out.ownerControls=!$('profile-pulse').disabled&&$('profile-pulse').checked;
   out.ownerExplained=$('profile-owner-hint').textContent===t('profile.ownerUnlocked');
-  out.oneAccountEntry=!$('set-git-signin')&&$('profile-verify').textContent===t('profile.verify');
+  out.oneAccountEntry=!$('set-git-signin')&&$('profile-verify').textContent===t('profile.reauthenticate');
+  out.verifiedAccountVisible=!$('profile-account-badge').classList.contains('hidden')&&$('profile-status').classList.contains('verified')&&$('profile-status').textContent.includes('@demo-owner');
+  applyLanguage('ru');out.verifiedActionLocalized=$('profile-verify').textContent===t('profile.reauthenticate')&&$('profile-account-badge').textContent===t('profile.verified');applyLanguage('en');
   const cancelledReset=$('profile-reset').onclick();await tick();
   out.resetAsks=!$('confirm-modal').classList.contains('hidden')&&$('profile-frame').value==='double';
   $('confirm-no').click();await cancelledReset;out.resetCancelPreserves=$('profile-frame').value==='double';
@@ -24,6 +35,28 @@ const drive = String.raw`(async () => {
   out.resetAfterConfirmation=$('profile-frame').value===ProfileStyle.defaults().frame;
   await profileEditor.open(style);
   out.previewFrame=!!document.querySelector('#profile-preview .frame-double');
+  const originalInvoke=invoke, saveCalls=[];
+  invoke=async(ch,payload)=>{
+    saveCalls.push({ch,payload});
+    if(ch==='app:setSettings')return {...appCfg,...payload};
+    if(ch==='lock:profile'||ch==='lock:setConfig')throw new Error('COSMETIC_SAVE_ENTERED_COORDINATION');
+    return originalInvoke(ch,payload);
+  };
+  try {
+    $('profile-frame').value='glow';$('profile-frame').dispatchEvent(new Event('input',{bubbles:true}));
+    await saveSettings();
+    out.cosmeticSaveSkipsCoordination=!saveCalls.some(x=>x.ch==='lock:profile'||x.ch==='lock:setConfig')&&!Object.hasOwn(saveCalls.find(x=>x.ch==='app:setSettings').payload,'username');
+    out.localSaveVisible=$('profile-save-status').classList.contains('saved')&&$('profile-save-status').textContent===t('profile.saved');
+  } finally {invoke=originalInvoke;}
+  await openSettings();showSettingsPage('profile');await profileEditor.open(style);
+  const privacyCalls=[];
+  invoke=async(ch,payload)=>{if(ch==='lock:setConfig'){privacyCalls.push(payload);return {ok:true};}return originalInvoke(ch,payload);};
+  const ignoreBefore=$('ignore-text').value;
+  try {
+    $('ignore-text').value=ignoreBefore+'\nDemoIgnored/';
+    await saveProjectPrivacy({quiet:true});await saveProjectPrivacy({quiet:true});
+    out.privacyWritesOnlyChanges=privacyCalls.length===1&&privacyCalls[0].key==='lockIgnore';
+  } finally {invoke=originalInvoke;$('ignore-text').value=ignoreBefore;}
   const preview=$('profile-preview');preview.scrollIntoView({block:'center'});
   out.visiblePulse=await until(()=>preview.querySelector('.profile-pulse').classList.contains('profile-in-view'));
   if(!out.visiblePulse)console.log('PROFILE_VISIBILITY_DIAGNOSTIC '+JSON.stringify({rect:preview.getBoundingClientRect().toJSON(),viewport:[innerWidth,innerHeight],hidden:document.hidden,panelHidden:document.querySelector('[data-settings-panel="profile"]').classList.contains('hidden')}));
@@ -61,6 +94,9 @@ const drive = String.raw`(async () => {
   out.noAdminHeading=t('coord.teamRoster')==='Participants';
   appCfg.offlineMode=true;profileEditor.modeChanged();await tick();
   out.offlineClearsCosmetics=$('commit-rows').querySelectorAll('.profile-avatar,.profile-custom-name,.profile-pulse').length===0;
+  out.offlineClearsVerification=$('profile-account-badge').classList.contains('hidden')&&!$('profile-status').classList.contains('verified')&&$('profile-verify').textContent===t('profile.verify');
+  await profileEditor.open(style);
+  out.offlineOwnerControlsDisabled=$('profile-pulse').disabled&&!$('profile-pulse').checked&&$('profile-account-badge').classList.contains('hidden');
   const nonOwner={...account,isOwner:false,canManage:false,role:'developer',accessLevel:30,profiles:[]};
   appCfg.offlineMode=false;probe.setProfileReply(nonOwner,{authors:{},profiles:{}});
   await openSettings();showSettingsPage('profile');await profileEditor.open(style);
@@ -68,6 +104,9 @@ const drive = String.raw`(async () => {
   out.nonOwnerExplained=$('profile-owner-hint').textContent===t('profile.notOwner');
   $('profile-color').value='#ffdddd';$('profile-color').dispatchEvent(new Event('input',{bubbles:true}));
   out.regularCannotRed=!ProfileStyle.red($('profile-color').value);
+  probe.setProfileReply({connected:false,style:ProfileStyle.defaults(),profiles:[]},{authors:{},profiles:{}});
+  await profileEditor.open(ProfileStyle.defaults());
+  out.disconnectedIsNotGreen=$('profile-account-badge').classList.contains('hidden')&&!$('profile-status').classList.contains('verified')&&$('profile-verify').textContent===t('profile.verify');
   // One real Chromium dialog: no automatic token prompt; browser starts only on click.
   let authCalls=[],authDone=false,authConfigured=false;
   const authScope={repo:state.repo,offline:false};

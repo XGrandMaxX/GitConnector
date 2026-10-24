@@ -739,6 +739,9 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .profile-account-row { padding-top: 16px; border-top: 1px solid var(--line); }
 .profile-account-row > div { min-width: 0; flex: 1 1 200px; }
 .profile-account-row p { overflow-wrap: anywhere; }
+.profile-account-badge { display: inline-flex; margin-top: 8px; padding: 4px 9px; border: 1px solid var(--green); border-radius: 999px; background: var(--lb-self-bg); color: var(--green); font-size: calc(11px * var(--fs)); font-weight: 600; }
+#profile-status.verified, #profile-save-status.saved { color: var(--green); }
+:root[data-theme="light"] :is(.profile-account-badge, #profile-status.verified, #profile-save-status.saved) { color: #23723b; }
 .profile-share-row { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 16px; }
 .profile-share-row p { flex: 1 1 230px; margin: 0; }
 .profile-share-row button { flex-shrink: 0; max-width: 100%; white-space: normal; }

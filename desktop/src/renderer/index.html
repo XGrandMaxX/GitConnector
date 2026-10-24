@@ -884,7 +884,7 @@
                       <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. DemoDisplay" />
                       <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
                     </div>
-                    <div class="profile-account-row"><div><h3 data-i18n="account.title">Confirm Git account</h3><p id="profile-status" class="set-hint" role="status"></p></div><button id="profile-verify" type="button" data-i18n="profile.verify">Confirm Git account</button></div>
+                    <div class="profile-account-row"><div><h3 data-i18n="profile.account">Git account</h3><span id="profile-account-badge" class="profile-account-badge hidden" role="status" data-i18n="profile.verified">✓ Account verified</span><p id="profile-status" class="set-hint" role="status"></p></div><button id="profile-verify" type="button" data-i18n="profile.verify">Confirm Git account</button></div>
                   </div>
                   <div class="settings-card profile-editor">
                     <div class="profile-section-heading"><h3 data-i18n="profile.title">Profile appearance</h3><button id="profile-reset" type="button" data-i18n="profile.reset">Reset appearance</button></div>
@@ -914,6 +914,7 @@
                     </div>
                     </div>
                     <div class="profile-share-row"><p id="profile-sharing-status" class="set-hint" data-i18n="profile.sharingHint">Appearance is stored in a separate project Snippet. Commits and Git authorship are never rewritten. Unmatched authors keep their original appearance.</p><button id="profile-publish" type="button" class="primary" data-i18n="profile.publish">Share appearance with team</button></div>
+                    <p id="profile-save-status" class="set-hint" role="status" aria-live="polite"></p>
                   </div>
                   <div class="settings-card">
                     <label class="settings-toggle-row">

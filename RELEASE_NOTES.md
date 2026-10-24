@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.3
+
+<!-- short
+- Green verified-account badge and a clear Sign in again action.
+- Faster appearance saves without unnecessary coordination writes.
+- Visible sharing progress; edits made during upload are preserved.
+-->
+<!-- short-ru
+- Зелёная отметка подтверждённого аккаунта и понятная кнопка «Войти заново».
+- Быстрее сохранение оформления без лишних записей координации.
+- Видимый статус отправки; новые правки во время загрузки не теряются.
+-->
+<!-- ru
+- **Понятный статус входа.** После проверки аккаунта рядом с логином появляется зелёная отметка «Аккаунт подтверждён», а кнопка меняется на «Войти заново». Успешный вход сопровождается отдельным сообщением. При отключении аккаунта и в офлайн-режиме отметка скрывается; подписи сохраняются при смене языка.
+- ⚡ **Быстрее сохранение аватара и рамки.** Обычное сохранение оформления больше не обновляет неизменённое имя во всех репозиториях, не перезаписывает настройки координации и не перечитывает проект. При отправке команде независимые запросы выполняются параллельно. Свежая проверка прав на оформление владельца и проверка сохранённой версии на сервере остаются обязательными.
+- **Отправка без потери новых правок.** Во время сохранения и отправки показывается текущий статус. Повторное сохранение не запускается поверх отправки; правки, сделанные во время загрузки, остаются в редакторе с напоминанием сохранить их отдельно. Старая операция не подменяет оформление после переключения проекта.
+-->
+
+- **Clear sign-in status.** Verified accounts show a green Account verified badge beside the login, and the action changes to Sign in again. Successful sign-in also shows a confirmation message. Disconnecting or going offline hides the badge; action labels remain correct when changing languages.
+- ⚡ **Faster avatar and frame saves.** Ordinary appearance saves no longer update an unchanged name across every repository, rewrite coordination settings or reload the project. Independent team-sharing reads run in parallel. Fresh authority checks for owner styling and server-side publication readback remain mandatory.
+- **Sharing without losing newer edits.** Saving and sharing display their current status. Overlapping saves are blocked while sharing; edits made during upload remain in the editor with a reminder to save them separately. A superseded operation cannot replace appearance after switching projects.
+
 ## 0.41.2
 
 <!-- short

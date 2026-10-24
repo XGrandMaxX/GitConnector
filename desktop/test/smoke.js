@@ -255,6 +255,7 @@ let indexLockRecoveryCalls = [];
 const eventListeners = new Map();
 const windowControlCalls = [];
 let stageDelay = 0;
+let profileSaveDelay = 0;
 let unstageDelay = 0;
 let modelReadFailure = null;
 let modelReadFailureChannel = 'git:status';
@@ -265,6 +266,7 @@ contextBridge.exposeInMainWorld('probe', {
   windowControlCalls: () => windowControlCalls.slice(),
   resetWindowControlCalls: () => { windowControlCalls.length = 0; },
   setProfileReply: (state, resolved) => { CANNED['profile:state'] = state; CANNED['profile:resolve'] = resolved; CANNED['team:gitlabState'] = state; CANNED['account:state'] = state; },
+  setProfileSaveDelay: ms => { profileSaveDelay = Math.max(0, Number(ms) || 0); },
   setModelReadFailure: (failure, channel = 'git:status') => { modelReadFailure = failure; modelReadFailureChannel = channel; },
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
@@ -343,6 +345,10 @@ contextBridge.exposeInMainWorld('api', {
       return Promise.resolve({ ok: true, data: d });
     }
     if (ch === 'lock:sync') syncCalls++;
+    if (ch === 'profile:save') {
+      const reply = { ok: true, data: { style: payload.style, published: payload.publish === true } };
+      return profileSaveDelay ? new Promise(resolve => setTimeout(() => resolve(reply), profileSaveDelay)) : Promise.resolve(reply);
+    }
     if (ch === 'git:fullFile') fullFileCalls++;
     if (ch === 'git:stage') {
       stageCalls++;

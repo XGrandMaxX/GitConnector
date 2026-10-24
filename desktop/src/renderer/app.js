@@ -955,6 +955,7 @@ function applyLanguage(lang) {
 
 const SETTINGS_PAGES = ['profile', 'general', 'appearance', 'project', 'integrations', 'updates'];
 let settingsPage = 'general';
+let settingsProjectPrivacy = null;
 
 /** Switch one settings category without rebuilding the controls inside it. */
 function showSettingsPage(page, { focus = false } = {}) {
@@ -1043,6 +1044,8 @@ async function openSettings() {
   ign.disabled = !state.repo || appCfg.offlineMode === true;
   $('set-share-wip').checked = !!(cur && cur.publishWorkingCopy === true);
   $('set-share-wip').disabled = !state.repo || appCfg.offlineMode === true;
+  settingsProjectPrivacy = { repo: state.repo, patterns: ign.value.split('\n').map(s => s.trim()).filter(Boolean),
+    publishWorkingCopy: $('set-share-wip').checked };
   showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
   refreshVersionRow();
@@ -1138,16 +1141,16 @@ async function saveSettings() {
   const offlineMode = $('set-offline-mode').checked;
   const modeChanged = offlineMode !== (appCfg.offlineMode === true);
   const identityChanged = username !== (appCfg.username || '');
-  // Saving writes to disk, can rename the lock owner in the registry and push - none of
-  // that is instant. The dialog used to vanish the moment the button was pressed, so a
-  // slow save looked like a dialog that closed without doing anything.
+  // Cosmetic saves must not enter coordination's Git/network mutation queue.
+  // Only changed identity/privacy settings need those operations.
+  const privacyChanged = !offlineMode && projectPrivacyChanges().length > 0;
   const btn = $('set-save');
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = t('settings.saving');
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, username, notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
+    appCfg = await invoke('app:setSettings', { theme, ...(identityChanged ? { username } : {}), notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
     if (!modeChanged) await profileEditor.save();
     else profileEditor.modeChanged();
     if (modeChanged) {
@@ -1161,8 +1164,8 @@ async function saveSettings() {
     // Identity is also first-run coordination bootstrap. It must happen before the
     // project-local privacy writes, otherwise a fresh repository can reject all five
     // settings while the dialog still appears to save successfully.
-    const changed = modeChanged && !identityChanged ? false : await applyIdentity();
-    if (state.repo && !offlineMode) await saveProjectPrivacy({ quiet: true });
+    const changed = identityChanged || privacyChanged ? await applyIdentity() : false;
+    if (privacyChanged) await saveProjectPrivacy({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
     applyLanguage(language);
@@ -1180,7 +1183,7 @@ async function saveSettings() {
     } else {
       toast(t('settings.saved'), 'ok');
     }
-    if (changed || modeChanged) {
+    if (changed || modeChanged || privacyChanged) {
       if (state.view === 'radar') await loadTeamRadar(true);
       else await refreshActive();
     }
@@ -9130,14 +9133,26 @@ function applyCoordAvailability(any) {
   // Leaving someone stranded on a view that no longer works would be worse than moving them.
   if (!any && state.view === "coord") setView("changes");
 }
-async function saveProjectPrivacy({ quiet = false } = {}) {
+function projectPrivacyChanges() {
+  if (!state.repo || settingsProjectPrivacy?.repo !== state.repo) return [];
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
-  await invoke('lock:setConfig', { repo: state.repo, key: 'lockIgnore', value: patterns });
   const publishWorkingCopy = $('set-share-wip').checked;
-  await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopy', value: publishWorkingCopy });
-  await invoke('lock:setConfig', { repo: state.repo, key: 'publishWorkingCopyConsent', value: publishWorkingCopy });
+  const changes = [];
+  if (JSON.stringify(patterns) !== JSON.stringify(settingsProjectPrivacy.patterns)) changes.push({ key: 'lockIgnore', value: patterns });
+  if (publishWorkingCopy !== settingsProjectPrivacy.publishWorkingCopy) changes.push(
+    { key: 'publishWorkingCopy', value: publishWorkingCopy }, { key: 'publishWorkingCopyConsent', value: publishWorkingCopy });
+  return changes;
+}
+async function saveProjectPrivacy({ quiet = false } = {}) {
+  const repo = state.repo;
+  for (const patch of projectPrivacyChanges()) {
+    await invoke('lock:setConfig', { repo, ...patch });
+    if (state.repo !== repo) throw new Error(t('settings.projectOpenFirst'));
+    if (patch.key === 'lockIgnore') settingsProjectPrivacy.patterns = patch.value;
+    // Consent and value are a pair: retry both if the second write fails.
+    if (patch.key === 'publishWorkingCopyConsent') settingsProjectPrivacy.publishWorkingCopy = patch.value;
+  }
   if (!quiet) toast('Project privacy settings saved', 'ok');
-  await refreshActive();
 }
 /** "a/b/c.cs" -> { dir: "a/b/", name: "c.cs" } so each part can be styled separately. */
 function splitPath(p) {

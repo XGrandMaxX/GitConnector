@@ -149,9 +149,12 @@ check('a repository switch can only fall back to that repository\'s cached overv
   /state\.repo = r\.path;[\s\S]{0,180}?const cached = repoModels\.get\(r\.path\);[\s\S]{0,180}?state\.overview = \(cached && cached\.overview\) \|\| null/.test(APP) &&
   /const cachedOverview = \(repoModels\.get\(forRepo\) \|\| \{\}\)\.overview \|\| null/.test(APP));
 check('first-run identity is established before project privacy settings are saved',
-  /const changed = (?:modeChanged && !identityChanged \? false : )?await applyIdentity\(\);[\s\S]{0,120}?await saveProjectPrivacy/.test(APP) &&
+  /const changed = identityChanged \|\| privacyChanged \? await applyIdentity\(\) : false;[\s\S]{0,120}?await saveProjectPrivacy/.test(APP) &&
   /handleMut\('lock:setConfig'[\s\S]{0,420}?ensureCoordinationInitialized/.test(IPC) &&
   /key === 'owner' \? \{ owner: value \} : \{\}/.test(IPC));
+check('unchanged profile labels do not invalidate profiles or update every repository',
+  /const identityChanged = [^\n]+safe\.username !== appSettings\.get\(\)\.username/.test(MAIN) &&
+  /if \(identityChanged\) profiles\.clear\(\);\s*if \(identityChanged\)/.test(MAIN));
 check('history loads are deduplicated by source refs',
   /historyLoadedSig\.has\(repo\)[\s\S]{0,180}?historyLoadedSig\.get\(repo\) === refsSig/.test(APP) &&
   /historyJobs\.get\(repo\)/.test(APP));

@@ -692,12 +692,13 @@ app.whenReady().then(() => {
     // by getPublic, and a bulk patch must not be able to put one back.
     const { gitlabTokens, gitlabHosts, gitOAuthClientIds, profileStyle, profileStyleSavedAt, profileStyleLocalDirty, profileStyleRemoteVersion, ...safe } = patch || {};
     const wasOffline = appSettings.get().offlineMode === true;
+    const identityChanged = Object.prototype.hasOwnProperty.call(safe, 'username') && safe.username !== appSettings.get().username;
     if (Object.prototype.hasOwnProperty.call(safe, 'offlineMode')) {
       require('./engine').coordinationMode.setOffline(safe.offlineMode);
     }
     appSettings.set(safe);
-    if (Object.prototype.hasOwnProperty.call(safe, 'username')) profiles.clear();
-    if (Object.prototype.hasOwnProperty.call(safe, 'username')) {
+    if (identityChanged) profiles.clear();
+    if (identityChanged) {
       const profile = appSettings.get();
       await Promise.allSettled(repoManager.list().map(r => LockService.setProfile(r.path, { displayName: profile.username, installId: profile.installId })));
     }

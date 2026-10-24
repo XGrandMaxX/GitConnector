@@ -103,6 +103,21 @@ function fixture() {
     assert(s.calls.some(x => x.method==='POST')); assert(!s.calls.some(x => x.method==='PUT'));
     await manager.save('demo',P.defaults(),true); assert(s.calls.some(x => x.method==='PUT' && x.endpoint==='/projects/20/snippets/50'));
   });
+  await test('publication overlaps independent reads without skipping fresh permissions or readback', async () => {
+    const { s, manager } = fixture(); let release, entered;
+    const waiting = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { entered = resolve; });
+    s.onCall = async (_, endpoint) => { if (endpoint === '/user/emails') { entered(); await waiting; } };
+    const saving = manager.save('demo', P.defaults(), true);
+    await started;
+    try {
+      assert(s.calls.some(x => x.endpoint.startsWith('/projects/20/snippets?')));
+      assert.equal(s.writes.length, 0);
+    } finally { release(); }
+    const result = await saving;
+    assert(result.published);
+    assert(s.calls.some(x => x.endpoint === '/projects/20/snippets/50/raw'));
+  });
   await test('failed readback cannot report publication success or save local appearance', async () => {
     const { s, manager } = fixture(); s.failReadback = true;
     await denied(() => manager.save('demo',{ ...P.defaults(), frame:'double' },true),'PROFILE_READBACK');
