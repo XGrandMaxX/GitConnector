@@ -3,7 +3,7 @@
 const fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_process'),assert=require('assert/strict');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'gc-coordination-'));
 const engineBase=process.env.GC_TEST_COORDINATION_ENGINE||path.resolve(__dirname,'../../scripts');
-const eng={base:engineBase};for(const key of ['connector','config','gitstore','locks','queue','presence','deferred','util','transfer'])eng[key]=require(path.join(engineBase,key+'.js'));
+const eng={base:engineBase};for(const key of ['connector','config','gitstore','locks','queue','presence','deferred','util','transfer','delivery'])eng[key]=require(path.join(engineBase,key+'.js'));
 eng.coordinationMode=require(path.join(engineBase,'coordination-mode.js'));
 require.cache[require.resolve('../src/main/engine')]={exports:eng};
 const {core}=require('../src/main/lock-core'),{freshness}=require(path.join(engineBase,'coordination-safety.js'));

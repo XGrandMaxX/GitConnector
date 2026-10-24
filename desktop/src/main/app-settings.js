@@ -55,7 +55,7 @@ function defaults() {
     // How often (seconds) the app fetches the shared lock registry - i.e. the max delay
     // before you see a teammate's lock. Git-native has no push, so this is the floor;
     // sub-second "instant red" would need the optional SaaS backend.
-    pollSeconds: 8,
+    pollSeconds: 3,
     // Pane sizes in px; 0 means "let the stylesheet decide". Remembered so a layout the
     // user set up survives a restart.
     layout: { sidebar: 224, leftPane: 0, commitBox: 0, term: 0 },

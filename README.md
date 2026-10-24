@@ -40,8 +40,12 @@ coordination and AI lock enforcement; it does not turn ordinary Git into an offl
 | **Full** | Defer when another participant holds the file. |
 | **Lite** | Edit unrelated lines; defer when ranges overlap or cannot be checked safely. |
 
-Locks are released when the recorded work is reverted or reaches the configured shared
-branch, or through an explicit release. Optional working-copy previews and explicit
+Local commits keep editing claims. After work reaches the shared branch, a metadata-only
+published receipt protects older checkouts until they actually receive it through Pull or
+merge. Fetch alone is not receipt. Published work has a collapsed, searchable list rather
+than filling the active-work list; one receipt per file and author replaces earlier ones.
+Reverting work or explicitly releasing a claim ends the active editing reservation.
+Both teammates need the current coordination protocol. Optional working-copy previews and explicit
 hand-offs are separate content-sharing features, not implicit lock synchronization.
 
 ## Safety and limits
@@ -99,6 +103,11 @@ GitConnector помогает разработчикам и их локальн�
 файлы одновременно. **Full** занимает файл целиком, **Lite** — изменяемые строки.
 Свободные изменённые и новые файлы занимаются автоматически. В координации видно,
 кто над чем работает; содержимое новых файлов само по себе на другие компьютеры не копируется.
+
+Коммит сохраняет активный замок. После Push запись переходит в свёрнутый список
+опубликованных изменений: она защищает старую копию коллеги до настоящего Pull или
+слияния. Одного Fetch недостаточно. Получившим изменения эта защита уже не мешает.
+Для нового протокола обоим участникам нужна актуальная версия GitConnector.
 
 Откройте общий Git-репозиторий, задайте имя в профиле, подключите поддерживаемую
 AI-интеграцию и проверьте, что её hooks активны и доверены. Единственный переключатель

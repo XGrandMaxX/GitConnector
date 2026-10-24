@@ -208,6 +208,7 @@ try {
       [{...metadata[0],content:pretty({...lock,ttlHours:'72'})}],
       [{...metadata[0],content:pretty({...lock,updatedAt:'not-a-date'})}],
       [{file:'presence/'+hash(owner)+'.json',content:pretty({...presence,privateSettings:{}})}],
+      [{file:'delivery/'+hash(repoPath)+'/o-'+hash(owner)+'.json',content:pretty({path:repoPath,owner,status:'published',publishedCommit:'a'.repeat(40),publishedBlob:null,integrationBranch:'main',mode:'file',createdAt:at,updatedAt:at,contents:'not metadata'})}],
       [{file:'index/locks.tsv',content:headers+'arbitrary source text\n'}],
       [{...metadata[0],content:'{"path":"first","path":"second"}\n'}],
     ];
@@ -226,6 +227,7 @@ try {
     const files=[
       {file:'locks/'+hash(repoPath)+'/o-'+hash(owner)+'.json',content:pretty(lite)},
       {file:'queue/'+hash(repoPath)+'/w-'+hash(owner)+'.json',content:pretty(queue)},
+      {file:'delivery/'+hash(repoPath)+'/o-'+hash(owner)+'.json',content:pretty({path:repoPath,owner,status:'published',publishedCommit:'a'.repeat(40),publishedBlob:'b'.repeat(40),integrationBranch:'main',mode:'file',createdAt:at,updatedAt:at})},
       {...metadata[0],content:pretty(handed)},
       {file:'settings/coordination.json',content:pretty({integrationBranch:'main',setBy:owner,setAt:at,updatedAt:at})},
       {file:'settings/owner.json',content:pretty({ownerId:owner,ownerName:'Demo Participant',ownerClaimedAt:at,updatedAt:at})},

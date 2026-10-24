@@ -608,6 +608,11 @@ class GitStore {
       const r = runGit(args, { cwd: this.root, timeoutMs: t });
       if (r.ok) return success();
       if (r.timedOut) return { ok: false, reason: 'timeout' };
+      // Credentials and branch policy do not improve by re-fetching the same
+      // registry five times. Keep the actual refusal for the sign-in/policy UI.
+      if (fetchAccessDenied(r.stderr) || /protected branch|pre-receive hook declined|not allowed.*force push|force push.*not allowed/i.test(r.stderr || '')) {
+        return { ok: false, reason: 'rejected', detail: r.stderr };
+      }
       // Lease failed or rejected: pull the other side in, union, and retry.
       this.fetch(t, { hasRemote: true, registryOnly: true });
       const merged = this.reconcile();
@@ -1146,6 +1151,22 @@ class GitStore {
       content: content === undefined ? null : content,
       oid: entry && entry.sha ? entry.sha : null,
     };
+  }
+
+  /** Last observed server copy contains this exact record (local read only). */
+  publishedRecords() {
+    const remote = this.remoteTip();
+    if (!remote) return new Set();
+    this._snapshot();
+    if (remote === this._snap?.tip) return new Set(this._snap.map.keys());
+    if (!this._publicationEntries || this._publicationEntries.tip !== remote) {
+      this._publicationEntries = { tip: remote, entries: this._lsTree(remote) };
+    }
+    const result = new Set();
+    for (const [p, entry] of this._snap.entries) {
+      if (this._publicationEntries.entries.get(p)?.sha === entry.sha) result.add(p);
+    }
+    return result;
   }
 
   /** Tip backing the current coherent snapshot, for whole-decision CAS guards. */

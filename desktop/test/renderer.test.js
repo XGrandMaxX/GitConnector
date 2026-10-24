@@ -741,6 +741,7 @@ console.log('\n[renderer: translations]');
     'incomingHandoffOverwrite', 'wholeClaimLocal', 'wholeClaimBranch', 'lineOverlap',
     'sameFileLines', 'branchLines', 'unknown'];
   const dynamic = [
+    ...['working','committed','reserved','published','pending'].map(x => `coord.phase.${x}`),
     ...['critical', 'high', 'medium', 'low'].map((x) => `forecast.level.${x}`),
     ...forecastKinds.flatMap((x) => [`forecast.kind.${x}`, `forecast.detail.${x}`]),
     ...['modified', 'untracked', 'deleted', 'clean', 'missing', 'identical', 'unknown']

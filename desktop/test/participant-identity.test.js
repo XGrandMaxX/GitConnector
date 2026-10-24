@@ -2,7 +2,7 @@
 const assert = require('assert/strict'), fs = require('fs'), path = require('path'), os = require('os');
 if (process.env.GC_TEST_COORDINATION_ENGINE) {
   const base = process.env.GC_TEST_COORDINATION_ENGINE, packaged = { base };
-  for (const key of ['connector', 'config', 'gitstore', 'locks', 'queue', 'presence', 'deferred', 'util', 'transfer']) packaged[key] = require(path.join(base, key + '.js'));
+  for (const key of ['connector', 'config', 'gitstore', 'locks', 'queue', 'presence', 'deferred', 'util', 'transfer', 'delivery']) packaged[key] = require(path.join(base, key + '.js'));
   packaged.coordinationMode = require(path.join(base, 'coordination-mode.js'));
   require.cache[require.resolve('../src/main/engine')] = { exports: packaged };
 }

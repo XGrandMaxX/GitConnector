@@ -22,7 +22,7 @@ if (isReadLane) {
 const { core } = require('./lock-core');
 
 const READ_LANE_OPS = new Set([
-  'isInitialized', 'lockMap', 'editGuard', 'summary', 'conflictForecast', 'rulesGet',
+  'isInitialized', 'lockMap', 'editGuard', 'summary', 'unpublishedPaths', 'conflictForecast', 'rulesGet',
   'getConfig', 'invalidateContext', 'release', 'enqueue', 'dequeue', 'handoff',
   'incoming', 'undoReceive', 'setConfig', 'setProfile',
 ]);

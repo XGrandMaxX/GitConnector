@@ -2037,49 +2037,54 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .ss-from.taken { color: var(--gold); }
 .ss-from.related { color: var(--gold); }
 
-/* ===== A feature release, marked out in the changelog =====
-   Gold, but quiet: this sits in a list somebody scrolls, and a border that competes with the
-   text it frames stops being a signal and becomes noise. The sheen takes eight seconds to
-   cross once, at low contrast - noticeable when the eye rests on it, invisible while reading. */
+/* Feature-release card: a crisp three-colour frame, without a perpetual animation. */
 .wn-ver.major {
   position: relative;
-  padding: 12px 14px;
-  margin: 6px 0 14px;
-  border: 1px solid rgba(216, 166, 87, .55);
-  border-radius: 8px;
+  padding: 16px 18px;
+  margin: 8px 0 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 14px;
   background:
-    linear-gradient(180deg, rgba(216, 166, 87, .07), rgba(216, 166, 87, 0) 60%);
+    radial-gradient(ellipse at 100% 0, color-mix(in srgb, var(--purple) 12%, transparent), transparent 65%),
+    linear-gradient(150deg, color-mix(in srgb, var(--accent) 7%, var(--panel)), var(--panel));
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--accent) 8%, transparent);
 }
-/* The moving highlight is a separate layer so it can never sit above the text. */
+/* Mask only the border. Text stays on the opaque, theme-aware reading surface. */
 .wn-ver.major::before {
   content: '';
   position: absolute; inset: -1px;
-  border-radius: 8px;
-  padding: 1px;
-  background: linear-gradient(115deg,
-    rgba(216, 166, 87, 0) 30%,
-    rgba(240, 205, 140, .75) 48%,
-    rgba(216, 166, 87, 0) 66%);
-  background-size: 280% 100%;
+  border-radius: 14px;
+  padding: 2px;
+  background: linear-gradient(125deg, var(--green), var(--accent) 45%, var(--purple));
   /* Paints only the 1px frame: the gradient fills the box, then everything inside is masked
      away, which is why the text underneath stays untouched. */
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
-  animation: wn-sheen 8s linear infinite;
+  opacity: .85;
   pointer-events: none;
-}
-@keyframes wn-sheen {
-  from { background-position: 140% 0; }
-  to   { background-position: -140% 0; }
 }
 .wn-major {
   margin-left: 8px; padding: 1px 8px; border-radius: 999px;
-  background: rgba(216, 166, 87, .16); color: var(--gold);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent);
   font-size: calc(9.5px * var(--fs)); font-weight: 600; letter-spacing: .02em;
   text-transform: uppercase;
 }
+.coord-publication {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--gold) 65%, var(--line)); border-radius: 8px;
+  background: color-mix(in srgb, var(--gold) 10%, var(--panel)); color: var(--text); margin-bottom: 12px;
+}
+.coord-publication span { flex: 1 1 260px; }
+.coord-published summary { cursor: pointer; color: var(--text); font-weight: 600; padding: 4px 0; }
+.coord-published[open] summary { margin-bottom: 12px; }
+.coord-phase { display: block; width: fit-content; max-width: 100%; margin: 4px 0;
+  padding: 2px 6px; border-radius: 5px; font-size: calc(10px * var(--fs)); line-height: 1.35;
+  color: var(--text-dim); background: var(--panel-2); overflow-wrap: anywhere; }
+.coord-phase.committed, .coord-phase.pending { color: var(--text); border-left: 2px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--panel)); }
+.coord-phase.working { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.coord-phase.published { color: var(--text); border-left: 2px solid var(--green); background: color-mix(in srgb, var(--green) 12%, var(--panel)); }
 /* Somebody who has asked the system for less motion has asked for it here too. */
 @media (prefers-reduced-motion: reduce) {
   [data-settings-panel="integrations"]:not(.hidden) .setup-agent.on::before { animation: none; }

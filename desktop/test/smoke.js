@@ -33,6 +33,7 @@ const settingsLayoutFixture = require('./renderer-settings-layout-fixture');
 const statusUxFixture = require('./renderer-status-ux-fixture');
 const appearanceFixture = require('./renderer-appearance-fixture');
 const teamFixture = require('./renderer-team-fixture');
+const deliveryFixture = require('./renderer-delivery-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -2642,6 +2643,12 @@ app.whenReady().then(async () => {
     w.destroy();app.exit(FAIL?1:0);return;
   }
 
+  if (process.env.GC_RENDERER_DELIVERY_ONLY === '1') {
+    deliveryFixture.verify(check, await executeRenderer(deliveryFixture.drive));
+    console.log('DELIVERY UX: '+PASS+' passed, '+FAIL+' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
+  }
+
   if (process.env.GC_RENDERER_SCROLL_ONLY === '1') {
     const scroll = await executeRenderer(scrollFixture.drive);
     scrollFixture.verify(check, scroll);
@@ -3545,6 +3552,7 @@ app.whenReady().then(async () => {
   statusUxFixture.verify(check, await executeRenderer(statusUxFixture.drive));
   await appearanceFixture.run(check,w,executeRenderer);
   teamFixture.verify(check, await executeRenderer(teamFixture.drive));
+  deliveryFixture.verify(check, await executeRenderer(deliveryFixture.drive));
   const audit = await executeRenderer(DRIVE_AUDIT);
   checkRendererAudit(audit);
   console.log('RENDERER_AUDIT ' + JSON.stringify(audit));

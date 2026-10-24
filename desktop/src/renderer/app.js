@@ -1743,7 +1743,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
       status.untracked.length + status.conflicted.length;
     setPill('n-changes', changeCount, false);
     setPill('n-coord', !repositoryAccessDenied() && coordination.initialized
-      ? (coordination.others || []).length : 0, true);
+      ? (coordination.others || []).length + (coordination.incomingPublished || []).length : 0, true);
     renderStatus(overview);
     if (state.view === 'changes') paintChangesOnRefresh();
     return overview;
@@ -1769,7 +1769,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
   const { status, coordination } = state.overview;
   const changeCount = status.staged.length + status.unstaged.length + status.untracked.length + status.conflicted.length;
   setPill('n-changes', changeCount, false);
-  setPill('n-coord', !repositoryAccessDenied() && coordination.initialized ? coordination.others.length : 0, true);
+  setPill('n-coord', !repositoryAccessDenied() && coordination.initialized ? coordination.others.length + (coordination.incomingPublished || []).length : 0, true);
   renderStatus(state.overview);
   renderReconnect(coordination);
   // Global, not per-view: the budget chip lives in the title bar and has to be right
@@ -8767,6 +8767,9 @@ async function renderCoord() {
   }
   if (denied) {
     const msg = t(offline ? 'offline.label' : 'access.noRepository');
+    $('coord-publication').classList.add('hidden');
+    renderPublishedClaims({});
+    fillLockCol('locks-incoming-published', [], msg);
     $('coord-meta').textContent = msg;
     $('coord-warn').classList.remove('hidden');
     $('coord-warn-text').textContent = t(offline ? 'offline.detail' : 'access.noRepositoryDetail');
@@ -8798,12 +8801,24 @@ async function renderCoord() {
   }
   const waitersBy = c.waitersByPath || {};
   const queued = new Set((c.queue || []).map((q) => q.path));
+  const pendingPublication = [...(c.mine || []), ...(c.published || [])].some(rec => rec.publicationPending);
+  $('coord-publication').classList.toggle('hidden', !pendingPublication);
+  $('coord-publication-retry').onclick = () => coordSyncNow();
+  const incoming = [...new Map((c.incomingPublished || []).map(rec => [rec.path, rec])).values()];
+  $('coord-incoming-published').classList.toggle('hidden', !incoming.length);
+  $('cnt-published-incoming').textContent = incoming.length || '';
+  fillLockCol('locks-incoming-published', incoming.map(rec => ({ path: rec.path, owner: rec.owner,
+    phase: 'published', note: t('coord.receiveFirst'),
+    actions: [{ label: t('ui.pull'), onClick: () => runPull({}) }],
+  })), t('coord.noIncomingPublished'));
+  renderPublishedClaims(c);
 
   // Your locks: how many people are stuck behind each, and the polite way out.
   fillLockCol('locks-mine', (c.mine || []).map((l) => {
     const w = waitersBy[l.path] || [];
     return {
       path: l.path,
+      phase: l.publicationPending ? 'pending' : l.phase || (l.everDiverged ? 'working' : 'reserved'),
       // A claim whose file already matches the shared branch looks like it should have
       // released. Saying why it did not is the difference between "the app is broken" and
       // "my work is still sitting on a branch".
@@ -8839,6 +8854,7 @@ async function renderCoord() {
   // but is no longer the only thing you can do about a busy file.
   fillLockCol('locks-others', (c.others || []).map((l) => ({
     path: l.path,
+    phase: l.phase || 'working',
     owner: l.owner,
     note: [
       l.mode === 'lite' && l.regions ? `lines ${fmtRegions(l.regions)}` : 'whole file',
@@ -8877,6 +8893,25 @@ async function renderCoord() {
 
   renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
   renderTransfers();
+}
+
+function renderPublishedClaims(c) {
+  const details = $('coord-published');
+  const rows = c.published || [];
+  details.classList.toggle('hidden', !rows.length);
+  $('cnt-published').textContent = rows.length || '';
+  // A thousand receipts are data, not a thousand hidden DOM nodes or listeners.
+  if (details.open) fillLockCol('locks-published', rows.map(rec => ({ path: rec.path,
+    phase: rec.publicationPending ? 'pending' : 'published', note: t('coord.protectsOlderCheckouts'),
+  })), t('coord.noPublished'));
+  else {
+    $('locks-published').replaceChildren(); claimPanels.delete('locks-published');
+    $('locks-published-search').oninput = null; $('locks-published-more').onclick = null;
+  }
+  details.ontoggle = () => {
+    if (appCfg.offlineMode === true || repositoryAccessDenied()) return;
+    renderPublishedClaims(state.overview?.coordination || {});
+  };
 }
 
 /**
@@ -9173,6 +9208,8 @@ function fileIcon(p) {
 }
 
 const claimPanels = new Map();
+const CLAIM_PHASE_KEYS = { working: 'coord.phase.working', committed: 'coord.phase.committed',
+  reserved: 'coord.phase.reserved', published: 'coord.phase.published', pending: 'coord.phase.pending' };
 function fillLockCol(id, items, emptyText) {
   const search = $(id + '-search');
   if (search) {
@@ -9211,6 +9248,8 @@ function drawLockItems(id, items, emptyText) {
     li.innerHTML =
       `<span class="lp">` +
       `<span class="lock-name" title="${esc(it.path)}">${fileIcon(it.path)}${esc(name)}</span>` +
+      (Object.hasOwn(CLAIM_PHASE_KEYS, it.phase)
+        ? `<span class="coord-phase ${it.phase}">${esc(t(CLAIM_PHASE_KEYS[it.phase]))}</span>` : '') +
       (meta ? `<span class="lock-dir" title="${esc(it.path)}"><bdi>${esc(meta)}</bdi></span>` : '') +
       `</span>` +
       (it.owner

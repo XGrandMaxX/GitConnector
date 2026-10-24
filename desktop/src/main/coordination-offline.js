@@ -10,6 +10,7 @@ function result(op, args) {
     case 'summary': return { initialized: false, offline: true, mine: [], others: [], queue: [], waitersByPath: {}, grantedToMe: [] };
     case 'conflictForecast': return { offline: true, risks: [] };
     case 'incoming': return [];
+    case 'unpublishedPaths': return [];
     case 'rulesGet': return '';
     case 'invalidateContext': return null;
     case 'getConfig': return eng.config.isInitialized(args[0]) ? eng.config.loadLocalConfig(args[0]) : null;

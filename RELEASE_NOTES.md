@@ -26,6 +26,32 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.40.0
+
+<!-- major -->
+<!-- short
+- Coordination now follows edits, commits, publication and actual receipt by teammates.
+- Faster lock publication, clear delivery states and a refreshed major-update card.
+-->
+<!-- short-ru
+- Координация учитывает правки, коммиты, Push и настоящее получение изменений коллегой.
+- Быстрее отправка замков, понятные статусы и новая рамка глобального обновления.
+-->
+<!-- ru
+- **Полный цикл защиты.** Созданные и изменённые файлы занимают активные замки; локальный коммит их не освобождает. После попадания работы в общую ветку сохраняется запись об опубликованном изменении. Коллега со старой копией видит требование получить изменения; одного Fetch недостаточно. Получение подтверждается историей его локального HEAD или совпадающим закоммиченным содержимым. Координация сама не делает Pull и не меняет рабочие файлы.
+- **Понятные списки и статусы.** Активная работа отделена от свёрнутого списка опубликованных изменений с поиском и порционной загрузкой. Повторные публикации заменяют одну запись файла, а не создают карточку на каждый коммит. Видно, что редактируется, сохранено только в коммите, зарезервировано, опубликовано или пока ожидает отправки. Неподтверждённая отправка явно помечается предупреждением.
+- **Одна защита для ИИ и интерфейса.** Поддерживаемые хуки ИИ и встроенный редактор учитывают активные Full/Lite-замки и неполученные опубликованные изменения. Свободные строки совместимого Lite-файла остаются доступны во время редактирования; опубликованное изменение на старой базе требует сначала Pull или слияния. Очередь не выдаёт файл до получения необходимой версии. Обоим участникам нужна эта версия протокола.
+- ⚡ **Быстрее синхронизация.** Хук отправляет замки после правки, не дожидаясь окончания ответа ИИ. Успешная отправка нового пакета не сопровождается лишним повторным Fetch. В открытом окне проверки ориентируются на трёхсекундный период, в фоне — на 15 секунд при обычных настройках; реальная задержка зависит от сети и Git-сервера. Фоновая отправка и автозахват больше не используют короткий четырёхсекундный сетевой предел хуков. Явный отказ авторизации или политики ветки не запускает бесполезные повторные отправки.
+- **Автозахват без пропусков и лишних файлов.** Учитываются изменения в ещё не отправленных коммитах, даже если наблюдатель уже видит ноль локальных изменений. Приложение и хуки одинаково исключают новые Git-игнорируемые файлы. Устаревшие собственные автоматические замки таких файлов снимаются без изменения содержимого; явные резервы и чужие замки не удаляются этим правилом.
+- **Новая карточка глобального обновления.** Чёткая градиентная рамка с читаемым фоном в тёмной, светлой и розовой темах. Постоянная анимация рамки убрана; закрытый список опубликованных файлов не создаёт тысячи скрытых карточек.
+-->
+- **Complete protection lifecycle.** New and modified files acquire active claims; a local commit does not release them. Once work reaches the shared branch, a published-change receipt remains. Older checkouts show that the changes must be received; Fetch alone is insufficient. Receipt is proved by local HEAD ancestry or matching committed file content. Coordination never performs Pull or edits working files itself.
+- **Clear lists and states.** Active work is separate from a collapsed, searchable, paginated published-changes list. Repeated publications replace one file receipt rather than adding a card per commit. Editing, committed-only, reserved, published and awaiting-publication states are distinct. Unconfirmed publication is explicitly shown as a warning.
+- **One protection model for agents and the UI.** Supported AI hooks and the built-in editor enforce active Full/Lite claims and unreceived published changes. Unoccupied lines of compatible Lite files remain editable during active work; published changes against an old base require Pull or merge first. The queue cannot grant a file before the required version is received. Both teammates need this protocol version.
+- ⚡ **Faster synchronization.** Hooks publish claims after an edit instead of waiting for the AI turn to end. Successful acquisition batches avoid a redundant Fetch. Visible-window checks target a three-second period, with 15 seconds in the background under normal settings; real latency depends on the network and Git server. Background publication and automatic acquisition no longer use the short four-second hook network ceiling. Explicit authentication or branch-policy refusals do not trigger redundant publication retries.
+- **Automatic claims without gaps or clutter.** Committed-but-unpushed changes remain discoverable even when the watcher sees no local changes. The app and hooks consistently exclude new Git-ignored paths. Legacy own automatic claims on those paths are retired without changing content; explicit reservations and foreign claims are not removed by this rule.
+- **Refreshed major-update card.** A crisp gradient frame keeps text readable in dark, light and Rose themes. The perpetual border animation is removed; a collapsed published-files list creates no thousands of hidden cards.
+
 ## 0.39.12
 
 <!-- short

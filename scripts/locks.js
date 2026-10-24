@@ -130,9 +130,14 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
   };
 
   let _branch = null;
+  let _intTip = opts.intTip;
   return {
     intRef,
     intExists,
+    get intTip() {
+      if (_intTip === undefined) _intTip = gitOutTip(root, intRef);
+      return _intTip;
+    },
     baselineRev,
     working,
     remoteRefs,
@@ -145,6 +150,41 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
       return _branch;
     },
   };
+}
+
+function gitOutTip(root, ref) {
+  const result = runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: root });
+  return result.ok ? result.stdout.trim() : null;
+}
+
+/** Git-ignored untracked paths are local data, not automatic shared claims. */
+function eligibleAutomaticPaths(root, paths, cfg) {
+  if (!paths.length) return { ok: true, paths: new Set() };
+  const eligible = new Set();
+  let batch = [], chars = 0;
+  const flush = () => {
+    if (!batch.length) return true;
+    const result = runGit(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--',
+      ...batch.map(p => ':(literal)' + p)], { cwd: root });
+    if (result.ok) for (const p of result.stdout.split('\0')) if (p) eligible.add(p);
+    batch = []; chars = 0; return result.ok;
+  };
+  for (const p of paths) {
+    if (chars + p.length + 20 > 16000 && !flush()) return { ok: false, paths: new Set() };
+    batch.push(p); chars += p.length + 20;
+  }
+  if (!flush()) return { ok: false, paths: new Set() };
+  const fs = require('fs'), path = require('path');
+  const deleted = paths.filter(p => !eligible.has(p) && !fs.existsSync(path.resolve(root, p)) && !/[\r\n\0]/.test(p));
+  if (deleted.length) {
+    cfg = cfg || require('./config').loadLocalConfig(root);
+    const result = runGit(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+      cwd: root, input: deleted.map(p => `${cfg.remote}/${cfg.integrationBranch}:${p}`).join('\n') + '\n',
+    });
+    if (!result.ok) return { ok: false, paths: new Set() };
+    result.stdout.split('\n').slice(0,deleted.length).forEach((line,i) => { if (/^[a-f0-9]{40,64} blob$/.test(line.trim())) eligible.add(deleted[i]); });
+  }
+  return { ok: true, paths: eligible };
 }
 
 const WHOLE_RANGE = { s: 1, e: 1e9 };
@@ -361,6 +401,7 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
   const baseline = regions && regions.baselineSha !== undefined
     ? { ref: regions.baselineRef, sha: regions.baselineSha, blob: regions.baselineBlob }
     : regionBaseline(root, cfg, relPath);
+  const working = workingBlobHash(root, relPath);
   return {
     path: relPath,
     owner: cfg.owner,
@@ -376,6 +417,11 @@ function makeRegionRecord(root, cfg, relPath, regions, opts = {}) {
     baselineRef: baseline.ref || null,
     baselineSha: baseline.sha || null,
     baselineBlob: baseline.blob || null,
+    baseBlob: baseline.blob || null,
+    workingHash: working,
+    divergedBlob: working,
+    everDiverged: regions.length > 0,
+    workBranch: currentBranch(root),
     note: opts.note || '',
     origin: opts.origin || 'auto-edit',
     status: 'active',
@@ -1055,6 +1101,7 @@ function classify(store, cfg, repoRelPath, root, inactiveOwners = null) {
 }
 
 module.exports = {
+  eligibleAutomaticPaths,
   isSelfOwned,
   attachIndex,
   INDEX_PATH,

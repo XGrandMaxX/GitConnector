@@ -385,7 +385,19 @@
                 <ul id="transfers-list" class="lock-items"></ul>
               </section>
 
+              <div id="coord-publication" class="coord-publication hidden" role="status">
+                <span data-i18n="coord.pendingPublication">Some lock updates are still local. Team protection is not confirmed yet.</span>
+                <button id="coord-publication-retry" data-i18n="ui.syncNow">⟳ Sync now</button>
+              </div>
               <div class="lock-sections">
+                <section id="coord-incoming-published" class="lock-col hidden">
+                  <h3><span data-i18n="coord.incomingPublished">Receive before editing</span> <span id="cnt-published-incoming" class="sec-count"></span></h3>
+                  <p class="set-hint" data-i18n="coord.incomingPublishedHint">These changes are on the server, but not in your checkout. Fetch alone does not receive them. Pull or merge first.</p>
+                  <input id="locks-incoming-published-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchOthers" placeholder="Search files or owner" />
+                  <span id="locks-incoming-published-result" class="set-hint" aria-live="polite"></span>
+                  <ul id="locks-incoming-published" class="lock-items claim-grid"></ul>
+                  <button id="locks-incoming-published-more" class="hidden" data-i18n="team.more">Show more</button>
+                </section>
                 <section class="lock-col">
                   <h3><span data-i18n="ui.lockedByOthers">Locked by others</span> <span id="cnt-others" class="sec-count"></span></h3>
                   <input id="locks-others-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchOthers" placeholder="Search files or owner" />
@@ -403,6 +415,14 @@
                   <ul id="locks-mine" class="lock-items claim-grid"></ul>
                   <button id="locks-mine-more" class="hidden" data-i18n="team.more">Show more</button>
                 </section>
+                <details id="coord-published" class="lock-col coord-published hidden">
+                  <summary><span data-i18n="coord.published">Your published changes</span> <span id="cnt-published" class="sec-count"></span></summary>
+                  <p class="set-hint" data-i18n="coord.publishedHint">Not active edits. They protect older checkouts until teammates receive the changes; teammates who already received them are not blocked.</p>
+                  <input id="locks-published-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchMine" placeholder="Search files or owner" />
+                  <span id="locks-published-result" class="set-hint" aria-live="polite"></span>
+                  <ul id="locks-published" class="lock-items claim-grid"></ul>
+                  <button id="locks-published-more" class="hidden" data-i18n="team.more">Show more</button>
+                </details>
                 <section class="lock-col">
                   <h3><span data-i18n="ui.queue">Queue</span> <span id="cnt-queue" class="sec-count"></span></h3>
                   <ul id="locks-deferred" class="lock-items"></ul>

@@ -39,6 +39,7 @@ const { GitStore } = require('./gitstore');
 const locks = require('./locks');
 const queue = require('./queue');
 const presence = require('./presence');
+const delivery = require('./delivery');
 const deferred = require('./deferred');
 
 const RULES_STORE_PATH = 'rules/RULES.md';
@@ -570,6 +571,7 @@ function runQueue(root, cfg, store) {
   const granted = [];
   if (cfg.autoPromote === false) return { granted, changes };
   for (const rec of queue.myEntries(store, cfg)) {
+    if (delivery.pending(root, cfg, store, locks.coordinationUnitPaths(rec.path)).length) continue;
     if (rec.status === 'claiming') {
       const held = queue.lockRecordFor(store, rec.path, cfg.owner);
       const isMine = held && held.status === 'active' && held.owner === cfg.owner;
@@ -635,6 +637,17 @@ function runGc(root, cfg, store) {
   const now = Date.now();
   const hbMs = (cfg.heartbeatMinutes || 3) * 60000;
   const heartbeatStale = (rec) => now - Date.parse(rec.updatedAt || 0) > hbMs;
+  const automatic = mine.filter(rec => String(rec.origin || '').startsWith('auto'));
+  const eligible = locks.eligibleAutomaticPaths(root, [...new Set(automatic.map(rec => rec.path))]);
+  const settle = (rec, evaluation, spath = locks.recordStorePath(rec)) => {
+    const published = delivery.publication(root, cfg, rec, evaluation);
+    if (published) {
+      changes.push({ path: delivery.storePath(rec.path, rec.owner), content: JSON.stringify(published, null, 2) + '\n',
+        ...(rec._storeOid ? { expectedOids: [{ path: spath, oid: rec._storeOid }] } : {}) });
+    }
+    const change = guarded(rec, { path: spath, content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
+    changes.push(change); pendingFreed.set(spath, rec.path);
+  };
   // Whole-file verdicts need repository-wide git state. A repository with no whole-file
   // claims needs none of it: the former eager setup paid several git processes even when
   // there was not a single claim to inspect. Lite claims calculate their own hunks.
@@ -644,7 +657,7 @@ function runGc(root, cfg, store) {
   let whAll = new Map();
   let pre = null;
   let foreignPre = null;
-  if (mineWhole.length || foreignPublished.length) {
+  if (mine.length || foreignPublished.length) {
     // Where the integration branch points. The same answer for every claim in this pass, so
     // it is read once here rather than once per claim - at fifty claims that alone was fifty
     // git processes per tick, asking the same question fifty times.
@@ -652,7 +665,7 @@ function runGc(root, cfg, store) {
       ['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: root }
     ) || '';
   }
-  if (mineWhole.length) {
+  if (mine.length) {
     // One line summarising every remote-tracking ref: name and object id. One git call for
     // the whole pass, and it changes exactly when somebody pushes - which is the event the
     // cache above has to notice.
@@ -680,14 +693,14 @@ function runGc(root, cfg, store) {
     // Every working hash in ONE spawn. The fast-path needs a hash per record just to ask
     // "did this file move", and paying a process per file made a pass over 130 held claims
     // cost seconds before it had decided anything.
-    whAll = util.workingBlobHashBatch(root, mineWhole.map((r) => r.path));
+    whAll = util.workingBlobHashBatch(root, mine.map((r) => r.path));
     // Batch answers for the full evaluation too. The fast-path only helps while nothing
     // moves - a commit moves HEAD, HEAD keys the cache, so one commit re-evaluates every
     // claim, and per-claim git spawns made that 36 seconds at 130 files.
     // Keep this precomputation scoped to OUR claims. Its blobAt cache is consulted for many
     // remote/local/stash refs; including every teammate path would multiply foreign work by
     // every ref in the repository in a mixed workload.
-    const evalPaths = [...new Set(mineWhole.map((r) => r.path))];
+    const evalPaths = [...new Set(mine.map((r) => r.path))];
     pre = locks.gcPrecomp(root, cfg, evalPaths, {
       intTip, remoteFingerprint, working: whAll,
     });
@@ -700,24 +713,31 @@ function runGc(root, cfg, store) {
     });
   }
   for (const rec of mine) {
+    // Retire only OUR automatic records proven ineligible by Git. Explicit
+    // reservations and every foreign record remain untouched.
+    if (String(rec.origin || '').startsWith('auto') && eligible.ok && !eligible.paths.has(rec.path)) {
+      const change = guarded(rec, { path: locks.recordStorePath(rec), content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n' });
+      changes.push(change); pendingFreed.set(change.path, rec.path); continue;
+    }
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
       const hunks = locks.fileHunks(root, cfg, rec.path);
       const spath = locks.regionStorePath(rec.path, rec.owner);
       if (hunks === null) continue; // a failed diff is not proof that the edit vanished
       if (!hunks.length) {
-        const change = guarded(rec, {
-          path: spath,
-          content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n',
-        });
-        changes.push(change);
-        pendingFreed.set(change.path, rec.path);
+        settle(rec, pre, spath);
       } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) ||
-          (hunks.baselineBlob || null) !== (rec.baselineBlob || null) || heartbeatStale(rec)) {
+          (hunks.baselineBlob || null) !== (rec.baselineBlob || null) ||
+          rec.workingHash !== whAll.get(rec.path) || rec.checkedHead !== headTip || heartbeatStale(rec)) {
         rec.regions = hunks;
         rec.baselineRef = hunks.baselineRef || rec.baselineRef || null;
         rec.baselineSha = hunks.baselineSha || rec.baselineSha || null;
         rec.baselineBlob = hunks.baselineBlob || null;
+        rec.workingHash = whAll.get(rec.path);
+        rec.divergedBlob = rec.workingHash;
+        rec.everDiverged = true;
+        rec.checkedHead = headTip;
+        rec.phase = pre.blobAt('HEAD', rec.path) === rec.workingHash ? 'committed' : 'working';
         rec.updatedAt = util.nowIso();
         changes.push(guarded(rec, { path: spath, content: JSON.stringify(rec, null, 2) + '\n' }));
       }
@@ -744,7 +764,7 @@ function runGc(root, cfg, store) {
     // predates it must be evaluated once even though nothing has moved.
     if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHead === headTip
         && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true
-        && rec.unmergedOn !== undefined && rec.checkedDiverging !== undefined) {
+        && rec.unmergedOn !== undefined && rec.checkedDiverging !== undefined && rec.phase !== undefined) {
       // Same gate as the slow path below, and for the same reason: a heartbeat on a claim
       // whose file already matches the shared branch pushes updatedAt forward every few
       // minutes against a 72-hour expiry, so a claim stuck for any other reason can never
@@ -763,12 +783,7 @@ function runGc(root, cfg, store) {
     // Worked out once and handed to both users of it.
     const diverging = locks.divergesFromShared(root, cfg, rec.path, pre);
     if (locks.isResolved(root, cfg, rec, diverging, pre)) {
-      const tomb = locks.tombstoneRecord(rec);
-      const change = guarded(rec, {
-        path: locks.recordStorePath(rec), content: JSON.stringify(tomb, null, 2) + '\n',
-      });
-      changes.push(change);
-      pendingFreed.set(change.path, rec.path);
+      settle(rec, pre);
     } else {
       // Refresh workingHash + everDiverged, and re-stamp updatedAt as a heartbeat so
       // teammates can tell we're still around (a lock that still holds real work is
@@ -791,6 +806,8 @@ function runGc(root, cfg, store) {
         restamped = true;
       }
       let changed = false;
+      const phase = !rec.everDiverged && !diverging ? 'reserved' : pre.blobAt('HEAD', rec.path) === wh ? 'committed' : 'working';
+      if (rec.phase !== phase) { rec.phase = phase; changed = true; }
       if (wh !== rec.workingHash) {
         rec.workingHash = wh;
         changed = true;
@@ -860,12 +877,7 @@ function runGc(root, cfg, store) {
       // All paths at this ref are answered by one cat-file process. The former
       // blobAtRev() call spawned once per teammate claim.
       if (foreignPre.blobAt(intRef, rec.path) !== rec.divergedBlob) continue;
-      const change = guarded(rec, {
-        path: locks.recordStorePath(rec),
-        content: JSON.stringify(locks.tombstoneRecord(rec), null, 2) + '\n',
-      });
-      changes.push(change);
-      pendingFreed.set(change.path, rec.path);
+      settle(rec, foreignPre);
     }
   }
 

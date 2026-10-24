@@ -24,7 +24,7 @@ function createAutomaticCoordination({ status, lockMap, claim, ensure, isOffline
     try {
       const snapshot = await status(target);
       if (!current(target, token)) return;
-      const paths = [...new Set([...(snapshot.staged || []), ...(snapshot.unstaged || []), ...(snapshot.untracked || [])]
+      const paths = [...new Set([...(snapshot.staged || []), ...(snapshot.unstaged || []), ...(snapshot.untracked || []), ...(snapshot.unpublished || [])]
         .map(row => typeof row === 'string' ? row : row.path).concat(snapshot.conflicted || []))].filter(p => typeof p === 'string' && p);
       await ensure(target);
       if (!current(target, token)) return;

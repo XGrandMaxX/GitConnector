@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process'), assert = require('assert/strict');
 const base = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
 const eng = { base };
-for (const key of ['connector', 'config', 'gitstore', 'locks', 'queue', 'presence', 'deferred', 'util', 'transfer']) eng[key] = require(path.join(base, key + '.js'));
+for (const key of ['connector', 'config', 'gitstore', 'locks', 'queue', 'presence', 'deferred', 'util', 'transfer', 'delivery']) eng[key] = require(path.join(base, key + '.js'));
 eng.coordinationMode = require(path.join(base, 'coordination-mode'));
 require.cache[require.resolve('../src/main/engine')] = { exports: eng };
 const { core } = require('../src/main/lock-core');

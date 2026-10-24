@@ -239,6 +239,7 @@ const metaFields={
   reason:boundedText(256),releaseReason:boundedText(256),createdAt:timestamp,updatedAt:timestamp,identityUpdatedAt:timestamp,
   ttlHours:value=>typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=87600,
   everDiverged:value=>typeof value==='boolean',escalated:value=>typeof value==='boolean',
+  phase:value=>['working','committed','reserved'].includes(value),
   headBlob:nullable(hashValue),baseBlob:nullable(hashValue),workingHash:nullable(hashValue),divergedBlob:nullable(hashValue),
   workBranch:nullable(value=>shortText(value,1024)),baselineRef:nullable(value=>shortText(value,1024)),baselineSha:nullable(hashValue),baselineBlob:nullable(hashValue),
   checkedWorking:nullable(hashValue),checkedInt:value=>value===''||hashValue(value),checkedHead:value=>value===''||hashValue(value),
@@ -283,6 +284,12 @@ function validRegistryText(file,text) {
     if(match[1]!==expected&&(match[2]||match[1]!==meta))return false;
     return match[2]?record.mode==='lite'&&regionList(record.regions)&&match[2]===pathHash(record.owner):record.mode===undefined||record.mode==='file';
   }
+  match=/^delivery\/([a-f0-9]{40})\/o-([a-f0-9]{40})\.json$/.exec(file);
+  if(match)return knownObject(record,{path:recordPath,owner:shortText,status:value=>['published','released'].includes(value),
+    publishedCommit:hashValue,publishedBlob:nullable(hashValue),integrationBranch:shortText,
+    mode:value=>['file','lite'].includes(value),createdAt:timestamp,updatedAt:timestamp,identityUpdatedAt:timestamp,reason:boundedText(256)},
+    ['path','owner','status','publishedCommit','publishedBlob','integrationBranch','mode','createdAt','updatedAt'])&&
+    match[1]===pathHash(record.path)&&match[2]===pathHash(record.owner);
   match=/^queue\/([a-f0-9]{40})\/w-([a-f0-9]{40})\.json$/.exec(file);
   if(match)return knownObject(record,metaFields,['path','owner','status','createdAt','updatedAt'])&&
     ['waiting','claiming','released'].includes(record.status)&&match[1]===pathHash(record.path)&&match[2]===pathHash(record.owner);

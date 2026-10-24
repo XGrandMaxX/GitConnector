@@ -44,7 +44,21 @@ function main() {
     rels = patchJournal.changed(root, journalEntry).filter((rel) => handledSet.has(rel));
   }
   const result = commitTargets(root, cfg, store, rels);
-  if (journalEntry && !result.error && !result.skipped.length) patchJournal.remove(root, input);
+  let publicationConfirmed = true;
+  // Publish immediately after a real edit, not only when a long AI turn stops.
+  // A failure keeps the local record for the desktop's bounded recovery loop.
+  if (result.applied?.length && !require('./coordination-mode').isOffline() && store.hasRemote()) {
+    const claimGuards = result.applied.filter(p => /^locks\/[^/]+\.json$/.test(p)).flatMap(p => {
+      try { const rec = JSON.parse(store.read(p)); return rec.status === 'active' && rec.owner === cfg.owner ? [{ path: p, owner: cfg.owner }] : []; }
+      catch { return []; }
+    });
+    const pushed = store.push(cfg.hookNetTimeoutMs, { claimGuards });
+    publicationConfirmed = pushed.ok === true;
+    if (!pushed.ok) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
+      additionalContext: 'GitConnector recorded these changes locally, but the team has not confirmed the new claims. ' +
+        'Open GitConnector and restore coordination; do not assume these files are protected on other machines yet.' } }));
+  }
+  if (journalEntry && publicationConfirmed && !result.error && !result.skipped.length) patchJournal.remove(root, input);
   process.exit(0);
 }
 
@@ -85,6 +99,9 @@ function commitTargets(root, cfg, store, rels) {
 function buildPending(root, cfg, store, rels) {
   const pending = new Map();
   const unresolved = [];
+  const eligible = H.locks.eligibleAutomaticPaths(root, rels);
+  if (!eligible.ok) return { pending, unresolved: rels.slice() };
+  rels = rels.filter(rel => eligible.paths.has(rel));
   // The batch precomputation turns the file-mode path from several git processes per target
   // into a handful for the complete apply_patch call. It also gives us an observable post-
   // condition: a free/stale path is auto-claimed only when it actually diverges from the
@@ -102,7 +119,7 @@ function buildPending(root, cfg, store, rels) {
       continue;
     }
     const changes = H.locks.lockModeFor(rel, cfg) === 'lite'
-      ? liteUpdate(root, cfg, store, rel)
+      ? liteUpdate(root, cfg, store, rel, pre)
       : fileUpdate(root, cfg, store, rel, pre);
     if (changes === null) {
       unresolved.push(rel);
@@ -142,7 +159,7 @@ function recoverJournals(root, cfg, store, { sessionId = null, minAgeMs = 0 } = 
 }
 }
 
-function liteUpdate(root, cfg, store, rel) {
+function liteUpdate(root, cfg, store, rel, pre) {
   const hunks = H.locks.fileHunks(root, cfg, rel);
   const existing = H.locks.ownRegionRecord(store, rel, cfg.owner);
   const spath = H.locks.regionStorePath(rel, cfg.owner);
@@ -150,11 +167,15 @@ function liteUpdate(root, cfg, store, rel) {
   if (!hunks.length) {
     // back to base -> retire our region claim (tombstone survives union merge)
     if (existing && existing.status === 'active') {
-      return changesFor(cfg, store, spath, H.locks.tombstoneRecord(existing));
+      const changes = changesFor(cfg, store, spath, H.locks.tombstoneRecord(existing));
+      const published = require('./delivery').publication(root, cfg, existing, pre);
+      if (published) changes.push({ path: require('./delivery').storePath(rel, cfg.owner), content: JSON.stringify(published, null, 2) + '\n' });
+      return changes;
     }
     return [];
   }
-  if (existing && existing.status === 'active' && JSON.stringify(existing.regions) === JSON.stringify(hunks)) {
+  if (existing && existing.status === 'active' && JSON.stringify(existing.regions) === JSON.stringify(hunks) &&
+      existing.workingHash === pre.working.get(rel)) {
     return []; // unchanged
   }
   const rec = H.locks.makeRegionRecord(root, cfg, rel, hunks, {
@@ -181,6 +202,7 @@ function refresh(root, cfg, store, rel, lock, pre) {
   const diverged = !lock.everDiverged && H.locks.divergesFromShared(root, cfg, rel, pre);
   if (wh === lock.workingHash && !diverged) return [];
   lock.workingHash = wh;
+  if (wh) lock.divergedBlob = wh;
   if (diverged) {
     lock.everDiverged = true;
     const br = H.util.currentBranch(root);

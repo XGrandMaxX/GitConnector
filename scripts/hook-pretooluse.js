@@ -276,7 +276,7 @@ function main(input = H.readInput()) {
     }
     for (const rel of resolved.rels) {
       if (rel.startsWith('.claude-connector/')) continue;
-      if (H.locks.isSelfOwned(rel) || H.locks.matchesIgnore(rel, cfg.lockIgnore)) continue;
+      if (H.locks.isSelfOwned(rel)) continue;
       if (!groups.has(rel)) groups.set(rel, []);
       groups.get(rel).push(target);
     }
@@ -362,6 +362,14 @@ function main(input = H.readInput()) {
 /** Check one member of an edit/apply_patch target set. A decision exits; free returns. */
 function checkTarget(ctx, input, rel, target) {
   const { cfg, store, root } = ctx;
+
+  const pending = require('./delivery').pending(root, cfg, store, H.locks.coordinationUnitPaths(rel));
+  if (pending.length && !H.locks.inProgressOperation(root)) {
+    H.decide('deny',
+      `git-connector: ${rel} has published changes by ${pending[0].owner} that this checkout has not received. ` +
+      'Fetch alone does not receive the file. Pull/merge the shared changes before editing; no files were changed. ' +
+      'Do not bypass this protection with another write tool. Continue on other files meanwhile.', input);
+  }
 
   const mode = H.locks.lockModeFor(rel, cfg);
   // Unity's asset and its .meta sidecar are one logical edit. A claim on either half

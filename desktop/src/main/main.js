@@ -431,7 +431,7 @@ function noteCoordinationError(repo, error) {
 let polling = false;
 let pollAgain = false;
 const automaticCoordination = require('./automatic-coordination').createAutomaticCoordination({
-  status: repo => gitSvc.status(repo),
+  status: async repo => ({ ...await gitSvc.status(repo), unpublished: await LockService.unpublishedPaths(repo) }),
   lockMap: repo => LockService.lockMap(repo),
   claim: (repo, paths) => LockService.autoClaimChanges(repo, paths),
   isOffline: () => require('./engine').coordinationMode.isOffline(),
@@ -492,7 +492,7 @@ async function pollActiveRepo() {
       // fetch+gc+push on the NET worker (reads use a separate one, so this can never
       // delay the UI). gc is also where the queue promotes us, so `granted` is
       // "files that just became yours".
-      const r = await LockService.sync(repo, 4000);
+      const r = await LockService.sync(repo, 15000);
       synchronized = r?.synchronized === true;
       granted = (r && r.granted) || [];
       noteNetResult(repo, r);
@@ -807,7 +807,7 @@ app.whenReady().then(() => {
   // feel like the app has hung.
   const startPolling = () => {
     (async function loop() {
-      const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 8));
+      const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 3));
       const started = Date.now();
       await pollActiveRepo();
       // Check far more often while somebody is actually waiting on the answer.
@@ -824,7 +824,7 @@ app.whenReady().then(() => {
       // Nobody is reading the window, so slow down; focus polls immediately anyway, and
       // anything actually being waited on keeps the fast cadence regardless.
       const awake = !win || win.isDestroyed() || (win.isFocused() && !win.isMinimized());
-      const idleMs = awake ? secs * 1000 : Math.max(secs * 1000, 60000);
+      const idleMs = awake ? Math.min(secs * 1000, 3000) : Math.max(secs * 1000, 15000);
       const wait = waitingOnSomething
         ? Math.max(500, 2000 - (Date.now() - started))
         : Math.max(500, idleMs - (Date.now() - started));

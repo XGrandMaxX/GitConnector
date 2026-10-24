@@ -159,6 +159,7 @@ function writeExceptions(repo, paths) {
  */
 const storeCache = new Map();
 const MAX_STORE_CACHE_REPOS = 48;
+const unpublishedCache = new Map();
 /**
  * @param {boolean} [allowFetch=true] whether building the store may hit the network to
  *   seed the registry ref. The read worker passes false so a first open never blocks first
@@ -290,6 +291,23 @@ function severityRank(value) {
 }
 
 const core = {
+  /** Committed but not yet shared paths must not disappear between watcher events. */
+  unpublishedPaths(repo) {
+    if (!isInitialized(repo)) return [];
+    const cfg = loadConfig(repo);
+    const head = eng.util.gitOut(['rev-parse', '--verify', 'HEAD'], { cwd: repo });
+    if (!/^[a-f0-9]{40,64}$/.test(head || '')) return [];
+    const shared = eng.util.gitOut(['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: repo });
+    const key = repo + '|' + head + '|' + shared;
+    if (unpublishedCache.has(key)) return unpublishedCache.get(key);
+    const result = eng.util.runGit(shared ? ['diff', '--name-only', '--no-renames', '-z', shared + '...' + head]
+      : ['ls-tree', '-r', '--name-only', '-z', head], { cwd: repo });
+    if (!result.ok) return [];
+    const paths = result.stdout.split('\0').filter(Boolean);
+    unpublishedCache.set(key, paths);
+    while (unpublishedCache.size > 48) unpublishedCache.delete(unpublishedCache.keys().next().value);
+    return paths;
+  },
   /** Clear this worker's local view after another worker changed shared registry state. */
   invalidateContext(repo) {
     invalidateConfig(repo);
@@ -376,6 +394,16 @@ const core = {
         };
       }
     }
+    // A published receipt protects only checkouts that have not received that work.
+    // It is not an active editing claim, and fetching refs alone cannot clear it.
+    const incomingPublished = eng.delivery.pending(repo, cfg, store);
+    const applying = incomingPublished.length && locks.inProgressOperation(repo);
+    if (!applying) for (const rec of incomingPublished) {
+      if (map[rec.path]?.state === 'busy') continue;
+      map[rec.path] = { state: 'busy', owner: rec.owner, branch: rec.integrationBranch, note: '',
+        mode: 'file', regions: null, mergeable: false, escalated: true, claimPath: rec.path, related: false,
+        requiresPull: true, phase: 'published' };
+    }
     // Project Unity ownership onto the adjacent asset/.meta row. This is enforcement,
     // not merely forecast decoration: staging and other main-process guards consume this
     // map, so exact-path-only entries would let the unrecorded half bypass the claim.
@@ -421,9 +449,13 @@ const core = {
     const rel = String(relPath || '').replace(/\\/g, '/');
     const { cfg, store } = ctx(repo, false);
     const inactive = inactiveOwners(store);
-    if (locks.isSelfOwned(rel) || matchesIgnore(rel, cfg.lockIgnore || [])) {
+    if (locks.isSelfOwned(rel)) {
       return { conflict: false };
     }
+    const incoming = eng.delivery.pending(repo, cfg, store, locks.coordinationUnitPaths(rel));
+    if (incoming.length && !locks.inProgressOperation(repo)) return {
+      conflict: true, owner: incoming[0].owner, kind: 'published', requiresPull: true, at: null,
+    };
     for (const related of locks.relatedCoordinationPaths(rel)) {
       const held = locks.foreignClaimOnPath(store, cfg, related, repo, inactive);
       if (held) {
@@ -473,13 +505,16 @@ const core = {
     // line-level record is the more specific of the two, so it wins - it carries the
     // lines - while the whole-file one contributes anything the other lacks.
     const byPath = new Map();
+    const publishedRecords = store.publishedRecords();
     for (const l of all) {
       if (l.owner !== cfg.owner) continue;
+      const publicationPending = !publishedRecords.has(locks.recordStorePath(l));
       const cur = byPath.get(l.path);
-      if (!cur) { byPath.set(l.path, l); continue; }
+      if (!cur) { byPath.set(l.path, { ...l, publicationPending }); continue; }
       const better = l.mode === 'lite' && cur.mode !== 'lite' ? l : cur;
       const other = better === l ? cur : l;
-      byPath.set(l.path, { ...other, ...better, escalated: cur.escalated === true || l.escalated === true });
+      byPath.set(l.path, { ...other, ...better, escalated: cur.escalated === true || l.escalated === true,
+        publicationPending: cur.publicationPending || publicationPending });
     }
     const mineLocks = [...byPath.values()];
     // Who is stuck behind each lock we hold - this is what makes "you are blocking
@@ -541,6 +576,9 @@ const core = {
       // evaluates the claim (under its own change-detection cache), so the UI's question
       // costs a registry read and nothing else.
       mine: mineLocks,
+      published: eng.delivery.allRecords(store).filter(rec => rec.owner === cfg.owner)
+        .map(rec => ({ ...rec, publicationPending: !publishedRecords.has(eng.delivery.storePath(rec.path, rec.owner)) })),
+      incomingPublished: eng.delivery.pending(repo, cfg, store),
       others: all
         .filter((l) => l.owner !== cfg.owner)
         .map((l) => ({
@@ -549,6 +587,7 @@ const core = {
           branch: l.branch,
           note: l.note || '',
           mode: l.mode || 'file',
+          phase: l.phase || 'working',
           regions: l.regions || null,
           stale: locks.isExpired(l, cfg.ttlHours),
           away: Date.now() - Date.parse(l.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000,
@@ -800,13 +839,14 @@ const core = {
     if (!Array.isArray(changedPaths) || !changedPaths.length) return { ok: true, claimed: [], skipped: [] };
     if (!isInitialized(repo)) core.init(repo);
     const cfg = { ...loadConfig(repo), _registryOnlyPreflight: true };
-    const eligible = eng.util.runGit(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: repo });
+    const netTimeout = interactiveNetTimeout(cfg);
+    const eligible = locks.eligibleAutomaticPaths(repo, changedPaths, cfg);
     if (!eligible.ok) return { ok: false, claimed: [], skipped: changedPaths, reason: 'local-paths-unverified' };
-    const allowed = new Set(eligible.stdout.split('\0').filter(Boolean));
+    const allowed = eligible.paths;
     const withheld = changedPaths.filter((p) => !allowed.has(p));
     changedPaths = [...new Set(changedPaths.filter((p) => allowed.has(p)))];
     if (!changedPaths.length) return { ok: true, claimed: [], skipped: withheld };
-    const { store } = ctx(repo);
+    const { store } = ctx(repo, false);
     const ignore = cfg.lockIgnore || [];
     const exceptions = readExceptions(repo);
     // One batch of git answers for the whole change set. Minting a claim costs about
@@ -862,7 +902,8 @@ const core = {
         // No-op guard: re-publishing identical ranges would commit on every poll.
         if (mine && mine.status === 'active' &&
             JSON.stringify(mine.regions) === JSON.stringify(hunks) &&
-            (mine.baselineBlob || null) === (hunks.baselineBlob || null)) continue;
+            (mine.baselineBlob || null) === (hunks.baselineBlob || null) &&
+            mine.workingHash === pre.working.get(rel)) continue;
         const rec = locks.makeRegionRecord(repo, cfg, rel, hunks, {
           origin: 'auto-desktop',
           createdAt: mine ? mine.createdAt : undefined,
@@ -881,7 +922,7 @@ const core = {
     // unconditionally, up front, so a pass that claimed nothing still paid two fetches.
     if (!changes.length && !regionChanges.length) return { ok: true, claimed, skipped, permanent, regioned };
 
-    store.fetch(cfg.hookNetTimeoutMs, { registryOnly: true });
+    store.fetch(netTimeout, { registryOnly: true });
     store.reconcile();
     if (eng.coordinationMode.isOffline() || !require(path.join(eng.base, 'coordination-safety')).freshness(store).registry) {
       return { ok: false, claimed: [], regioned: [], skipped: changedPaths, errorCode: 'COORDINATION_UNAVAILABLE', hasRemote: store.hasRemote(), synchronized: false };
@@ -906,11 +947,15 @@ const core = {
     if (batch.length) {
       if (eng.coordinationMode.isOffline()) return { ok: false, offline: true, claimed: [], regioned: [], errorCode: 'COORDINATION_OFFLINE' };
       store.write(batch, `connector: auto-claim ${kept.length} lock(s), ${safeRegions.length} region(s) by ${cfg.owner}`);
-      pushed = store.hasRemote() ? store.push(cfg.hookNetTimeoutMs, {
+      pushed = store.hasRemote() ? store.push(netTimeout, {
         claimGuards: final.map((ch) => ({ path: ch.path, owner: cfg.owner })),
       }) : { ok: true, skipped: true, reason: 'local-only' };
-      store.fetch(cfg.hookNetTimeoutMs, { registryOnly: true });
-      store.reconcile();
+      // The server's successful lease-protected push is the acquisition receipt.
+      // Re-fetch only an ambiguous/skipped outcome, not every successful batch.
+      if (pushed?.ok !== true || pushed.skipped) {
+        store.fetch(netTimeout, { registryOnly: true });
+        store.reconcile();
+      }
     }
     const finalFetchVerified = !store.hasRemote() || require(path.join(eng.base, 'coordination-safety')).freshness(store).registry;
     const verified = finalFetchVerified ? kept.filter((rel) => {
@@ -1824,6 +1869,7 @@ const core = {
     const entries = [
       ...locks.allLocks(store).filter(r => r.status === 'active').map(r => [queue.storePathFor(r), r]),
       ...queue.allRecords(store).filter(r => r.status !== 'released').map(r => [queue.queueStorePath(r.path, r.owner), r]),
+      ...eng.delivery.allRecords(store).map(r => [eng.delivery.storePath(r.path, r.owner), r]),
     ];
     for (const p of [eng.config.OWNER_STORE_PATH, REMOTE_MOVE_STORE_PATH, SETTINGS_STORE_PATH]) {
       try { const r = JSON.parse(store.read(p) || 'null'); if (r && typeof r === 'object') entries.push([p, r]); } catch { /* no profile data */ }
@@ -1844,7 +1890,8 @@ const core = {
       moved.identityUpdatedAt = at;
       let target = oldPath;
       if (rec.owner !== moved.owner) {
-        if (oldPath.startsWith('queue/')) target = queue.queueStorePath(rec.path, cfg.owner);
+        if (oldPath.startsWith('delivery/')) target = eng.delivery.storePath(rec.path, cfg.owner);
+        else if (oldPath.startsWith('queue/')) target = queue.queueStorePath(rec.path, cfg.owner);
         else if (rec.mode === 'lite') target = locks.regionStorePath(rec.path, cfg.owner);
       }
       if (target !== oldPath) {
@@ -1854,7 +1901,7 @@ const core = {
           // Never resurrect a release or discard a different in-flight transfer.
           if (existing.status === 'released' || (existing.transferBlob && moved.transferBlob && existing.transferBlob !== moved.transferBlob)) continue;
           moved.createdAt = [existing.createdAt, rec.createdAt].filter(Boolean).sort()[0];
-          if (rec.mode === 'lite') moved.regions = existing.baselineSha !== rec.baselineSha
+          if (!oldPath.startsWith('delivery/') && rec.mode === 'lite') moved.regions = existing.baselineSha !== rec.baselineSha
             ? [{ s: 1, e: 1e9 }] : [...(existing.regions || []), ...(rec.regions || [])];
         }
         add(oldPath, { ...rec, status: 'released', updatedAt: at, identityUpdatedAt: at, reason: 'identity-renamed' });
