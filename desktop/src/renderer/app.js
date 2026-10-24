@@ -201,7 +201,7 @@ async function invoke(channel, payload) {
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
     const quietBarrierAbort = !!(r && r.transient && r.aborted && !r.timedOut);
-    if (!quietBarrierAbort && !(r && r._timeoutShown) && !channel.startsWith('team:')) {
+    if (!quietBarrierAbort && !(r && r._timeoutShown) && !/^(?:team|profile|account):/.test(channel)) {
       if (localReadTimeout) {
         const diagnostic = typeof r.command === 'string' && /^[a-z][a-z-]{0,31}$/.test(r.command)
           ? `\nGit ${r.command}${Number.isSafeInteger(r.timeoutMs) && r.timeoutMs > 0 ? ' · ' + r.timeoutMs + ' ms' : ''}` : '';
@@ -886,7 +886,8 @@ async function loadAppSettings() {
 function applyCoordinationMode() {
   const offline = appCfg.offlineMode === true;
   repositoryAuthentication.reconcile();
-  $('set-git-signin').disabled = offline || !state.repo;
+  teamMembers.reconcile();
+  $('profile-verify').disabled = offline || !state.repo;
   $('sb-offline').classList.toggle('hidden', !offline);
   if (!offline) setOfflinePopoverOpen(false);
   for (const button of document.querySelectorAll('[data-act="sync"]')) {
@@ -1023,7 +1024,7 @@ async function openSettings() {
     b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
   }
   $('set-username').value = appCfg.username || '';
-  $('set-git-signin').disabled = appCfg.offlineMode === true || !state.repo;
+  $('profile-verify').disabled = appCfg.offlineMode === true || !state.repo;
   paintSettingsProfile();
   profileEditor.open(appCfg.profileStyle);
   paintSettingsProject();
@@ -10845,10 +10846,6 @@ function wire() {
   $('confirm-yes').onclick = () => closeConfirm(true);
   $('confirm-no').onclick = () => closeConfirm(false);
   $('confirm-x').onclick = () => closeConfirm(false);
-  $('set-git-signin').onclick = async () => {
-    if (!state.repo || appCfg.offlineMode === true) return;
-    if (!await repositoryAuthentication.open(state.repo)) toast(t('auth.unsupported'), 'warn');
-  };
   document.addEventListener('keydown', (e) => {
     if (!confirmResolve) return;
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(false); }

@@ -19,7 +19,8 @@ const drive = String.raw`(async () => {
     const manager = window.createTeamMembers({ t, changed() {}, toast() {}, confirm: async () => { confirmations++; return true; },
       invoke: async (channel, p) => {
         calls.push(channel);
-        if (channel === 'team:gitlabState') return {connected, canManage:owner, user:{id:1,username:'verified-self'}, members:[{id:2,username:'real-peer'}], links:{}};
+        if (channel === 'account:state') return {connected, canManage:owner, user:{id:1,username:'verified-self'}, members:[{id:2,username:'real-peer'}], links:{}};
+        if (channel === 'account:describe') return {provider:'gitlab',project:'demo/team',configured:{gitlab:true,github:true}};
         if (channel === 'team:gitlabConnect') return {connected:true};
         if (channel === 'team:gitlabPrepare') return {challenge:'first',project:{label:'demo/team'},user:{username:'real-peer'}};
         if (channel === 'team:gitlabConfirm') return {challenge:'second'};
@@ -44,8 +45,10 @@ const drive = String.raw`(async () => {
     manager.decorate(regular, 'DemoPeer#22222222', 'Peer', false, 0);
     result.nonOwnerNoCross = !regular.querySelector('.team-kick');
     connected = false; await manager.refresh(scope.repo, false, true);
-    $('team-connect').onclick(); $('team-token').value = 'fixture-token'; await $('team-save').onclick();
-    result.passwordCleared = $('team-token').value === '' && $('team-token').type === 'password';
+    const authentication = $('team-connect').onclick(); await new Promise(r=>setTimeout(r,30));
+    result.browserDialog = !$('account-modal').classList.contains('hidden') && $('account-provider').value === 'gitlab';
+    $('account-cancel').click(); await authentication;
+    result.noTokenPrompt = $('team-token').value === '' && $('team-modal').classList.contains('hidden');
     const before = calls.length; await manager.refresh(scope.repo, true, true);
     result.offlineNoApi = calls.length === before && $('team-modal').classList.contains('hidden');
   } finally {

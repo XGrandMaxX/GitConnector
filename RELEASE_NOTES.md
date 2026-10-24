@@ -26,6 +26,26 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.1
+
+<!-- short
+- One Git account confirmation dialog with browser sign-in and GitLab/GitHub selection.
+- Clearer profile layout, confirmed appearance reset and corrected owner controls.
+-->
+<!-- short-ru
+- Единое подтверждение аккаунта Git с браузером и выбором GitLab/GitHub.
+- Удобнее профиль, подтверждение сброса оформления и исправленная проверка владельца.
+-->
+<!-- ru
+- **Единый вход через браузер.** В профиле осталось одно подтверждение аккаунта Git с выбором GitLab или GitHub, кодом входа, отменой и понятными сообщениями вместо GITLAB_CONNECT. Издателю нужно один раз зарегистрировать OAuth-приложение: пока публичный Client ID не настроен, окно показывает инструкцию, а не обещает успешный вход. Пароль Git не запрашивается; токены хранятся в защищённом хранилище системы, истёкшие OAuth-сессии обновляются автоматически. Вход GitHub проверяет аккаунт и права; отправка оформления команде пока доступна только для GitLab.
+- **Упорядоченное оформление профиля.** Имя и аккаунт, предпросмотр, аватар, ник и рамка собраны в понятные группы. Сброс аватара и цветов требует подтверждения; отмена сохраняет оформление. Окно входа открывается поверх настроек, а кнопки остаются доступны при прокрутке.
+- **Корректные права владельца.** Убрана зависимость пульсации ника от необязательного доступа к списку адресов профиля. Владелец личного пространства GitLab определяется и при отсутствии поля owner в ответе проекта; роль проверяется через API, а не по локальному нику. При недоступных особых эффектах показывается причина. Отмена входа, офлайн-режим и смена проекта не позволяют запоздалому ответу восстановить отменённую сессию.
+-->
+
+- **One browser sign-in flow.** Profile now has one Git account confirmation with GitLab/GitHub selection, a short authorization code, cancellation and actionable messages instead of GITLAB_CONNECT. The publisher must register its OAuth application once: until a public Client ID is configured, setup instructions appear instead of a false sign-in promise. Git passwords are never requested; credentials stay in OS-encrypted storage and expired OAuth sessions refresh automatically. GitHub verifies identity and repository roles; team appearance sharing remains GitLab-only.
+- **An organized profile editor.** Identity, account, preview, avatar, nickname and frame controls are grouped clearly. Resetting appearance requires confirmation; cancelling preserves the draft. Account confirmation opens above Settings with accessible actions while its content scrolls.
+- **Correct owner controls.** Optional email-list permissions no longer disable an already verified owner's text pulse. GitLab personal-namespace ownership is recognized even when the project response omits owner; authority comes from the provider API, never a local nickname. Disabled effects explain why. Cancellation, Offline mode and repository changes prevent late replies from restoring a cancelled session.
+
 ## 0.41.0
 
 <!-- short

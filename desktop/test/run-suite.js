@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
-  'profile-customization',
+  'profile-customization', 'account-auth',
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
   'large-files', 'lfs-state', 'git-lfs-runtime', 'git-auth', 'automatic-coordination', 'coordination-recovery', 'coordination-e2e', 'coordination-delivery', 'coordination-hook-safety', 'coordination-sync-status', 'coordination-local-read', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
@@ -51,7 +51,7 @@ async function run(name) {
       const lines = (carry + text).split(/\r?\n/);
       carry = lines.pop().slice(-1000);
       for (const line of lines) {
-        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:/.test(line)) summary = line.trim();
+        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:|ACCOUNT AUTH:/.test(line)) summary = line.trim();
         if (/^\s*[✓✗]/u.test(line)) latest = line.trim().slice(0, 160);
       }
     };

@@ -34,6 +34,7 @@ const INVOKE_CHANNELS = new Set([
   'lock:dequeue', 'lock:enqueue', 'lock:forceRelease', 'lock:forceReleaseOwner',
   'team:gitlabState', 'team:gitlabConnect', 'team:gitlabReuse', 'team:gitlabDisconnect', 'team:gitlabLink',
   'profile:state', 'profile:save', 'profile:resolve', 'profile:image',
+  'account:describe', 'account:state', 'account:configure', 'account:registration', 'account:begin', 'account:poll', 'account:cancel', 'account:disconnect',
   'team:gitlabPrepare', 'team:gitlabConfirm', 'team:gitlabRemove', 'team:gitlabRetry',
   'lock:getConfig', 'lock:handoff', 'lock:handoffPreview', 'lock:handoffSend',
   'lock:incoming', 'lock:init', 'lock:map', 'lock:receive', 'lock:release',

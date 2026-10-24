@@ -14,7 +14,7 @@ function createManager({ members, settings, nativeImage, offline, config, now = 
   let epoch = 0;
   const clear = () => { epoch++; snapshots.clear(); jobs.clear(); };
   function view(c, profiles) {
-    return { connected: true, user: c.user, project: c.project, isOwner: c.owner,
+    return { connected: true, provider: c.provider || 'gitlab', user: c.user, project: c.project, isOwner: c.owner,
       accessLevel: c.accessLevel, role: roleName(c.owner, c.accessLevel), profiles };
   }
   async function emails(c) {
@@ -92,6 +92,10 @@ function createManager({ members, settings, nativeImage, offline, config, now = 
     if (jobs.size >= 2) throw new Error('PROFILE_BUSY');
     const job = members.withAccount(repo, async c => {
       c.repo = repo;
+      if (c.provider === 'github') {
+        return { at: now(), revision, public: { ...view(c, []), sharingSupported: false,
+          style: palette.sanitize(settings.get().profileStyle, c.owner) } };
+      }
       const call = c.call;
       c.call = async (...args) => {
         if (generation !== epoch || offline()) throw new Error('GITLAB_CHANGED');
@@ -99,7 +103,11 @@ function createManager({ members, settings, nativeImage, offline, config, now = 
         if (generation !== epoch || offline()) throw new Error('GITLAB_CHANGED');
         return result;
       };
-      const ownEmails = await emails(c);
+      // Role verification must not depend on optional email/profile lookup rights.
+      // Sharing still requires a fresh confirmed-address query in save().
+      let ownEmails = [];
+      try { ownEmails = await emails(c); }
+      catch (e) { if (!['GITLAB_PERMISSION', 'GITLAB_HTTP'].includes(e.message)) throw e; }
       let collected;
       // Disabled snippets/read-only accounts must not prevent local customization.
       try { collected = await collect(c, ownEmails); }
@@ -135,6 +143,7 @@ function createManager({ members, settings, nativeImage, offline, config, now = 
         if (restricted && !c.owner) throw new Error('PROFILE_OWNER_REQUIRED');
         style = palette.sanitize(style, c.owner);
         if (!publish) return { style, published: false };
+        if (c.provider === 'github') throw new Error('PROFILE_SHARING_UNSUPPORTED');
         const cfg = await config(repo), name = settings.get().username || c.user.username;
         if (!validName(name)) throw new Error('PROFILE_NAME');
         const content = JSON.stringify({ version: 1, name: name.trim(), installationId: palette.actor(cfg?.owner), emails: await emails(c), style });

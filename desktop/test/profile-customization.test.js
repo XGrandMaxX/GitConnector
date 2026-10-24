@@ -33,7 +33,7 @@ function fixture() {
   const members = { revision: () => s.revision, withAccount: async (repo, work) => {
     if (s.offline) throw new Error('GITLAB_OFFLINE');
     const revision = s.revision;
-    const result = await work({ user, project, repo, location: 'demo/project', owner: s.owner, ownerId: s.owner ? 10 : 99, accessLevel: s.owner ? 50 : 30, call: api });
+    const result = await work({ user, project, repo, provider: s.provider, location: 'demo/project', owner: s.owner, ownerId: s.owner ? 10 : 99, accessLevel: s.owner ? 50 : 30, call: api });
     if (s.offline || revision !== s.revision) throw new Error('GITLAB_CHANGED');
     return result;
   } };
@@ -162,6 +162,19 @@ function fixture() {
     assert.equal(options.env.GCM_INTERACTIVE,'never'); assert.equal(options.timeoutMs,10000);
     assert(!args.join(' ').includes('fixture-secret')); assert(!JSON.stringify(options).includes('fixture-secret'));
     await denied(()=>read('demo','../else'),'GITLAB_REMOTE');
+  });
+  await test('email lookup restrictions cannot disable verified owner controls', async () => {
+    const {s,manager}=fixture(); s.onCall=async(_,endpoint)=>{if(endpoint==='/user/emails')throw new Error('GITLAB_PERMISSION');};
+    const state=await manager.state('demo'); assert(state.connected&&state.isOwner);
+    await denied(()=>manager.save('demo',{...P.defaults(),pulse:true},true),'GITLAB_PERMISSION');
+    assert.equal(s.writes.length,0);
+  });
+  await test('GitHub verified owners can save pulse locally without pretending to publish to GitLab', async () => {
+    const {s,manager}=fixture();s.provider='github';
+    const state=await manager.state('demo');assert(state.isOwner);assert.equal(state.sharingSupported,false);assert.equal(s.calls.length,0);
+    assert((await manager.save('demo',{...P.defaults(),pulse:true})).style.pulse);
+    await denied(()=>manager.save('demo',{...P.defaults(),pulse:true},true),'PROFILE_SHARING_UNSUPPORTED');
+    s.owner=false;await denied(()=>manager.save('demo',{...P.defaults(),pulse:true}),'PROFILE_OWNER_REQUIRED');
   });
   console.log(`ALL PASS: ${passed} profile checks`);
 })().catch(e => { console.error(e.code || e.message); process.exitCode=1; });

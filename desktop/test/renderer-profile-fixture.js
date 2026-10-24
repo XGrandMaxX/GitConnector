@@ -15,6 +15,14 @@ const drive = String.raw`(async () => {
   await openSettings();showSettingsPage('profile');await profileEditor.open(style);
   out.editorVisible=!$('settings-modal').classList.contains('hidden')&&$('profile-preview').textContent.includes('DemoDisplay');
   out.ownerControls=!$('profile-pulse').disabled&&$('profile-pulse').checked;
+  out.ownerExplained=$('profile-owner-hint').textContent===t('profile.ownerUnlocked');
+  out.oneAccountEntry=!$('set-git-signin')&&$('profile-verify').textContent===t('profile.verify');
+  const cancelledReset=$('profile-reset').onclick();await tick();
+  out.resetAsks=!$('confirm-modal').classList.contains('hidden')&&$('profile-frame').value==='double';
+  $('confirm-no').click();await cancelledReset;out.resetCancelPreserves=$('profile-frame').value==='double';
+  const acceptedReset=$('profile-reset').onclick();await tick();$('confirm-yes').click();await acceptedReset;
+  out.resetAfterConfirmation=$('profile-frame').value===ProfileStyle.defaults().frame;
+  await profileEditor.open(style);
   out.previewFrame=!!document.querySelector('#profile-preview .frame-double');
   const preview=$('profile-preview');preview.scrollIntoView({block:'center'});
   out.visiblePulse=await until(()=>preview.querySelector('.profile-pulse').classList.contains('profile-in-view'));
@@ -57,8 +65,32 @@ const drive = String.raw`(async () => {
   appCfg.offlineMode=false;probe.setProfileReply(nonOwner,{authors:{},profiles:{}});
   await openSettings();showSettingsPage('profile');await profileEditor.open(style);
   out.regularCannotPulse=$('profile-pulse').disabled&&!$('profile-pulse').checked;
+  out.nonOwnerExplained=$('profile-owner-hint').textContent===t('profile.notOwner');
   $('profile-color').value='#ffdddd';$('profile-color').dispatchEvent(new Event('input',{bubbles:true}));
   out.regularCannotRed=!ProfileStyle.red($('profile-color').value);
+  // One real Chromium dialog: no automatic token prompt; browser starts only on click.
+  let authCalls=[],authDone=false;
+  const authScope={repo:state.repo,offline:false};
+  const auth=window.createAccountDialog({t,scope:()=>authScope,invoke:async(channel,payload)=>{
+    authCalls.push(channel);
+    if(channel==='account:describe')return {provider:'gitlab',project:'demo/team',configured:{gitlab:false,github:true}};
+    if(channel==='account:begin')return {attempt:'fixture-attempt',userCode:'DEMO-CODE',expiresIn:300};
+    if(channel==='account:poll')return {connected:true};
+    return {};
+  }});
+  auth.bind();const authResult=auth.open().then(value=>{authDone=value;});await tick();
+  out.registrationShown=!$('account-setup').classList.contains('hidden')&&!authCalls.includes('account:begin');
+  const buttonRect=$('account-cancel').getBoundingClientRect();
+  out.authAboveSettings=$('account-modal').contains(document.elementFromPoint(buttonRect.left+buttonRect.width/2,buttonRect.top+buttonRect.height/2));
+  if(!out.authAboveSettings)console.log('ACCOUNT_LAYER_DIAGNOSTIC '+JSON.stringify({button:buttonRect.toJSON(),viewport:[innerWidth,innerHeight],top:document.elementFromPoint(buttonRect.left+buttonRect.width/2,buttonRect.top+buttonRect.height/2)?.id}));
+  $('account-provider').value='github';$('account-provider').onchange();
+  out.wrongProviderBlocked=$('account-start').disabled&&$('account-status').textContent.includes('GitLab');
+  $('account-provider').value='gitlab';$('account-provider').onchange();$('account-client').value='demo-public-client';
+  await $('account-start').onclick();
+  out.browserHasCode=$('account-code').textContent==='DEMO-CODE'&&authCalls.includes('account:configure')&&authCalls.includes('account:begin')&&!authDone;
+  await authResult;out.browserSuccessAfterApi=authDone&&$('account-modal').classList.contains('hidden');
+  const again=auth.open();await tick();authScope.offline=true;auth.reconcile();out.offlineCancelsAuth=await again===false&&$('account-modal').classList.contains('hidden');
+  teamMembers.bind(()=>({repo:state.repo,offline:appCfg.offlineMode===true}));
   // Leave a neutral, self-contained profile view for optional screenshot QA.
   probe.setProfileReply(account,resolved);await profileEditor.open(style);
   $('profile-preview').scrollIntoView({block:'center'});await new Promise(r=>setTimeout(r,350));

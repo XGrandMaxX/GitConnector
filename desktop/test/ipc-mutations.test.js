@@ -26,7 +26,10 @@ const repoManager = { repos: [{ path: 'D:/repo', name: 'initial fixture' }] };
 const memberCalls = [];
 const gitlabMembers = Object.fromEntries(['state','connect','disconnect','link','prepare','confirm','execute','retryCleanup']
   .map(name => [name, async (...args) => { memberCalls.push({ name, args }); return { connected: false }; }]));
-registerIpc(ipcMain, { repoManager, isTrustedSender: () => true, gitlabMembers });
+const accountCalls = [];
+const accountAuth = Object.fromEntries(['describe','state','configure','registration','begin','poll','cancel','disconnect']
+  .map(name => [name, async (...args) => { accountCalls.push({ name, args }); return {}; }]));
+registerIpc(ipcMain, { repoManager, isTrustedSender: () => true, gitlabMembers, accountAuth });
 const invoke = (channel, payload) => handlers.get(channel)({}, payload);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
@@ -53,6 +56,12 @@ const originals = {
 (async () => {
   console.log('\n[ipc mutations]');
   try {
+    for (const name of ['describe','state','configure','registration','begin','poll','cancel','disconnect']) {
+      const response = await invoke('account:' + name, {});
+      check('account ' + name + ' requires a registered repository', !response.ok && accountCalls.length === 0);
+    }
+    const accountState = await invoke('account:state', { repo: 'D:/repo' });
+    check('account authorization uses canonical registered repository', accountState.ok && accountCalls[0].args[0] === path.resolve('D:/repo'));
     const absent = await invoke('team:gitlabState', {});
     const unknown = await invoke('team:gitlabPrepare', { repo: 'D:/unregistered', owner: 'Demo', userId: 2 });
     check('every GitLab channel requires a saved repository before any credential/network call',

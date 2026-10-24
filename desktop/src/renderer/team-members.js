@@ -2,28 +2,32 @@
 
 // Host accounts come from GitLab, never from a peer's nickname or email.
 window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged = () => {} }) => {
-  let current = null, loading = false, updated = 0, version = 0, selected = null;
+  let current = null, loading = null, updated = 0, version = 0, selected = null;
   const prompted = new Set();
+  const authentication = window.createAccountDialog({ invoke, t, scope: () => getCurrentScope() });
   async function verify(scope, automatic = false) {
     if (!scope.repo || scope.offline) return;
     if (getCurrentScope().repo !== scope.repo || getCurrentScope().offline) return;
     if (automatic && prompted.has(scope.repo)) return;
     prompted.add(scope.repo);
-    if (!await confirm(t('team.reuseAsk'))) return;
-    if (getCurrentScope().repo !== scope.repo || getCurrentScope().offline) return;
+    if (automatic) return;
     try {
-      await invoke('team:gitlabReuse', { repo: scope.repo });
+      if (!await authentication.open()) return false;
+      if (getCurrentScope().repo !== scope.repo || getCurrentScope().offline) return false;
       accountChanged();
       await refresh(scope.repo, false, true);
+      return current?.connected === true;
     } catch (e) {
       if (getCurrentScope().repo !== scope.repo || getCurrentScope().offline) return;
-      toast(t('team.reuseFallback'), 'warn');
-      selected = { repo: scope.repo }; show('connect'); $('team-token').focus();
+      toast(error(e), 'warn'); return false;
     }
   }
   let getCurrentScope = () => ({});
   const $ = id => document.getElementById(id);
   function error(e) {
+    if (/^ACCOUNT_/.test(e?.message || '')) {
+      const key = 'account.error.' + e.message.slice(8); return t(key) === key ? t('account.error.NETWORK') : t(key);
+    }
     const code = /^GITLAB_([A-Z_]+)$/.exec(e?.message || '')?.[1] || 'NETWORK';
     const key = 'team.error.' + code, translated = t(key);
     return translated === key ? t('team.error.NETWORK') : translated;
@@ -43,12 +47,14 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     finally { buttons.forEach(b => { b.disabled = false; }); }
   }
   async function refresh(repo, offline, force = false) {
+    authentication.reconcile();
     if (!repo || offline) { version++; current = null; updated = 0; close(); $('team-status').textContent = t('offline.label'); return; }
     if (current?.repo !== repo) { version++; current = { repo }; updated = 0; }
-    if (loading || (!force && Date.now() - updated < 60000)) return;
-    loading = true; const generation = version;
+    if (loading) { if (force) { await loading; if (getCurrentScope().repo === repo && !getCurrentScope().offline) return refresh(repo, offline, true); } return; }
+    if (!force && Date.now() - updated < 60000) return;
+    let settle; loading = new Promise(resolve => { settle = resolve; }); const generation = version;
     try {
-      const data = await invoke('team:gitlabState', { repo });
+      const data = await invoke('account:state', { repo });
       if (generation !== version) return;
       current = { ...data, repo };
       $('team-status').textContent = data.connected
@@ -56,13 +62,12 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       if (data.connected) $('team-status').textContent += ' · ' + t('profile.role.' + (data.isOwner ? 'owner' : ({40:'maintainer',30:'developer',20:'reporter',15:'planner',10:'guest'}[data.accessLevel] || 'member')));
       $('team-connect').textContent = t(data.connected ? 'team.disconnect' : 'team.connect');
       $('team-retry').classList.toggle('hidden', !data.cleanupPending);
-      if (!data.connected) queueMicrotask(() => verify({ repo, offline: false }, true));
     } catch (e) {
       if (generation !== version) return;
       current = { repo }; $('team-status').textContent = error(e);
       $('team-connect').textContent = t('team.connect'); $('team-retry').classList.add('hidden');
     } finally {
-      loading = false;
+      loading = null; settle();
       if (generation === version) { updated = Date.now(); changed(); }
     }
   }
@@ -113,6 +118,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
   }
   function bind(getScope) {
     getCurrentScope = getScope;
+    authentication.bind();
     $('team-close').onclick = close;
     $('team-modal').addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
     $('team-connect').onclick = async () => {
@@ -121,7 +127,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
         if (current?.connected) {
           if (!await confirm(t('team.disconnectAsk'))) return;
           prompted.add(scope.repo);
-          await invoke('team:gitlabDisconnect', { repo: scope.repo }); accountChanged(); await refresh(scope.repo, false, true);
+          await invoke('account:disconnect', { repo: scope.repo }); accountChanged(); await refresh(scope.repo, false, true);
         } else { await verify(scope); }
       } catch (e) { toast(error(e), 'warn'); }
     };
@@ -145,5 +151,5 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       catch (e) { toast(error(e), 'warn'); }
     };
   }
-  return { bind, refresh, decorate, verify: () => verify(getCurrentScope()), account: () => current };
+  return { bind, refresh, decorate, verify: () => verify(getCurrentScope()), account: () => current, reconcile: authentication.reconcile };
 };

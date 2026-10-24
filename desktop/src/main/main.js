@@ -592,18 +592,26 @@ app.whenReady().then(() => {
   applyAutoStart(appSettings.get().autoStart !== false);
   repoManager = new RepoManager(app.getPath('userData'));
   const membership = require('./gitlab-members');
+  const accountModule = require('./account-auth');
+  const accountVault = membership.createVault(app.getPath('userData'), require('electron').safeStorage);
+  const accountOffline = () => require('./engine').coordinationMode.isOffline();
+  const accountTokens = accountModule.createTokens({ vault: accountVault, offline: accountOffline });
   const gitlabMembers = membership.createManager({
-    vault: membership.createVault(app.getPath('userData'), require('electron').safeStorage),
+    vault: accountVault,
     remote: membership.createRemoteResolver({ getConfig: LockService.getConfig, runGit: gitSvc.runGit }),
     snapshot: (...args) => LockService.participantSnapshot(...args),
     retire: (...args) => LockService.retireParticipant(...args),
     offline: () => require('./engine').coordinationMode.isOffline(),
     credential: require('./gitlab-credential').createReader(gitSvc.runGit),
+    oauthToken: () => accountTokens.token('gitlab'),
   });
-  const profiles = require('./profile-manager').createManager({ members: gitlabMembers, settings: appSettings,
+  const accountAuth = accountModule.createManager({ members: gitlabMembers, vault: accountVault, tokens: accountTokens,
+    remote: accountModule.createRemote({ getConfig: LockService.getConfig, runGit: gitSvc.runGit }),
+    offline: accountOffline, settings: appSettings, openExternal: url => shell.openExternal(url) });
+  const profiles = require('./profile-manager').createManager({ members: accountAuth, settings: appSettings,
     nativeImage: require('electron').nativeImage, config: LockService.getConfig,
     offline: () => require('./engine').coordinationMode.isOffline() });
-  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers, profiles,
+  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers, profiles, accountAuth,
     onAuthenticationVerified: repo => {
       netHealth.delete(repo);
       coordinationRecovery.success(repo);
@@ -682,7 +690,7 @@ app.whenReady().then(() => {
   handleTrusted('app:setSettings', async (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
     // by getPublic, and a bulk patch must not be able to put one back.
-    const { gitlabTokens, gitlabHosts, profileStyle, profileStyleSavedAt, profileStyleLocalDirty, profileStyleRemoteVersion, ...safe } = patch || {};
+    const { gitlabTokens, gitlabHosts, gitOAuthClientIds, profileStyle, profileStyleSavedAt, profileStyleLocalDirty, profileStyleRemoteVersion, ...safe } = patch || {};
     const wasOffline = appSettings.get().offlineMode === true;
     if (Object.prototype.hasOwnProperty.call(safe, 'offlineMode')) {
       require('./engine').coordinationMode.setOffline(safe.offlineMode);

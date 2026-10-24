@@ -102,7 +102,7 @@ function createVault(directory, safeStorage) {
   };
 }
 
-function createManager({ vault, remote, snapshot, retire, offline, credential, api = request, now = Date.now }) {
+function createManager({ vault, remote, snapshot, retire, offline, credential, oauthToken, api = request, now = Date.now }) {
   const challenges = new Map();
   let authRevision = 0;
   const guard = () => { if (offline()) { challenges.clear(); fail('OFFLINE'); } };
@@ -122,6 +122,10 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, a
     const revision = authRevision, location = projectPath(await remote(repo));
     const stored = vault.get();
     let token = supplied || stored.token;
+    if (!supplied && stored.oauth && typeof oauthToken === 'function') {
+      token = await oauthToken(); guard();
+      if (revision !== authRevision) fail('CHANGED');
+    }
     // One-time reuse consent stores a reference to Git's credential helper, not a
     // duplicate OAuth access token which would expire independently of that helper.
     if (!supplied && stored.credentialSource === true) {
@@ -136,13 +140,18 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, a
     const project = (await call('GET', '/projects/' + encodeURIComponent(location), token)).data;
     if (!id(user?.id) || !/^[\w.-]{1,255}$/.test(user.username || '') || !id(project?.id) || project.path_with_namespace !== location) fail('RESPONSE');
     const role = (await call('GET', `/projects/${project.id}/members/all/${user.id}`, token)).data;
-    const owner = project.owner?.id === user.id ||
+    // Personal namespaces may omit `owner` on some project API responses. Use
+    // the API-verified namespace kind/login, never the local display nickname.
+    const personalOwner = project.owner?.id === user.id || project.namespace?.kind === 'user' &&
+      typeof project.namespace.full_path === 'string' && project.namespace.full_path.toLowerCase() === user.username.toLowerCase() &&
+      (!project.owner || project.owner.id === user.id);
+    const owner = personalOwner ||
       (project.namespace?.kind === 'group' && role?.id === user.id && role.access_level === 50);
     if (revision !== authRevision) fail('CHANGED');
     return { token, location, authRevision: revision, user: { id: user.id, username: user.username },
       project: { id: project.id, label: location, visibility: project.visibility }, owner,
       accessLevel: role?.id === user.id && level(role.access_level) ? role.access_level : 0,
-      ownerId: id(project.owner?.id) ? project.owner.id : null };
+      ownerId: personalOwner ? user.id : id(project.owner?.id) ? project.owner.id : null };
   }
   async function ownerContext(repo) {
     const c = await context(repo);
@@ -200,16 +209,18 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, a
       if (authRevision !== revision || projectPath(await remote(repo)) !== location) fail('CHANGED');
       if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('CREDENTIAL');
       const c = await context(repo, token); await sameRemote(repo, c);
-      vault.set({ ...vault.get(), token: '', credentialSource: true }); authRevision++; challenges.clear();
+      vault.set({ ...vault.get(), token: '', oauth: null, credentialSource: true }); authRevision++; challenges.clear();
       return { connected: true, user: c.user };
     },
-    async connect(repo, token) {
+    async connect(repo, token, oauth = null, beforeSave = () => true) {
       if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('TOKEN');
       const c = await context(repo, token); await sameRemote(repo, c);
-      vault.set({ ...vault.get(), token, credentialSource: false }); authRevision++; challenges.clear();
+      guard(); await sameRemote(repo, c);
+      if (!beforeSave()) fail('CHANGED');
+      vault.set({ ...vault.get(), token, oauth, credentialSource: false }); authRevision++; challenges.clear();
       return { connected: true, user: c.user };
     },
-    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', credentialSource: false, links: {} }); authRevision++; challenges.clear(); return { connected: false }; },
+    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', oauth: null, credentialSource: false, links: {} }); authRevision++; challenges.clear(); return { connected: false }; },
     async state(repo) {
       guard(); projectPath(await remote(repo));
       if (!vault.get().token && vault.get().credentialSource !== true) return { connected: false };

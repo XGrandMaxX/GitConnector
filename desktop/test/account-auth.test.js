@@ -1,0 +1,183 @@
+'use strict';
+
+// Synthetic identities/tokens only. Browser, clock, provider and vault are injected.
+const assert = require('assert/strict');
+const path = require('path');
+const { createManager, createTokens, createRemote, location, tokenRecord, validId, request } = require(path.join(process.env.GC_TEST_ACCOUNT_ROOT || path.resolve(__dirname, '../src/main'), 'account-auth'));
+const { createManager: membership } = require(process.env.GC_TEST_MEMBERS_MODULE || '../src/main/gitlab-members');
+let passed = 0, failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; console.log('  ✓ ' + name); }
+  catch (e) { failed++; console.error('  ✗ ' + name + ' [' + (/^(ACCOUNT|GITLAB)_/.test(e.message) ? e.message : e.code || e.name) + ']'); }
+}
+const rejects = (work, code) => assert.rejects(work, { message: 'ACCOUNT_' + code });
+const fresh = () => ({ access_token: 'synthetic-new-access', token_type: 'Bearer', refresh_token: 'synthetic-refresh-next', expires_in: 7200 });
+function fixture(provider = 'gitlab') {
+  const s = { time: 100000, offline: false, target: { provider, path: 'demo-team/demo-project' }, calls: [], opened: [],
+    store: { token: '', links: {}, pending: {} }, settings: { gitOAuthClientIds: { gitlab: 'demo-public-client', github: 'demo-github-client' } },
+    user: { id: 11, login: 'demo-owner' }, project: { id: 101, full_name: 'demo-team/demo-project', private: true,
+      owner: { id: 11, type: 'User' }, permissions: { admin: true, push: true } }, result: fresh() };
+  const vault = { get: () => structuredClone(s.store), set: v => { s.store = structuredClone(v); } };
+  const post = async (p, endpoint, values, token, signal) => {
+    s.calls.push({ p, endpoint, values, token, signal });
+    if (s.onPost) { const result = await s.onPost(p, endpoint, values, token, signal); if (result !== undefined) return result; }
+    if (endpoint.endsWith('/authorize_device') || endpoint.endsWith('/device/code')) return {
+      device_code: 'synthetic-device-secret', user_code: 'DEMO-CODE', expires_in: 300, interval: 5,
+      verification_uri: p === 'gitlab' ? 'https://gitlab.com/oauth/device' : 'https://github.com/login/device',
+    };
+    if (endpoint.endsWith('/token') || endpoint.endsWith('/access_token')) return s.result;
+    if (endpoint === '/user') return s.user;
+    if (endpoint.startsWith('/repos/')) return s.project;
+    if (endpoint.startsWith('/user/memberships/')) return s.org;
+    throw new Error('unexpected fixture request');
+  };
+  const members = membership({ vault, offline: () => s.offline,
+    remote: async () => 'https://gitlab.com/' + s.target.path,
+    api: async (_, endpoint) => {
+      if (s.onMember) await s.onMember(endpoint);
+      if (endpoint === '/user') return { data: { id: 11, username: 'demo-owner' } };
+      if (endpoint.startsWith('/projects/demo-team')) return { data: { id: 101, path_with_namespace: s.target.path,
+        ...(s.omitOwner ? {} : {owner:{id:11}}),namespace:{kind:s.namespaceKind||'user',full_path:s.namespaceLogin||'demo-owner'} } };
+      if (endpoint.endsWith('/members/all/11')) return { data: { id: 11, access_level: 40 } };
+      if (endpoint.includes('/members?')) return { data: [] };
+      throw new Error('unexpected fixture membership');
+    } });
+  const tokens = createTokens({ vault, offline: () => s.offline, post, now: () => s.time });
+  const manager = createManager({ members, vault, tokens, remote: async () => ({ ...s.target }), offline: () => s.offline,
+    settings: { get: () => s.settings, set: value => { s.settings = { ...s.settings, ...value }; } }, post, now: () => s.time,
+    openExternal: async url => { s.opened.push(url); if (s.browserError) throw new Error('synthetic OS detail'); } });
+  return { s, vault, tokens, manager, members, post };
+}
+async function start(f) { const result = await f.manager.begin('demo-repo', f.s.target.provider); f.s.time += 5000; return result; }
+(async () => {
+  await test('only canonical HTTPS/SSH GitLab and GitHub projects are accepted', () => {
+    for (const url of ['https://gitlab.com/demo/team.git', 'git@gitlab.com:demo/team.git', 'ssh://git@github.com/demo/team.git']) assert.ok(location(url));
+    for (const url of ['https://gitlab.com.evil.test/demo/team', 'https://gitlab.com:demo/team', 'http://github.com/demo/team',
+      Object.assign(new URL('https://github.com/demo/team'), { username: 'demo-user', password: 'synthetic-value' }).href,
+      'https://github.com/demo/team?x=y', 'https://gitlab.com/demo/../team', 'https://github.com/demo/team/extra']) assert.throws(() => location(url));
+  });
+  await test('fetch/push destinations must match before authorization', async () => {
+    const remote = createRemote({ getConfig: async () => ({}), runGit: async (_, args) => ({ code: 0,
+      stdout: args.includes('--push') ? 'https://github.com/demo/other' : 'https://github.com/demo/team' }) });
+    await rejects(() => remote('demo-repo'), 'REMOTE');
+  });
+  await test('description does not touch browser or credential/API storage', async () => {
+    const f = fixture(); assert.equal((await f.manager.describe('demo-repo')).provider, 'gitlab');
+    assert.equal(f.s.calls.length, 0); assert.equal(f.s.opened.length, 0);
+  });
+  await test('missing client ID gives setup, never fake browser success', async () => {
+    const f = fixture(); f.s.settings = {}; assert.equal((await f.manager.describe('demo-repo')).configured.gitlab, false);
+    await rejects(() => start(f), 'CONFIG'); assert.equal(f.s.opened.length, 0);
+  });
+  await test('public IDs validated; known personal-token prefixes rejected', () => {
+    assert.ok(validId('demo-public-client')); assert.equal(validId('glpat-synthetic-value'), false);
+    assert.equal(validId('github_pat_synthetic'), false); assert.equal(validId('invalid\nclient'), false);
+  });
+  await test('registration links are main-process fixed allowlisted provider URLs', async () => {
+    const f = fixture(); await f.manager.registration('github'); assert.equal(f.s.opened[0], 'https://github.com/settings/applications/new');
+    await rejects(() => f.manager.registration('evil'), 'PROVIDER');
+    await rejects(() => f.manager.registration('__proto__'), 'PROVIDER');
+    assert.throws(() => f.manager.configure('__proto__','demo-public-client'));
+  });
+  await test('wrong provider cannot receive credentials from this repository', async () => {
+    const f = fixture(); await rejects(() => f.manager.begin('demo-repo', 'github'), 'PROVIDER'); assert.equal(f.s.calls.length, 0);
+  });
+  await test('GitLab opens actual browser device page; only short code and attempt reach UI', async () => {
+    const f = fixture(), result = await start(f);
+    assert.deepEqual(Object.keys(result).sort(), ['attempt', 'expiresIn', 'userCode']);
+    assert.equal(result.userCode, 'DEMO-CODE'); assert.equal(f.s.opened[0], 'https://gitlab.com/oauth/device');
+    assert.ok(!JSON.stringify(result).includes('synthetic-device-secret')); assert.equal(f.s.store.token, '');
+    assert.equal(f.s.calls[0].values.scope, 'api');
+  });
+  await test('malicious response URI is never opened', async () => {
+    const f = fixture(); f.s.onPost = async () => ({ device_code: 'synthetic-device', user_code: 'DEMO-CODE', expires_in: 300, verification_uri: 'https://evil.test/' });
+    await rejects(() => start(f), 'RESPONSE'); assert.equal(f.s.opened.length, 0);
+  });
+  await test('browser launch rejection is actionable and cleans active attempt', async () => {
+    const f = fixture(); f.s.browserError = true; await rejects(() => start(f), 'BROWSER');
+    f.s.browserError = false; assert.ok((await start(f)).attempt);
+  });
+  await test('GitLab API role is checked before storing OAuth credentials', async () => {
+    const f = fixture(), a = await start(f); const result = await f.manager.poll('demo-repo', a.attempt);
+    assert.equal(result.connected, true); assert.equal(f.s.store.token, 'synthetic-new-access');
+    assert.equal(f.s.store.oauth.refreshToken, 'synthetic-refresh-next'); assert.equal((await f.manager.state('demo-repo')).isOwner, true);
+    assert.ok(!JSON.stringify(result).includes('synthetic-new-access'));
+  });
+  await test('OAuth scope alone never bypasses missing repository API rights', async () => {
+    const f = fixture(), a = await start(f); f.s.onMember = () => { throw new Error('GITLAB_PERMISSION'); };
+    await assert.rejects(() => f.manager.poll('demo-repo', a.attempt), { message: 'GITLAB_PERMISSION' }); assert.equal(f.s.store.token, '');
+  });
+  await test('verified personal namespace owner works even if project owner property is omitted', async () => {
+    const f=fixture();f.s.omitOwner=true;const a=await start(f);await f.manager.poll('demo-repo',a.attempt);
+    assert.equal((await f.manager.state('demo-repo')).isOwner,true);
+    f.s.namespaceKind='group';assert.equal((await f.manager.state('demo-repo')).isOwner,false);
+    f.s.namespaceKind='user';f.s.namespaceLogin='different-owner';assert.equal((await f.manager.state('demo-repo')).isOwner,false);
+  });
+  await test('polling interval respected; pending and slowdown do not report success', async () => {
+    const f = fixture(), a = await f.manager.begin('demo-repo', 'gitlab');
+    assert.deepEqual(await f.manager.poll('demo-repo', a.attempt), { pending: true }); assert.equal(f.s.calls.length, 1);
+    f.s.time += 5000; f.s.result = { error: 'slow_down' }; await f.manager.poll('demo-repo', a.attempt);
+    const count = f.s.calls.length; f.s.time += 5000; await f.manager.poll('demo-repo', a.attempt); assert.equal(f.s.calls.length, count);
+    f.s.time += 5000; f.s.result = { error: 'authorization_pending' }; assert.deepEqual(await f.manager.poll('demo-repo', a.attempt), { pending: true });
+    assert.equal(f.s.store.token, '');
+  });
+  await test('cancel and foreign attempt cannot complete authorization', async () => {
+    const f = fixture(), a = await start(f); await rejects(() => f.manager.poll('other-repo', a.attempt), 'CANCELLED');
+    f.manager.cancel(); await rejects(() => f.manager.poll('demo-repo', a.attempt), 'CANCELLED'); assert.equal(f.s.store.token, '');
+  });
+  await test('late token response after cancellation cannot persist credentials', async () => {
+    const f = fixture(), a = await start(f); f.s.onPost = async (_, endpoint) => { if (endpoint === '/oauth/token') f.manager.cancel(); };
+    await rejects(() => f.manager.poll('demo-repo', a.attempt), 'CANCELLED'); assert.equal(f.s.store.token, '');
+  });
+  await test('cancel during final membership validation cannot persist credentials', async () => {
+    const f = fixture(), a = await start(f); f.s.onMember = endpoint => { if (endpoint.endsWith('/members/all/11')) f.manager.cancel(); };
+    await assert.rejects(() => f.manager.poll('demo-repo', a.attempt)); assert.equal(f.s.store.token, '');
+  });
+  await test('repository change during token exchange fails closed', async () => {
+    const f = fixture(), a = await start(f); f.s.onPost = async (_, endpoint) => { if (endpoint === '/oauth/token') f.s.target.path = 'demo-team/other-project'; };
+    await rejects(() => f.manager.poll('demo-repo', a.attempt), 'CHANGED'); assert.equal(f.s.store.token, '');
+  });
+  await test('offline rejects begin/configure/registration without network', async () => {
+    const f = fixture(); f.s.offline = true;
+    await rejects(() => start(f), 'OFFLINE'); assert.throws(() => f.manager.configure('gitlab', 'demo-public-client'));
+    await rejects(() => f.manager.registration('gitlab'), 'OFFLINE'); assert.equal(f.s.calls.length, 0);
+  });
+  await test('expired, denied and malformed token responses never connect', async () => {
+    for (const [result, code] of [[{ error: 'access_denied' }, 'DENIED'], [{ error: 'expired_token' }, 'EXPIRED'], [{ ...fresh(), access_token: 'bad\ntoken' }, 'RESPONSE']]) {
+      const f = fixture(), a = await start(f); f.s.result = result;
+      await rejects(() => f.manager.poll('demo-repo', a.attempt), code); assert.equal(f.s.store.token, '');
+    }
+  });
+  await test('GitHub has real browser login and fresh personal-owner verification', async () => {
+    const f = fixture('github'), a = await start(f); await f.manager.poll('demo-repo', a.attempt);
+    assert.equal(f.s.opened[0], 'https://github.com/login/device'); const state = await f.manager.state('demo-repo');
+    assert.equal(state.provider, 'github'); assert.equal(state.isOwner, true); assert.equal(state.canManage, false);
+    assert.equal(f.s.store.token, ''); assert.equal(f.s.store.oauthAccounts.github.token, 'synthetic-new-access');
+  });
+  await test('GitHub repository admin alone is not owner; organization owner needs active API membership', async () => {
+    const f = fixture('github'), a = await start(f); f.s.project.owner = { id: 22, type: 'Organization' };
+    f.s.org = { state: 'active', role: 'member', user: { id: 11 }, organization: { id: 22 } };
+    await f.manager.poll('demo-repo', a.attempt); assert.equal((await f.manager.state('demo-repo')).isOwner, false);
+    f.s.org.role = 'admin'; assert.equal((await f.manager.state('demo-repo')).isOwner, true);
+    f.s.org.state = 'pending'; assert.equal((await f.manager.state('demo-repo')).isOwner, false);
+  });
+  await test('refresh requests coalesce and remain out of UI and public settings', async () => {
+    const f = fixture(); f.s.store = { ...f.s.store, ...tokenRecord(fresh(), 'demo-public-client', () => 0) }; f.s.time = 7200000;
+    const values = await Promise.all([f.tokens.token('gitlab'), f.tokens.token('gitlab')]);
+    assert.equal(values[0], values[1]); assert.equal(f.s.calls.length, 1); assert.equal(f.s.settings.gitOAuthClientIds.gitlab, 'demo-public-client');
+  });
+  await test('late refresh cannot resurrect a disconnected account', async () => {
+    const f = fixture(); f.s.store = { ...f.s.store, ...tokenRecord(fresh(), 'demo-public-client', () => 0) }; f.s.time = 7200000;
+    f.s.onPost = async () => { f.s.store.token = ''; f.s.store.oauth = null; };
+    await rejects(() => f.tokens.token('gitlab'), 'CHANGED'); assert.equal(f.s.store.token, '');
+  });
+  await test('offline roundtrip invalidates an in-flight refresh even after returning online', async () => {
+    const f = fixture(); f.s.store = { ...f.s.store, ...tokenRecord(fresh(), 'demo-public-client', () => 0) }; f.s.time = 7200000;
+    f.s.onPost = async () => { f.s.offline = true; f.manager.cancel(); f.s.offline = false; };
+    await rejects(() => f.tokens.token('gitlab'), 'CHANGED');
+  });
+  await test('new API request has no arbitrary endpoint/host capability', () => {
+    for (const [p, endpoint] of [['evil', '/oauth/token'], ['github', '/repos/demo/team/contents/secret'], ['gitlab', 'https://evil.test/oauth/token'], ['github', '/user?token=bad']]) assert.throws(() => request(p, endpoint, null, 'synthetic-token'));
+  });
+  console.log(`ACCOUNT AUTH: ${passed} passed, ${failed} failed`); if (failed) process.exitCode = 1;
+})().catch(() => { console.error('ACCOUNT AUTH: runner failed'); process.exitCode = 1; });

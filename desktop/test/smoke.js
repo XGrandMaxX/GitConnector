@@ -264,7 +264,7 @@ const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8
 contextBridge.exposeInMainWorld('probe', {
   windowControlCalls: () => windowControlCalls.slice(),
   resetWindowControlCalls: () => { windowControlCalls.length = 0; },
-  setProfileReply: (state, resolved) => { CANNED['profile:state'] = state; CANNED['profile:resolve'] = resolved; CANNED['team:gitlabState'] = state; },
+  setProfileReply: (state, resolved) => { CANNED['profile:state'] = state; CANNED['profile:resolve'] = resolved; CANNED['team:gitlabState'] = state; CANNED['account:state'] = state; },
   setModelReadFailure: (failure, channel = 'git:status') => { modelReadFailure = failure; modelReadFailureChannel = channel; },
   syncCalls: () => syncCalls,
   resetSyncCalls: () => { syncCalls = 0; },
@@ -2653,6 +2653,8 @@ app.whenReady().then(async () => {
     profileFixture.verifyImage(check, require('electron').nativeImage);
     profileFixture.verify(check, await executeRenderer(profileFixture.drive));
     if (process.env.GC_RENDERER_PROFILE_CAPTURE === '1') {
+      w.showInactive();
+      await new Promise(resolve => setTimeout(resolve,250));
       const shot = await w.webContents.capturePage();
       fs.writeFileSync(path.join(DESKTOP,'../.cache/profile-preview.png'),shot.toPNG());
     }

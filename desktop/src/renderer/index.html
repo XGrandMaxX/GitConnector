@@ -688,6 +688,25 @@
         </div>
       </div>
 
+      <div id="account-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="account-title">
+        <div class="modal account-dialog">
+          <div class="modal-head"><span id="account-title" data-i18n="account.title">Confirm Git account</span><button id="account-close" type="button" data-i18n="ui.close">Close</button></div>
+          <div class="modal-body">
+            <p class="account-required" data-i18n="account.required">Confirm sign-in in your browser to continue account verification. Never enter your Git password in GitConnector.</p>
+            <p id="account-project" class="set-hint"></p>
+            <label class="account-field"><span data-i18n="account.provider">Git provider</span><select id="account-provider"><option value="gitlab">GitLab</option><option value="github">GitHub</option></select></label>
+            <section id="account-setup" class="account-setup hidden">
+              <h3 data-i18n="account.setupTitle">One-time application registration</h3>
+              <p data-i18n="account.setupHint">For the GitConnector publisher: register an OAuth application, not a personal token. GitLab: public (not confidential), api scope, redirect http://127.0.0.1/. GitHub: enable Device Flow. Enter only the public Application / Client ID; never the secret.</p>
+              <button id="account-register" type="button" data-i18n="account.register">Open application registration</button>
+              <label class="account-field"><span>Application / Client ID</span><input id="account-client" type="text" maxlength="160" autocomplete="off" spellcheck="false" /></label>
+            </section>
+            <div id="account-code-wrap" class="account-code-wrap hidden"><span data-i18n="account.code">Enter this code in the browser. Approve only the request you just started.</span><code id="account-code"></code></div>
+            <p id="account-status" class="set-hint" role="status" aria-live="polite"></p>
+          </div>
+          <div class="modal-foot"><button id="account-cancel" type="button" data-i18n="common.cancel">Cancel</button><button id="account-start" type="button" class="primary" data-i18n="account.continue">Continue in browser</button></div>
+        </div>
+      </div>
       <div id="team-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="team-title">
         <div class="modal">
           <div class="modal-head"><span id="team-title" data-i18n="team.manage">GitLab repository access</span><button id="team-close" data-i18n="ui.close">Close</button></div>
@@ -865,40 +884,44 @@
                     <div id="set-profile-avatar" class="settings-avatar" aria-hidden="true">GC</div>
                     <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
                   </div>
+                  <div class="settings-card profile-identity">
+                    <div class="set-row">
+                      <label for="set-username" data-i18n="ui.yourName">Your name (shown to teammates)</label>
+                      <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. DemoDisplay" />
+                      <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
+                    </div>
+                    <div class="profile-account-row"><div><h3 data-i18n="account.title">Confirm Git account</h3><p id="profile-status" class="set-hint" role="status"></p></div><button id="profile-verify" type="button" data-i18n="profile.verify">Confirm Git account</button></div>
+                  </div>
                   <div class="settings-card profile-editor">
-                    <h3 data-i18n="profile.title">Profile appearance</h3>
-                    <div id="profile-preview" class="profile-preview" aria-live="polite"></div>
+                    <div class="profile-section-heading"><h3 data-i18n="profile.title">Profile appearance</h3><button id="profile-reset" type="button" data-i18n="profile.reset">Reset appearance</button></div>
+                    <div class="profile-workspace">
+                    <aside class="profile-preview-column">
+                      <div id="profile-preview" class="profile-preview" aria-live="polite"></div>
+                      <div class="profile-image-label"><span data-i18n="profile.image">Avatar image</span><label class="profile-upload-button"><span data-i18n="profile.upload">Choose image</span><input id="profile-image" type="file" accept="image/png,image/jpeg" /></label></div>
+                      <p class="set-hint" data-i18n="profile.imageHint">PNG or JPEG, up to 2 MB and 2048 × 2048. Metadata is removed before saving.</p>
+                      <button id="profile-remove-image" type="button" data-i18n="profile.removeImage">Remove image</button>
+                    </aside>
+                    <div class="profile-control-column">
+                    <h4 data-i18n="profile.nicknameGroup">Nickname</h4>
                     <div class="profile-controls">
                       <label><span data-i18n="profile.color">Nickname colour</span><input id="profile-color" type="color" value="#6288db" /></label>
+                      <label class="profile-pulse-control"><input id="profile-pulse" type="checkbox" disabled /><span data-i18n="profile.pulse">Owner text pulse</span></label>
+                    </div>
+                    <p id="profile-owner-hint" class="set-hint" role="status"></p>
+                    <h4 data-i18n="profile.avatarGroup">Avatar and frame</h4>
+                    <div class="profile-controls">
                       <label><span data-i18n="profile.background">Avatar gradient</span><span><input id="profile-background" type="color" value="#526ce0" /><input id="profile-backgroundEnd" type="color" value="#aa78da" /></span></label>
                       <label><span data-i18n="profile.frameColor">Frame gradient</span><span><input id="profile-frameColor" type="color" value="#8d90ed" /><input id="profile-frameEnd" type="color" value="#62c9ba" /></span></label>
                       <label><span data-i18n="profile.frame">Frame</span><select id="profile-frame"><option value="none" data-i18n="profile.frame.none">None</option><option value="solid" data-i18n="profile.frame.solid">Gradient</option><option value="double" data-i18n="profile.frame.double">Double</option><option value="dashed" data-i18n="profile.frame.dashed">Dashed</option><option value="glow" data-i18n="profile.frame.glow">Glow</option></select></label>
                       <label><span data-i18n="profile.angle">Gradient angle</span><input id="profile-angle" type="range" min="0" max="360" value="135" /></label>
                       <label><span data-i18n="profile.width">Frame width</span><input id="profile-width" type="range" min="1" max="5" value="2" /></label>
                       <label><span data-i18n="profile.radius">Rounded corners</span><input id="profile-radius" type="range" min="0" max="50" value="35" /></label>
-                      <label class="profile-pulse-control"><input id="profile-pulse" type="checkbox" disabled /><span data-i18n="profile.pulse">Owner text pulse</span></label>
                     </div>
-                    <p class="set-hint" data-i18n="profile.ownerOnly">Red nickname shades and text pulse are reserved for the verified project owner.</p>
-                    <label class="profile-image-label"><span data-i18n="profile.image">Avatar image</span><input id="profile-image" type="file" accept="image/png,image/jpeg" /></label>
-                    <p class="set-hint" data-i18n="profile.imageHint">PNG or JPEG, up to 2 MB and 2048 × 2048. Metadata is removed before saving.</p>
-                    <div class="profile-actions"><button id="profile-remove-image" type="button" data-i18n="profile.removeImage">Remove image</button><button id="profile-reset" type="button" data-i18n="profile.reset">Reset appearance</button></div>
-                    <p id="profile-status" class="set-hint" role="status"></p>
-                    <div class="profile-actions"><button id="profile-verify" type="button" data-i18n="profile.verify">Confirm GitLab account</button><button id="profile-publish" type="button" class="primary" data-i18n="profile.publish">Share appearance with team</button></div>
-                    <p class="set-hint" data-i18n="profile.sharingHint">Appearance is stored in a separate project Snippet. Commits and Git authorship are never rewritten. Unmatched authors keep their original appearance.</p>
+                    </div>
+                    </div>
+                    <div class="profile-share-row"><p id="profile-sharing-status" class="set-hint" data-i18n="profile.sharingHint">Appearance is stored in a separate project Snippet. Commits and Git authorship are never rewritten. Unmatched authors keep their original appearance.</p><button id="profile-publish" type="button" class="primary" data-i18n="profile.publish">Share appearance with team</button></div>
                   </div>
                   <div class="settings-card">
-                    <div class="set-row">
-                      <label data-i18n="auth.settingsTitle">Git access for coordination</label>
-                      <div class="set-hint" data-i18n="auth.settingsHint">Confirm GitLab access for the current project. This is separate from the local profile name and member-management API token.</div>
-                      <button id="set-git-signin" type="button" data-i18n="auth.signIn">Sign in through browser</button>
-                    </div>
-                  </div>
-                  <div class="settings-card">
-                    <div class="set-row">
-                      <label data-i18n="ui.yourName">Your name (shown to teammates)</label>
-                      <input id="set-username" data-i18n-placeholder="ui.phUsername" type="text" placeholder="e.g. Toolomini" />
-                      <div class="set-hint" data-i18n="ui.yourNameHint">Used as your lock owner inside GitConnector. Does not change your git config or Fork.</div>
-                    </div>
                     <label class="settings-toggle-row">
                       <span class="settings-toggle-copy"><b data-i18n="offline.setting">Offline mode</b><small data-i18n="offline.hint">Pauses team sync and AI claims in every project. Local Stage/Commit and manual Fetch/Pull/Push still work. Team locks are not checked. Release published locks before going offline: they are not removed remotely by this switch.</small></span>
                       <span class="settings-switch"><input type="checkbox" id="set-offline-mode" /><span aria-hidden="true"></span></span>
@@ -1206,6 +1229,7 @@
     <script src="change-tools.js"></script>
     <script src="index-progress.js"></script>
     <script src="push-diagnostics.js"></script>
+    <script src="account-dialog.js"></script>
     <script src="team-members.js"></script>
     <script src="profile-style.js"></script>
     <script src="profile-editor.js"></script>

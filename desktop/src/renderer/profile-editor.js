@@ -4,6 +4,7 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   const $ = id => document.getElementById(id), P = window.ProfileStyle;
   const esc = value => String(value || '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   let draft = P.defaults(), initial = '', repo = '', authority = false, generation = 0, touched = false, teamAt = 0;
+  let sharingSupported = true, publishing = false;
   const authors = new Map(), asked = new Map(), inflight = new Set();
   let teamProfiles = [];
   const observed = new Set();
@@ -95,11 +96,16 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   }
   function fill() {
     for (const field of ['color', 'background', 'backgroundEnd', 'frameColor', 'frameEnd', 'frame', 'angle', 'width', 'radius']) $('profile-' + field).value = draft[field];
-    $('profile-pulse').checked = draft.pulse; $('profile-pulse').disabled = !authority;
+    $('profile-pulse').checked = authority && draft.pulse; $('profile-pulse').disabled = !authority;
+    $('profile-owner-hint').textContent = t(authority ? 'profile.ownerUnlocked' : account()?.connected ? 'profile.notOwner' : 'profile.confirmOwner');
+    $('profile-publish').disabled = publishing || !sharingSupported || !scope().repo || scope().offline;
     preview();
   }
   async function open(style, useSaved = true) {
     const s = current(), id = ++generation;
+    const keepDirty = !useSaved && touched, previousInitial = initial;
+    sharingSupported = true;
+    $('profile-sharing-status').textContent = t('profile.sharingHint');
     initial = JSON.stringify(style || P.defaults()); draft = P.sanitize(style, true); authority = false; touched = false;
     $('profile-status').textContent = t(s.offline ? 'offline.label' : 'profile.checking'); fill();
     if (!s.repo || s.offline) { draft = P.sanitize(style); fill(); return; }
@@ -110,8 +116,11 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
       draft = P.sanitize(touched ? draft : useSaved ? result.style || style : style, authority);
       if (useSaved && !touched) saved(draft);
       $('profile-status').textContent = result.connected ? '@' + result.user.username + ' · ' + t('profile.role.' + result.role) : t('profile.needsAccount');
+      sharingSupported = result.sharingSupported !== false;
+      $('profile-sharing-status').textContent = result.sharingSupported === false ? t('profile.githubSharing') : t('profile.sharingHint');
       fill();
     } catch { if (id === generation) { $('profile-status').textContent = t('profile.needsAccount'); draft = P.sanitize(style); fill(); } }
+    if (id === generation && keepDirty) { touched = true; initial = previousInitial; }
   }
   async function save(publish = false) {
     const s = current();
@@ -158,13 +167,23 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
     try {
       const result = await invoke('profile:state', { repo: expected });
       if (id !== generation || current().repo !== expected || current().offline) return;
+      authority = result.isOwner === true;
+      $('profile-status').textContent = result.connected ? '@' + result.user.username + ' · ' + t('profile.role.' + result.role) : t('profile.needsAccount');
+      sharingSupported = result.sharingSupported !== false;
+      $('profile-sharing-status').textContent = sharingSupported ? t('profile.sharingHint') : t('profile.githubSharing');
+      fill();
       teamProfiles = result.profiles || []; if (result.style) saved(result.style); changed();
     } catch { /* account status is explained by the shared account controls */ }
   }
   function bind() {
     for (const field of ['color', 'background', 'backgroundEnd', 'frameColor', 'frameEnd', 'frame', 'angle', 'width', 'radius', 'pulse']) $('profile-' + field).addEventListener('input', () => { touched = true; read(); });
     $('set-username').addEventListener('input', preview);
-    $('profile-reset').onclick = () => { touched = true; draft = P.defaults(); fill(); };
+    $('profile-reset').onclick = async () => {
+      const id = generation, s = current();
+      if (!await confirm(t('profile.resetAsk'), { danger: true })) return;
+      if (id !== generation || current().repo !== s.repo) return;
+      touched = true; draft = P.defaults(); fill();
+    };
     $('profile-remove-image').onclick = () => { touched = true; draft.image = ''; fill(); };
     $('profile-image').onchange = async e => {
       const s = current(), id = generation, file = e.target.files[0]; e.target.value = '';
@@ -178,15 +197,22 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
       } catch { toast(t('profile.imageHint'), 'warn'); }
     };
     $('profile-publish').onclick = async () => {
+      if (publishing) return; publishing = true;
       const button = $('profile-publish'); button.disabled = true;
       try { await save(true); }
       catch (e) { toast(/^GITLAB_/.test(e.message) ? t('profile.apiAccess') : t('profile.saveFailed'), 'warn'); }
-      finally { button.disabled = false; }
+      finally { publishing = false; button.disabled = !sharingSupported || !current().repo || current().offline; }
     };
-    $('profile-verify').onclick = async () => { await verify(); await open(draft, false); };
+    $('profile-verify').onclick = async () => {
+      const button = $('profile-verify'); button.disabled = true;
+      try { if (await verify()) await open(draft, false); }
+      catch { toast(t('profile.apiAccess'), 'warn'); }
+      finally { button.disabled = !current().repo || current().offline; }
+    };
   }
   function modeChanged() {
     generation++; authors.clear(); asked.clear(); teamProfiles = []; authority = false; teamAt = 0;
+    fill();
     paint();
     for (const el of document.querySelectorAll('.profile-avatar[data-av]')) {
       const original = document.querySelector(`[data-profile-email="${CSS.escape(el.dataset.av)}"]`)?.dataset.originalAuthor || '?';

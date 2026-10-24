@@ -34,7 +34,8 @@ let inFlight = 0;
 const mutationsInFlight = () => inFlight;
 let shutdownReservation = null;
 let authentication = null;
-function cancelAuthentication(repo) { return authentication?.cancel(repo); }
+let accountAuthentication = null;
+function cancelAuthentication(repo) { accountAuthentication?.cancel(repo); return authentication?.cancel(repo); }
 
 /**
  * Atomically stop new index/ref mutations once an installer has reached its final gate.
@@ -129,14 +130,15 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, profiles, onAuthenticationVerified = () => {} }) {
+function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, onAuthenticationVerified = () => {} }) {
+  accountAuthentication = accountAuth || null;
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {
       const started = Date.now();
       let observed = null;
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
-        if (/^(?:repo|git|hidden|hooks|lock|team|profile):/.test(channel) ||
+        if (/^(?:repo|git|hidden|hooks|lock|team|profile|account):/.test(channel) ||
             (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
           const saved = registeredRepo(repoManager, payload && payload.repo);
           if (!saved) throw new Error('IPC request rejected: repository is not saved in GitConnector');
@@ -795,6 +797,17 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
     ? { ok: false, errorCode: 'AUTH_CANCELLED' } : authentication.start(repo));
   handle('git:authenticationTarget', ({ repo }) => authentication.describe(repo));
   handle('git:cancelAuthentication', ({ repo }) => authentication.cancel(repo));
+  if (accountAuth) {
+    handle('account:describe', ({ repo }) => accountAuth.describe(repo));
+    handle('account:state', ({ repo }) => accountAuth.state(repo));
+    handle('account:configure', ({ provider, clientId }) => accountAuth.configure(provider, clientId));
+    handle('account:registration', ({ provider }) => accountAuth.registration(provider));
+    handle('account:begin', ({ repo, provider }) => mutationShutdownReserved()
+      ? Promise.reject(new Error('ACCOUNT_CANCELLED')) : accountAuth.begin(repo, provider));
+    handle('account:poll', ({ repo, attempt }) => accountAuth.poll(repo, attempt));
+    handle('account:cancel', ({ repo }) => accountAuth.cancel(repo));
+    handle('account:disconnect', ({ repo }) => accountAuth.disconnect(repo));
+  }
   if (gitlabMembers) {
     handle('team:gitlabState', ({ repo }) => gitlabMembers.state(repo));
     handle('team:gitlabConnect', ({ repo, token }) => gitlabMembers.connect(repo, token));
