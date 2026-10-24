@@ -1,16 +1,17 @@
 'use strict';
 
-// Native public-client device authorization. No embedded passwords, client secret,
-// redirect listener, external URL supplied by IPC, or tokens returned to the UI.
+// Native public-client OAuth: GitLab PKCE with a brief loopback callback and
+// GitHub device flow. No embedded passwords, client secret, renderer-supplied
+// external URL, or tokens returned to the UI.
 const https = require('https');
 const crypto = require('crypto');
 const CLIENTS = require('./oauth-clients.json');
+const { createLoopback } = require('./oauth-loopback');
 const fail = code => { throw new Error('ACCOUNT_' + code); };
 const PROVIDERS = {
-  gitlab: { host: 'gitlab.com', device: '/oauth/authorize_device', token: '/oauth/token', verify: '/oauth/device',
-    scope: 'api', register: 'https://gitlab.com/-/user_settings/applications' },
+  gitlab: { host: 'gitlab.com', device: '/oauth/authorize_device', token: '/oauth/token', verify: '/oauth/device', scope: 'api' },
   github: { host: 'github.com', device: '/login/device/code', token: '/login/oauth/access_token', verify: '/login/device',
-    scope: 'read:user read:org repo', register: 'https://github.com/settings/applications/new' },
+    scope: 'read:user read:org repo' },
 };
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_.-]{8,160}$/.test(value) && !/^(?:glpat-|github_pat_|gh[pousr]_)/i.test(value);
 const validToken = value => typeof value === 'string' && /^[\x21-\x7e]{8,2048}$/.test(value);
@@ -102,11 +103,13 @@ function createTokens({ vault, offline, post = request, now = Date.now }) {
   }
   return { get, set, token, invalidate() { epoch++; for (const c of controllers) c.abort(); } };
 }
-function createManager({ members, vault, tokens, remote, offline, settings, openExternal, post = request, now = Date.now }) {
+function createManager({ members, vault, tokens, remote, offline, clients = CLIENTS, openExternal, post = request, loopback = createLoopback, now = Date.now }) {
   let active = null, revision = 0;
   const guard = () => { if (offline()) fail('OFFLINE'); };
   const same = async (repo, before) => { guard(); const after = await remote(repo); if (after.provider !== before.provider || after.path !== before.path) fail('CHANGED'); };
-  const clientId = provider => settings.get().gitOAuthClientIds?.[provider] || CLIENTS[provider];
+  // Publisher registration is shared by everyone. A local preference or renderer
+  // cannot replace the OAuth application users are asked to trust.
+  const clientId = provider => clients[provider];
   async function github(repo, supplied) {
     guard(); const before = await remote(repo), version = revision;
     if (before.provider !== 'github') fail('PROVIDER');
@@ -134,12 +137,21 @@ function createManager({ members, vault, tokens, remote, offline, settings, open
     const { provider, client, device, controller } = attempt;
     await check(attempt);
     if (now() >= attempt.expires) fail('EXPIRED');
-    if (now() < attempt.next) return { pending: true };
-    attempt.next = now() + attempt.interval;
-    const data = await post(provider, PROVIDERS[provider].token, { client_id: client, device_code: device,
-      grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }, null, controller.signal);
+    let values;
+    if (attempt.flow === 'browser') {
+      const callback = attempt.receiver.take();
+      if (!callback) return { pending: true };
+      if (callback.error) fail(callback.error);
+      values = { client_id: client, grant_type: 'authorization_code', code: callback.code,
+        redirect_uri: attempt.receiver.redirectUri, code_verifier: attempt.verifier };
+    } else {
+      if (now() < attempt.next) return { pending: true };
+      attempt.next = now() + attempt.interval;
+      values = { client_id: client, device_code: device, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' };
+    }
+    const data = await post(provider, PROVIDERS[provider].token, values, null, controller.signal);
     await check(attempt);
-    if (data.error === 'authorization_pending' || data.error === 'slow_down') {
+    if (attempt.flow !== 'browser' && (data.error === 'authorization_pending' || data.error === 'slow_down')) {
       if (data.error === 'slow_down') { attempt.interval = Math.min(60000, attempt.interval + 5000); attempt.next = now() + attempt.interval; }
       return { pending: true };
     }
@@ -148,14 +160,14 @@ function createManager({ members, vault, tokens, remote, offline, settings, open
     if (provider === 'gitlab') await members.connect(attempt.repo, record.token, record.oauth,
       () => active === attempt && !controller.signal.aborted && !offline());
     else { await github(attempt.repo, record.token); await check(attempt); tokens.set(provider, record); }
-    revision++; active = null;
+    attempt.receiver?.close(); revision++; active = null;
     return { connected: true, provider };
   }
   return {
     revision: () => revision + members.revision(),
     cancel(repo) {
       revision++; tokens.invalidate();
-      if (active && (!repo || active.repo === repo)) { active.controller.abort(); active = null; }
+      if (active && (!repo || active.repo === repo)) { active.receiver?.close(); active.controller.abort(); active = null; }
       return { cancelled: true };
     },
     async describe(repo) {
@@ -163,13 +175,6 @@ function createManager({ members, vault, tokens, remote, offline, settings, open
       return { provider: target.provider, project: target.path,
         configured: Object.fromEntries(Object.keys(PROVIDERS).map(p => [p, validId(clientId(p))])) };
     },
-    configure(provider, value) {
-      guard(); if (active) fail('BUSY');
-      if (!Object.hasOwn(PROVIDERS, provider) || !validId(value)) fail('CONFIG');
-      settings.set({ gitOAuthClientIds: { ...settings.get().gitOAuthClientIds, [provider]: value } }, { strict: true });
-      return { configured: true };
-    },
-    async registration(provider) { guard(); if (!Object.hasOwn(PROVIDERS, provider)) fail('PROVIDER'); await openExternal(PROVIDERS[provider].register); return { opened: true }; },
     async begin(repo, provider) {
       guard(); if (active) fail('BUSY');
       const target = await remote(repo);
@@ -178,6 +183,19 @@ function createManager({ members, vault, tokens, remote, offline, settings, open
       const attempt = { repo, provider, location: target, client, id: crypto.randomBytes(24).toString('hex'), controller: new AbortController() };
       active = attempt;
       try {
+        if (provider === 'gitlab') {
+          attempt.flow = 'browser'; attempt.expires = now() + 300000;
+          attempt.verifier = crypto.randomBytes(48).toString('base64url');
+          const state = crypto.randomBytes(32).toString('hex');
+          attempt.receiver = await loopback({ state, signal: attempt.controller.signal });
+          await check(attempt);
+          const url = new URL('https://gitlab.com/oauth/authorize');
+          url.search = new URLSearchParams({ client_id: client, redirect_uri: attempt.receiver.redirectUri,
+            response_type: 'code', state, scope: PROVIDERS.gitlab.scope,
+            code_challenge: crypto.createHash('sha256').update(attempt.verifier).digest('base64url'), code_challenge_method: 'S256' }).toString();
+          await openExternal(url.href); await check(attempt);
+          return { attempt: attempt.id, flow: 'browser', expiresIn: 300 };
+        }
         const p = PROVIDERS[provider], data = await post(provider, p.device, { client_id: client, scope: p.scope }, null, attempt.controller.signal);
         await check(attempt);
         if (data.error) fail('CONFIG');
@@ -189,13 +207,13 @@ function createManager({ members, vault, tokens, remote, offline, settings, open
           interval: Math.max(5000, (data.interval || 5) * 1000), next: now() + Math.max(5000, (data.interval || 5) * 1000) });
         await openExternal('https://' + p.host + p.verify); await check(attempt);
         return { attempt: attempt.id, userCode: data.user_code, expiresIn: data.expires_in };
-      } catch (e) { if (active === attempt) { attempt.controller.abort(); active = null; } throw /^ACCOUNT_|^GITLAB_/.test(e.message) ? e : new Error('ACCOUNT_BROWSER'); }
+      } catch (e) { attempt.receiver?.close(); if (active === attempt) { attempt.controller.abort(); active = null; } throw /^ACCOUNT_|^GITLAB_/.test(e.message) ? e : new Error('ACCOUNT_BROWSER'); }
     },
     async poll(repo, id) {
       const attempt = active;
       if (!attempt || attempt.repo !== repo || attempt.id !== id) fail('CANCELLED');
       if (attempt.job) return attempt.job;
-      attempt.job = finish(attempt).catch(e => { if (active === attempt) { attempt.controller.abort(); active = null; } throw e; })
+      attempt.job = finish(attempt).catch(e => { attempt.receiver?.close(); if (active === attempt) { attempt.controller.abort(); active = null; } throw e; })
         .finally(() => { attempt.job = null; });
       return attempt.job;
     },
@@ -208,7 +226,7 @@ function createManager({ members, vault, tokens, remote, offline, settings, open
     },
     async disconnect(repo) {
       guard(); const target = await remote(repo);
-      if (active?.repo === repo) { active.controller.abort(); active = null; }
+      if (active?.repo === repo) { active.receiver?.close(); active.controller.abort(); active = null; }
       if (target.provider === 'gitlab') members.disconnect();
       else { const v = vault.get(); vault.set({ ...v, oauthAccounts: { ...v.oauthAccounts, github: null } }); }
       revision++; return { connected: false };

@@ -607,7 +607,7 @@ app.whenReady().then(() => {
   });
   const accountAuth = accountModule.createManager({ members: gitlabMembers, vault: accountVault, tokens: accountTokens,
     remote: accountModule.createRemote({ getConfig: LockService.getConfig, runGit: gitSvc.runGit }),
-    offline: accountOffline, settings: appSettings, openExternal: url => shell.openExternal(url) });
+    offline: accountOffline, openExternal: url => shell.openExternal(url) });
   const profiles = require('./profile-manager').createManager({ members: accountAuth, settings: appSettings,
     nativeImage: require('electron').nativeImage, config: LockService.getConfig,
     offline: () => require('./engine').coordinationMode.isOffline() });

@@ -26,6 +26,26 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.2
+
+<!-- short
+- Ready-to-use GitLab browser sign-in: no application registration, Client ID or code copying.
+- Automatic browser confirmation with protected callbacks and clear provider availability.
+-->
+<!-- short-ru
+- Готовый вход через GitLab: без регистрации приложения, Client ID и копирования кода.
+- Автоматическое подтверждение из браузера и понятная доступность платформ.
+-->
+<!-- ru
+- **GitLab-вход настроен для всех.** Общее публичное приложение GitConnector уже зарегистрировано издателем. Пользователь нажимает подтверждение аккаунта, разрешает доступ в обычном браузере и возвращается в приложение. Регистрация OAuth-приложения, ручной Client ID и создание токена больше не нужны; служебная форма удалена из обычного интерфейса.
+- **Подтверждение возвращается автоматически.** GitLab использует браузерный вход с PKCE, а не отклоняемый платформой запрос кода устройства. Настоящий вход и права владельца проверены через API. Временный callback принимает ответы только на локальном адресе, проверяет случайное состояние и закрывается после подтверждения, отмены или тайм-аута. Пароль, секрет приложения и токены не передаются в окно профиля.
+- **Недоступная платформа не требует настройки от пользователя.** Если вход ещё не включён издателем, вместо технической инструкции показывается понятное сообщение. Локальные настройки и окно приложения не могут подменить общее OAuth-приложение. GitHub остаётся недоступным до отдельной регистрации издателем; синхронизация оформления по-прежнему предназначена для GitLab.
+-->
+
+- **GitLab sign-in is ready for everyone.** The publisher has registered GitConnector's shared public application. Users confirm the account, approve access in their normal browser and return to the app. Registering an OAuth application, entering a Client ID and creating a personal token are no longer required; developer setup fields have been removed from the normal interface.
+- **Browser confirmation returns automatically.** GitLab uses authorization code with PKCE instead of its rejected device-code request. A real sign-in and project-owner role have been verified through the API. The temporary callback accepts only loopback requests, validates random state and closes on confirmation, cancellation or timeout. Passwords, client secrets and tokens never reach the profile renderer.
+- **Unavailable providers do not ask users to configure anything.** A clear availability message replaces technical registration instructions. Local settings and renderer requests cannot replace the publisher's shared OAuth application. GitHub remains unavailable pending separate publisher registration; team appearance sharing remains GitLab-only.
+
 ## 0.41.1
 
 <!-- short

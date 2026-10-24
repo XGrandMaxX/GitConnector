@@ -695,12 +695,6 @@
             <p class="account-required" data-i18n="account.required">Confirm sign-in in your browser to continue account verification. Never enter your Git password in GitConnector.</p>
             <p id="account-project" class="set-hint"></p>
             <label class="account-field"><span data-i18n="account.provider">Git provider</span><select id="account-provider"><option value="gitlab">GitLab</option><option value="github">GitHub</option></select></label>
-            <section id="account-setup" class="account-setup hidden">
-              <h3 data-i18n="account.setupTitle">One-time application registration</h3>
-              <p data-i18n="account.setupHint">For the GitConnector publisher: register an OAuth application, not a personal token. GitLab: public (not confidential), api scope, redirect http://127.0.0.1/. GitHub: enable Device Flow. Enter only the public Application / Client ID; never the secret.</p>
-              <button id="account-register" type="button" data-i18n="account.register">Open application registration</button>
-              <label class="account-field"><span>Application / Client ID</span><input id="account-client" type="text" maxlength="160" autocomplete="off" spellcheck="false" /></label>
-            </section>
             <div id="account-code-wrap" class="account-code-wrap hidden"><span data-i18n="account.code">Enter this code in the browser. Approve only the request you just started.</span><code id="account-code"></code></div>
             <p id="account-status" class="set-hint" role="status" aria-live="polite"></p>
           </div>

@@ -11,7 +11,7 @@ window.createAccountDialog = ({ invoke, t, scope }) => {
   const current = s => session === s && scope().repo === s.repo && !scope().offline;
   function finish(value = false) {
     const s = session; session = null; sequence++; clearTimeout(timer); timer = null;
-    $('account-modal').classList.add('hidden'); $('account-code').textContent = ''; $('account-client').value = '';
+    $('account-modal').classList.add('hidden'); $('account-code').textContent = '';
     if (s) { invoke('account:cancel', { repo: s.repo }).catch(() => {}); s.resolve(value); }
     if (previousFocus?.isConnected) previousFocus.focus();
   }
@@ -19,13 +19,10 @@ window.createAccountDialog = ({ invoke, t, scope }) => {
     const s = session; if (!s) return;
     const provider = $('account-provider').value, matches = provider === s.target?.provider;
     const configured = s.target?.configured?.[provider] === true;
-    $('account-setup').classList.toggle('hidden', configured || !matches);
-    $('account-start').disabled = !matches || s.busy || !!s.attempt;
+    $('account-start').disabled = !matches || !configured || s.busy || !!s.attempt;
     $('account-provider').disabled = s.busy || !!s.attempt;
-    $('account-register').disabled = s.busy;
-    $('account-client').disabled = s.busy;
     if (!matches) $('account-status').textContent = t('account.providerMismatch', { provider: s.target?.provider === 'github' ? 'GitHub' : 'GitLab' });
-    else if (!s.busy && !s.attempt) $('account-status').textContent = t(configured ? 'account.ready' : 'account.setupNeeded');
+    else if (!s.busy && !s.attempt) $('account-status').textContent = t(configured ? 'account.ready' : 'account.unavailable');
   }
   async function poll(s) {
     if (!current(s)) return finish();
@@ -44,26 +41,18 @@ window.createAccountDialog = ({ invoke, t, scope }) => {
     $('account-close').onclick = () => finish();
     $('account-cancel').onclick = () => finish();
     $('account-provider').onchange = choices;
-    $('account-register').onclick = async () => {
-      const s = session; if (!s || s.busy) return;
-      try { await invoke('account:registration', { repo: s.repo, provider: $('account-provider').value }); }
-      catch (e) { if (current(s)) $('account-status').textContent = message(e); }
-    };
     $('account-start').onclick = async () => {
       const s = session; if (!s || s.busy || s.attempt) return;
-      s.busy = true; choices(); $('account-status').textContent = t('account.opening');
       const provider = $('account-provider').value;
+      if (provider !== s.target?.provider || s.target?.configured?.[provider] !== true) return;
+      s.busy = true; choices(); $('account-status').textContent = t('account.opening');
       try {
-        if (!s.target.configured[provider]) {
-          await invoke('account:configure', { repo: s.repo, provider, clientId: $('account-client').value.trim() });
-          if (!current(s)) return;
-          s.target.configured[provider] = true; $('account-setup').classList.add('hidden');
-        }
         const result = await invoke('account:begin', { repo: s.repo, provider });
         if (!current(s)) return;
         s.attempt = result.attempt;
-        $('account-code').textContent = result.userCode; $('account-code-wrap').classList.remove('hidden');
-        $('account-status').textContent = t('account.waiting'); choices();
+        $('account-code').textContent = result.userCode || '';
+        $('account-code-wrap').classList.toggle('hidden', result.flow === 'browser');
+        $('account-status').textContent = t(result.flow === 'browser' ? 'account.waitingBrowser' : 'account.waiting'); choices();
         timer = setTimeout(() => poll(s), 1000);
       } catch (e) { if (current(s)) { s.busy = false; choices(); $('account-status').textContent = message(e); } }
     };
@@ -85,7 +74,7 @@ window.createAccountDialog = ({ invoke, t, scope }) => {
     s.promise = new Promise(resolve => { s.resolve = resolve; }); session = s;
     previousFocus = document.activeElement;
     $('account-status').textContent = t('profile.checking'); $('account-code-wrap').classList.add('hidden');
-    $('account-setup').classList.add('hidden'); $('account-start').disabled = true;
+    $('account-start').disabled = true;
     $('account-modal').classList.remove('hidden'); $('account-cancel').focus();
     try {
       const target = await invoke('account:describe', { repo: s.repo });

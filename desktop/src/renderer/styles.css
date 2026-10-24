@@ -746,8 +746,6 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .account-field { display: grid; gap: 8px; margin: 14px 0; }
 .account-field input, .account-field select { width: 100%; min-width: 0; box-sizing: border-box; }
 .account-required { color: var(--red); line-height: 1.5; }
-.account-setup { padding: 14px; border: 1px solid var(--line); border-radius: 8px; margin-top: 16px; }
-.account-setup p { font-size: 12px; line-height: 1.5; color: var(--text-dim); }
 .account-code-wrap { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; margin-top: 16px; }
 .account-code-wrap code { font-size: 26px; letter-spacing: 3px; user-select: text; text-align: center; color: var(--text); }
 #account-status { overflow-wrap: anywhere; min-height: 2.5em; }

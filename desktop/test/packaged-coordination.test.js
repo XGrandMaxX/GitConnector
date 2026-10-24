@@ -27,7 +27,7 @@ async function main(){try{
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src/main',file)))throw Error('Packaged membership/safety module differs from staging');
    fs.writeFileSync(path.join(extracted,file),bytes);
   }
-  for(const relative of ['main/profile-manager.js','main/profile-images.js','main/gitlab-credential.js','main/account-auth.js','main/oauth-clients.json','renderer/profile-style.js']){
+  for(const relative of ['main/profile-manager.js','main/profile-images.js','main/gitlab-credential.js','main/account-auth.js','main/oauth-loopback.js','main/oauth-clients.json','renderer/profile-style.js']){
    const bytes=await asar.extractFile(path.join(resources,'app.asar'),path.join('src',relative));
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src',relative)))throw Error('Packaged profile module differs from staging');
    const target=path.join(extracted,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);
@@ -38,7 +38,7 @@ async function main(){try{
   if(proof.status!==0||!/6\/6 passed/.test(proof.stdout))throw Error('Packaged membership/profile/crash/account safety qualification failed');
   console.log('PACKAGED MEMBERSHIP SAFETY: encrypted credentials, double confirmation, local peers and crash recovery passed');
   console.log('PACKAGED PROFILE: image bounds, authenticated roles, publication readback and cache safety passed');
-  console.log('PACKAGED ACCOUNT: browser device flow, provider roles, cancellation and refresh safety passed');
+  console.log('PACKAGED ACCOUNT: browser PKCE/device flow, provider roles, callback bounds, cancellation and refresh safety passed');
  }finally{
   if(path.dirname(extracted)!==scratch||fs.lstatSync(extracted).isSymbolicLink())throw Error('Unsafe packaged fixture cleanup');
   fs.rmSync(extracted,{recursive:true,force:true,maxRetries:8,retryDelay:200});

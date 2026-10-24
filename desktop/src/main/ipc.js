@@ -800,8 +800,6 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   if (accountAuth) {
     handle('account:describe', ({ repo }) => accountAuth.describe(repo));
     handle('account:state', ({ repo }) => accountAuth.state(repo));
-    handle('account:configure', ({ provider, clientId }) => accountAuth.configure(provider, clientId));
-    handle('account:registration', ({ provider }) => accountAuth.registration(provider));
     handle('account:begin', ({ repo, provider }) => mutationShutdownReserved()
       ? Promise.reject(new Error('ACCOUNT_CANCELLED')) : accountAuth.begin(repo, provider));
     handle('account:poll', ({ repo, attempt }) => accountAuth.poll(repo, attempt));

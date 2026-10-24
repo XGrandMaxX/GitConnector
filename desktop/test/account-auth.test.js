@@ -3,6 +3,8 @@
 // Synthetic identities/tokens only. Browser, clock, provider and vault are injected.
 const assert = require('assert/strict');
 const path = require('path');
+const http = require('http'),crypto=require('crypto');
+const {createLoopback}=require(path.join(process.env.GC_TEST_ACCOUNT_ROOT || path.resolve(__dirname,'../src/main'),'oauth-loopback'));
 const { createManager, createTokens, createRemote, location, tokenRecord, validId, request } = require(path.join(process.env.GC_TEST_ACCOUNT_ROOT || path.resolve(__dirname, '../src/main'), 'account-auth'));
 const { createManager: membership } = require(process.env.GC_TEST_MEMBERS_MODULE || '../src/main/gitlab-members');
 let passed = 0, failed = 0;
@@ -12,12 +14,14 @@ async function test(name, fn) {
 }
 const rejects = (work, code) => assert.rejects(work, { message: 'ACCOUNT_' + code });
 const fresh = () => ({ access_token: 'synthetic-new-access', token_type: 'Bearer', refresh_token: 'synthetic-refresh-next', expires_in: 7200 });
+const local=(url,headers={})=>new Promise((resolve,reject)=>{const req=http.get(url,{headers},res=>{let body='';res.on('data',part=>{body+=part;});res.on('end',()=>resolve({status:res.statusCode,body,headers:res.headers}));});req.on('error',reject);req.setTimeout(2000,()=>req.destroy());});
 function fixture(provider = 'gitlab') {
   const s = { time: 100000, offline: false, target: { provider, path: 'demo-team/demo-project' }, calls: [], opened: [],
     store: { token: '', links: {}, pending: {} }, settings: { gitOAuthClientIds: { gitlab: 'demo-public-client', github: 'demo-github-client' } },
     user: { id: 11, login: 'demo-owner' }, project: { id: 101, full_name: 'demo-team/demo-project', private: true,
       owner: { id: 11, type: 'User' }, permissions: { admin: true, push: true } }, result: fresh() };
   const vault = { get: () => structuredClone(s.store), set: v => { s.store = structuredClone(v); } };
+  s.clients={...s.settings.gitOAuthClientIds};
   const post = async (p, endpoint, values, token, signal) => {
     s.calls.push({ p, endpoint, values, token, signal });
     if (s.onPost) { const result = await s.onPost(p, endpoint, values, token, signal); if (result !== undefined) return result; }
@@ -44,7 +48,9 @@ function fixture(provider = 'gitlab') {
     } });
   const tokens = createTokens({ vault, offline: () => s.offline, post, now: () => s.time });
   const manager = createManager({ members, vault, tokens, remote: async () => ({ ...s.target }), offline: () => s.offline,
-    settings: { get: () => s.settings, set: value => { s.settings = { ...s.settings, ...value }; } }, post, now: () => s.time,
+    loopback:async options=>{s.callbackState=options.state;s.receiverClosed=false;let used=false;return {redirectUri:'http://127.0.0.1:43123/',
+      take:()=>s.callbackPending?null:used?{error:'EXPIRED'}:(used=true,{code:'synthetic-authorization-code'}),close:()=>{s.receiverClosed=true;}};},
+    clients:s.clients, settings: { get: () => s.settings, set: value => { s.settings = { ...s.settings, ...value }; } }, post, now: () => s.time,
     openExternal: async url => { s.opened.push(url); if (s.browserError) throw new Error('synthetic OS detail'); } });
   return { s, vault, tokens, manager, members, post };
 }
@@ -66,31 +72,31 @@ async function start(f) { const result = await f.manager.begin('demo-repo', f.s.
     assert.equal(f.s.calls.length, 0); assert.equal(f.s.opened.length, 0);
   });
   await test('missing client ID gives setup, never fake browser success', async () => {
-    const f = fixture(); f.s.settings = {}; assert.equal((await f.manager.describe('demo-repo')).configured.gitlab, false);
+    const f = fixture(); f.s.clients.gitlab=''; assert.equal((await f.manager.describe('demo-repo')).configured.gitlab, false);
     await rejects(() => start(f), 'CONFIG'); assert.equal(f.s.opened.length, 0);
   });
   await test('public IDs validated; known personal-token prefixes rejected', () => {
     assert.ok(validId('demo-public-client')); assert.equal(validId('glpat-synthetic-value'), false);
     assert.equal(validId('github_pat_synthetic'), false); assert.equal(validId('invalid\nclient'), false);
   });
-  await test('registration links are main-process fixed allowlisted provider URLs', async () => {
-    const f = fixture(); await f.manager.registration('github'); assert.equal(f.s.opened[0], 'https://github.com/settings/applications/new');
-    await rejects(() => f.manager.registration('evil'), 'PROVIDER');
-    await rejects(() => f.manager.registration('__proto__'), 'PROVIDER');
-    assert.throws(() => f.manager.configure('__proto__','demo-public-client'));
+  await test('ordinary users cannot register or replace the publisher OAuth client', async () => {
+    const f = fixture(); assert.equal(f.manager.registration,undefined);assert.equal(f.manager.configure,undefined);
+    f.s.settings.gitOAuthClientIds.gitlab='untrusted-local-application';
+    await start(f);assert.equal(new URL(f.s.opened[0]).searchParams.get('client_id'),'demo-public-client');
   });
   await test('wrong provider cannot receive credentials from this repository', async () => {
     const f = fixture(); await rejects(() => f.manager.begin('demo-repo', 'github'), 'PROVIDER'); assert.equal(f.s.calls.length, 0);
   });
-  await test('GitLab opens actual browser device page; only short code and attempt reach UI', async () => {
+  await test('GitLab opens browser PKCE authorization; no code or secret reaches UI', async () => {
     const f = fixture(), result = await start(f);
-    assert.deepEqual(Object.keys(result).sort(), ['attempt', 'expiresIn', 'userCode']);
-    assert.equal(result.userCode, 'DEMO-CODE'); assert.equal(f.s.opened[0], 'https://gitlab.com/oauth/device');
-    assert.ok(!JSON.stringify(result).includes('synthetic-device-secret')); assert.equal(f.s.store.token, '');
-    assert.equal(f.s.calls[0].values.scope, 'api');
+    assert.deepEqual(Object.keys(result).sort(), ['attempt', 'expiresIn', 'flow']);assert.equal(result.flow,'browser');
+    const url=new URL(f.s.opened[0]);assert.equal(url.origin+url.pathname,'https://gitlab.com/oauth/authorize');
+    assert.equal(url.searchParams.get('scope'),'api');assert.equal(url.searchParams.get('state'),f.s.callbackState);
+    assert.equal(url.searchParams.get('code_challenge_method'),'S256');assert.equal(f.s.calls.length,0);assert.equal(f.s.store.token,'');
+    assert.ok(!JSON.stringify(result).includes('synthetic-authorization-code'));
   });
   await test('malicious response URI is never opened', async () => {
-    const f = fixture(); f.s.onPost = async () => ({ device_code: 'synthetic-device', user_code: 'DEMO-CODE', expires_in: 300, verification_uri: 'https://evil.test/' });
+    const f = fixture('github'); f.s.onPost = async () => ({ device_code: 'synthetic-device', user_code: 'DEMO-CODE', expires_in: 300, verification_uri: 'https://evil.test/' });
     await rejects(() => start(f), 'RESPONSE'); assert.equal(f.s.opened.length, 0);
   });
   await test('browser launch rejection is actionable and cleans active attempt', async () => {
@@ -114,7 +120,7 @@ async function start(f) { const result = await f.manager.begin('demo-repo', f.s.
     f.s.namespaceKind='user';f.s.namespaceLogin='different-owner';assert.equal((await f.manager.state('demo-repo')).isOwner,false);
   });
   await test('polling interval respected; pending and slowdown do not report success', async () => {
-    const f = fixture(), a = await f.manager.begin('demo-repo', 'gitlab');
+    const f = fixture('github'), a = await f.manager.begin('demo-repo', 'github');
     assert.deepEqual(await f.manager.poll('demo-repo', a.attempt), { pending: true }); assert.equal(f.s.calls.length, 1);
     f.s.time += 5000; f.s.result = { error: 'slow_down' }; await f.manager.poll('demo-repo', a.attempt);
     const count = f.s.calls.length; f.s.time += 5000; await f.manager.poll('demo-repo', a.attempt); assert.equal(f.s.calls.length, count);
@@ -137,10 +143,10 @@ async function start(f) { const result = await f.manager.begin('demo-repo', f.s.
     const f = fixture(), a = await start(f); f.s.onPost = async (_, endpoint) => { if (endpoint === '/oauth/token') f.s.target.path = 'demo-team/other-project'; };
     await rejects(() => f.manager.poll('demo-repo', a.attempt), 'CHANGED'); assert.equal(f.s.store.token, '');
   });
-  await test('offline rejects begin/configure/registration without network', async () => {
+  await test('offline rejects sign-in and account checks without network', async () => {
     const f = fixture(); f.s.offline = true;
-    await rejects(() => start(f), 'OFFLINE'); assert.throws(() => f.manager.configure('gitlab', 'demo-public-client'));
-    await rejects(() => f.manager.registration('gitlab'), 'OFFLINE'); assert.equal(f.s.calls.length, 0);
+    await rejects(() => start(f), 'OFFLINE'); await rejects(() => f.manager.describe('demo-repo'), 'OFFLINE');
+    await rejects(() => f.manager.state('demo-repo'), 'OFFLINE'); assert.equal(f.s.calls.length, 0);
   });
   await test('expired, denied and malformed token responses never connect', async () => {
     for (const [result, code] of [[{ error: 'access_denied' }, 'DENIED'], [{ error: 'expired_token' }, 'EXPIRED'], [{ ...fresh(), access_token: 'bad\ntoken' }, 'RESPONSE']]) {
@@ -178,6 +184,61 @@ async function start(f) { const result = await f.manager.begin('demo-repo', f.s.
   });
   await test('new API request has no arbitrary endpoint/host capability', () => {
     for (const [p, endpoint] of [['evil', '/oauth/token'], ['github', '/repos/demo/team/contents/secret'], ['gitlab', 'https://evil.test/oauth/token'], ['github', '/user?token=bad']]) assert.throws(() => request(p, endpoint, null, 'synthetic-token'));
+  });
+  await test('PKCE exchange is bound to its random verifier and waits for the browser', async()=>{
+    const f=fixture();f.s.callbackPending=true;const begun=await start(f);
+    assert.deepEqual(await f.manager.poll('demo-repo',begun.attempt),{pending:true});assert.equal(f.s.calls.length,0);
+    f.s.callbackPending=false;await f.manager.poll('demo-repo',begun.attempt);
+    const values=f.s.calls[0].values,url=new URL(f.s.opened[0]);
+    assert.equal(values.grant_type,'authorization_code');assert.equal(values.redirect_uri,url.searchParams.get('redirect_uri'));
+    assert.equal(crypto.createHash('sha256').update(values.code_verifier).digest('base64url'),url.searchParams.get('code_challenge'));
+    assert.equal(f.s.receiverClosed,true);assert(!JSON.stringify(begun).includes(values.code_verifier));
+  });
+  await test('loopback listener binds only an ephemeral IPv4 localhost port', async()=>{
+    const c=new AbortController(),receiver=await createLoopback({state:'a'.repeat(64),signal:c.signal});
+    try{const url=new URL(receiver.redirectUri);assert.equal(url.hostname,'127.0.0.1');assert.ok(Number(url.port)>0);assert.equal(receiver.take(),null);}finally{receiver.close();}
+  });
+  await test('loopback rejects wrong state and hostile Host without consuming confirmation', async()=>{
+    const state='a'.repeat(64),receiver=await createLoopback({state,signal:new AbortController().signal});
+    try{
+      assert.equal((await local(receiver.redirectUri+'?state='+'b'.repeat(64)+'&code=synthetic-code')).status,403);
+      assert.equal((await local(receiver.redirectUri+'?state='+state+'&code=synthetic-code',{Host:'evil.test'})).status,404);
+      assert.equal(receiver.take(),null);
+    }finally{receiver.close();}
+  });
+  await test('loopback rejects duplicate, missing and oversized authorization parameters', async()=>{
+    const state='a'.repeat(64),receiver=await createLoopback({state,signal:new AbortController().signal});
+    try{
+      for(const query of ['?state='+state+'&code=synthetic-code&code=other-code','?state='+state,'?state='+state+'&code='+'x'.repeat(2100)])assert.equal((await local(receiver.redirectUri+query)).status,400);
+      assert.equal(receiver.take(),null);
+    }finally{receiver.close();}
+  });
+  await test('loopback consumes a valid callback once and never echoes its code', async()=>{
+    const state='a'.repeat(64),receiver=await createLoopback({state,signal:new AbortController().signal});
+    try{
+      const response=await local(receiver.redirectUri+'?state='+state+'&code=synthetic-private-code');
+      assert.equal(response.status,200);assert(!response.body.includes('synthetic-private-code'));assert(!response.body.includes(state));
+      assert.equal(response.headers['cache-control'],'no-store');assert.equal(response.headers['referrer-policy'],'no-referrer');
+      assert.deepEqual(receiver.take(),{code:'synthetic-private-code'});assert.deepEqual(receiver.take(),{error:'EXPIRED'});
+    }finally{receiver.close();}
+  });
+  await test('browser denial returns a typed cancellation without echoing provider details', async()=>{
+    const state='a'.repeat(64),receiver=await createLoopback({state,signal:new AbortController().signal});
+    try{
+      const response=await local(receiver.redirectUri+'?state='+state+'&error=access_denied&error_description=synthetic-private-detail');
+      assert.equal(response.status,200);assert(!response.body.includes('synthetic-private-detail'));assert.deepEqual(receiver.take(),{error:'DENIED'});
+    }finally{receiver.close();}
+  });
+  await test('abort closes the loopback socket and discards pending authorization', async()=>{
+    const c=new AbortController(),receiver=await createLoopback({state:'a'.repeat(64),signal:c.signal});
+    c.abort();assert.deepEqual(receiver.take(),{error:'CANCELLED'});await assert.rejects(()=>local(receiver.redirectUri));receiver.close();
+  });
+  await test('timeout closes the loopback socket instead of leaving a background server', async()=>{
+    const receiver=await createLoopback({state:'a'.repeat(64),signal:new AbortController().signal,lifetimeMs:20});
+    await new Promise(resolve=>setTimeout(resolve,45));assert.deepEqual(receiver.take(),{error:'EXPIRED'});await assert.rejects(()=>local(receiver.redirectUri));receiver.close();
+  });
+  await test('already-cancelled authorization never starts a listener',async()=>{
+    const c=new AbortController();c.abort();await rejects(()=>createLoopback({state:'a'.repeat(64),signal:c.signal}),'CANCELLED');
   });
   console.log(`ACCOUNT AUTH: ${passed} passed, ${failed} failed`); if (failed) process.exitCode = 1;
 })().catch(() => { console.error('ACCOUNT AUTH: runner failed'); process.exitCode = 1; });

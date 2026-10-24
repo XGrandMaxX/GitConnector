@@ -69,25 +69,29 @@ const drive = String.raw`(async () => {
   $('profile-color').value='#ffdddd';$('profile-color').dispatchEvent(new Event('input',{bubbles:true}));
   out.regularCannotRed=!ProfileStyle.red($('profile-color').value);
   // One real Chromium dialog: no automatic token prompt; browser starts only on click.
-  let authCalls=[],authDone=false;
+  let authCalls=[],authDone=false,authConfigured=false;
   const authScope={repo:state.repo,offline:false};
   const auth=window.createAccountDialog({t,scope:()=>authScope,invoke:async(channel,payload)=>{
     authCalls.push(channel);
-    if(channel==='account:describe')return {provider:'gitlab',project:'demo/team',configured:{gitlab:false,github:true}};
-    if(channel==='account:begin')return {attempt:'fixture-attempt',userCode:'DEMO-CODE',expiresIn:300};
+    if(channel==='account:describe')return {provider:'gitlab',project:'demo/team',configured:{gitlab:authConfigured,github:true}};
+    if(channel==='account:begin')return {attempt:'fixture-attempt',flow:'browser',expiresIn:300};
     if(channel==='account:poll')return {connected:true};
     return {};
   }});
-  auth.bind();const authResult=auth.open().then(value=>{authDone=value;});await tick();
-  out.registrationShown=!$('account-setup').classList.contains('hidden')&&!authCalls.includes('account:begin');
+  auth.bind();const unavailable=auth.open();await tick();
+  out.noRegistrationUi=!$('account-setup')&&!$('account-client')&&!$('account-register');
+  out.unavailableIsSimple=$('account-start').disabled&&$('account-status').textContent===t('account.unavailable');
+  await $('account-start').onclick();out.unavailableCannotBegin=!authCalls.includes('account:begin');
+  $('account-cancel').click();await unavailable;authConfigured=true;
+  const authResult=auth.open().then(value=>{authDone=value;});await tick();
   const buttonRect=$('account-cancel').getBoundingClientRect();
   out.authAboveSettings=$('account-modal').contains(document.elementFromPoint(buttonRect.left+buttonRect.width/2,buttonRect.top+buttonRect.height/2));
   if(!out.authAboveSettings)console.log('ACCOUNT_LAYER_DIAGNOSTIC '+JSON.stringify({button:buttonRect.toJSON(),viewport:[innerWidth,innerHeight],top:document.elementFromPoint(buttonRect.left+buttonRect.width/2,buttonRect.top+buttonRect.height/2)?.id}));
   $('account-provider').value='github';$('account-provider').onchange();
   out.wrongProviderBlocked=$('account-start').disabled&&$('account-status').textContent.includes('GitLab');
-  $('account-provider').value='gitlab';$('account-provider').onchange();$('account-client').value='demo-public-client';
+  $('account-provider').value='gitlab';$('account-provider').onchange();
   await $('account-start').onclick();
-  out.browserHasCode=$('account-code').textContent==='DEMO-CODE'&&authCalls.includes('account:configure')&&authCalls.includes('account:begin')&&!authDone;
+  out.browserNeedsNoCode=$('account-code-wrap').classList.contains('hidden')&&$('account-status').textContent===t('account.waitingBrowser')&&!authCalls.includes('account:configure')&&authCalls.includes('account:begin')&&!authDone;
   await authResult;out.browserSuccessAfterApi=authDone&&$('account-modal').classList.contains('hidden');
   const again=auth.open();await tick();authScope.offline=true;auth.reconcile();out.offlineCancelsAuth=await again===false&&$('account-modal').classList.contains('hidden');
   teamMembers.bind(()=>({repo:state.repo,offline:appCfg.offlineMode===true}));
