@@ -135,6 +135,167 @@ try {
     const result=require('child_process').spawnSync(process.execPath,[path.join(temporary,'tools','repository-privacy.cjs'),'--hook','pre-push'],{cwd:temporary,env,encoding:'utf8',input:'refs/heads/master '+head+' refs/heads/master '+baseline+'\n'});
     assert.equal(result.status,1);assert.match(result.stderr,/gitlab-token/);assert(!result.stderr.includes(secret));
   });
+
+  // Dedicated metadata protocol, not a branch-name escape from source privacy gates.
+  const crypto=require('crypto'),child=require('child_process');
+  const hash=value=>crypto.createHash('sha1').update(value).digest('hex');
+  const pretty=value=>JSON.stringify(value,null,2)+'\n';
+  const at='2026-01-01T00:00:00.000Z',owner='DemoParticipant#12345678',repoPath='src/demo.ts';
+  const lock={path:repoPath,owner,status:'active',mode:'file',updatedAt:at,createdAt:at,ttlHours:72,
+    branch:'main',integrationBranch:'main',headBlob:'a'.repeat(40),baseBlob:'b'.repeat(40),workingHash:'c'.repeat(40),
+    everDiverged:true,note:'Working on demo',origin:'auto-desktop',escalated:true};
+  const presence={owner,displayName:'Demo Participant',displayNameUpdatedAt:at,aliases:[],at,active:true,updatedAt:at,verifiedAt:at,integrationBranch:'main'};
+  const headers='# Active file claims, mirrored from the JSON records for tools that cannot read them.\n'+
+    '# path\towner\tmode\tbranch\tupdatedAt\texpiresAt\n'+
+    '# mode: file = whole file, lite = line ranges. expiresAt: unix seconds, 0 = unknown.\n';
+  const metadata=[
+    {file:'locks/'+hash(repoPath)+'.json',content:pretty(lock)},
+    {file:'presence/'+hash(owner)+'.json',content:pretty(presence)},
+    {file:'rules/RULES.md',content:'# Shared rules\n\nCoordinate before editing.\n'},
+    {file:'index/locks.tsv',content:headers+[repoPath,owner,'file','main',at,'1767484800'].join('\t')+'\n'},
+  ];
+  let objectCounter=0;
+  function object(args,input,extra={}) {
+    return execFileSync('git',args,{cwd:temporary,env:{...env,...extra},windowsHide:true,encoding:'utf8',timeout:15000,input,
+      stdio:[input===undefined?'ignore':'pipe','pipe','pipe']}).trim();
+  }
+  function registry(files=metadata,options={}) {
+    const index=path.join(temporary,'registry-index-'+(++objectCounter));
+    const extra={GIT_INDEX_FILE:index,...options.env};
+    try {
+      object(['read-tree','--empty'],undefined,extra);
+      const rows=files.map(entry=>{
+        const blob=object(['hash-object','-w','--stdin'],entry.content);
+        return (entry.mode||'100644')+' '+blob+' 0\t'+entry.file;
+      });
+      if(rows.length)object(['update-index','--index-info'],rows.join('\n')+'\n',extra);
+      const tree=object(['write-tree'],undefined,extra);
+      return object(['commit-tree',tree,...(options.parent?['-p',options.parent]:[]),'-m',options.message||'Metadata fixture'],undefined,extra);
+    }finally{try{fs.unlinkSync(index);}catch{}}
+  }
+  function pushCheck(commit,localRef='refs/claude-connector/registry',remoteRef='refs/heads/claude-connector') {
+    return child.spawnSync(process.execPath,[path.join(temporary,'tools','repository-privacy.cjs'),'--hook','pre-push'],{
+      cwd:temporary,env,encoding:'utf8',timeout:30000,maxBuffer:64*1024,
+      input:localRef+' '+commit+' '+remoteRef+' '+'0'.repeat(40)+'\n',
+    });
+  }
+  test('exact coordination service ref accepts known orphan metadata without a source allowlist bypass',()=>{
+    const result=pushCheck(registry());assert.equal(result.status,0);assert.match(result.stdout,/privacy: PASS/);
+  });
+  test('metadata cannot bypass source gates through master, tags, lookalike refs or another local ref',()=>{
+    const commit=registry();
+    for(const [localRef,remoteRef] of [
+      ['refs/claude-connector/registry','refs/heads/master'],
+      ['refs/heads/master','refs/heads/claude-connector'],
+      ['refs/claude-connector/registry-other','refs/heads/claude-connector'],
+      ['refs/claude-connector/registry','refs/tags/claude-connector'],
+      ['refs/claude-connector/registry','refs/heads/claude-connector-other'],
+    ])assert.notEqual(pushCheck(commit,localRef,remoteRef).status,0);
+  });
+  test('coordination service refuses parent history rather than hiding intermediate blobs',()=>{
+    const result=pushCheck(registry(metadata,{parent:registry()}));
+    assert.equal(result.status,1);assert.match(result.stderr,/registry-parent-history/);
+  });
+  test('coordination schema rejects arbitrary source roots, binary bytes, modes and malformed records',()=>{
+    const invalid=[
+      [{file:'scripts/source.js',content:'module.exports=1;\n'}],
+      [{file:metadata[0].file,content:Buffer.from([0,1,2])}],
+      [{...metadata[0],mode:'100755'}],
+      [{...metadata[0],mode:'120000'}],
+      [{...metadata[0],content:pretty({...lock,sourceContents:'arbitrary source'})}],
+      [{...metadata[0],content:pretty({...lock,path:'../outside.txt'})}],
+      [{...metadata[0],file:'locks/'+'f'.repeat(40)+'.json'}],
+      [{...metadata[0],content:pretty({...lock,ttlHours:'72'})}],
+      [{...metadata[0],content:pretty({...lock,updatedAt:'not-a-date'})}],
+      [{file:'presence/'+hash(owner)+'.json',content:pretty({...presence,privateSettings:{}})}],
+      [{file:'index/locks.tsv',content:headers+'arbitrary source text\n'}],
+      [{...metadata[0],content:'{"path":"first","path":"second"}\n'}],
+    ];
+    for(const files of invalid)assert.notEqual(pushCheck(registry(files)).status,0);
+  });
+  test('known Lite, queue, settings and handoff metadata pass their explicit schemas',()=>{
+    const regions=[{s:0,e:0},{s:12,e:20}];
+    const lite={path:repoPath,owner,mode:'lite',regions,branch:'main',integrationBranch:'main',baselineRef:'origin/main',
+      baselineSha:'a'.repeat(40),baselineBlob:'b'.repeat(40),note:'Demo lines',origin:'auto-edit',status:'active',createdAt:at,updatedAt:at,ttlHours:72};
+    const queue={path:repoPath,owner,sessionId:null,branch:'main',mode:'lite',regions,baselineRef:'origin/main',baselineSha:'a'.repeat(40),
+      baselineBlob:null,note:'Waiting',waitingOn:'AnotherParticipant#87654321',origin:'auto-defer',status:'claiming',attempts:1,createdAt:at,updatedAt:at,claimAt:at,ttlHours:24};
+    const handed={...lock,status:'released',handoffTo:'AnotherParticipant#87654321',handoffNote:'Review demo',handoffAt:at,
+      transferRef:'refs/gitconnector/transfer/'+hash(repoPath),transferBlob:'c'.repeat(40),transferSize:42,transferFrom:owner,transferAt:at,
+      transferVersion:2,transferBaseBlob:null,transferBinary:false,transferAdditions:2,transferDeletions:1,transferFileMode:'100644',
+      transferMode:'file',transferRegions:null,transferEscalated:true};
+    const files=[
+      {file:'locks/'+hash(repoPath)+'/o-'+hash(owner)+'.json',content:pretty(lite)},
+      {file:'queue/'+hash(repoPath)+'/w-'+hash(owner)+'.json',content:pretty(queue)},
+      {...metadata[0],content:pretty(handed)},
+      {file:'settings/coordination.json',content:pretty({integrationBranch:'main',setBy:owner,setAt:at,updatedAt:at})},
+      {file:'settings/owner.json',content:pretty({ownerId:owner,ownerName:'Demo Participant',ownerClaimedAt:at,updatedAt:at})},
+      {file:'settings/remote-move.json',content:pretty({ownerId:owner,ownerName:'Demo Participant',ownerClaimedAt:at,
+        oldUrl:'https://git.example.test/team/demo.git',newUrl:'https://git.example.test/team/demo-next.git',announcedBy:owner,
+        announcedByName:'Demo Participant',setAt:at,updatedAt:at})},
+    ];
+    assert.equal(pushCheck(registry(files)).status,0);
+  });
+  test('coordination preserves credential and author identity checks',()=>{
+    const body=pushCheck(registry([{file:'rules/RULES.md',content:secret+'\n'}]));
+    assert.equal(body.status,1);assert.match(body.stderr,/gitlab-token/);assert(!body.stderr.includes(secret));
+    const privateAuthor=registry(metadata,{env:{GIT_AUTHOR_EMAIL:'fixture@company.com'}});
+    const identity=pushCheck(privateAuthor);assert.equal(identity.status,1);assert.match(identity.stderr,/private-commit-email/);
+  });
+
+  const projectTerm=['private','sample','project'].join('-'),nicknameTerm=['legacy','sample','nickname'].join('-');
+  test('local private identifiers are merged case-insensitively without returning their values',()=>{
+    assert.deepEqual(guard.mergePrivateTerms(temporary,[projectTerm,nicknameTerm]),{count:2});
+    assert.deepEqual(guard.mergePrivateTerms(temporary,[projectTerm.toUpperCase()]),{count:2});
+    assert.equal(path.basename(guard.privateTermsPath(temporary)),guard.PRIVATE_TERMS_BASENAME);
+    assert(!git(['ls-files']).includes(guard.PRIVATE_TERMS_BASENAME));
+    assert.equal(guard.fileRule('tools/'+guard.PRIVATE_TERMS_BASENAME),'local-private-policy');
+  });
+  test('private term findings redact filename, text, case variants and exact identity metadata',()=>{
+    const policy={privateTerms:guard.loadPrivateTerms(temporary)};
+    const findings=guard.scanFile('scripts/'+projectTerm.toUpperCase()+'.js',Buffer.from(nicknameTerm),'100644',policy);
+    assert(findings.some(x=>x.rule==='private-identifier'));
+    const output=JSON.stringify(findings).toLowerCase();assert(!output.includes(projectTerm));assert(!output.includes(nicknameTerm));
+    assert(guard.identityFindings(nicknameTerm+' <fixture@example.invalid> 1 +0000','identity',policy).some(x=>x.rule==='private-identifier'));
+  });
+  test('private identifier policy is copied into isolated release clones, never tracked files',()=>{
+    const clone=path.join(temporary,'release-clone');fs.mkdirSync(clone);
+    execFileSync('git',['init','-q'],{cwd:clone,env,windowsHide:true});
+    assert.deepEqual(guard.copyPrivateTerms(temporary,clone),{count:2});
+    assert.deepEqual(guard.loadPrivateTerms(clone),guard.loadPrivateTerms(temporary));
+    assert(guard.privateTermsPath(clone).startsWith(path.join(clone,'.git','info')+path.sep));
+  });
+  test('source, commit-message, branch and registry gates all reject exact private identifiers',()=>{
+    fs.writeFileSync(file,'const label = '+JSON.stringify(projectTerm)+';\n');git(['add','scripts/sample.js']);
+    const index=guard.scanIndex(temporary,true);assert(index.findings.some(x=>x.rule==='private-identifier'));
+    const message=path.join(temporary,'message.txt');fs.writeFileSync(message,nicknameTerm+'\n');
+    const msg=child.spawnSync(process.execPath,[path.join(temporary,'tools','repository-privacy.cjs'),'--hook','commit-msg',message],{cwd:temporary,env,encoding:'utf8'});
+    assert.equal(msg.status,1);assert(!msg.stderr.toLowerCase().includes(nicknameTerm));
+    const content=pushCheck(registry([{file:'rules/RULES.md',content:'# Demo\n'+projectTerm+'\n'}]));
+    assert.equal(content.status,1);assert.match(content.stderr,/private-identifier/);assert(!content.stderr.toLowerCase().includes(projectTerm));
+    const branch=pushCheck(registry([]),'refs/heads/'+nicknameTerm,'refs/heads/'+nicknameTerm);
+    assert.equal(branch.status,1);assert(!branch.stderr.toLowerCase().includes(nicknameTerm));
+    const commit=pushCheck(registry([],{message:nicknameTerm}));assert.equal(commit.status,1);
+    assert(!commit.stderr.toLowerCase().includes(nicknameTerm));
+  });
+  test('private identifiers added then deleted remain blocked in historical source blobs',()=>{
+    git(['commit','--quiet','-m','Private label historical fixture']);
+    fs.writeFileSync(file,'module.exports = 5;\n');git(['add','scripts/sample.js']);git(['commit','--quiet','-m','Remove private label fixture']);
+    const history=guard.scanHistory(temporary,['HEAD']);
+    assert(history.findings.some(x=>x.rule==='private-identifier'));
+    const result=JSON.stringify(history.findings).toLowerCase();assert(!result.includes(projectTerm));assert(!result.includes(nicknameTerm));
+  });
+  test('private identifier policy rejects credentials and malformed configuration without exposing values',()=>{
+    assert.throws(()=>guard.mergePrivateTerms(temporary,[secret]),/PRIVATE_IDENTIFIER_CREDENTIAL/);
+    const filename=guard.privateTermsPath(temporary),saved=fs.readFileSync(filename);
+    try {
+      for(const malformed of ['not-json',pretty({version:2,terms:[projectTerm]}),pretty({version:1,terms:'wrong'}),
+        pretty({version:1,terms:[projectTerm],skip:true}),pretty({version:1,terms:['x']}),pretty({version:1,terms:[projectTerm,projectTerm]})]) {
+        fs.writeFileSync(filename,malformed);
+        assert.throws(()=>guard.scanIndex(temporary),/PRIVATE_TERMS_CONFIG/);
+        const result=pushCheck(registry([]));assert.equal(result.status,2);assert(!result.stderr.toLowerCase().includes(projectTerm));
+      }
+    }finally{fs.writeFileSync(filename,saved);}
+  });
 } finally {
   const resolved=path.resolve(temporary);if(!resolved.startsWith(base+path.sep))throw new Error('Unsafe test cleanup');
   fs.rmSync(resolved,{recursive:true,force:true});

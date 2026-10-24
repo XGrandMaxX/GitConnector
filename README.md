@@ -83,6 +83,16 @@ npm start
 Source map: `scripts/` contains the coordination engine and hooks; `desktop/` contains the
 Electron client and tests. Illustrations use fictional data, not user screenshots.
 
+For this public source checkout, repository privacy hooks support an **optional, untracked
+local** identifier policy at `.git/info/gitconnector-private-terms.json`. Add only explicitly
+designated, genuinely non-public identifiers with `mergePrivateTerms(root, identifiers)` from
+`tools/repository-privacy.cjs`; `copyPrivateTerms(sourceRoot, cloneRoot)` preserves the
+policy in release clones. Store identifiers, never credentials. Findings show only rule
+IDs and redacted locations. Missing entries do not replace a privacy review; malformed
+policies fail closed. Legitimate historical public nicknames are not automatically
+sensitive, and this feature does not authorize blacklisting them or rewriting history.
+Normal source checks remain strict, including Git history.
+
 ## По-русски
 
 GitConnector помогает разработчикам и их локальным AI-агентам не менять одни и те же

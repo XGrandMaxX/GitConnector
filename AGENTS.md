@@ -17,6 +17,13 @@ tag, branch, CI log, and uploaded artifact as public information.
 - Run `npm run privacy:check` and `npm run test:privacy` before committing or publishing.
   Install this checkout's hooks with `npm run privacy:install`. Releases must also
   pass the mandatory privacy gate even when authentication isolates Git hooks.
+- An optional untracked `.git/info/gitconnector-private-terms.json` policy can protect
+  explicitly designated, genuinely non-public identifiers. Add values only after an
+  explicit decision; legitimate historical public nicknames are not leaks and must not
+  be automatically blacklisted. Use `mergePrivateTerms` / `copyPrivateTerms` from
+  `tools/repository-privacy.cjs` to preserve a chosen policy in release clones. Never put
+  credentials in it. Malformed policies fail closed; do not delete one to bypass a
+  finding. This feature does not authorize rewriting Git history.
 - A new root directory, binary format, large file, or scanner exception requires a
   deliberate review. Scanner output must contain only rule IDs and safe locations,
   never matched values. Keep audit evidence only under ignored `.cache/`.

@@ -2697,7 +2697,7 @@ app.whenReady().then(async () => {
       await executeRenderer(`(async () => {
         const captureStyle = document.createElement('style'); captureStyle.textContent = '.settings-page{animation:none !important}'; document.head.appendChild(captureStyle);
         applyLanguage('ru'); document.documentElement.style.setProperty('--fs', '.85');
-        state.repo = 'D:/Projects/CrashTheCastleSteam';
+        state.repo = 'D:/Projects/DemoGame';
         openSettings(); await new Promise(resolve => setTimeout(resolve, 50));
         paintSetupAgents([{id:'claude',label:'Claude Code',detected:true,configured:true,installed:true},
           {id:'codex',label:'Codex (ChatGPT)',detected:false,configured:false,installed:false}]);
