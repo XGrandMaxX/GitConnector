@@ -8880,7 +8880,7 @@ async function renderCoord() {
   fillLockCol('locks-deferred', (c.queue || []).map((q) => ({
     path: q.path,
     owner: q.holder || '',
-    note: q.ready ? 'ready - claiming it for you' : `#${q.position} in line${q.holderAway ? ' · holder is away' : ''}`,
+    note: q.requiresPull ? t('coord.receiveFirst') : q.ready ? 'ready - claiming it for you' : `#${q.position} in line${q.holderAway ? ' · holder is away' : ''}`,
     who: '',
     actions: [{ label: 'Leave', title: 'Leave the line for this file.', onClick: () => queueAction('lock:dequeue', q.path) }],
   })), t('coord.notWaiting'));

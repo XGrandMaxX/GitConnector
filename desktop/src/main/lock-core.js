@@ -517,6 +517,8 @@ const core = {
         publicationPending: cur.publicationPending || publicationPending });
     }
     const mineLocks = [...byPath.values()];
+    const incomingPublished = eng.delivery.pending(repo, cfg, store);
+    const incomingPaths = new Set(incomingPublished.flatMap(rec => locks.coordinationUnitPaths(rec.path)));
     // Who is stuck behind each lock we hold - this is what makes "you are blocking
     // someone" discoverable instead of something the other person has to come and ask about.
     const waitersByPath = {};
@@ -554,7 +556,8 @@ const core = {
           total: queue.waitersFor(store, cfg, r.path).length,
           holder,
           holderAway: holder ? core._isAway(store, cfg, r.path) : false,
-          ready: !holder && eligible.some((e) => e.owner === cfg.owner),
+          ready: !incomingPaths.has(r.path) && !holder && eligible.some((e) => e.owner === cfg.owner),
+          requiresPull: incomingPaths.has(r.path),
           since: r.createdAt,
           mode: r.mode,
           note: r.note || '',
@@ -578,7 +581,7 @@ const core = {
       mine: mineLocks,
       published: eng.delivery.allRecords(store).filter(rec => rec.owner === cfg.owner)
         .map(rec => ({ ...rec, publicationPending: !publishedRecords.has(eng.delivery.storePath(rec.path, rec.owner)) })),
-      incomingPublished: eng.delivery.pending(repo, cfg, store),
+      incomingPublished,
       others: all
         .filter((l) => l.owner !== cfg.owner)
         .map((l) => ({
@@ -928,16 +931,18 @@ const core = {
       return { ok: false, claimed: [], regioned: [], skipped: changedPaths, errorCode: 'COORDINATION_UNAVAILABLE', hasRemote: store.hasRemote(), synchronized: false };
     }
     const decisionTip = store.captureSnapshotTip();
+    const incoming = eng.delivery.pendingByPath(repo, cfg, store, changedPaths);
     // All ownership decisions use this verified, guarded snapshot.
     const final = [];
     const kept = [];
     for (let i = 0; i < claimed.length; i++) {
-      if (locks.coordinationConflict(store, cfg, claimed[i], repo).conflict) continue;
+      if (incoming.has(claimed[i]) || locks.coordinationConflict(store, cfg, claimed[i], repo).conflict) continue;
       final.push(changes[i]);
       kept.push(claimed[i]);
     }
     const safeRegions = regionChanges.filter(ch => {
       const rec = JSON.parse(ch.content);
+      if (incoming.has(rec.path)) return false;
       return rec.regions.every(range => !locks.classifyRegionEdit(store, cfg, rec.path, range, repo).conflict) &&
         !locks.relatedCoordinationPaths(rec.path).some(p => locks.foreignClaimOnPath(store, cfg, p, repo));
     });
@@ -1235,7 +1240,7 @@ const core = {
   pushNow(repo) {
     if (!isInitialized(repo)) return { ok: false };
     const { cfg, store } = ctx(repo);
-    return { ok: true, pushed: store.push(cfg.hookNetTimeoutMs) };
+    return { ok: true, pushed: store.push(interactiveNetTimeout(cfg)) };
   },
 
   enqueue(repo, files, note, opts) {
@@ -1597,7 +1602,12 @@ const core = {
     const changes = [];
     const result = [];
     const inactive = inactiveOwners(store);
+    const incoming = eng.delivery.pendingByPath(repo, cfg, store, files);
     for (const rel of files) {
+      if (incoming.has(rel)) {
+        result.push({ path: rel, ok: false, requiresPull: true, reason: 'published changes must be received before claiming' });
+        continue;
+      }
       const unit = locks.coordinationConflict(store, cfg, rel, repo, inactive);
       if (unit.conflict) {
         result.push({

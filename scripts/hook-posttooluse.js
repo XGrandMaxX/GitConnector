@@ -12,10 +12,16 @@
 
 const H = require('./hook-common');
 const patchJournal = require('./apply-patch-journal');
+const unconfirmed = () => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
+  additionalContext: 'GitConnector could not confirm publication of these claims within the hook budget. Changes remain on this computer. ' +
+    'Open GitConnector and restore coordination; do not assume these files are protected on other machines yet.' } }));
 
 function main() {
+  const started = performance.now();
   const input = H.readInput();
-  const ctx = H.activeContext(input);
+  // PreToolUse already verified and seeded the registry. Repeating initialization
+  // here spent much of the observation hook's budget on unrelated Git processes.
+  const ctx = H.activeContext(input, { ensure: false });
   if (!ctx) process.exit(0);
   const { root, cfg, store } = ctx;
 
@@ -52,11 +58,11 @@ function main() {
       try { const rec = JSON.parse(store.read(p)); return rec.status === 'active' && rec.owner === cfg.owner ? [{ path: p, owner: cfg.owner }] : []; }
       catch { return []; }
     });
-    const pushed = store.push(cfg.hookNetTimeoutMs, { claimGuards });
+    const remaining = Math.max(0, 11000 - (performance.now() - started));
+    const timeout = Math.min(cfg.hookNetTimeoutMs || 4000, Math.floor(remaining));
+    const pushed = timeout >= 750 ? store.push(timeout, 2, { claimGuards }) : { ok: false, reason: 'hook-budget' };
     publicationConfirmed = pushed.ok === true;
-    if (!pushed.ok) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
-      additionalContext: 'GitConnector recorded these changes locally, but the team has not confirmed the new claims. ' +
-        'Open GitConnector and restore coordination; do not assume these files are protected on other machines yet.' } }));
+    if (!pushed.ok) unconfirmed();
   }
   if (journalEntry && publicationConfirmed && !result.error && !result.skipped.length) patchJournal.remove(root, input);
   process.exit(0);
@@ -102,6 +108,7 @@ function buildPending(root, cfg, store, rels) {
   const eligible = H.locks.eligibleAutomaticPaths(root, rels);
   if (!eligible.ok) return { pending, unresolved: rels.slice() };
   rels = rels.filter(rel => eligible.paths.has(rel));
+  const incoming = require('./delivery').pendingByPath(root, cfg, store, rels);
   // The batch precomputation turns the file-mode path from several git processes per target
   // into a handful for the complete apply_patch call. It also gives us an observable post-
   // condition: a free/stale path is auto-claimed only when it actually diverges from the
@@ -109,6 +116,7 @@ function buildPending(root, cfg, store, rels) {
   // phantom-claim a clean target after a failed patch.
   const pre = H.locks.gcPrecomp(root, cfg, rels);
   for (const rel of rels) {
+    if (incoming.has(rel)) { unresolved.push(rel); continue; }
     // Never create split ownership across a Unity asset/.meta pair. PreToolUse already
     // refused this under defer; overwrite/ask may have proceeded, but the foreign claim
     // remains authoritative until an explicit takeover/release.
@@ -247,8 +255,9 @@ function writeBatch(store, pending, cfg, decisionOids, decisionTip = null) {
 
 if (require.main === module) {
   try {
-    main();
+    H.util.withGitDeadline(12000, () => main());
   } catch {
+    unconfirmed();
     process.exit(0);
   }
 }

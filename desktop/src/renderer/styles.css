@@ -1083,7 +1083,7 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .modal.wide { width: 640px; }
 .wn-ver { padding: 12px 0 4px; border-top: 1px solid var(--line); }
 .wn-ver:first-child { border-top: 0; padding-top: 4px; }
-.wn-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.wn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 6px; }
 .wn-num { font-weight: 700; font-size: calc(14px * var(--fs)); }
 .wn-now { font-size: calc(10px * var(--fs)); font-weight: 600; color: var(--green); border: 1px solid var(--green); border-radius: 999px; padding: 1px 7px; }
 /* Red, same as the builds list: wherever a beta is named it has to say it is untested,

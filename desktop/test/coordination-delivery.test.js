@@ -35,8 +35,14 @@ try {
   git(temporary,['clone','--config','core.autocrlf=false',remote,b]); git(b,['config','user.name','DemoUser']); git(b,['config','user.email','demo@example.test']);
   for (const [repo, owner] of [[a,'DemoAuthor#12345678'],[b,'DemoPeer#87654321']]) { core.init(repo,{owner}); core.setConfig(repo,'owner',owner); check(core.sync(repo,15000).synchronized,'fixture joins online coordination'); }
   put(a,'Assets/New.asset','version: created\n');
-  const started = performance.now(); const acquisition = core.autoClaimChanges(a,['Assets/New.asset']);
+  const started = performance.now();
+  const originalFetch = eng.gitstore.GitStore.prototype.fetch; let acquisitionFetches = 0;
+  eng.gitstore.GitStore.prototype.fetch = function(...args) { acquisitionFetches++; return originalFetch.apply(this,args); };
+  let acquisition;
+  try { acquisition = core.autoClaimChanges(a,['Assets/New.asset']); } finally { eng.gitstore.GitStore.prototype.fetch = originalFetch; }
+  const acquisitionMs = Math.round(performance.now()-started);
   check(acquisition.ok && acquisition.claimed.includes('Assets/New.asset'),'new file gets a confirmed server claim');
+  check(acquisitionFetches===1,'successful acquisition avoids the redundant post-push Fetch');
   check(core.summary(a).mine.find(r=>r.path==='Assets/New.asset')?.publicationPending === false,'server-confirmed claim is not labelled local-only');
   git(a,['add','Assets/New.asset']); git(a,['commit','-m','Demo new asset']); core.sync(a,15000);
   check(core.summary(a).mine.some(r=>r.path==='Assets/New.asset' && r.phase==='committed'),'local commit preserves the active claim and its phase');
@@ -52,6 +58,13 @@ try {
   check(core.lockMap(b)['Assets/New.asset']?.requiresPull,'desktop and hook agree that the old file needs Pull');
   check(core.editGuard(b,'Assets/New.asset',{s:1,e:1}).kind==='published','built-in editor enforces the same delivery barrier');
   check(core.lockMap(b)['Assets/New.asset.meta']?.requiresPull,'published asset also protects the paired Unity meta path');
+  const cliCheck = cp.spawnSync(process.execPath,[path.join(base,'connector.js'),'check','Assets/New.asset','--json'],{cwd:b,env:process.env,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:16000});
+  check(cliCheck.status===0 && JSON.parse(cliCheck.stdout).files[0].requiresPull,'CLI check agrees that published work must be received');
+  const outdated = core.claim(b,['Assets/New.asset'],'Demo outdated acquisition');
+  check(outdated.result[0].ok===false && outdated.result[0].requiresPull &&
+    !core.summary(b).mine.some(r=>r.path==='Assets/New.asset'),'manual desktop acquisition does not claim an outdated published file');
+  const cliClaim = cp.spawnSync(process.execPath,[path.join(base,'connector.js'),'claim','Assets/New.asset'],{cwd:b,env:process.env,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:16000});
+  check(cliClaim.status===0 && cliClaim.stdout.includes('Pull') && !core.summary(b).mine.some(r=>r.path==='Assets/New.asset'),'CLI acquisition cannot bypass the published-work barrier');
   git(b,['merge','--ff-only','origin/main']); core.sync(b,15000);
   check(!core.summary(b).incomingPublished.some(r=>r.path==='Assets/New.asset'),'actual Pull/merge acknowledges receipt locally');
   check(!core.editGuard(b,'Assets/New.asset',{s:1,e:1}).conflict,'received work no longer blocks the peer');
@@ -104,16 +117,38 @@ try {
   const before = fs.readFileSync(path.join(b,'src/code.js'),'utf8'), head = git(b,['rev-parse','HEAD']);
   core.sync(b,15000); check(git(b,['rev-parse','HEAD'])===head && fs.readFileSync(path.join(b,'src/code.js'),'utf8')===before,'coordination never edits or checks out working files');
   put(a,'Assets/Immediate.asset','version: observed by AI\n');
-  check(post(a,'Assets/Immediate.asset').status===0,'AI observation hook completes within its deadline');
+  const immediatePost = post(a,'Assets/Immediate.asset');
+  check(immediatePost.status===0,'AI observation hook completes within its deadline');
   const observer = store(b); observer.fetch(15000,{registryOnly:true}); observer.reconcile();
-  check(eng.locks.getLock(observer,'Assets/Immediate.asset')?.owner===cfg.owner,'AI edit publishes a real claim without waiting for Stop or desktop polling');
+  const immediate = eng.locks.getLock(observer,'Assets/Immediate.asset')?.owner===cfg.owner;
+  let pendingWarning = false; try { pendingWarning = /could not confirm publication/.test(JSON.parse(immediatePost.stdout).hookSpecificOutput.additionalContext); } catch {}
+  check(immediate || pendingWarning,'AI edit either confirms immediate publication or explicitly reports its bounded pending state');
+  if (!immediate) { core.pushNow(a); observer.fetch(15000,{registryOnly:true}); observer.reconcile(); }
+  check(eng.locks.getLock(observer,'Assets/Immediate.asset')?.owner===cfg.owner,'AI edit reaches the server immediately or through application recovery without Stop');
+  const cached = store(a), cleanPath = 'Assets/Scene.asset';
+  const cachedClaim = eng.locks.makeClaimRecord(a,cfg,cleanPath,{origin:'auto-desktop'});
+  cached.write([{path:eng.locks.lockStorePath(cleanPath),content:JSON.stringify(cachedClaim,null,2)+'\n'}]);
+  git(a,['remote','set-url','origin',path.join(temporary,'unavailable.git')]);
+  for (const command of ['gc','sync']) {
+    const cli = cp.spawnSync(process.execPath,[path.join(base,'connector.js'),command],{cwd:a,env:process.env,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:16000});
+    check(cli.status===0 && eng.locks.getLock(store(a),cleanPath)?.status==='active','CLI '+command+' cannot release from an unverified cached registry');
+  }
+  git(a,['remote','set-url','origin',remote]);
   const tip = git(a,['rev-parse','origin/main']), many = new Map();
   for (let i=0;i<1000;i++) { const rec={path:'Assets/Bulk-'+i+'.asset',owner:cfg.owner,status:'published',publishedCommit:tip,publishedBlob:'a'.repeat(40),integrationBranch:'main',mode:'file',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}; many.set(eng.delivery.storePath(rec.path,rec.owner),JSON.stringify(rec)); }
   const fake={listPrefix:p=>[...many.keys()].filter(k=>k.startsWith(p)),read:p=>many.get(p)};
   const other={...cfg,owner:'DemoOther#abcdef12'}; const receiptStart=performance.now();
   check(eng.delivery.pending(b,other,fake).length===0,'one received commit acknowledges a thousand receipts without per-file work');
-  console.log('Delivery timings: local acquisition '+Math.round(performance.now()-started)+'ms total story; 1000 received receipts '+Math.round(performance.now()-receiptStart)+'ms');
+  const received1000Ms = Math.round(performance.now()-receiptStart);
   check(eng.delivery.pending(b,other,fake).length===0,'warm repeated receipt lookup remains correct');
+  for (const [key,raw] of many) many.set(key,JSON.stringify({...JSON.parse(raw),publishedCommit:'f'.repeat(40)}));
+  const pendingStart=performance.now();
+  check(eng.delivery.pendingByPath(b,other,fake,[...many.values()].map(raw=>JSON.parse(raw).path)).size===2000,'a thousand unreceived assets and their meta pairs are checked in one batch');
+  const pending1000Ms = Math.round(performance.now()-pendingStart);
+  const proof={checks:checks,acquisitionFetches,acquisitionMs,received1000Ms,pending1000Ms,immediatePublication:immediate,boundedPendingWarning:pendingWarning};
+  fs.mkdirSync(path.resolve(__dirname,'../../.cache'),{recursive:true});
+  fs.writeFileSync(path.resolve(__dirname,'../../.cache/coordination-delivery-proof.json'),JSON.stringify(proof));
+  console.log('Delivery timings: '+JSON.stringify(proof));
   console.log('ALL PASS: coordination delivery '+checks+' checks; commit/push/offline peer/fetch/pull and ignored-path safety');
 } catch(error) { console.error('Delivery fixture failed: '+String(error.message).split('\n')[0]); process.exitCode=1;
 } finally { if(path.dirname(temporary)!==path.resolve(os.tmpdir()))throw Error('Unsafe fixture cleanup'); try { fs.rmSync(temporary,{recursive:true,force:true,maxRetries:8,retryDelay:250}); } catch { console.error('Delivery fixture cleanup deferred to suite owner'); } }

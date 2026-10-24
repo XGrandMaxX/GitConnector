@@ -14,9 +14,11 @@ function remember(map, key, value, limit) {
   return value;
 }
 function allRecords(store, paths) {
-  const prefixes = paths ? [...new Set(paths)].map(p => PREFIX + pathKey(p) + '/') : [PREFIX];
+  const wanted = paths ? new Set(paths.map(pathKey)) : null;
   const records = [];
-  for (const prefix of prefixes) for (const p of store.listPrefix(prefix)) {
+  // One registry walk for a whole batch, not one full scan per requested file.
+  for (const p of store.listPrefix(PREFIX)) {
+    if (wanted && !wanted.has(p.slice(PREFIX.length, p.indexOf('/', PREFIX.length)))) continue;
     try {
       const rec = JSON.parse(store.read(p));
       if (rec?.status === 'published' && typeof rec.path === 'string' && typeof rec.owner === 'string' &&
@@ -82,4 +84,11 @@ function publication(root, cfg, rec, pre) {
     publishedBlob: blob, integrationBranch: cfg.integrationBranch, mode: rec.mode || 'file',
     createdAt: rec.createdAt || nowIso(), updatedAt: nowIso() };
 }
-module.exports = { PREFIX, storePath, allRecords, checkout, received, pending, publication };
+function pendingByPath(root, cfg, store, paths) {
+  const unit = require('./locks').coordinationUnitPaths;
+  const records = pending(root, cfg, store, [...new Set(paths.flatMap(unit))]);
+  const map = new Map();
+  for (const rec of records) for (const rel of unit(rec.path)) if (!map.has(rel)) map.set(rel, rec);
+  return map;
+}
+module.exports = { PREFIX, storePath, allRecords, checkout, received, pending, pendingByPath, publication };

@@ -2573,7 +2573,12 @@ app.whenReady().then(async () => {
 
   const preloadFile = path.join(SMOKE_ROOT, 'preload.js');
   // RENDERER is <root>/src/renderer; the baked changelog sits beside it in src/main.
-  const whatsNew = path.join(RENDERER, '..', 'main', 'whatsnew.json');
+  let whatsNew = path.join(RENDERER, '..', 'main', 'whatsnew.json');
+  if (path.resolve(RENDERER) === path.resolve(SRC)) {
+    whatsNew = path.join(SMOKE_ROOT, 'whatsnew.json');
+    const notes = fs.readFileSync(path.join(DESKTOP,'../RELEASE_NOTES.md'),'utf8');
+    fs.writeFileSync(whatsNew,JSON.stringify(require('../build/release-notes').parseVersions(notes)));
+  }
   fs.writeFileSync(preloadFile, PRELOAD.replace('__WHATSNEW__', JSON.stringify(whatsNew)));
 
   const w = new BrowserWindow({
@@ -2645,6 +2650,14 @@ app.whenReady().then(async () => {
 
   if (process.env.GC_RENDERER_DELIVERY_ONLY === '1') {
     deliveryFixture.verify(check, await executeRenderer(deliveryFixture.drive));
+    if (process.env.GC_RENDERER_DELIVERY_CAPTURE === '1') {
+      w.setSize(1100,850);
+      const shown = await executeRenderer('(async()=>{document.documentElement.setAttribute("data-theme","dark");document.documentElement.style.setProperty("--fs","1");await openWhatsNew();const card=document.querySelector("#whatsnew-body .wn-ver.major");card?.scrollIntoView({block:"start"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return !!card;})()');
+      if (!shown) throw Error('Major update card was not available for capture');
+      const shot = await w.webContents.capturePage();
+      const target = path.join(DESKTOP,'../.cache/delivery-card-preview.png');
+      fs.writeFileSync(target,shot.toPNG());
+    }
     console.log('DELIVERY UX: '+PASS+' passed, '+FAIL+' failed');
     w.destroy(); app.exit(FAIL ? 1 : 0); return;
   }

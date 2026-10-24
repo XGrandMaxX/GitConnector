@@ -10,4 +10,7 @@ function freshness(store, hasRemote = store.hasRemote()) {
     verified: result.accessProven === true,
   };
 }
-module.exports = { freshness };
+function maintenanceAllowed(store, hasRemote = store.hasRemote()) {
+  return !hasRemote || (store.lastFetchResult?.registryFetched === true && store.lastFetchResult?.integrationFetched === true);
+}
+module.exports = { freshness, maintenanceAllowed };

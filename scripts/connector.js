@@ -198,8 +198,13 @@ function cmdClaim(argv) {
 
   const results = [];
   const changes = [];
+  const incoming = delivery.pendingByPath(root, cfg, store, positionals.map(p => util.toRepoRel(root,p)));
   for (const p of positionals) {
     const rel = util.toRepoRel(root, p);
+    if (incoming.has(rel)) {
+      results.push({ path: rel, action: 'skipped', reason: 'published changes must be received with Pull before claiming' });
+      continue;
+    }
     const unit = locks.coordinationConflict(store, cfg, rel, root);
     if (unit.conflict) {
       results.push({
@@ -346,12 +351,13 @@ function cmdQueue(argv) {
 
   const changes = [];
   const lines = [];
+  const incoming = delivery.pendingByPath(root, cfg, store, positionals.map(p => util.toRepoRel(root,p)));
   for (const p of positionals) {
     const rel = util.toRepoRel(root, p);
     const unit = locks.coordinationConflict(store, cfg, rel, root);
     const direct = locks.classify(store, cfg, rel);
-    const state = unit.conflict ? 'busy' : direct.state;
-    const lock = unit.conflict ? unit.lock : direct.lock;
+    const state = incoming.has(rel) || unit.conflict ? 'busy' : direct.state;
+    const lock = incoming.get(rel) || (unit.conflict ? unit.lock : direct.lock);
     const mode = locks.lockModeFor(rel, cfg);
     const res = queue.enqueue(root, cfg, store, rel, {
       note: opts.note || '',
@@ -448,9 +454,12 @@ function cmdCheck(argv) {
   const store = withStore(cfg, root);
   store.fetch(cfg.hookNetTimeoutMs);
   store.reconcile();
+  const incoming = delivery.pendingByPath(root, cfg, store, positionals.map(p => util.toRepoRel(root,p)));
 
   const report = positionals.map((p) => {
     const rel = util.toRepoRel(root, p);
+    if (incoming.has(rel)) return { path: rel, state: 'busy', owner: incoming.get(rel).owner,
+      branch: incoming.get(rel).integrationBranch, requiresPull: true, recommendation: 'PULL: receive the published changes before editing' };
     const unit = locks.coordinationConflict(store, cfg, rel, root);
     const direct = locks.classify(store, cfg, rel);
     const state = unit.conflict ? 'busy' : direct.state;
@@ -570,8 +579,10 @@ function runQueue(root, cfg, store) {
   const changes = [];
   const granted = [];
   if (cfg.autoPromote === false) return { granted, changes };
-  for (const rec of queue.myEntries(store, cfg)) {
-    if (delivery.pending(root, cfg, store, locks.coordinationUnitPaths(rec.path)).length) continue;
+  const entries = queue.myEntries(store, cfg);
+  const incoming = delivery.pendingByPath(root, cfg, store, entries.map(rec => rec.path));
+  for (const rec of entries) {
+    if (incoming.has(rec.path)) continue;
     if (rec.status === 'claiming') {
       const held = queue.lockRecordFor(store, rec.path, cfg.owner);
       const isMine = held && held.status === 'active' && held.owner === cfg.owner;
@@ -621,7 +632,6 @@ function runGc(root, cfg, store) {
   // the git-backed checks below stay completely idle when there is no relevant claim.
   const all = locks.allLocks(store);
   const mine = all.filter((l) => l.owner === cfg.owner && l.status === 'active');
-  const mineWhole = mine.filter((l) => l.mode !== 'lite');
   const foreignPublished = all.filter((l) =>
     l.status === 'active' && l.owner !== cfg.owner && l.mode !== 'lite' && l.divergedBlob
   );
@@ -901,9 +911,11 @@ function cmdGc() {
   requireInit(root);
   const cfg = loadConfig(root);
   const store = withStore(cfg, root);
-  store.fetch(cfg.hookNetTimeoutMs);
+  const hasRemote = store.hasRemote();
+  store.fetch(cfg.hookNetTimeoutMs, { hasRemote });
   store.reconcile();
-  const { freed, granted } = runGc(root, cfg, store);
+  const { freed, granted } = require('./coordination-safety').maintenanceAllowed(store, hasRemote)
+    ? runGc(root, cfg, store) : { freed: [], granted: [] };
   for (const f of freed) process.stdout.write(`  freed  ${f}\n`);
   for (const g of granted) process.stdout.write(`  yours  ${g}  (claimed for you from the queue)\n`);
   if (!freed.length && !granted.length) process.stdout.write('  nothing to free.\n');
@@ -921,10 +933,11 @@ function cmdSync() {
   const hasRemote = store.hasRemote();
   const fetched = store.fetch(0, { hasRemote });
   store.reconcile();
-  const { freed, granted } = runGc(root, cfg, store);
+  const cleanupAllowed = require('./coordination-safety').maintenanceAllowed(store, hasRemote);
+  const { freed, granted } = cleanupAllowed ? runGc(root, cfg, store) : { freed: [], granted: [] };
 
   // Recheck deferred queue: are the files we were waiting on now free?
-  refreshDeferred(root, cfg, store);
+  if (cleanupAllowed) refreshDeferred(root, cfg, store);
 
   // Say we were here, rate-limited, riding the push below rather than starting its own.
   const beat = presence.touch(store, cfg, undefined, { verified: fetched });
@@ -943,10 +956,11 @@ function cmdSync() {
 
 function refreshDeferred(root, cfg, store) {
   const pend = deferred.pending(root);
+  const incoming = delivery.pendingByPath(root, cfg, store, pend.map(rec => rec.path));
   const nowFree = [];
   const nowBusy = [];
   for (const d of pend) {
-    const { state } = locks.classify(store, cfg, d.path);
+    const { state } = incoming.has(d.path) ? { state: 'busy' } : locks.classify(store, cfg, d.path);
     const free = state === 'free' || state === 'stale' || state === 'self';
     if (free && d.status !== 'ready') nowFree.push(d.path);
     else if (!free && d.status === 'ready') nowBusy.push(d.path); // re-locked -> demote
