@@ -599,7 +599,13 @@ app.whenReady().then(() => {
     retire: (...args) => LockService.retireParticipant(...args),
     offline: () => require('./engine').coordinationMode.isOffline(),
   });
-  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers });
+  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers,
+    onAuthenticationVerified: repo => {
+      netHealth.delete(repo);
+      coordinationRecovery.success(repo);
+      if (repo === activeRepo) pollActiveRepo();
+    },
+  });
 
   // Claude Code runs the engine from ~/.claude/gitconnector-engine, not from this app.
   // That copy used to be written exactly once - at Enable - so every update afterwards
@@ -683,6 +689,7 @@ app.whenReady().then(() => {
       await Promise.allSettled(repoManager.list().map(r => LockService.setProfile(r.path, { displayName: profile.username, installId: profile.installId })));
     }
     if (wasOffline !== (appSettings.get().offlineMode === true)) {
+      require('./ipc').cancelAuthentication();
       automaticCoordination.pause();
       waitingOnSomething = false;
       knownOthers.clear();
@@ -708,6 +715,7 @@ app.whenReady().then(() => {
     if (repo && !registeredRepo(repoManager, repo)) return;
     const previousRepo = activeRepo;
     const changed = repo !== activeRepo;
+    if (changed) require('./ipc').cancelAuthentication(previousRepo);
     activeRepo = repo;
     // Reads requested for the old tab must not keep git.exe/credential helpers alive and
     // later paint a stale answer. Mutations and interactive network operations are never
@@ -912,6 +920,7 @@ const EXIT_GRACE_MS = 1500;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  require('./ipc').cancelAuthentication();
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
   if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
   automaticCoordination.dispose();

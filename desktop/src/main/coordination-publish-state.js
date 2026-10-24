@@ -1,5 +1,6 @@
 'use strict';
 const { localReadFailure } = require('./coordination-read-error');
+const { needsSignIn } = require('./git-auth');
 
 function coordinationFailureResult(error) {
   return { hasRemote: true, synchronized: false, registryFetched: false,
@@ -19,6 +20,15 @@ function createCoordinationPushTracker(maxRepos = 48) {
         return { repo, localReadTimeout: true, detail: '' };
       }
       const p = result && result.pushed;
+      // Fetch denials used to become generic "unverified" warnings before reaching
+      // the push-only sign-in check. Never send raw server output with this notice.
+      const authDetail = result?.access?.detail || p?.detail || '';
+      if (needsSignIn(authDetail)) {
+        if (failures.get(repo) === 'auth') return null;
+        failures.delete(repo); failures.set(repo, 'auth');
+        while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
+        return { repo, authRequired: true, detail: '' };
+      }
       const verified = result?.registryVerified ?? result?.registryFetched;
       if (result?.synchronized === false && result?.hasRemote && !verified &&
           (p?.ok !== false || !['rejected', 'exhausted-retries', 'access-denied'].includes(p.reason))) {

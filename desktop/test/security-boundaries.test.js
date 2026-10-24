@@ -235,6 +235,10 @@ async function testGitAndIpcBoundary(tmp) {
   const ipcMain = { handle(channel, fn) { handlers.set(channel, fn); } };
   const repoManager = { repos: [{ path: repo, name: 'fixture' }] };
   registerIpc(ipcMain, { repoManager, isTrustedSender: (event) => event && event.trusted === true });
+  for (const channel of ['git:authenticate','git:authenticationTarget','git:cancelAuthentication']) {
+    assert.equal((await handlers.get(channel)({ trusted: false }, { repo })).ok, false, 'authentication requires a trusted renderer');
+    assert.equal((await handlers.get(channel)({ trusted: true }, { repo: tmp })).ok, false, 'authentication requires a saved repository');
+  }
 
   const originalRun = gitSvc.runUserGit;
   const originalTestRemote = gitSvc.testRemote;

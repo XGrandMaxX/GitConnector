@@ -33,6 +33,8 @@ const { registeredRepo, validateUserGitArgv, validateGitPayload } = require('./i
 let inFlight = 0;
 const mutationsInFlight = () => inFlight;
 let shutdownReservation = null;
+let authentication = null;
+function cancelAuthentication(repo) { return authentication?.cancel(repo); }
 
 /**
  * Atomically stop new index/ref mutations once an installer has reached its final gate.
@@ -127,7 +129,7 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers }) {
+function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, onAuthenticationVerified = () => {} }) {
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {
       const started = Date.now();
@@ -783,6 +785,16 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   });
 
   // ---- coordination ------------------------------------------------------
+  authentication = require('./git-auth').createAuthentication({
+    runGit: gitSvc.runGit, config: repo => LockService.getConfig(repo),
+    sync: repo => LockService.sync(repo, 8000),
+    isOffline: () => require('./engine').coordinationMode.isOffline(),
+    onVerified: onAuthenticationVerified,
+  });
+  handle('git:authenticate', ({ repo }) => mutationShutdownReserved()
+    ? { ok: false, errorCode: 'AUTH_CANCELLED' } : authentication.start(repo));
+  handle('git:authenticationTarget', ({ repo }) => authentication.describe(repo));
+  handle('git:cancelAuthentication', ({ repo }) => authentication.cancel(repo));
   if (gitlabMembers) {
     handle('team:gitlabState', ({ repo }) => gitlabMembers.state(repo));
     handle('team:gitlabConnect', ({ repo, token }) => gitlabMembers.connect(repo, token));
@@ -872,6 +884,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
 }
 
 module.exports = {
+  cancelAuthentication,
   registerIpc, mutationsInFlight, userGitCanBypassMutationGate,
   reserveMutationShutdown, releaseMutationShutdown, mutationShutdownReserved,
 };

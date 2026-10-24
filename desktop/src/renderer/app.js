@@ -818,6 +818,12 @@ function syncRecentVisibility(){
   recentVisibility.sync([...changeRowIndex.values()],true);
 }
 let appSettingsReady = Promise.resolve();
+const repositoryAuthentication = window.gitAuthPrompt.create({
+  document, request: invoke, t, focus: focusField,
+  context: () => ({ repo: state.repo, name: state.repoName, offline: appCfg.offlineMode === true }),
+  verified: () => { window.api.pollNow(); refreshActive(); toast(t('auth.success'), 'ok'); },
+});
+window.addEventListener('beforeunload', () => repositoryAuthentication.dispose(), { once: true });
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', window.appearance.theme(theme));
 }
@@ -878,6 +884,8 @@ async function loadAppSettings() {
 
 function applyCoordinationMode() {
   const offline = appCfg.offlineMode === true;
+  repositoryAuthentication.reconcile();
+  $('set-git-signin').disabled = offline || !state.repo;
   $('sb-offline').classList.toggle('hidden', !offline);
   if (!offline) setOfflinePopoverOpen(false);
   for (const button of document.querySelectorAll('[data-act="sync"]')) {
@@ -1013,6 +1021,7 @@ async function openSettings() {
     b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
   }
   $('set-username').value = appCfg.username || '';
+  $('set-git-signin').disabled = appCfg.offlineMode === true || !state.repo;
   paintSettingsProfile();
   paintSettingsProject();
   $('set-notif').checked = appCfg.notifications !== false;
@@ -1404,6 +1413,7 @@ function resetToEmpty() {
   cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
   state.repo = null;
+  repositoryAuthentication.reconcile();
   stopCoordSync();
   clearFilePreview();
   clearCommitDetail();
@@ -1501,6 +1511,7 @@ async function selectRepo(r) {
   const seq = ++switchSeq;
   clearFilePreview();
   state.repo = r.path;
+  repositoryAuthentication.reconcile();
   const cached = repoModels.get(r.path);
   // Never let a transient first read for repo B reuse repo A's overview. The per-repo
   // model is the only valid fallback; an uncached repository starts genuinely empty.
@@ -10776,6 +10787,10 @@ function wire() {
   $('confirm-yes').onclick = () => closeConfirm(true);
   $('confirm-no').onclick = () => closeConfirm(false);
   $('confirm-x').onclick = () => closeConfirm(false);
+  $('set-git-signin').onclick = async () => {
+    if (!state.repo || appCfg.offlineMode === true) return;
+    if (!await repositoryAuthentication.open(state.repo)) toast(t('auth.unsupported'), 'warn');
+  };
   document.addEventListener('keydown', (e) => {
     if (!confirmResolve) return;
     if (e.key === 'Escape') { e.preventDefault(); closeConfirm(false); }
@@ -10981,8 +10996,17 @@ function wire() {
     paintOperationTime();
   });
   window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true});
-  window.api.on('coord:pushRefused', ({ authRequired, protectedBranch, syncUnverified, syncPublishFailed, localReadTimeout, detail } = {}) => {
+  window.api.on('coord:pushRefused', async ({ repo, authRequired, protectedBranch, syncUnverified, syncPublishFailed, localReadTimeout, detail } = {}) => {
     if (appCfg.offlineMode === true) return;
+    if (authRequired) {
+      if (repo !== state.repo) return;
+      const offered = await repositoryAuthentication.notice({ repo, authRequired: true });
+      if (repo !== state.repo || appCfg.offlineMode === true) return;
+      const message = t(offered ? 'auth.required' : 'coord.authRequired');
+      toast(message, 'err', { label: t('auth.signIn'), run: () => repositoryAuthentication.open(repo) });
+      logEvent('err', message);
+      return;
+    }
     const msg = localReadTimeout ? t('coord.localReadTimeout') : syncUnverified ? t('coord.syncUnverified') : syncPublishFailed ? t('coord.syncPublishFailed') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
     const warning = localReadTimeout || syncUnverified || syncPublishFailed;
     toast(msg, warning ? 'warn' : 'err');

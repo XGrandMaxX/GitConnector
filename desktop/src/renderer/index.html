@@ -715,6 +715,18 @@
       <!-- Confirmations, in the app's own dressing. A native confirm() is another program's
            window: another font, another button order, and a title bar that says
            "gitconnector-desktop" over a question about your own files. -->
+      <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title" aria-describedby="auth-required auth-description">
+        <div class="modal auth-dialog">
+          <div class="modal-head"><span id="auth-title"></span><button id="auth-close" type="button" class="x" aria-label="Close">✕</button></div>
+          <div class="modal-body">
+            <div id="auth-repo" class="auth-repo"></div>
+            <p id="auth-required" class="auth-required"></p>
+            <p id="auth-description"></p>
+            <div id="auth-status" class="auth-status" role="status" aria-live="polite"></div>
+          </div>
+          <div class="modal-foot"><button id="auth-cancel" type="button"></button><button id="auth-go" type="button" class="accent"></button></div>
+        </div>
+      </div>
       <div id="confirm-modal" class="modal-backdrop hidden">
         <div class="modal">
           <div class="modal-head"><span id="confirm-title">Confirm</span><span class="x" id="confirm-x">✕</span></div>
@@ -832,6 +844,13 @@
                   <div class="settings-profile-card">
                     <div id="set-profile-avatar" class="settings-avatar" aria-hidden="true">GC</div>
                     <div><b data-i18n="settings.identityTitle">Your GitConnector identity</b><p data-i18n="settings.identityDesc">This is a local team profile, not an online account. No sign-in is required.</p></div>
+                  </div>
+                  <div class="settings-card">
+                    <div class="set-row">
+                      <label data-i18n="auth.settingsTitle">Git access for coordination</label>
+                      <div class="set-hint" data-i18n="auth.settingsHint">Confirm GitLab access for the current project. This is separate from the local profile name and member-management API token.</div>
+                      <button id="set-git-signin" type="button" data-i18n="auth.signIn">Sign in through browser</button>
+                    </div>
                   </div>
                   <div class="settings-card">
                     <div class="set-row">
@@ -1147,6 +1166,7 @@
     <script src="index-progress.js"></script>
     <script src="push-diagnostics.js"></script>
     <script src="team-members.js"></script>
+    <script src="auth-prompt.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

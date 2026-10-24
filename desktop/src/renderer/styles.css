@@ -975,6 +975,15 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .modal-head .x { cursor: pointer; color: var(--text-faint); }
 .modal-head .x:hover { color: var(--red); }
 .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 18px; }
+#auth-modal { z-index: 400; }
+.auth-dialog { width: min(460px, calc(100vw - 24px)); }
+.auth-dialog p { margin: 0; line-height: 1.55; }
+.auth-required { color: var(--red); font-weight: 600; }
+.auth-repo { color: var(--text-dim); overflow-wrap: anywhere; }
+.auth-status { color: var(--red); line-height: 1.5; overflow-wrap: anywhere; }
+.auth-status:empty { display: none; }
+.auth-dialog .modal-foot { flex-wrap: wrap; }
+.auth-dialog .modal-foot button { white-space: normal; }
 .set-row { display: flex; flex-direction: column; gap: 6px; }
 .set-row > label { font-size: calc(12px * var(--fs)); color: var(--text-dim); }
 /* Fill the row instead of a fixed cap: the 260px limit clipped placeholders and long

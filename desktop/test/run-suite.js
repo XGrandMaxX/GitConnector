@@ -8,7 +8,7 @@ const path = require('path');
 
 const allTests = [
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
-  'large-files', 'lfs-state', 'git-lfs-runtime', 'automatic-coordination', 'coordination-recovery', 'coordination-e2e', 'coordination-hook-safety', 'coordination-sync-status', 'coordination-local-read', 'participant-identity', 'participant-identity-e2e',
+  'large-files', 'lfs-state', 'git-lfs-runtime', 'git-auth', 'automatic-coordination', 'coordination-recovery', 'coordination-e2e', 'coordination-hook-safety', 'coordination-sync-status', 'coordination-local-read', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
   'services', 'ipc-mutations', 'security-boundaries', 'gitlab-members', 'participant-removal', 'safe-quit', 'crash-file-safety', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',

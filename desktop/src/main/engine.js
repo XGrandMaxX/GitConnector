@@ -39,5 +39,6 @@ module.exports = {
   presence: require(path.join(base, 'presence')),
   deferred: require(path.join(base, 'deferred')),
   util: require(path.join(base, 'util')),
+  auth: require(path.join(base, 'auth-status')),
   transfer: require(path.join(base, 'transfer')),
 };

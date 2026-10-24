@@ -97,6 +97,42 @@ const drive = String.raw`(async () => {
 async function run(check, window, executeRenderer) {
   const original = window.getSize();
   try {
+    if (await executeRenderer(`typeof window.gitAuthPrompt === 'object'`)) {
+      const auth = await executeRenderer(`(async()=>{
+        const original=$('auth-modal'), clone=original.cloneNode(true);original.after(clone);
+        const find=id=>id==='auth-modal'?clone:clone.querySelector('#'+id);
+        const theme=document.documentElement.getAttribute('data-theme'),scale=appCfg.textScale,language=window.i18n.getLanguage();
+        let ctx={repo:'demo',name:'Demo project',offline:false},release,verified=0,attempts=0;
+        const doc={getElementById:find,get activeElement(){return document.activeElement;},
+          addEventListener:(...args)=>document.addEventListener(...args),removeEventListener:(...args)=>document.removeEventListener(...args)};
+        const ui=window.gitAuthPrompt.create({document:doc,context:()=>ctx,t,verified:()=>verified++,request:async channel=>{
+          if(channel==='git:authenticationTarget')return {supported:true};
+          if(channel==='git:authenticate'){attempts++;return new Promise(resolve=>release=resolve);}
+          return {ok:true};
+        }});
+        const result={themesFit:true,redWarning:true};
+        try {
+          applyLanguage('ru');
+          for(const current of ['dark','light','rose'])for(const size of [100,200]){
+            applyTheme(current);applyTextScale(size,{instant:true});await ui.open('demo');
+            const r=find('auth-modal').querySelector('.modal').getBoundingClientRect(),button=find('auth-go').getBoundingClientRect();
+            result.themesFit=result.themesFit&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1&&button.bottom<=r.bottom+1;
+            result.redWarning=result.redWarning&&getComputedStyle(find('auth-required')).color!==getComputedStyle(find('auth-description')).color;
+            ui.close();
+          }
+          applyTextScale(100,{instant:true});await ui.open('demo');
+          result.noPasswordCapture=!clone.querySelector('input,iframe,webview')&&find('auth-required').textContent.includes('подтвердите вход');
+          result.safeFocus=document.activeElement===find('auth-cancel');
+          find('auth-go').click();await new Promise(resolve=>setTimeout(resolve,0));find('auth-go').click();
+          result.singleAttempt=attempts===1&&find('auth-go').disabled&&find('auth-status').textContent.includes('браузере');
+          ui.close();release({ok:true,synchronized:true});await new Promise(resolve=>setTimeout(resolve,0));
+          result.cancelSafe=verified===0&&clone.classList.contains('hidden');
+          await ui.open('demo');ctx.offline=true;ui.reconcile();result.offlineSafe=clone.classList.contains('hidden');
+          return result;
+        }finally{ui.dispose();clone.remove();applyTheme(theme);applyTextScale(scale,{instant:true});applyLanguage(language);}
+      })()`);
+      for (const key of ['themesFit','redWarning','noPasswordCapture','safeFocus','singleAttempt','cancelSafe','offlineSafe']) check('GitLab sign-in dialog: '+key,auth[key],JSON.stringify(auth));
+    }
     const localRead = await executeRenderer(`(async()=>{
       const stack=$('toast-stack'), clear=()=>[...stack.children].forEach(dismissToast);
       const language=window.i18n.getLanguage();clear();applyLanguage('ru');

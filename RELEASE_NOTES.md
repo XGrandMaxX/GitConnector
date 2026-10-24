@@ -26,6 +26,25 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.39.12
+
+<!-- short
+- Clear GitLab sign-in prompt when Git credentials are missing or expired.
+- Coordination is rechecked after sign-in; credentials stay outside the interface and logs.
+-->
+<!-- short-ru
+- Понятное окно входа в GitLab, если авторизация Git отсутствует или истекла.
+- После входа координация проверяется заново; учётные данные не попадают в интерфейс и журналы.
+-->
+<!-- ru
+- **Вход в GitLab.** При явной ошибке авторизации активного онлайн-проекта появляется окно с объяснением и красным предупреждением: для продолжения координации нужно подтвердить вход. Кнопка запускает браузерную авторизацию через настроенный Git Credential Manager. Повторить вход можно в настройках профиля; пароль внутри приложения не запрашивается. Поддерживается HTTPS-доступ к gitlab.com; отсутствие подходящего помощника показывается отдельно.
+- **Проверка после входа.** Синхронизация замков проверяется заново, и только подтверждённый результат считается успехом. Недоступность сети, медленный локальный Git и отказ защищённой ветки не выдаются за необходимость входа. Непроверенные замки по-прежнему защищают файлы; неудавшаяся правка ИИ автоматически не повторяется.
+- **Безопасное управление сессией.** Учётные данные передаются только между Git и его настроенным помощником, без сохранения в настройках приложения, IPC или журналах. Одновременно открывается один процесс входа. Отмена, смена проекта, офлайн-режим и закрытие прекращают ожидание; запоздалый ответ не считается успешным входом.
+-->
+- **GitLab sign-in.** An explicit credential failure in the active online project opens a clear dialog with a red warning that sign-in is required to continue coordination. The button starts browser authentication through the configured Git Credential Manager. Sign-in is also available in Profile settings; the app never asks for a password. HTTPS remotes on gitlab.com are supported, with a separate message when the required helper is unavailable.
+- **Verification after sign-in.** Lock synchronization is checked again, and only a verified result counts as success. Network failures, slow local Git reads and protected-branch rejection are not mistaken for missing authentication. Unverified locks continue protecting files; failed AI edits are never replayed automatically.
+- **Safe session handling.** Credentials pass only between Git and its configured helper, not app settings, IPC or logs. Only one sign-in flow runs at a time. Cancel, project changes, offline mode and shutdown stop waiting; a late response cannot report successful sign-in.
+
 ## 0.39.11
 
 <!-- short

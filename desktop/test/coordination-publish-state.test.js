@@ -4,6 +4,11 @@ const { createCoordinationPushTracker } = require('../src/main/coordination-publ
 const tracker = createCoordinationPushTracker(3);
 const denied = detail => ({ pushed: { ok: false, reason: 'rejected', detail } });
 const auth = denied('fatal: Cannot prompt because terminal prompts have been disabled.');
+const fetchAuth = { hasRemote: true, synchronized: false, registryVerified: false, syncIssue: 'access-denied',
+  access: { state: 'denied', detail: 'HTTP Basic: Access denied' }, pushed: { ok: false, reason: 'access-denied' } };
+assert.equal(tracker.note('fetch-auth', fetchAuth).authRequired, true);
+assert.equal(tracker.note('fetch-auth', fetchAuth), null);
+assert.equal(tracker.note('fetch-permission', { ...fetchAuth, access: { state: 'denied', detail: '403 Forbidden' } })?.authRequired, undefined);
 assert.strictEqual(tracker.note('repo', auth).authRequired, true);
 assert.strictEqual(tracker.note('repo', { pushed: { ok: true, skipped: true } }), null);
 assert.strictEqual(tracker.note('repo', {}), null);
@@ -22,4 +27,4 @@ assert.equal(tracker.note('partial',{...stale,synchronized:true,registryVerified
 const publish={hasRemote:true,synchronized:false,registryVerified:true,syncIssue:'publish-failed',pushed:{ok:false,reason:'timeout'}};
 assert.equal(tracker.note('publish',publish).syncPublishFailed,true);
 assert.equal(tracker.note('publish',publish),null);
-console.log('coordination publish state: 14 tests ok');
+console.log('coordination publish state: 17 tests ok');
