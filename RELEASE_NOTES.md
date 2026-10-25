@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.5
+
+<!-- short
+- One current-server request before an AI edit, including Unity import settings.
+- Avoids duplicate network work while the lock registry is changing.
+- Foreign locks and offline safety remain enforced.
+-->
+<!-- short-ru
+- Один запрос к серверу перед AI-правкой, включая настройки импорта Unity.
+- Без двойной сетевой проверки при изменяющемся реестре замков.
+- Защита чужих файлов и отказ при недоступном сервере сохранены.
+-->
+<!-- ru
+- ⚡ **Один запрос перед правкой.** AI-хук сразу получает актуальный реестр замков, без предварительного отдельного запроса его версии. Когда коллега или фоновая синхронизация обновляют реестр, проверка больше не тратит два сетевых прохода на одну правку. Лимит времени и автоматическая ограниченная повторная попытка при временном сетевом сбое сохранены.
+- ⚡ **Меньше локальных запусков Git.** В пределах одной проверки обычные локальные ссылки реестра читаются напрямую по пути, определённому Git. Сам идентификатор версии перечитывается каждый раз и не кешируется по времени файла: изменение от другого процесса видно сразу. Упакованные и символические ссылки по-прежнему разбирает Git; связанные рабочие копии используют общий каталог репозитория.
+- **Время для рабочего соединения.** При соответствующей настройке сети первый запрос получает до шести секунд вместо жёсткого предела в четыре, но не больше остатка общего бюджета. Время для локальной проверки сохраняется, а повторная попытка использует только остаток исходного лимита.
+- **Проверка настроек импорта Unity.** Отдельный тест с двумя клиентами подтверждает разрешение правки собственного файла `.meta` после обновления серверного реестра и запрет изменения чужого занятого ресурса. Рабочие файлы при проверке не изменяются. Отказ сервера, истёкший вход и недоступность связи не превращаются в разрешение записи по старому кешу.
+-->
+
+- ⚡ **One request before an edit.** The AI hook fetches the current lock registry directly, without a separate preliminary revision probe. Registry changes from peers or background synchronization no longer require two network round trips per edit. The time budget and one bounded retry for a transient transport failure remain in place.
+- ⚡ **Fewer local Git processes.** Within a preflight, ordinary loose registry pointers are read directly from Git-resolved paths. Revision IDs are reread every time, never cached by file timestamp, so concurrent pointer changes are immediately visible. Git still resolves packed and symbolic refs; linked worktrees use the common repository directory.
+- **Time for a working connection.** Where the network setting permits it, the first request gets up to six seconds instead of a rigid four-second ceiling, still within the remaining shared budget. Local verification keeps reserved time and any retry uses only the original deadline's remainder.
+- **Unity import-settings coverage.** A real two-client test verifies an own `.meta` edit after a server registry change and denial of a foreign locked asset. Verification does not change working files. Server denials, expired authentication and unavailable networking never permit writes based on stale cached claims.
+
 ## 0.41.4
 
 <!-- short

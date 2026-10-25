@@ -16,7 +16,10 @@ function pre(repo,file,oldText='value: base',newText='value: change',preload=nul
  const result=cp.spawnSync(process.execPath,[...(preload?['--require',preload]:[]),path.join(engineBase,'hook-pretooluse.js')],{cwd:repo,env:process.env,input:JSON.stringify(payload),encoding:'utf8',timeout:14000,maxBuffer:16000,windowsHide:true});
  check(result.status===0,'guard returns a supported decision before runtime timeout');
  let value={};try{value=JSON.parse(result.stdout||'{}');}catch{}
- return value.hookSpecificOutput||{};
+ const resultValue=value.hookSpecificOutput||{};
+ const network=/PREFLIGHT_NETWORK (\{[^\r\n]+\})/.exec(result.stderr||'');
+ if(network)resultValue.fixtureNetwork=JSON.parse(network[1]);
+ return resultValue;
 }
 try{
  const remote=path.join(temp,'server.git'),seed=path.join(temp,'seed'),a=path.join(temp,'client-a'),b=path.join(temp,'client-b');
@@ -73,6 +76,20 @@ try{
  fs.writeFileSync(recoveryFault,fetchFault(true));
  check(pre(a,ownPath,'value: own base','value: edit',recoveryFault).permissionDecision==='deny','persistent transport failure cannot authorize a cached own claim');
  check(fs.readFileSync(path.join(a,ownPath),'utf8')==='value: own base\n','all recovery decisions preserve working file bytes');
+ // A changing registry must not introduce a second network round trip for a
+ // Unity import-settings edit. Use real peers and reject any preliminary probe.
+ const ownMeta='Assets/OwnTexture.png.meta',foreignAsset='Assets/PeerTexture.png';
+ put(a,ownMeta,'value: own import settings\n');core.claim(a,[ownMeta],'Demo own import settings');
+ put(b,foreignAsset,'value: held texture\n');core.claim(b,[foreignAsset],'Demo fresh texture');
+ const directFault=path.join(temp,'direct-registry.cjs');
+ fs.writeFileSync(directFault,"const cp=require('child_process'),original=cp.spawnSync;let fetches=0,probes=0;cp.spawnSync=function(file,args,options){if(file==='git'){if(args.includes('fetch'))fetches++;if(args.includes('ls-remote')){probes++;throw Error('fixture: unnecessary preliminary probe');}}return original.apply(this,arguments);};process.once('exit',()=>process.stderr.write('PREFLIGHT_NETWORK '+JSON.stringify({fetches,probes})+'\\n')); ");
+ const ownImport=pre(a,ownMeta,'value: own import settings','value: changed import settings',directFault);
+ check(ownImport.permissionDecision!=='deny','changed remote registry does not stall an own Unity import-settings edit');
+ check(ownImport.fixtureNetwork?.fetches===1&&ownImport.fixtureNetwork?.probes===0,'own import-settings edit makes exactly one current-server registry request');
+ const foreignImport=pre(a,foreignAsset,'value: base','value: changed',directFault);
+ check(foreignImport.permissionDecision==='deny'&&foreignImport.permissionDecisionReason.includes('DemoB#2'),'single-request verification still denies a fresh foreign asset lock');
+ check(foreignImport.fixtureNetwork?.fetches===1&&foreignImport.fixtureNetwork?.probes===0,'foreign-lock verdict also requires only one network request');
+ check(fs.readFileSync(path.join(a,ownMeta),'utf8')==='value: own import settings\n','Unity import-settings preflight never changes user file bytes');
  const before=fs.readFileSync(path.join(a,'Assets/Scene.asset'),'utf8');
  git(a,['remote','set-url','origin',path.join(temp,'unavailable.git')]);
  const unavailable=pre(a,'Assets/Scene.asset');check(unavailable.permissionDecision==='deny'&&/could not be verified/.test(unavailable.permissionDecisionReason),'network failure cannot authorize a cached-free path');

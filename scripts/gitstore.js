@@ -212,7 +212,40 @@ class GitStore {
 
   // ---- ref helpers -------------------------------------------------------
 
+  enablePreflightRefReads() { this._preflightRefReads = true; }
+
+  _preflightRefPath(ref) {
+    if (!this._preflightRefPaths) this._preflightRefPaths = new Map();
+    if (!this._preflightRefPaths.has(ref)) {
+      // Ask Git once: linked worktrees, common dirs and repository environment
+      // overrides must use Git's actual path, not an assumed root/.git layout.
+      const resolved = gitOut(['rev-parse', '--git-path', ref], { cwd: this.root });
+      this._preflightRefPaths.set(ref, resolved ? path.resolve(this.root, resolved) : null);
+    }
+    return this._preflightRefPaths.get(ref);
+  }
+
   _rev(ref) {
+    if (this._preflightRefReads && !process.env.GIT_NAMESPACE &&
+        (ref === this.localRef || ref === this.remoteRef) && validRefName(ref)) {
+      const file = this._preflightRefPath(ref);
+      let fd;
+      try {
+        // Read the live pointer EVERY time, never an mtime hint or a cached SHA.
+        // Symbolic/packed/reftable refs and unusual files retain Git's parser.
+        if (file && fs.lstatSync(file).isFile()) {
+          fd = fs.openSync(file, 'r');
+          const stat = fs.fstatSync(fd);
+          if (stat.isFile() && stat.size >= 40 && stat.size <= 66) {
+            const buffer = Buffer.alloc(67);
+            const size = fs.readSync(fd, buffer, 0, buffer.length, 0);
+            const raw = buffer.subarray(0, size).toString('utf8');
+            if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n)?$/.test(raw)) return raw.trim();
+          }
+        }
+      } catch { /* missing/changing loose pointer: let Git resolve it */ }
+      finally { if (fd !== undefined) fs.closeSync(fd); }
+    }
     return gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: this.root });
   }
   localTip() {
@@ -346,7 +379,9 @@ class GitStore {
 
   healBrokenRefs() {
     const healed = [];
-    const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
+    const gitDir = (this._preflightRefReads && this._preflightGitDir) ||
+      gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
+    if (this._preflightRefReads && gitDir) this._preflightGitDir = gitDir;
     // First: while this file is malformed git cannot answer any question at all, so every
     // check below would fail for the wrong reason.
     if (gitDir && this._packedRefsMoved(gitDir)) {
@@ -383,7 +418,7 @@ class GitStore {
           // wrong. Fall through and put it through the object-existence test like any other.
         }
       }
-      const named = gitOut(['rev-parse', ref], { cwd: this.root });
+      const named = this._preflightRefReads ? this._rev(ref) : gitOut(['rev-parse', ref], { cwd: this.root });
       if (!named || !/^[0-9a-f]{7,64}$/.test(named)) continue;         // absent entirely: fine
       if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) continue; // healthy
       // With the value just read, and without following a symref: if another machine's claim
@@ -1095,6 +1130,7 @@ class GitStore {
    */
   /** Path of the loose ref file backing the registry, resolved once per store. */
   _refFile() {
+    if (this._preflightRefReads && !process.env.GIT_NAMESPACE) return this._preflightRefPath(this.localRef);
     if (this._refPath === undefined) {
       const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
       this._gitDir = gitDir || null;

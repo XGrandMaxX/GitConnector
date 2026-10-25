@@ -226,7 +226,9 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
     if (!hasRemote) { ctx._registryFresh = true; return true; }
     const deadline = ctx._preflightDeadline || now() + APPLY_PATCH_PREFLIGHT_BUDGET_MS;
     const configured = Number(ctx.cfg.hookNetTimeoutMs);
-    const firstTimeout = Number.isFinite(configured) && configured >= 750 ? Math.min(4000, configured) : 4000;
+    // Windows helpers and a busy disk can push a healthy fetch past 4s. Prefer
+    // finishing one request; the shared deadline still reserves local time.
+    const firstTimeout = Number.isFinite(configured) && configured >= 750 ? Math.min(6000, configured) : 6000;
     let verified = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       // A repository's 10s network preference must not consume the entire command hook.
@@ -237,7 +239,11 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
       let transient = false;
       try {
         H.util.withGitDeadline(available, () => ctx.store.fetch(Math.min(firstTimeout, available), {
-          registryOnly: true, hasRemote: true, verifyUnchanged: true,
+          // One network round trip, even while a peer/desktop is publishing changes.
+          // Probing first doubles latency whenever the advertised tip has moved and
+          // can invalidate an otherwise successful proof when another local fetch
+          // advances the tracking ref before the decision finishes.
+          registryOnly: true, hasRemote: true,
         }));
         verified = require('./coordination-safety').freshness(ctx.store, true).registry;
         if (verified) break;
@@ -262,6 +268,7 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
 function main(input = H.readInput()) {
   const ctx = H.activeContext(input, { ensure: false, preflight: true });
   if (!ctx) H.passThrough();
+  ctx.store.enablePreflightRefReads();
   // Cached integration history cannot prove that a current foreign claim was released.
   ctx.cfg = { ...ctx.cfg, _registryOnlyPreflight: true };
   const { cfg, root } = ctx;
