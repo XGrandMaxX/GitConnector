@@ -59,7 +59,12 @@ let calls = [];
 cp.spawnSync = (...args) => { if (args[0] === 'git') calls.push(args[1]); return originalSpawn(...args); };
 const { GitStore } = require('../../scripts/gitstore');
 class EagerSnapshotStore extends GitStore {
-  reconcile() { this._invalidate(); return super.reconcile(); }
+  reconcile() {
+    this._invalidate();
+    // The old-mode baseline must not inherit the new immutable-tree cache.
+    this._treeReads.clear(); this._treeReadEntries=0; this._treeReadBytes=0;
+    return super.reconcile();
+  }
 }
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'recovery-cache-'));
 const git = args => { const r = originalSpawn('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 10000 }); assert.equal(r.status, 0, 'fixture Git command succeeds'); return r.stdout.trim(); };
