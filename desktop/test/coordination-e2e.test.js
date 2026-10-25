@@ -62,6 +62,17 @@ try{
  core.autoClaimChanges(b,['Hidden.private']);check(!core.lockMap(b)['Hidden.private'],'Git-ignored untracked files remain unpublished with mandatory coordination');
  core.release(b,['Assets/Scene.asset']);core.sync(b,4000);
  const released=pre(a,'Assets/Scene.asset');check(released.permissionDecision!=='deny','remote release is observed before the next edit');
+ // A transient transport failure must not stall an own-file edit or bypass a foreign lock.
+ const ownPath='src/owned.cs';put(a,ownPath,'value: own base\n');core.claim(a,[ownPath],'Demo own script',{full:true});
+ const recoveryFault=path.join(temp,'transient-fetch.cjs');
+ const fetchFault=always=>"const cp=require('child_process'),original=cp.spawnSync;let attempts=0;cp.spawnSync=function(file,args,options){if(file==='git'&&(args.includes('fetch')||args.includes('ls-remote'))&&(++attempts===1||"+JSON.stringify(always)+"))return {status:null,stdout:'',stderr:'',error:Object.assign(new Error('fixture timeout'),{code:'ETIMEDOUT'})};return original.apply(this,arguments);};";
+ fs.writeFileSync(recoveryFault,fetchFault(false));
+ check(pre(a,ownPath,'value: own base','value: edit',recoveryFault).permissionDecision!=='deny','a transient fetch timeout automatically recovers for an own script');
+ const protectedAfterRecovery=pre(a,'src/demo.cs','value: base','value: edit',recoveryFault);
+ check(protectedAfterRecovery.permissionDecision==='deny'&&protectedAfterRecovery.permissionDecisionReason.includes('DemoB#2'),'recovered freshness still denies a foreign full lock');
+ fs.writeFileSync(recoveryFault,fetchFault(true));
+ check(pre(a,ownPath,'value: own base','value: edit',recoveryFault).permissionDecision==='deny','persistent transport failure cannot authorize a cached own claim');
+ check(fs.readFileSync(path.join(a,ownPath),'utf8')==='value: own base\n','all recovery decisions preserve working file bytes');
  const before=fs.readFileSync(path.join(a,'Assets/Scene.asset'),'utf8');
  git(a,['remote','set-url','origin',path.join(temp,'unavailable.git')]);
  const unavailable=pre(a,'Assets/Scene.asset');check(unavailable.permissionDecision==='deny'&&/could not be verified/.test(unavailable.permissionDecisionReason),'network failure cannot authorize a cached-free path');

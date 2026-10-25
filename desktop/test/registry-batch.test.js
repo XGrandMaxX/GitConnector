@@ -91,12 +91,26 @@ try {
       generation, updatedAt: new Date(updatedAt).toISOString() }) + '\n',
   }));
   const a = store.write(changes(stamp, 'older'), 'batch A');
+  store._treeReads.clear(); store._treeReadEntries=0; store._treeReadBytes=0;
   calls = [];
   const validateStart = performance.now();
   store._assertNoFutureRecords(a);
   const validateMs = Math.round(performance.now() - validateStart);
   assert.strictEqual(calls.length, 2, 'validation must use one ls-tree and one cat-file batch');
   console.log(`Registry validation: 300 records, ${calls.length} Git processes, ${validateMs}ms`);
+  calls=[];store._assertNoFutureRecords(a);
+  assert.strictEqual(calls.length,1,'repeated immutable validation must reuse tree parsing, not reread it');
+  const copied=store._lsTree(a),firstEntry=copied.values().next().value;
+  copied.clear();assert.strictEqual(store._lsTree(a).size,300,'a caller cannot clear the private tree cache');
+  assert(Object.isFrozen(firstEntry),'a caller cannot change cached object IDs or modes');
+  const treeA=git(repo,['rev-parse',a+'^{tree}']);
+  for(let i=0;i<6;i++){
+    const immutable=git(repo,['commit-tree',treeA,'-m','immutable tree fixture '+i]);
+    store._lsTree(immutable);
+    assert(store._treeReads.size<=4&&store._treeReadEntries<=20000&&store._treeReadBytes<=2*1024*1024,'tree cache eviction is count and byte bounded');
+  }
+  const uncached=new GitStore(repo,cfg);calls=[];uncached._lsTree('HEAD');uncached._lsTree('HEAD');
+  assert.strictEqual(calls.filter(args=>args.includes('ls-tree')).length,2,'symbolic refs are always reread');
 
   const b = store.write(changes(stamp + 1000, 'newer'), 'batch B');
   calls = [];
@@ -107,6 +121,7 @@ try {
   assert.strictEqual(calls.filter((args) => args.includes('cat-file')).length, 1);
   assert.strictEqual(union, git(repo, ['rev-parse', `${b}^{tree}`]), 'newer JSON timestamps win all 300 conflicts');
   assert.strictEqual(store._unionTrees(b, a), union, 'same-owner LWW result is symmetric');
+  assert(store._treeReads.size<=4&&store._treeReadEntries<=20000,'immutable tree reuse stays memory bounded');
   console.log(`Registry union: 300 conflicts, 6 Git processes, ${unionMs}ms`);
 
   // A one-sided forged record is not rescued by batch parsing or an adoption fast path.
@@ -142,6 +157,23 @@ try {
   }
   store.reconcile();
   assert.strictEqual(git(repo, ['rev-parse', `${store.localTip()}^{tree}`]), union);
+  const {freshness,maintenanceAllowed}=require('../../scripts/coordination-safety');
+  const advertised=new GitStore(repo,cfg);let networkFetches=0;
+  advertised._runRegistryProbe=()=>({ok:true,stdout:b+'\t'+advertised.remotePushRef,stderr:''});
+  advertised._runFetch=()=>{networkFetches++;git(repo,['update-ref',advertised.remoteRef,b]);return {ok:true,stdout:'',stderr:''};};
+  assert(advertised.fetch(4000,{hasRemote:true,registryOnly:true,verifyUnchanged:true}));
+  assert(advertised.lastFetchResult.registryVerified&&!advertised.lastFetchResult.registryFetched&&networkFetches===0,'fresh unchanged advertisement avoids a full fetch');
+  assert(freshness(advertised,true).registry&&!maintenanceAllowed(advertised,true),'tip verification allows preflight, never destructive cleanup');
+  git(repo,['update-ref',advertised.remoteRef,a]);
+  assert(!freshness(advertised,true).registry,'another process changing the tracking ref invalidates the proof');
+  advertised.fetch(4000,{hasRemote:true,registryOnly:true,verifyUnchanged:true});
+  assert(networkFetches===1&&advertised.lastFetchResult.registryFetched,'changed registry still fetches actual records');
+  advertised._runRegistryProbe=()=>({ok:true,stdout:b+'\trefs/heads/unrelated',stderr:''});
+  assert.throws(()=>advertised.fetch(4000,{hasRemote:true,registryOnly:true,verifyUnchanged:true}),/advertisement/,'wrong-ref advertisement fails closed');
+  assert(!freshness(advertised,true).registry,'a malformed response invalidates previous successful freshness');
+  advertised._runRegistryProbe=()=>({ok:false,stdout:'',stderr:'fatal: Authentication failed'});
+  advertised.fetch(4000,{hasRemote:true,registryOnly:true,verifyUnchanged:true});
+  assert(!freshness(advertised,true).registry&&networkFetches===1,'failed authentication does not fall back or reuse a successful proof');
   calls = [];
   store._writeBlobBatch(Array.from({ length: 30 }, (_, i) => ({ content: `small-batch-${i}` })));
   assert(!calls.some((args) => args.includes('fast-import')), 'small heartbeat-sized batches must not create packs');

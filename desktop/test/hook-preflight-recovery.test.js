@@ -1,0 +1,40 @@
+'use strict';
+const assert=require('assert/strict');
+const path=require('path');
+const engine=process.env.GC_TEST_COORDINATION_ENGINE||path.resolve(__dirname,'../../scripts');
+const {refreshBeforeRefusing,APPLY_PATCH_PREFLIGHT_BUDGET_MS,PREFLIGHT_GIT_DEADLINE_MS}=require(path.join(engine,'hook-pretooluse'));
+let checks=0;
+const check=(ok,label)=>{assert(ok,label);checks++;};
+const timeout=()=>Object.assign(new Error('fixture timeout'),{code:'GIT_PROCESS_TIMEOUT',command:'fetch'});
+function fixture(respond,remaining=10000){
+ let wall=0,reconciled=0;const calls=[];
+ const ctx={cfg:{hookNetTimeoutMs:10000},_preflightDeadline:remaining,store:{lastFetchResult:{registryFetched:true},hasRemote:()=>true,
+  fetch(ms,options){calls.push({ms,options});respond(ctx,calls.length,ms,n=>{wall+=n;});},reconcile(){reconciled++;}}};
+ return {ctx,calls,run:()=>refreshBeforeRefusing(ctx,()=>wall),reconciled:()=>reconciled};
+}
+let f=fixture((ctx,n,ms,advance)=>{if(n===1){advance(ms);throw timeout();}ctx.store.lastFetchResult={registryFetched:true};});
+f.run();check(f.ctx._registryFresh===true,'one transient fetch timeout recovers without asking the user');
+check(f.calls.length===2&&f.calls[0].ms===4000&&f.calls[1].ms===4000,'10s network preference cannot monopolize the hook');
+check(f.calls.every(x=>x.options.registryOnly&&x.options.hasRemote&&x.options.verifyUnchanged),'retries verify only registry and reuse the verified remote presence');
+f.run();check(f.calls.length===2&&f.reconciled()===1,'one recovery sequence per complete multi-file decision');
+f=fixture(()=>{throw timeout();});f.run();
+check(f.calls.length===2&&!f.ctx._registryFresh,'persistent failures deny even when a previous result claimed freshness');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,accessDenied:true,detail:'fatal: Authentication failed'};});f.run();
+check(f.calls.length===1&&f.ctx._refreshFailure==='sign-in'&&!f.ctx._registryFresh,'authentication denial is precise and is never retried');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,accessDenied:true,detail:'remote: You are not allowed to download code'};});f.run();
+check(f.calls.length===1&&f.ctx._refreshFailure==='access-denied','permissions are not misreported as sign-in expiry');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,integrationFetched:true,accessProven:true};});f.run();
+check(!f.ctx._registryFresh&&f.calls.length===1,'integration access cannot substitute for fresh locks');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryMissing:true};});f.run();
+check(f.ctx._registryFresh===true,'an explicit server answer about a missing registry remains usable');
+f=fixture(()=>{},2500);f.run();
+check(!f.calls.length&&!f.ctx._registryFresh&&f.ctx._refreshFailure==='time-budget','preserve local reserve instead of launching an impossible network request');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,detail:'Connection reset by peer'};});f.run();
+check(f.calls.length===2&&!f.ctx._registryFresh,'a transient connection reset has exactly one recovery attempt');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:true};});
+f.ctx.store.reconcile=()=>{throw Object.assign(new Error('fixture'),{code:'GIT_PROCESS_TIMEOUT',command:'ls-tree'});};f.run();
+check(!f.ctx._registryFresh&&f.ctx._refreshFailure==='local-timeout','failed local validation never becomes a successful network verdict');
+f=fixture(()=>{throw Error('unexpected network');});f.ctx.store.hasRemote=()=>false;f.run();
+check(f.ctx._registryFresh===true&&!f.calls.length,'repositories without a remote need no network');
+check(APPLY_PATCH_PREFLIGHT_BUDGET_MS<PREFLIGHT_GIT_DEADLINE_MS&&PREFLIGHT_GIT_DEADLINE_MS<=12000,'return a supported verdict before the installed 15s host timeout');
+console.log('ALL PASS: hook preflight recovery '+checks+' checks');

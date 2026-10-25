@@ -164,6 +164,14 @@ async function testPaths(tmp) {
     fs.openSync = originalOpen;
     if (replaced) { fs.unlinkSync(selected); fs.renameSync(moved, selected); }
   }
+  const originalLstat=fs.lstatSync,originalFstat=fs.fstatSync;
+  const firstId=1n<<60n,nextId=firstId+1n;
+  assert.strictEqual(Number(firstId),Number(nextId),'fixture must reproduce numeric file-ID rounding');
+  try {
+    fs.lstatSync=(file,options)=>{const st=originalLstat(file,options);if(file===selected)st.ino=options?.bigint?firstId:Number(firstId);return st;};
+    fs.fstatSync=(fd,options)=>{const st=originalFstat(fd,options);st.ino=options?.bigint?nextId:Number(nextId);return st;};
+    expectCode(()=>security.readRegisteredFile(repoManager,selected),'FILE_CHANGED');
+  } finally {fs.lstatSync=originalLstat;fs.fstatSync=originalFstat;}
   const traversalRead = hidden.read(repo, '../outside.txt');
   assert.strictEqual(traversalRead.code, 'INVALID_PATH');
   const traversalDelete = await hidden.remove(repo, ['../outside.txt'], out);

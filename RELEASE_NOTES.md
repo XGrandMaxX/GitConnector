@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.4
+
+<!-- short
+- Faster AI lock checks with fresh server proof for an unchanged registry.
+- Automatic recovery after a transient timeout, within the hook deadline.
+- Clearer diagnostics without weakening whole-file or line locks.
+-->
+<!-- short-ru
+- Быстрее проверка AI-замков: неизменившийся реестр подтверждается сервером без полной загрузки.
+- Автовосстановление после временного тайм-аута в пределах лимита хука.
+- Точная диагностика с сохранением защиты файлов и строк.
+-->
+<!-- ru
+- ⚡ **Меньше лишней работы перед правкой.** Если сервер подтверждает ту же версию реестра замков, AI-хук не запускает полную загрузку Git. Изменившийся реестр по-прежнему загружается и проверяется. Повторное чтение небольших неизменяемых деревьев переиспользуется в ограниченном по памяти кеше; при отсутствии чужих строковых замков не запускаются лишние преобразования координат строк.
+- **Восстановление временного сбоя.** Сетевые операции больше не могут занять весь лимит проверки: оставляется время для локальной проверки замков и записи журнала. Временный сетевой сбой получает одну ограниченную повторную попытку; чтение неизменяемого дерева также может восстановиться после единичного тайм-аута. Истёкший вход, отказ в правах и повреждённые данные не маскируются бесконечными повторами.
+- **Безопасные и понятные отказы.** Медленное локальное чтение не выдаётся за чужой замок или обязательный повторный вход. Успешная проверка сервера привязана к точной версии реестра и не разрешает очистку замков. При реальной недоступности сервера устаревший собственный замок не становится разрешением на запись. Полные замки, пересечения строк и изменения в начале файла проверяются прежними правилами; рабочие файлы диагностикой не изменяются.
+- **Точная проверка файлов в Windows.** Защита от подмены файла при открытии сравнивает полные 64-битные идентификаторы без числового округления. Это сохраняет проверку даже на томах с большими идентификаторами файлов.
+-->
+
+- ⚡ **Less work before an edit.** When the server confirms the same lock-registry revision, the AI hook avoids a full Git fetch. Changed registries are still fetched and validated. Small immutable trees use a memory-bounded cache; unnecessary line-coordinate mapping is skipped when no foreign region can conflict.
+- **Transient recovery.** Networking can no longer consume the complete verification budget: local lock checks and journaling keep reserved time. One bounded retry handles a transient network failure; an immutable tree read may also recover from one timeout. Expired authentication, permission denials and malformed data do not trigger endless retries.
+- **Safe, actionable denials.** A slow local read is not described as a foreign lock or an automatic sign-in requirement. Server proof is bound to the exact registry revision and cannot authorize lock cleanup. A cached own claim never permits a write when server state is genuinely unavailable. Whole-file locks, overlapping regions and beginning-of-file insertions retain protection; diagnostics do not edit working files.
+- **Exact Windows file checks.** File-open replacement protection compares complete 64-bit identifiers without numeric rounding, preserving the check on volumes with large file IDs.
+
 ## 0.41.3
 
 <!-- short

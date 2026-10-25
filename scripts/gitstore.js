@@ -205,6 +205,9 @@ class GitStore {
     // portable-path gate, later idle reconciles can reuse that verdict without another
     // ls-tree process. A newly fetched commit necessarily has a different id.
     this._portableTrees = new Set();
+    this._treeReads = new Map();
+    this._treeReadEntries = 0;
+    this._treeReadBytes = 0;
   }
 
   // ---- ref helpers -------------------------------------------------------
@@ -433,6 +436,10 @@ class GitStore {
     return runFetch(argv, opts);
   }
 
+  _runRegistryProbe(timeoutMs) {
+    return runGit(['ls-remote', '--refs', '--', this.remote, this.remotePushRef], { cwd: this.root, timeoutMs });
+  }
+
   /**
    * Fetch the sync branch + integration branch. Best-effort, tolerant of a branch
    * not existing yet on the remote (each refspec is fetched independently so a
@@ -457,6 +464,8 @@ class GitStore {
       };
       return false;
     }
+    this.lastFetchResult = { ok: false, accessProven: false, registryFetched: false, registryVerified: false,
+      integrationFetched: false, reason: 'pending', accessDenied: false, detail: '' };
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
     const sync = `+${this.branch}:${this.remoteRef}`;
     // AI preflight only needs current claims, never a potentially huge game history.
@@ -470,6 +479,8 @@ class GitStore {
       return r;
     };
     let registryFetched = false;
+    let registryVerified = false;
+    let registryTip = null;
     let registryMissing = false;
     let integrationFetched = false;
     const finish = (accessProven, reason) => {
@@ -481,6 +492,8 @@ class GitStore {
         ok: accessProven,
         accessProven,
         registryFetched,
+        registryVerified,
+        registryTip,
         registryMissing,
         integrationFetched,
         reason: accessDenied ? 'access-denied' : reason,
@@ -489,6 +502,21 @@ class GitStore {
       };
       return accessProven;
     };
+    if (opts.registryOnly && opts.verifyUnchanged) {
+      // Current server proof, not cached ownership. An unchanged tip needs no pack/index work.
+      const probe = this._runRegistryProbe(t); tried.push(probe);
+      if (!probe.ok) return finish(false, 'failed');
+      const rows = String(probe.stdout || '').trim().split(/\r?\n/).filter(Boolean);
+      if (rows.length) {
+        const row = /^([a-f0-9]{40}|[a-f0-9]{64})\t([^\r\n\t]+)$/.exec(rows[0]);
+        if (rows.length !== 1 || !row || row[2] !== this.remotePushRef) throw new Error('GitStore: invalid registry advertisement');
+        if (this.remoteTip() === row[1]) {
+          registryVerified = true; registryTip = row[1];
+          return finish(true, 'registry-tip-verified');
+        }
+      }
+      // Changed/absent: fetch actual records; the hook deadline covers both operations.
+    }
     // One connection instead of two. Measured on this project's real remote, two
     // sequential fetches cost ~5s and a single combined one ~2.5s - and this runs on
     // every poll, so it is half the delay before you see a teammate's lock.
@@ -702,6 +730,11 @@ class GitStore {
 
   /** List "<mode> <type> <sha>\t<path>" tree entries recursively for a commit. */
   _lsTree(commit) {
+    // Object IDs are immutable; refs are not. Reuse only small, verified complete
+    // parses, never a timed-out/partial read or a symbolic revision such as HEAD.
+    const immutable = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit || '');
+    const cached = immutable && this._treeReads.get(commit);
+    if (cached) return new Map(cached.entries);
     const out = runGit(['ls-tree', '-r', '-z', commit], { cwd: this.root, mustSucceed: true }).stdout;
     if (!out) return new Map();
     const map = new Map();
@@ -713,7 +746,16 @@ class GitStore {
       const p = rec.slice(tab + 1);
       if (meta.length !== 3 || !/^[0-7]{6}$/.test(meta[0]) || !/^(?:blob|commit)$/.test(meta[1]) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(meta[2]) || !p)
         throw new Error('GitStore: invalid registry tree entry');
-      map.set(p, { mode: meta[0], type: meta[1], sha: meta[2] });
+      map.set(p, Object.freeze({ mode: meta[0], type: meta[1], sha: meta[2] }));
+    }
+    const bytes = [...map.keys()].reduce((total, name) => total + name.length * 2 + 128, 0);
+    if (immutable && map.size <= 5000 && bytes <= 2 * 1024 * 1024) {
+      while (this._treeReads.size >= 4 || this._treeReadEntries + map.size > 20000 || this._treeReadBytes + bytes > 2 * 1024 * 1024) {
+        const first = this._treeReads.keys().next().value;
+        const prior = this._treeReads.get(first);
+        this._treeReadEntries -= prior.entries.size; this._treeReadBytes -= prior.bytes; this._treeReads.delete(first);
+      }
+      this._treeReads.set(commit, { entries: new Map(map), bytes }); this._treeReadEntries += map.size; this._treeReadBytes += bytes;
     }
     return map;
   }

@@ -27,7 +27,9 @@ const patchJournal = require('./apply-patch-journal');
 // time to return a real deny. PostToolUse still understands the parser's full 512-target ceiling
 // in case an older or untrusted runtime lets such a patch run.
 const APPLY_PATCH_PREFLIGHT_TARGET_LIMIT = 64;
-const APPLY_PATCH_PREFLIGHT_BUDGET_MS = 8000;
+const APPLY_PATCH_PREFLIGHT_BUDGET_MS = 10000;
+const PREFLIGHT_GIT_DEADLINE_MS = 12000;
+const PREFLIGHT_LOCAL_RESERVE_MS = 2000;
 
 /**
  * The lines this edit actually touches, as a range in the CURRENT file.
@@ -211,7 +213,7 @@ function applyPatchTargetRange(content, operation) {
  * that a teammate has not acquired the file since the desktop's last poll.
  * Failed refreshes keep precise cached denials, but cannot authorize a write.
  */
-function refreshBeforeRefusing(ctx) {
+function refreshBeforeRefusing(ctx, now = Date.now) {
   if (ctx._refreshed) return false;
   ctx._refreshed = true;
   // Re-scan the whole target set after every one-shot refresh attempt. Even a failed
@@ -222,10 +224,38 @@ function refreshBeforeRefusing(ctx) {
   try {
     const hasRemote = ctx.store.hasRemote();
     if (!hasRemote) { ctx._registryFresh = true; return true; }
-    ctx.store.fetch(ctx.cfg.hookNetTimeoutMs || 4000, { registryOnly: true });
+    const deadline = ctx._preflightDeadline || now() + APPLY_PATCH_PREFLIGHT_BUDGET_MS;
+    const configured = Number(ctx.cfg.hookNetTimeoutMs);
+    const firstTimeout = Number.isFinite(configured) && configured >= 750 ? Math.min(4000, configured) : 4000;
+    let verified = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // A repository's 10s network preference must not consume the entire command hook.
+      // Reserve local classification/journaling time and stay below the host's 15s limit.
+      const available = Math.floor(deadline - now() - PREFLIGHT_LOCAL_RESERVE_MS);
+      if (available < 750) { ctx._refreshFailure = 'time-budget'; break; }
+      ctx.store.lastFetchResult = null;
+      let transient = false;
+      try {
+        H.util.withGitDeadline(available, () => ctx.store.fetch(Math.min(firstTimeout, available), {
+          registryOnly: true, hasRemote: true, verifyUnchanged: true,
+        }));
+        verified = require('./coordination-safety').freshness(ctx.store, true).registry;
+        if (verified) break;
+        const r = ctx.store.lastFetchResult || {};
+        const auth = require('./auth-status').needsSignIn(r.detail);
+        ctx._refreshFailure = auth ? 'sign-in' : r.accessDenied ? 'access-denied' : 'network';
+        transient = !auth && !r.accessDenied && /timed? out|timeout|connection (?:reset|closed)|remote end hung up|TLS connection was non-properly terminated/i.test(r.detail || '');
+      } catch (e) {
+        transient = e.code === 'GIT_PROCESS_TIMEOUT' && ['fetch', 'ls-remote'].includes(e.command);
+        ctx._refreshFailure = transient ? 'network-timeout' : 'verification';
+      }
+      if (!transient) break; // Never retry denied credentials, permissions or malformed data.
+    }
+    // Still consume a concurrently fetched ref for precise foreign-lock denials, but a
+    // failed request never becomes permission merely because a cached own claim exists.
     ctx.store.reconcile();
-    ctx._registryFresh = require('./coordination-safety').freshness(ctx.store, hasRemote).registry;
-  } catch { /* offline, or no permission: the claim we already have stands */ }
+    ctx._registryFresh = verified && require('./coordination-safety').freshness(ctx.store, hasRemote).registry;
+  } catch (e) { ctx._refreshFailure = e.code === 'GIT_PROCESS_TIMEOUT' ? 'local-timeout' : 'verification'; }
   return true;
 }
 
@@ -261,6 +291,7 @@ function main(input = H.readInput()) {
     input);
   }
   const preflightStarted = Date.now();
+  ctx._preflightDeadline = preflightStarted + APPLY_PATCH_PREFLIGHT_BUDGET_MS;
 
   // Resolve first, then aggregate by the actual repo path. Different spellings (`./x` and
   // `x`) or a symlink alias can make multiple patch operations hit the same file. Checking
@@ -330,10 +361,17 @@ function main(input = H.readInput()) {
     // refresh path. Re-run the COMPLETE set on that new snapshot; the time budget below
     // bounds a machine whose registry is moving continuously.
     if (ctx.store.localTip() !== decisionTip) continue;
+    if (ctx._registryFresh && ctx.store.lastFetchResult?.registryVerified === true) {
+      ctx._registryFresh = require('./coordination-safety').freshness(ctx.store, true).registry;
+    }
     if (!ctx._registryFresh) {
       H.decide('deny',
         'git-connector: current team locks could not be verified. No files were changed. '+
-        'Restore coordination access and sync in GitConnector before retrying; do not bypass this check with another write tool.', input);
+        (ctx._refreshFailure === 'sign-in' ? 'Git authentication needs renewal in GitConnector. ' :
+          ctx._refreshFailure === 'access-denied' ? 'The server denied repository or coordination-branch access. ' :
+          ctx._refreshFailure === 'local-timeout' ? 'A local Git check timed out under load. ' :
+          'The bounded coordination refresh did not complete, including automatic transient recovery when possible. ') +
+        'A cached own claim is not proof of current team locks. Do not bypass this check with another write tool.', input);
     }
     if (H.isApplyPatch(input) && Date.now() - preflightStarted >= APPLY_PATCH_PREFLIGHT_BUDGET_MS) {
       H.decide('deny',
@@ -403,6 +441,10 @@ function checkTarget(ctx, input, rel, target) {
     // regions live in base coordinates and the two only coincide when your copy of the
     // file matches the integration branch above the edit point.
     const rawRange = editTargetRange(root, rel, input, target);
+    // Most repeated edits have no foreign line claims at all. Prove that from the fresh
+    // registry first; mapping working lines then needs three Git processes for no reason.
+    const possible = H.locks.classifyRegionEdit(store, cfg, rel, { s: 0, e: 1e9 }, root);
+    if (!possible.conflict) return;
     const range = H.locks.workingRangeToBase(root, cfg, rel, rawRange);
     let cr = H.locks.classifyRegionEdit(store, cfg, rel, range, root);
     // Only a conflict is worth a round trip, and only the first one in this process.
@@ -614,11 +656,14 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
 if (require.main === module) {
   const input = H.readInput();
   try {
-    H.util.configureGitExecution({ defaultTimeoutMs: 4000, throwOnTimeout: true });
-    H.util.withGitDeadline(10000, () => main(input));
-  } catch {
+    H.util.configureGitExecution({ defaultTimeoutMs: 2500, treeReadRetryTimeoutMs: 1500, throwOnTimeout: true });
+    H.util.withGitDeadline(PREFLIGHT_GIT_DEADLINE_MS, () => main(input));
+  } catch (e) {
     H.decide('deny', 'git-connector: lock verification failed or exceeded its safe time budget. '+
-      'No files were changed. Check GitConnector coordination and retry only after it is healthy.', input);
+      'No files were changed. ' + (e.code === 'GIT_PROCESS_TIMEOUT' && !['fetch', 'ls-remote'].includes(e.command)
+        ? 'A local Git read timed out under load; this is not evidence of a foreign lock or an expired sign-in. '
+        : 'Current coordination state is unverified; this is not evidence that another user owns the file. ') +
+      'Do not bypass verification with another write tool.', input);
   }
 }
 
@@ -626,6 +671,8 @@ module.exports = {
   editTargetRange,
   applyPatchTargetRange,
   changedLineRange,
+  refreshBeforeRefusing,
   APPLY_PATCH_PREFLIGHT_TARGET_LIMIT,
   APPLY_PATCH_PREFLIGHT_BUDGET_MS,
+  PREFLIGHT_GIT_DEADLINE_MS,
 };

@@ -201,15 +201,18 @@ function readRegisteredFile(repoManager, value, {
 /** Bounded reads remain bounded if another process grows/truncates the open file. */
 function readRepoFile(repo, relative, { max = APP_FILE_READ_MAX_BYTES, statOnly = false, truncate = false } = {}) {
   const target = resolveRepoRelative(repo, relative, { mustExist: true, regularFile: true });
-  const before = fs.lstatSync(target);
+  // Windows file IDs can exceed Number's exact integer range. Keep identity checks
+  // lossless while returning ordinary numeric Stats to the bounded-reader callers.
+  const before = fs.lstatSync(target, { bigint: true });
   const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   try {
     const st = fs.fstatSync(fd);
+    const identity = fs.fstatSync(fd, { bigint: true });
     if (!st.isFile()) throw invalidPath('path is not a regular file', 'NOT_FILE');
     const checked = resolveRepoRelative(repo, relative, { mustExist: true, regularFile: true });
-    const after = fs.lstatSync(checked);
-    if (checked !== target || before.dev !== st.dev || before.ino !== st.ino ||
-        after.dev !== st.dev || after.ino !== st.ino) {
+    const after = fs.lstatSync(checked, { bigint: true });
+    if (checked !== target || before.dev !== identity.dev || before.ino !== identity.ino ||
+        after.dev !== identity.dev || after.ino !== identity.ino) {
       throw invalidPath('file changed while opening it', 'FILE_CHANGED');
     }
     if (statOnly) return { stat: st };

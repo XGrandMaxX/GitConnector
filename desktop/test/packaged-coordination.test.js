@@ -10,9 +10,9 @@ async function main(){try{
  const env={...process.env,GC_TEST_COORDINATION_ENGINE:installed};
  for(const key of Object.keys(env))if(/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key))delete env[key];
  require('../src/main/git-runtime').activateBundledGit({packaged:true,resourcesPath:resources,env});
- const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e'],{cwd:desktop,env,windowsHide:true,timeout:660000,encoding:'utf8',maxBuffer:32000});
+ const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','hook-preflight-recovery','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e'],{cwd:desktop,env,windowsHide:true,timeout:660000,encoding:'utf8',maxBuffer:32000});
  console.log((result.stdout||'').slice(-16000));
- if(result.status!==0||!/8\/8 passed/.test(result.stdout)||!/33 checks/.test(result.stdout)||!/coordination delivery \d+ checks/.test(result.stdout)||!/participant identity peers \d+ checks/.test(result.stdout)){
+ if(result.status!==0||!/9\/9 passed/.test(result.stdout)||!/coordination end-to-end 40 checks/.test(result.stdout)||!/hook preflight recovery 14 checks/.test(result.stdout)||!/coordination delivery \d+ checks/.test(result.stdout)||!/participant identity peers \d+ checks/.test(result.stdout)){
   const {safeLocation}=require('../../tools/repository-privacy.cjs');
   console.error((result.stderr||'No child diagnostic').slice(-8000).split(/\r?\n/).slice(-24).map(safeLocation).join('\n'));
   throw Error('Packaged coordination test failed');
