@@ -1,0 +1,106 @@
+'use strict';
+
+// Read text through Git, never follow a worktree symlink with a general file reader.
+// Results contain paths/line numbers only, never source lines or conflict-side contents.
+const PATTERN='^(<{7,}([[:blank:]].*)?|>{7,}([[:blank:]].*)?|={7,}|[|]{7,}([[:blank:]].*)?)\r?$';
+const OID=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+function parse(output,revision='') {
+  const files=new Map();let at=0;
+  while(at<output.length){
+    const a=output.indexOf('\0',at),b=output.indexOf('\0',a+1),end=output.indexOf('\n',b+1);
+    if(a<at||b<a||end<b)throw Error('Incomplete conflict-marker scan');
+    let file=output.slice(at,a);const line=Number(output.slice(a+1,b)),text=output.slice(b+1,end).replace(/\r$/,'');
+    if(revision){if(!file.startsWith(revision+':'))throw Error('Unexpected scan revision');file=file.slice(revision.length+1);}
+    if(!file||!Number.isSafeInteger(line)||line<1)throw Error('Invalid conflict-marker location');
+    // A Markdown underline alone is not a conflict. Opening/closing markers are
+    // invalid residual markers even if somebody already removed the other side.
+    if(/^(?:<{7,}|>{7,})(?:[ \t]|$)/.test(text)){
+      const prior=files.get(file);if(prior)prior.markers++;else files.set(file,{path:file,line,markers:1});
+    }
+    at=end+1;
+  }
+  if(files.size>10000)throw Error('Conflict-marker result is too large');
+  return [...files.values()];
+}
+function createConflictChecks({runGit}) {
+  const committed=new Map(),pending=new Map();
+  async function scan(repo,{revision='',index=false,paths=null}={}) {
+    const args=['grep','-I','-n','-z','--no-color','-E','-e',PATTERN];
+    if(index)args.push('--cached');if(revision)args.push(revision);args.push('--');
+    if(paths)args.push(...paths.map(p=>':(literal)'+p));
+    const result=await runGit(repo,args,{readOnly:true,rawOutput:true,maxBuffer:2*1024*1024});
+    if(!result.ok&&result.code!==1)throw Error('Conflict-marker scan did not complete');
+    if(result.tooLarge||result.timedOut||result.aborted)throw Error('Conflict-marker scan did not complete');
+    return parse(String(result.stdout||''),revision);
+  }
+  async function revisionFiles(repo,revision) {
+    if(!OID.test(revision||''))throw Error('Invalid source revision');
+    const key=repo+'|'+revision;
+    if(committed.has(key))return committed.get(key).map(row=>({...row}));
+    if(!pending.has(key)){
+      const job=(async()=>{
+        const prior=[...committed.keys()].reverse().find(candidate=>candidate.startsWith(repo+'|'));
+        if(prior){
+          const priorFiles=committed.get(prior).map(row=>({...row}));
+          const previous=prior.slice(repo.length+1);
+          const changed=await runGit(repo,['diff-tree','--no-commit-id','--name-only','-z','-r','--no-renames',previous,revision,'--'],{readOnly:true,rawOutput:true,maxBuffer:2*1024*1024});
+          if(changed.ok&&!changed.aborted&&!changed.timedOut){
+            const paths=String(changed.stdout||'').split('\0').filter(Boolean),removed=new Set(paths);
+            const files=priorFiles.filter(row=>!removed.has(row.path));
+            let batch=[],size=0;
+            for(const file of paths){
+              if(batch.length&&(size+file.length>10000||batch.length>=64)){
+                files.push(...await scan(repo,{revision,paths:batch}));batch=[];size=0;
+              }
+              batch.push(file);size+=file.length;
+            }
+            if(batch.length)files.push(...await scan(repo,{revision,paths:batch}));
+            return files;
+          }
+        }
+        return scan(repo,{revision});
+      })().then(files=>{
+        if(files.length>10000)throw Error('Conflict-marker result is too large');
+        committed.set(key,files.map(row=>Object.freeze({...row})));
+        while(committed.size>12)committed.delete(committed.keys().next().value);
+        return files;
+      }).finally(()=>pending.delete(key));pending.set(key,job);
+    }
+    return (await pending.get(key)).map(row=>({...row}));
+  }
+  function failure(files) {
+    return {ok:false,code:1,errorCode:'CONFLICT_MARKERS_PRESENT',contentConflicts:files,
+      stderr:'Unresolved conflict markers remain in '+files.length+' file(s). Resolve the contents before committing or pushing.\n'+
+        files.slice(0,16).map(row=>row.path+':'+row.line).join('\n')};
+  }
+  async function checkIndex(repo) {
+    try{const files=await scan(repo,{index:true});return files.length?failure(files):{ok:true};}
+    catch{return {ok:false,code:1,errorCode:'CONFLICT_CHECK_FAILED',stderr:'The staged snapshot could not be checked for conflict markers. Nothing was committed.'};}
+  }
+  async function checkRevision(repo,revision) {
+    try{const files=await revisionFiles(repo,revision);return files.length?failure(files):{ok:true};}
+    catch{return {ok:false,code:1,errorCode:'CONFLICT_CHECK_FAILED',stderr:'The source snapshot could not be checked for conflict markers. Nothing was pushed.'};}
+  }
+  async function inspect(repo) {
+    try{
+      const head=await runGit(repo,['rev-parse','--verify','--quiet','HEAD'],{readOnly:true,maxBuffer:1024});
+      if(!head.ok){if(head.code===1&&!head.stderr&&!head.aborted&&!head.timedOut)return {ok:true,files:[]};throw Error('No source snapshot');}
+      const known=await revisionFiles(repo,String(head.stdout||'').trim());
+      if(!known.length)return {ok:true,files:[]};
+      // A fixed but not-yet-committed file must stop warning immediately. Limit
+      // working-tree reads to the immutable HEAD candidates, not every game asset
+      // on every status poll. Commit/Push guards never use this display-only result.
+      const files=[];let batch=[],size=0;
+      for(const row of known){
+        if(batch.length&&(size+row.path.length>10000||batch.length>=64)){
+          files.push(...await scan(repo,{paths:batch}));batch=[];size=0;
+        }
+        batch.push(row.path);size+=row.path.length;
+      }
+      if(batch.length)files.push(...await scan(repo,{paths:batch}));
+      return {ok:true,files};
+    }catch{return {ok:false,files:[],errorCode:'CONFLICT_CHECK_FAILED'};}
+  }
+  return {checkIndex,checkRevision,inspect};
+}
+module.exports={createConflictChecks,parse};

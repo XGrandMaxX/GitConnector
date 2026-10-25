@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
-  'profile-customization', 'account-auth', 'hook-preflight-recovery',
+  'profile-customization', 'account-auth', 'hook-preflight-recovery', 'conflict-markers', 'hidden-policy', 'atomic-file-replace', 'discard-concurrency',
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
   'large-files', 'lfs-state', 'git-lfs-runtime', 'git-auth', 'automatic-coordination', 'coordination-recovery', 'coordination-e2e', 'coordination-delivery', 'coordination-hook-safety', 'coordination-sync-status', 'coordination-local-read', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',

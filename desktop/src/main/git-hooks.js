@@ -118,6 +118,7 @@ async function status(repo) {
       const outdated = !h.configured && [
         '56cb23c7fb3d1ff569a378507e923eb05cab7f44c5540c4ad42e64d2718b5c45',
         '6b1d6c9f340ba1a37c94a111becce4c656dfd14a7a2f010c26b860be2927d28d',
+        '988fa434b8620f7f122b8c389492cf89cf9afedfe25224162ea0d38f1c2234b6',
       ].includes(hash);
       return { ok: true, state: 'installed', path: target, outdated };
     }

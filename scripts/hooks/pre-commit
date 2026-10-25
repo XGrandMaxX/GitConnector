@@ -1,6 +1,7 @@
 #!/bin/sh
 #
 # GitConnector: warn before committing a file somebody else has claimed.
+# Also reject residual conflict markers in the actual index before any opt-outs.
 #
 # This exists for people who do NOT use the GitConnector app or Claude Code. Coordination
 # is otherwise invisible to them: they open Fork, commit over a locked scene, and nobody
@@ -8,7 +9,8 @@
 #
 # Deliberate properties:
 #
-#   * It FAILS OPEN. No registry, no network, an unreadable index, a missing tool - the
+#   * After the content-integrity check, coordination FAILS OPEN. No registry or
+#     network, an unreadable coordination index or a missing coordination tool - the
 #     commit proceeds. A hook that blocks work when something is merely off is worse than
 #     no hook at all, and it would be the first thing anyone deleted.
 #   * It reads only what is already on disk (the last fetched registry ref). No network,
@@ -21,6 +23,21 @@
 
 REF="refs/remotes/origin/claude-connector"
 INDEX="index/locks.tsv"
+
+# Content integrity is independent of team coordination, Offline mode and merge
+# state. `git add` clears unmerged index stages even when the markers remain.
+# Check the actual index, not the possibly newer working file. No source text,
+# filenames or credentials are printed. Git's binary detection excludes data files.
+git grep --cached -I -q -E '^(<{7,}|>{7,})([[:space:]]|$)' -- 2>/dev/null
+MARKER_STATUS=$?
+if [ "$MARKER_STATUS" = "0" ]; then
+  printf '%s\n' 'GitConnector: unresolved conflict markers remain in staged files. Resolve them before committing.' >&2
+  exit 1
+fi
+if [ "$MARKER_STATUS" != "1" ]; then
+  printf '%s\n' 'GitConnector: conflict marker verification did not complete; the commit was not allowed.' >&2
+  exit 1
+fi
 
 # The app sets an explicit mode for commits; other clients use the same machine-local
 # preference as the AI hooks. Read at most 1 KiB and never evaluate file contents.

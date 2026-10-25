@@ -71,9 +71,9 @@ function rememberCommitCount(repo, refsSig, count) {
   return count;
 }
 
-/** The hidden set for a repository, or an empty one if it cannot be read. */
+/** Absence is empty; a failed policy read must never authorize a mutation. */
 async function hiddenSet(repo) {
-  try { return new Set(await hidden.list(repo, gitSvc.out)); } catch { return new Set(); }
+  return new Set(await hidden.list(repo, gitSvc.out));
 }
 
 function coordinationCheckFailure() {
@@ -91,23 +91,31 @@ function coordinationCheckFailure() {
  */
 async function statusFiltered(repo) {
   const [st, gone] = await Promise.all([gitSvc.status(repo), hiddenSet(repo)]);
-  return filterStatus(st, gone);
+  return filterStatus(await markerStatus(repo, st), gone);
+}
+
+async function markerStatus(repo, st) {
+  const result = await gitSvc.conflictMarkers(repo).catch(() => ({ ok: false, files: [] }));
+  return { ...st, markerConflicts: result.files, markerScanFailed: !result.ok };
 }
 
 /** One Git status walk supplies both file rows and branch/ahead counters. */
 async function statusAndBranchFiltered(repo) {
   const [model, gone] = await Promise.all([gitSvc.statusAndBranch(repo), hiddenSet(repo)]);
-  return { ...model, status: filterStatus(model.status, gone) };
+  return { ...model, status: filterStatus(await markerStatus(repo, model.status), gone) };
 }
 
 function filterStatus(st, gone) {
   if (!gone.size) return st;
   const keep = (e) => !gone.has(typeof e === 'string' ? e : e.path);
   return {
+    ...st,
     staged: st.staged.filter(keep),
     unstaged: st.unstaged.filter(keep),
     untracked: st.untracked.filter(keep),
     conflicted: st.conflicted.filter(keep),
+    markerConflicts: (st.markerConflicts || []).filter(keep),
+    hiddenMarkerCount: (st.markerConflicts || []).filter(row => !keep(row)).length,
     hiddenCount: gone.size,
   };
 }
@@ -157,6 +165,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
         return { ok: true, data, durationMs: Date.now() - started, ...(observed ? {steps:observed.steps} : {}) };
       } catch (err) {
         const failure = { ok: false, error: err && err.message ? err.message : String(err) };
+        if (err && err.code === 'HIDDEN_METADATA_UNAVAILABLE') failure.errorCode = err.code;
         Object.assign(failure, localReadFailure(err) || {});
         failure.durationMs = Date.now() - started;
         if (err && err.code === 'OPERATION_TIMEOUT') {
@@ -391,7 +400,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
       stalePromise,
     ]);
     const branch = gitOverview.branch;
-    const status = filterStatus(gitOverview.status, gone);
+    const status = filterStatus(await markerStatus(repo, gitOverview.status), gone);
     // A branch that tracks nothing has no "behind" of its own, so the Pull badge stayed
     // empty while the shared branch moved on - and the first word about it was a push
     // being refused. Measure against the shared branch instead, and say which one it is.
@@ -576,8 +585,11 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
     let lockMap, hide;
     try {
       [lockMap, hide] = await Promise.all([LockService.lockMap(repo), hiddenSet(repo)]);
-    } catch {
+    } catch (error) {
       // An unreadable registry is not proof that teammates released every file.
+      if (error && error.code === 'HIDDEN_METADATA_UNAVAILABLE') return {
+        ok: false, staged: 0, errorCode: error.code, error: error.message,
+      };
       return coordinationCheckFailure();
     }
     const map = lockMap || {};
@@ -659,6 +671,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   handleMut('git:prepareLargePush', ({repo, token}, evt) => largeFiles.prepare(repo, token, evt.sender));
   handleMut('git:push', async ({ repo, remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource }) => {
     const source = await gitSvc.out(repo, ['rev-parse','--verify',branch ? 'refs/heads/'+branch : 'HEAD']);
+    const safety = await gitSvc.checkConflictRevision(repo, source);
+    if (!safety.ok) return safety; // Never upload LFS for a known broken source snapshot.
     const lfs = await largeFiles.upload(repo, {remote, branch, tags});
     if (!lfs.ok) return {...lfs, lfsFailed:true};
     if (source !== await gitSvc.out(repo, ['rev-parse','--verify',branch ? 'refs/heads/'+branch : 'HEAD']))

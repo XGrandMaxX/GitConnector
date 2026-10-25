@@ -35,6 +35,8 @@ const appearanceFixture = require('./renderer-appearance-fixture');
 const teamFixture = require('./renderer-team-fixture');
 const deliveryFixture = require('./renderer-delivery-fixture');
 const profileFixture = require('./renderer-profile-fixture');
+const markerFixture = require('./renderer-conflict-markers-fixture');
+const discardSafetyFixture = require('./renderer-discard-safety-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -2650,6 +2652,13 @@ app.whenReady().then(async () => {
   await new Promise((r) => setTimeout(r, 900));
   await executeRenderer(ERR_HOOK).catch(() => {});
 
+  if (process.env.GC_RENDERER_MARKERS_ONLY === '1') {
+    markerFixture.verify(check, await executeRenderer(markerFixture.drive));
+    discardSafetyFixture.verify(check, await executeRenderer(discardSafetyFixture.drive));
+    console.log('CONFLICT MARKER UX: '+PASS+' passed, '+FAIL+' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
+  }
+
   if(process.env.GC_RENDERER_APPEARANCE_ONLY==='1'){
     await appearanceFixture.run(check,w,executeRenderer);
     console.log('APPEARANCE: '+PASS+' passed, '+FAIL+' failed');
@@ -3594,6 +3603,8 @@ app.whenReady().then(async () => {
   await toastFixture.run(check, w, executeRenderer);
   profileFixture.verifyImage(check, require('electron').nativeImage);
   profileFixture.verify(check, await executeRenderer(profileFixture.drive));
+  markerFixture.verify(check, await executeRenderer(markerFixture.drive));
+  discardSafetyFixture.verify(check, await executeRenderer(discardSafetyFixture.drive));
   // [stall] is the app correctly reporting a long task - and in here the long task is this
   // test: the whole driver arrives as one synchronous burst of work through
   // executeJavaScript, which is not something anybody does by hand. Real stalls are what the

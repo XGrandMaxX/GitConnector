@@ -67,10 +67,20 @@ function listFile(gitDir) {
 function readList(gitDir) {
   try {
     const read = readRepoFile(gitDir, 'gitconnector-hidden.json', { max: 1024 * 1024 });
-    if (read.tooBig) return [];
+    if (read.tooBig) throw metadataFailure();
     const j = JSON.parse(read.buffer.toString('utf8'));
-    return Array.isArray(j.paths) ? j.paths.filter((p) => typeof p === 'string' && p) : [];
-  } catch { return []; }
+    if (!j || !Array.isArray(j.paths) || !j.paths.every(p => typeof p === 'string' && p)) throw metadataFailure();
+    return j.paths.map(normalizeRepoRelative);
+  } catch (error) {
+    if (['NOT_FOUND', 'ENOENT'].includes(error.code)) return []; // No local policy has been created yet.
+    throw metadataFailure();
+  }
+}
+
+function metadataFailure() {
+  const error = new Error('Hidden-file metadata could not be verified. Stage and Discard are paused; restore the local hidden-file list before retrying.');
+  error.code = 'HIDDEN_METADATA_UNAVAILABLE';
+  return error;
 }
 
 function safePaths(repo, values, { checkFilesystem = true } = {}) {
@@ -82,9 +92,9 @@ function safePaths(repo, values, { checkFilesystem = true } = {}) {
 }
 
 function safeStoredPaths(repo, values) {
-  return (values || []).flatMap((value) => {
-    try { return safePaths(repo, [value]); } catch { return []; }
-  });
+  // Keep a remembered path protected even when its current leaf becomes missing
+  // or unsafe. Never erase policy entries as a side effect of hiding another file.
+  return (values || []).map(normalizeRepoRelative);
 }
 
 function literalPathspec(value) {
@@ -146,12 +156,10 @@ async function trackedAmong(repo, paths, out) {
 /** The current list, and nothing else - callers use it to filter. */
 async function list(repo, out) {
   const gitDir = await gitDirOf(repo, out);
-  if (!gitDir) return [];
+  if (!gitDir) throw metadataFailure();
   // A hand-edited/corrupt metadata file must not turn later read/remove calls into a path
   // capability. Keep unsafe rows out of every caller rather than trusting the JSON store.
-  return readList(gitDir).flatMap((value) => {
-    try { return [normalizeRepoRelative(value)]; } catch { return []; }
-  });
+  return readList(gitDir);
 }
 
 async function hide(repo, paths, out) {
@@ -291,6 +299,7 @@ function read(repo, rel) {
  * Discard. They leave the list at the same time: a record pointing at nothing helps nobody.
  */
 async function remove(repo, paths, out) {
+  await list(repo, out); // Never delete first and discover a corrupt policy afterwards.
   const want = (paths || []).filter(Boolean);
   const deleted = [];
   const failed = [];

@@ -410,6 +410,10 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 
 /* Changes */
 .split { flex: 1; display: flex; min-height: 0; }
+.marker-warning { flex: none; max-height: 180px; overflow: auto; padding: 10px 14px; border-bottom: 1px solid var(--red); background: color-mix(in srgb, var(--red) 10%, var(--bg)); color: var(--text); }
+.marker-warning strong, .marker-warning p { display: block; margin: 0 0 5px; }
+.marker-warning-files { display: flex; flex-wrap: wrap; gap: 5px 10px; }
+.marker-warning-files button { max-width: 100%; overflow-wrap: anywhere; text-align: left; color: var(--text); }
 .pane { display: flex; flex-direction: column; min-height: 0; }
 .pane-left { width: 40%; min-width: 300px; border-right: 1px solid var(--line); container: change-pane / inline-size; }
 .pane-right { flex: 1; min-width: 0; container: diff-pane / inline-size; }

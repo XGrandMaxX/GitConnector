@@ -65,12 +65,29 @@ if (process.argv[2] === '--undo-after-restart') {
   process.exit(result.ok ? 0 : 2);
 }
 
-if (process.argv[2] === '--discard-failpoint' || process.argv[2] === '--discard-undo-failpoint') {
+if (process.argv[2] === '--discard-failpoint' || process.argv[2] === '--discard-undo-failpoint' || process.argv[2] === '--discard-native-failpoint') {
   (async () => {
     const [repo, phase, token] = process.argv.slice(3);
     const safe = require(path.join(safetyMain, 'discard-undo'));
+    const replacement = require(path.join(safetyMain, 'atomic-file-replace'));
+    const createReplacement = replacement.createReplacementSession;
+    replacement.createReplacementSession = async function () {
+      const session = await createReplacement();
+      if (!session) return null;
+      const replace = session.replace.bind(session);
+      session.replace = async function (...args) {
+        if (phase === 'undo-before-adopt-exit') process.exit(90);
+        if (phase === 'discard-before-native-exit') process.exit(92);
+        const result = await replace(...args);
+        if (result.ok && phase === 'undo-after-adopt-exit') process.exit(91);
+        if (result.ok && phase === 'discard-after-native-exit') process.exit(93);
+        return result;
+      };
+      return session;
+    };
     const promiseOpen = fs.promises.open.bind(fs.promises);
     const rename = fs.promises.rename.bind(fs.promises);
+    const link = fs.promises.link.bind(fs.promises);
     const copy = fs.promises.copyFile.bind(fs.promises);
     const openSync = fs.openSync, closeSync = fs.closeSync, fsyncSync = fs.fsyncSync;
     const synchronousFiles = new Map();
@@ -113,10 +130,20 @@ if (process.argv[2] === '--discard-failpoint' || process.argv[2] === '--discard-
       if (adoption && phase === 'undo-after-adopt-exit') process.exit(91);
       return result;
     };
+    fs.promises.link = async function (from, to) {
+      const adoption = path.basename(String(from)).startsWith('.gitconnector-undo-');
+      if (adoption && phase === 'undo-before-adopt-exit') process.exit(90);
+      const result = await link(from, to);
+      if (adoption && phase === 'undo-after-adopt-exit') process.exit(91);
+      return result;
+    };
     let called = false;
     let result;
     try {
-      result = process.argv[2] === '--discard-undo-failpoint'
+      if (process.argv[2] === '--discard-native-failpoint') {
+        require.cache[require.resolve('../src/main/discard-undo')] = { exports: safe };
+        result = await safe.discard(repo, [REL], require('../src/main/git-service').discard);
+      } else result = process.argv[2] === '--discard-undo-failpoint'
         ? await safe.undo(repo, token, { force: true })
         : await safe.discard(repo, [REL], async () => {
           called = true;
@@ -227,6 +254,28 @@ try {
     fs.readFileSync(path.join(sender, REL), 'utf8') === 'new editor save after upload\n');
 
   const safeDiscard = require(path.join(safetyMain, 'discard-undo'));
+  for (const phase of ['discard-before-native-exit', 'discard-after-native-exit']) {
+    const target = path.join(root, phase);
+    git(root, ['clone', '-q', remote, target]);
+    const nativePostimage = fs.readFileSync(path.join(target, REL), 'utf8');
+    fs.writeFileSync(path.join(target, REL), BEFORE);
+    const indexBeforeNative = git(target, ['ls-files', '--stage']);
+    const result = spawnSync(process.execPath, [__filename, '--discard-native-failpoint', target, phase], {
+      encoding: 'utf8', timeout: 60000, maxBuffer: 64 * 1024,
+    });
+    const after = phase === 'discard-after-native-exit';
+    check(phase + ' reaches its intended real GitService interruption', result.status === (after ? 93 : 92));
+    check(phase + ' leaves the complete old or new tracked working leaf, never a gap',
+      fs.readFileSync(path.join(target, REL), 'utf8') === (after ? nativePostimage : BEFORE));
+    const privateRoot = path.join(target, '.git', 'gitconnector', 'undo');
+    const tokens = fs.readdirSync(privateRoot).filter(name => /^[a-f0-9-]{20,80}$/i.test(name));
+    check(phase + ' retains exact durable original bytes and an unfinished intent', tokens.length === 1 &&
+      fs.readFileSync(path.join(privateRoot, tokens[0], 'files', REL), 'utf8') === BEFORE &&
+      fs.existsSync(path.join(privateRoot, tokens[0], 'operation.pending')));
+    check(phase + ' preserves the user index', git(target, ['ls-files', '--stage']) === indexBeforeNative);
+    check(phase + ' supports explicit recovery after process death',
+      (await safeDiscard.undo(target, tokens[0], { force: true })).ok && fs.readFileSync(path.join(target, REL), 'utf8') === BEFORE);
+  }
   for (const phase of ['discard-backup-sync-fail', 'discard-manifest-sync-fail', 'discard-finalize-sync-fail', 'before-discard-exit', 'after-discard-exit']) {
     const target = path.join(root, phase);
     git(root, ['clone', '-q', remote, target]);

@@ -21,6 +21,7 @@ const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
 });
 const bulkStage = require('./git-bulk-stage').createBulkStage({runGit, writeBarrier: withRepoWriteBarrier});
+const conflictChecks = require('./conflict-markers').createConflictChecks({runGit});
 
 function gitEnvironment(overrides = {}) {
   const env = { ...process.env, ...overrides };
@@ -2681,28 +2682,26 @@ async function unstage(repo, files, opts = {}) {
  * "Discarded".
  */
 async function discard(repo, files) {
-  const st = await status(repo);
-  const untracked = files.filter((f) => st.untracked.includes(f));
-  const tracked = files.filter((f) => !st.untracked.includes(f));
-  const failed = [];
-  if (tracked.length) {
-    const r = await runGitMut(repo, ['checkout', '--', ...tracked.map((f) => `:(literal)${f}`)]);
-    if (!r.ok) return { ok: false, stderr: r.stderr || 'git checkout failed' };
-  }
-  for (const f of untracked) {
-    try {
-      fs.rmSync(path.join(repo, f), { force: true, recursive: true });
-    } catch (e) {
-      failed.push(`${f}: ${e.code === 'EPERM' || e.code === 'EBUSY'
-        ? 'in use or read-only - close the program holding it'
-        : String(e.message || e)}`);
+  return require('./discard-undo').executeDiscard(repo, files, async (prepared) => {
+    const st = await status(repo);
+    const selected = [...new Set(files.map(normalizeRepoRelative))];
+    const untracked = selected.filter(file => st.untracked.includes(file));
+    const tracked = selected.filter(file => !st.untracked.includes(file));
+    if (tracked.length) {
+      // Produce index bytes in a private directory, never over a live editor save.
+      // The durable Undo guard atomically displaces and adopts each leaf afterwards.
+      const result = await runGitMut(repo, ['checkout-index', '--prefix=' + prepared + path.sep, '--', ...tracked], {
+        env: { GIT_LITERAL_PATHSPECS: '1', GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0' },
+      });
+      if (!result.ok) return result;
     }
-  }
-  if (failed.length) return { ok: false, stderr: failed.join('\n') };
-  return { ok: true };
+    return { ok: true, untracked };
+  });
 }
 
-function commit(repo, message, { amend = false } = {}) {
+async function commit(repo, message, { amend = false } = {}) {
+  const safety = await conflictChecks.checkIndex(repo);
+  if (!safety.ok) return safety;
   // A GUI already reports completion and offers the commit diff separately. Native
   // commit's printable summary reads/counts the contents of every changed blob and
   // detects renames again; 15k Unity assets can spend longer here than writing the
@@ -3022,6 +3021,10 @@ async function pull(repo, opts = {}) {
           'the stash - resolve the conflict, or run: git stash pop' };
       }
     }
+    if (res.ok) {
+      const safety = await conflictChecks.inspect(repo);
+      return { ...res, contentConflicts: safety.files, conflictScanFailed: !safety.ok };
+    }
     return res;
   } catch (e) {
     // Never leave the user's work parked in a stash they do not know about.
@@ -3127,6 +3130,8 @@ function mergeRequestCreateUrl(remoteUrl, sourceBranch, targetBranch, title = ''
 async function push(repo, opts = {}) {
   const sourceRef = opts.branch ? 'refs/heads/'+opts.branch : 'HEAD';
   const source = await out(repo, ['rev-parse','--verify',sourceRef]);
+  const safety = await conflictChecks.checkRevision(repo, source);
+  if (!safety.ok) return safety;
   const destination = opts.mergeRequest ? opts.branch : opts.remoteBranch || opts.branch;
   const remote = opts.remote || 'origin';
   const urls = (await out(repo, ['remote','get-url','--push','--all',remote])).split('\n').filter(Boolean);
@@ -4133,6 +4138,8 @@ module.exports = {
   INDEX_LOCK_STALE_MS,
   isIndexLockContention,
   commit,
+  conflictMarkers: conflictChecks.inspect,
+  checkConflictRevision: conflictChecks.checkRevision,
   fetch,
   pull,
   push,

@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.6
+
+<!-- short
+- Conflict markers stay visible even after a clean Pull; Commit/Push check their contents.
+- Safer Discard/Undo with recoverable file handling and content-based checks.
+- Unreadable hidden-file policy stops Stage/Discard instead of silently exposing paths.
+-->
+<!-- short-ru
+- Маркеры конфликта видны даже после чистого Pull; Commit/Push проверяют содержимое.
+- Безопаснее Discard/Undo: восстановимые операции и проверка байтов.
+- Ошибка списка скрытых файлов останавливает Stage/Discard, а не снимает защиту.
+-->
+<!-- ru
+- **Маркеры конфликта не исчезают вместе со статусом Git.** В «Локальных изменениях» есть отдельное предупреждение для маркеров, уже попавших в скачанный коммит, даже когда локальных изменений нет. Из предупреждения открывается полное содержимое файла. Pull сообщает о проблемных файлах, не выбирает сторону и не удаляет строки автоматически. Неизменяемые версии проверяются с ограниченным кешем; для следующей версии переиспользуется результат только для действительно неизменившихся путей.
+- **Проверка перед публикацией.** Commit проверяет содержимое индекса, а не более новую рабочую копию; Push проверяет отправляемую версию до загрузки LFS. При незавершённой проверке разрешение не выдаётся. Локальный pre-commit хук также останавливает коммит с остаточными маркерами в других Git-клиентах, в том числе офлайн. Автоматически обновляется только точная ранее выпущенная версия хука; пользовательские изменения и чужие хуки сохраняются.
+- **Безопаснее Discard и Undo.** Проверка изменений учитывает байты файла, а не только размер и время. Обработка удаления сохраняет вытесненное содержимое для восстановления, в том числе неожиданно появившуюся новую версию. Небезопасные или неполные проверки завершаются отказом с сохранением данных для восстановления. Обычные копии ограничены сроком 24 часа и 20 операциями; незавершённое восстановление не очищается автоматически. Каталоги целиком не удаляются: выбираются отдельные файлы.
+- **Скрытые файлы не становятся открытыми при ошибке.** Повреждённый, слишком большой или недоступный локальный список больше не превращается в пустой. Stage, частичный Stage и Discard останавливаются с понятным сообщением; список и правила исключения не сбрасываются. После восстановления корректных метаданных работа продолжается без перезапуска. Это локальная защита интерфейса, не замена серверным правам доступа.
+-->
+
+- **Conflict markers outlive Git status.** Local changes shows a separate warning for residual markers already stored in a pulled commit, including a clean checkout. A warning opens the complete file. Pull reports affected paths without choosing a side or deleting lines. Immutable revisions use a bounded cache; later revisions reuse results only for paths proved unchanged.
+- **Checks before publication.** Commit checks the actual index rather than a newer working file; Push checks the source revision before LFS upload. Incomplete checks never authorize publication. The local pre-commit hook also stops residual markers in other Git clients, including offline. Automatic refresh accepts only an exact previously shipped hook; customized and foreign hooks are preserved.
+- **Safer Discard and Undo.** Change detection includes file bytes, not just size and timestamp. Destructive handling preserves displaced content for recovery, including unexpectedly created new versions. Unsafe or incomplete verification refuses the operation while retaining recovery data. Ordinary copies are bounded to 24 hours and 20 operations; unfinished recovery is not automatically expired. Whole-directory deletion is refused: select individual files.
+- **Hidden files stay protected on errors.** A damaged, oversized or unreadable local list no longer becomes an empty policy. Stage, partial Stage and Discard stop with an explicit message; metadata and exclusion rules are not reset. Restoring valid metadata restores normal operation without a restart. This is local UI protection, not server access control.
+
 ## 0.41.5
 
 <!-- short

@@ -196,7 +196,7 @@ async function invoke(channel, payload) {
       throw error;
     }
     const modelFailure = r && /^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(r.errorCode || '');
-    const message = localReadTimeout ? t('coord.localReadTimeout') : modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
+    const message = r?.errorCode === 'HIDDEN_METADATA_UNAVAILABLE' ? t('hidden.metadataUnavailable') : localReadTimeout ? t('coord.localReadTimeout') : modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
     // A read cancelled by the repository write barrier carries no user-actionable failure.
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
@@ -235,6 +235,13 @@ function isIndexLockError(data) {
 
 /** A short, translated recovery path instead of Git's multi-line fatal paragraph. */
 function gitFailureNotice(data) {
+  if (data && data.errorCode === 'HIDDEN_METADATA_UNAVAILABLE') {
+    return { key: 'hidden.metadataUnavailable', params: null, text: t('hidden.metadataUnavailable') };
+  }
+  if (data && ['CONFLICT_MARKERS_PRESENT', 'CONFLICT_CHECK_FAILED'].includes(data.errorCode)) {
+    const key = data.errorCode === 'CONFLICT_MARKERS_PRESENT' ? 'markers.blocked' : 'markers.failed';
+    return { key, params: null, text: t(key) };
+  }
   if (data && data.errorCode === 'COORDINATION_UNAVAILABLE') {
     return { key: 'git.coordinationUnavailable', params: null, text: t('git.coordinationUnavailable') };
   }
@@ -4474,9 +4481,32 @@ function reconcileChangeRows(list, rows) {
   }
 }
 
+function paintMarkerWarning(status) {
+  const box = $('marker-warning');
+  if (!box) return;
+  const files = status.markerConflicts || [];
+  const count = files.length + (status.hiddenMarkerCount || 0);
+  box.classList.toggle('hidden', !count && !status.markerScanFailed);
+  box.replaceChildren();
+  if (!count && !status.markerScanFailed) return;
+  const title = document.createElement('strong');
+  title.textContent = t(status.markerScanFailed ? 'markers.failed' : 'markers.title', { n: count });
+  const note = document.createElement('p'); note.textContent = t('markers.explain');
+  box.append(title, note);
+  const list = document.createElement('div'); list.className = 'marker-warning-files';
+  for (const row of files.slice(0, 50)) {
+    const button = document.createElement('button'); button.type = 'button';
+    button.textContent = row.path + ':' + row.line;
+    button.onclick = async () => { diffFullMode = true; await selectFile(row.path, false); };
+    list.appendChild(button);
+  }
+  box.appendChild(list);
+}
+
 function renderChanges() {
   if (!state.overview) return;
   const { status } = state.overview;
+  paintMarkerWarning(status);
   const stagedList = $('list-staged');
   const unstaged = $('list-unstaged');
   const scrollPositions = [stagedList, unstaged].map(list => ({
@@ -4571,7 +4601,7 @@ function renderChanges() {
 function fileStillListed(file) {
   const st = (state.overview && state.overview.status) || {};
   const has = (arr) => (arr || []).some((f) => (typeof f === 'string' ? f : f.path) === file);
-  return has(st.staged) || has(st.unstaged) || has(st.untracked) || has(st.conflicted);
+  return has(st.staged) || has(st.unstaged) || has(st.untracked) || has(st.conflicted) || has(st.markerConflicts || []);
 }
 
 /** Forget the selected file and empty the pane it was drawn in. */
@@ -4623,10 +4653,16 @@ function withMetaSiblings(files) {
 }
 
 /** Restore the snapshot produced by git:discard while its short-lived token is valid. */
-async function undoDiscard(repo, undoToken) {
+async function undoDiscard(repo, undoToken, force = false) {
   try {
-    const res = await invoke('git:undoDiscard', { repo, undoToken });
+    const res = await invoke('git:undoDiscard', { repo, undoToken, ...(force ? { force: true } : {}) });
     if (res && res.ok === false) {
+      if (res.conflict && !res.unreadable && !force) {
+        if (await confirmDialog(t('discard.undoConflictConfirm'), { danger: true, ok: t('discard.undo') })) {
+          return undoDiscard(repo, undoToken, true);
+        }
+        return; // Cancellation never turns into a forced write.
+      }
       toast(res.error || t('discard.undoFailed'), 'err');
       return;
     }
@@ -10137,7 +10173,10 @@ async function runPullRequest(payload) {
     }
     // A stash that would not reapply is the one outcome the user MUST notice: the pull
     // worked, so a plain "Pulled" would hide the fact that their edits are parked.
-    if (r && r.stashConflict) {
+    if (r && (r.contentConflicts?.length || r.conflictScanFailed)) {
+      const key = r.conflictScanFailed ? 'markers.failed' : 'markers.pulled';
+      toast(t(key), 'warn', null, { critical: true, messageKey: key });
+    } else if (r && r.stashConflict) {
       toast(t('pull.stashedConflict'), 'warn', null, { durationMs: r.durationMs, messageKey: 'pull.stashedConflict' });
       termWrite(r.out || 'git stash pop conflicted', 'err');
     } else {

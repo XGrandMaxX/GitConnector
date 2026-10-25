@@ -6,7 +6,9 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { execFileSync } = require('child_process');
-const safe = require('../src/main/discard-undo');
+const safetyMain = process.env.GC_TEST_SAFETY_MAIN_DIR || path.resolve(__dirname, '../src/main');
+const safe = require(path.join(safetyMain, 'discard-undo'));
+require.cache[require.resolve('../src/main/discard-undo')] = { exports: safe };
 const git = require('../src/main/git-service');
 
 const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-discard-undo-'));

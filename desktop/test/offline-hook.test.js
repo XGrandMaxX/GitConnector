@@ -23,7 +23,13 @@ function git(args, input, overrides) {
   git(['init', '-q', '-b', 'main']); git(['config', 'user.name', 'Offline hook fixture']); git(['config', 'user.email', 'offline@example.invalid']);
   fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n'); git(['add','file.txt']); git(['commit','-qm','initial']);
   const body = fs.readFileSync(path.resolve(__dirname, '../../scripts/hooks/pre-commit'), 'utf8').replace(/\r\n/g, '\n');
-  const previous = body.replace('git diff --cached --no-renames --name-status', 'git diff --cached --name-status')
+  const beforeIntegrity = body.replace('# Also reject residual conflict markers in the actual index before any opt-outs.\n', '')
+    .replace('#   * After the content-integrity check, coordination FAILS OPEN. No registry or\n#     network, an unreadable coordination index or a missing coordination tool - the',
+      '#   * It FAILS OPEN. No registry, no network, an unreadable index, a missing tool - the')
+    .replace(/\n# Content integrity[\s\S]*?(?=\n# The app sets an explicit mode)/, '');
+  check(require('crypto').createHash('sha256').update(beforeIntegrity).digest('hex') === '988fa434b8620f7f122b8c389492cf89cf9afedfe25224162ea0d38f1c2234b6',
+    'Historical test baseline must match the exact previously shipped hook, not a mutated new hook');
+  const previous = beforeIntegrity.replace('git diff --cached --no-renames --name-status', 'git diff --cached --name-status')
     .replace(/\n# Claim protection needs paths,[\s\S]*?# thousands of added\/deleted asset contents\. The parser also accepts explicit R\/C rows\.\n/, '');
   const legacy = previous.replace(/\n# The app sets an explicit mode[\s\S]*?\nfi\n/, '');
   const hookFile = path.join(repo, '.git/hooks/pre-commit'); fs.writeFileSync(hookFile, legacy, { mode: 0o755 });
@@ -55,6 +61,9 @@ function git(args, input, overrides) {
   local.setOffline(false);
   git(['commit','-qm','desktop offline commit'], undefined, { GITCONNECTOR_OFFLINE_MODE: '1' });
   check(git(['log','-1','--format=%s']) === 'desktop offline commit', 'Desktop commits must honor the explicit offline environment');
+  fs.writeFileSync(path.join(repo,'file.txt'),'<<<<<<< HEAD\nfirst\n=======\nsecond\n>>>>>>> stash\n');git(['add','file.txt']);
+  const markers=run(['commit','-qm','must not store markers offline'],undefined,{GITCONNECTOR_OFFLINE_MODE:'1'});
+  check(markers.status!==0&&markers.stderr.includes('conflict markers'),'Offline mode disables coordination, not local content-integrity checks');
   console.log(`OFFLINE HOOK: ${passed} passed; online guards retained; customized hooks preserved`);
 })().catch(error => { console.error(error.stack); process.exitCode = 1; }).finally(() => {
   assert(path.resolve(temporary).startsWith(path.resolve(os.tmpdir()) + path.sep));
