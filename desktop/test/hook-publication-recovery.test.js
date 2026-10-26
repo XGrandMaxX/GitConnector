@@ -1,0 +1,129 @@
+'use strict';
+
+const assert = require('assert/strict');
+const fs = require('fs'), path = require('path'), cp = require('child_process');
+const engine = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
+const { publishClaims, POST_BUDGET_MS } = require(path.join(engine, 'hook-posttooluse'));
+if (process.argv.includes('--post-child') || process.argv.includes('--pending-child')) {
+  const { GitStore } = require(path.join(engine, 'gitstore'));
+  const push = GitStore.prototype.push; let first = true;
+  GitStore.prototype.push = function (...args) {
+    if (process.argv.includes('--pending-child')) return { ok: false, reason: 'timeout' };
+    const result = push.apply(this, args);
+    if (first && result.ok) { first = false; return { ok: false, reason: 'timeout' }; }
+    return result;
+  };
+  require(path.join(engine, 'hook-posttooluse')).main();
+}
+let checks = 0;
+const check = (ok, label) => { assert(ok, label); checks++; };
+function fixture(respond, start = 0) {
+  let clock = start, offline = false;
+  const calls = [], cfg = { owner: 'DemoUser#1', hookNetTimeoutMs: 4000 };
+  const store = { hasRemote: () => true, read: () => JSON.stringify({ owner: cfg.owner, status: 'active' }),
+    push(ms, attempts, options) { calls.push({ ms, attempts, options }); return respond(calls.length, ms, n => { clock += n; }); } };
+  return { calls, store, offline: () => { offline = true; },
+    run: () => publishClaims({ cfg, store }, ['locks/demo.json'], {
+      deadline: POST_BUDGET_MS, now: () => clock, isOffline: () => offline,
+    }) };
+}
+let f = fixture((n, ms, advance) => { advance(5000); return { ok: ms >= 5000, reason: 'timeout' }; });
+check(f.run().ok && f.calls.length === 1 && f.calls[0].ms === 6000, 'healthy 5s publication survives the old 4s cutoff');
+f = fixture((n, ms, advance) => { advance(n === 1 ? ms : 1000); return n === 1 ? { ok: false, reason: 'timeout' } : { ok: true }; });
+check(f.run().ok && f.calls.length === 2 && f.calls[1].ms === 5000, 'transient timeout recovers inside one 11s budget');
+check(f.calls.every(c => c.attempts === 2 && c.options.hasRemote && c.options.claimGuards[0].owner === 'DemoUser#1'), 'both attempts retain lease recovery and ownership guards');
+f = fixture((n, ms, advance) => { advance(ms); return { ok: false, reason: 'timeout' }; });
+check(!f.run().ok && f.calls.length === 2, 'persistent failure stays unconfirmed with bounded retries');
+f = fixture(() => ({ ok: true }), 10400);
+check(!f.run().ok && !f.calls.length, 'spent local budget cannot launch a network operation');
+for (const failure of [
+  { reason: 'claim-conflict' }, { reason: 'verification' },
+  { reason: 'rejected', detail: 'HTTP Basic: Access denied; connection closed' },
+  { reason: 'rejected', detail: '403 Forbidden: connection reset' },
+  { reason: 'rejected', detail: 'protected branch: remote end hung up' },
+]) {
+  f = fixture(() => ({ ok: false, ...failure }));
+  check(!f.run().ok && f.calls.length === 1, 'no retry for ownership, invalid state, credentials or policy: ' + failure.reason);
+}
+f = fixture(n => n === 1 ? { ok: false, reason: 'rejected', detail: 'Connection reset by peer' } : { ok: true });
+check(f.run().ok && f.calls.length === 2, 'connection reset is automatically retried');
+f = fixture(() => { throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'push' }); });
+check(!f.run().ok && f.calls.length === 2, 'thrown network deadline is bounded and never reported successful');
+f = fixture(() => { throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'cat-file' }); });
+check(f.run().reason === 'verification' && f.calls.length === 1, 'local disk timeout is not treated as a transient network failure');
+f = fixture(() => { throw new Error('invalid registry'); });
+check(!f.run().ok && f.calls.length === 1, 'unexpected local failure is not retried as a network timeout');
+f = fixture(() => { f.offline(); return { ok: false, reason: 'timeout' }; });
+check(f.run().reason === 'offline' && f.calls.length === 1, 'Offline stops recovery before another network call');
+f = fixture(() => { throw new Error('unexpected network'); }); f.store.hasRemote = () => false;
+check(f.run().ok && !f.calls.length, 'local-only repository needs no publication');
+
+// Real local Git server + independent reader: an ambiguous acknowledgement does
+// not lose claims and the retry must confirm the server state, not replay an edit.
+const cache = path.resolve(__dirname, '../../.cache'); fs.mkdirSync(cache, { recursive: true });
+const temporary = fs.mkdtempSync(path.join(cache, 'publication-recovery-'));
+const git = (cwd, args) => cp.execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true,
+  timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+try {
+  const remote = path.join(temporary, 'server.git'), author = path.join(temporary, 'author'), peer = path.join(temporary, 'peer');
+  git(temporary, ['init', '--bare', '-q', '-b', 'main', remote]);
+  git(temporary, ['clone', '-q', remote, author]);
+  git(author, ['config', 'user.name', 'DemoUser']); git(author, ['config', 'user.email', 'demo@example.invalid']);
+  git(author, ['commit', '--allow-empty', '-qm', 'Demo baseline']); git(author, ['push', '-q', 'origin', 'main']);
+  git(temporary, ['clone', '-q', remote, peer]);
+  const cfg = { owner: 'DemoUser#1', remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main' };
+  const { GitStore } = require(path.join(engine, 'gitstore'));
+  require(path.join(engine, 'connector')).initRepo(author, { owner: cfg.owner });
+  git(author, ['add', '.gitignore']); git(author, ['commit', '-qm', 'Demo local coordination setup']);
+  const store = new GitStore(author, cfg); store.ensureBranch();
+  const rel = 'locks/demo.json', content = JSON.stringify({ path: 'Assets/Demo.asset', owner: cfg.owner,
+    status: 'active', mode: 'file', updatedAt: new Date().toISOString() });
+  store.write([{ path: rel, content }], 'Demo claim');
+  const originalPush = store.push.bind(store); let attempts = 0;
+  store.push = (...args) => {
+    attempts++;
+    const result = originalPush(...args);
+    check(result.ok, 'real registry publication completes');
+    return attempts === 1 ? { ok: false, reason: 'timeout' } : result;
+  };
+  const result = publishClaims({ cfg, store }, [rel], { deadline: performance.now() + POST_BUDGET_MS });
+  check(result.ok && attempts === 2, 'ambiguous successful upload is recovered without losing the local claim');
+  const reader = new GitStore(peer, cfg); reader.fetch(6000, { registryOnly: true }); reader.reconcile();
+  check(reader.read(rel) === content, 'independent peer receives the exact claim');
+  check(store.read(rel) === content, 'recovery never rewrites the local claim');
+  check(git(author, ['status', '--porcelain']) === '', 'publication does not edit working files or the index');
+  fs.mkdirSync(path.join(author, 'Assets')); fs.writeFileSync(path.join(author, 'Assets/Hook.asset'), 'Demo content\n');
+  const edited = git(author, ['status', '--porcelain']);
+  const child = cp.spawnSync(process.execPath, [__filename, '--post-child'], { cwd: author, encoding: 'utf8',
+    env: { ...process.env, GC_TEST_COORDINATION_ENGINE: engine }, windowsHide: true, timeout: 14000, maxBuffer: 16000,
+    input: JSON.stringify({ cwd: author, tool_name: 'Write', tool_input: { file_path: path.join(author, 'Assets/Hook.asset') }, tool_response: { success: true } }) });
+  check(child.status === 0 && !child.stdout.trim(), 'real PostToolUse recovers ambiguous acknowledgement without emitting a manual-sync warning');
+  reader.fetch(6000, { registryOnly: true }); reader.reconcile();
+  const locks = require(path.join(engine, 'locks'));
+  check(JSON.parse(reader.read(locks.lockStorePath('Assets/Hook.asset'))).owner === cfg.owner, 'real PostToolUse publication reaches the independent peer');
+  check(git(author, ['status', '--porcelain']) === edited, 'automatic hook recovery leaves the saved edit untouched');
+  fs.writeFileSync(path.join(author, 'Assets/Pending.asset'), 'Demo pending content\n');
+  const pending = cp.spawnSync(process.execPath, [__filename, '--pending-child'], { cwd: author, encoding: 'utf8',
+    env: { ...process.env, GC_TEST_COORDINATION_ENGINE: engine }, windowsHide: true, timeout: 14000, maxBuffer: 16000,
+    input: JSON.stringify({ cwd: author, tool_name: 'Write', tool_input: { file_path: path.join(author, 'Assets/Pending.asset') }, tool_response: { success: true } }) });
+  const context = JSON.parse(pending.stdout || '{}').hookSpecificOutput?.additionalContext || '';
+  check(pending.status === 0 && /could not confirm publication/.test(context) && /Automatic retries continue/.test(context),
+    'persistent failure remains an explicit pending warning with automatic recovery');
+  check(!/Open GitConnector and restore/.test(context) && /Do not ask the user to click/.test(context),
+    'one bounded timeout no longer asks the user to repair coordination manually');
+  reader.fetch(6000, { registryOnly: true }); reader.reconcile();
+  check(!reader.read(locks.lockStorePath('Assets/Pending.asset')), 'failed publication is never advertised as a server-confirmed claim');
+  store.push = originalPush;
+  const incumbent = JSON.stringify({ ...JSON.parse(content), owner: 'DemoPeer#2' });
+  reader.write([{ path: rel, content: incumbent }], 'Demo competing claim');
+  check(reader.push(6000).ok, 'peer publishes the competing claim');
+  store.write([{ path: rel, content: JSON.stringify({ ...JSON.parse(content), updatedAt: new Date().toISOString() }) }], 'Demo pending claim');
+  const lost = publishClaims({ cfg, store }, [rel], { deadline: performance.now() + POST_BUDGET_MS });
+  check(!lost.ok && lost.reason === 'claim-conflict', 'lease recovery reports a real competing owner instead of claiming successful protection');
+  check(JSON.parse(store.read(rel)).owner === 'DemoPeer#2', 'recovery preserves the remote incumbent');
+} finally {
+  if (path.dirname(temporary) !== cache || fs.lstatSync(temporary).isSymbolicLink()) throw new Error('Unsafe fixture cleanup');
+  try { fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); }
+  catch { console.log('Task-owned publication fixture retained for workspace maintenance.'); }
+}
+console.log('ALL PASS: hook publication recovery ' + checks + ' checks');

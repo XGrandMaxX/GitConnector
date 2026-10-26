@@ -7,14 +7,66 @@
  *   - "lite" files: store the line ranges we changed (git hunks vs base). Others only
  *     block if THEIR edit overlaps these lines. Cleared when the file returns to base.
  *   - "file" files: whole-file claim (create / refresh / take over a stale lock).
- * Local-only write; push happens on Stop/sync. Fail-open and silent.
+ * Publish immediately, with bounded automatic recovery. An unconfirmed publication
+ * retains its local claim/journal for Stop and the desktop recovery loop.
  */
 
 const H = require('./hook-common');
 const patchJournal = require('./apply-patch-journal');
-const unconfirmed = () => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
-  additionalContext: 'GitConnector could not confirm publication of these claims within the hook budget. Changes remain on this computer. ' +
-    'Open GitConnector and restore coordination; do not assume these files are protected on other machines yet.' } }));
+const POST_BUDGET_MS = 11000;
+function unconfirmed(reason = 'pending') {
+  const action = reason === 'claim-conflict'
+    ? 'A competing claim was confirmed. Defer further edits to the affected files; do not bypass coordination.'
+    : reason === 'rejected'
+      ? 'The server refused publication. Check repository write access or sign-in if this persists.'
+      : 'Automatic retries continue at the end of the turn and while GitConnector is open. ' +
+        'Do not ask the user to click Synchronize locks for a single timeout; report a persistent failure.';
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
+    additionalContext: 'GitConnector saved the edit locally but could not confirm publication of its claims after automatic recovery. ' +
+      (reason === 'claim-conflict' ? '' : 'This is not a foreign-lock denial and does not undo the edit. ') +
+      'Do not assume protection on other machines yet. ' + action } }));
+}
+
+/** One shared deadline for push, lease recovery and a transient retry, never per file. */
+function publishClaims({ cfg, store }, applied, { now = () => performance.now(), deadline = now() + POST_BUDGET_MS,
+  isOffline = () => require('./coordination-mode').isOffline() } = {}) {
+  if (isOffline()) return { ok: false, reason: 'offline' };
+  const remaining = () => Math.floor(deadline - now());
+  if (!Number.isFinite(deadline) || remaining() < 750) return { ok: false, reason: 'hook-budget' };
+  if (!store.hasRemote()) return { ok: true, localOnly: true };
+  const claimGuards = applied.filter(p => /^locks\/[^/]+\.json$/.test(p)).flatMap(p => {
+    try { const rec = JSON.parse(store.read(p)); return rec.status === 'active' && rec.owner === cfg.owner ? [{ path: p, owner: cfg.owner }] : []; }
+    catch { return []; }
+  });
+  let pushed = { ok: false, reason: 'hook-budget' };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (isOffline()) return { ok: false, reason: 'offline' };
+    const available = remaining();
+    if (available < 750) break;
+    // The historical 4s preference killed healthy 5s pushes. Give the first
+    // request up to 6s; reserve the remainder for one recovery, below the 15s host cap.
+    const timeout = Math.min(6000, available);
+    try {
+      pushed = H.util.withGitDeadline(timeout, () => store.push(timeout, 2, { claimGuards, hasRemote: true }));
+    } catch (error) {
+      if (error.code === 'GIT_DEADLINE_EXPIRED') return { ok: false, reason: 'hook-budget' };
+      if (error.code !== 'GIT_PROCESS_TIMEOUT' || !['push', 'fetch', 'ls-remote'].includes(error.command)) {
+        return { ok: false, reason: 'verification' };
+      }
+      pushed = { ok: false, reason: 'timeout' };
+    }
+    if (pushed.ok) return pushed;
+    // Store.push already handles lease races. Credentials, policy and competing
+    // ownership must never be retried as if they were a slow connection.
+    const transient = pushed.reason === 'timeout' ||
+      (['rejected', 'exhausted-retries'].includes(pushed.reason) &&
+        !require('./auth-status').needsSignIn(pushed.detail) &&
+        !/access denied|forbidden|not allowed|protected branch|pre-receive hook declined/i.test(pushed.detail || '') &&
+        /connection (?:reset|closed)|remote end hung up|TLS connection was non-properly terminated|timed? out|timeout/i.test(pushed.detail || ''));
+    if (!transient) break;
+  }
+  return pushed;
+}
 
 function main() {
   const started = performance.now();
@@ -53,16 +105,10 @@ function main() {
   let publicationConfirmed = true;
   // Publish immediately after a real edit, not only when a long AI turn stops.
   // A failure keeps the local record for the desktop's bounded recovery loop.
-  if (result.applied?.length && !require('./coordination-mode').isOffline() && store.hasRemote()) {
-    const claimGuards = result.applied.filter(p => /^locks\/[^/]+\.json$/.test(p)).flatMap(p => {
-      try { const rec = JSON.parse(store.read(p)); return rec.status === 'active' && rec.owner === cfg.owner ? [{ path: p, owner: cfg.owner }] : []; }
-      catch { return []; }
-    });
-    const remaining = Math.max(0, 11000 - (performance.now() - started));
-    const timeout = Math.min(cfg.hookNetTimeoutMs || 4000, Math.floor(remaining));
-    const pushed = timeout >= 750 ? store.push(timeout, 2, { claimGuards }) : { ok: false, reason: 'hook-budget' };
+  if (result.applied?.length) {
+    const pushed = publishClaims(ctx, result.applied, { deadline: started + POST_BUDGET_MS });
     publicationConfirmed = pushed.ok === true;
-    if (!pushed.ok) unconfirmed();
+    if (!pushed.ok && pushed.reason !== 'offline') unconfirmed(pushed.reason);
   }
   if (journalEntry && publicationConfirmed && !result.error && !result.skipped.length) patchJournal.remove(root, input);
   process.exit(0);
@@ -262,4 +308,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { main, writeBatch, commitTargets, captureTargetOids, recoverJournals };
+module.exports = { main, writeBatch, commitTargets, captureTargetOids, recoverJournals, publishClaims, POST_BUDGET_MS };

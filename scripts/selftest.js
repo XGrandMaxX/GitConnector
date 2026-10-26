@@ -168,7 +168,8 @@ function main() {
   check('A sync frees util after merge', /freed: .*src\/util\.js/.test(mergeSync), mergeSync.replace(/\n/g, ' '));
   connector(B, ['sync']);
   const afterMerge = checkJson(B, ['src/util.js']);
-  check('B sees util FREE after merge', afterMerge.files[0].state === 'free', afterMerge.files[0].state);
+  check('B must receive the merged util before editing it',
+    afterMerge.files[0].state === 'busy' && afterMerge.files[0].requiresPull === true, afterMerge.files[0].state);
 
   // ---- the integration branch is what decides "free" ---------------------
   // Reported from the field: two people holding 35 and 5 claims on files nobody had
@@ -614,7 +615,8 @@ function main() {
   const nf = checkJson(B, ['src/newfeature.js']).files[0];
   check('untracked new file shows BUSY on other machine', nf.state === 'busy', nf.state);
 
-  // A commits + merges the new file to main; it must then auto-free.
+  // Publishing retires the active claim, but a peer that has not received the
+  // new file must still Pull before editing it (delivery receipt protection).
   git(A, ['add', 'src/newfeature.js']);
   git(A, ['commit', '-q', '-m', 'add newfeature']);
   git(A, ['checkout', '-q', 'main']);
@@ -624,7 +626,8 @@ function main() {
   connector(A, ['sync']);
   connector(B, ['sync']);
   const nf2 = checkJson(B, ['src/newfeature.js']).files[0];
-  check('new file FREE after it is merged', nf2.state === 'free', nf2.state);
+  check('published new file stays protected until the peer receives it',
+    nf2.state === 'busy' && nf2.requiresPull === true, nf2.state);
 
   // Deletion: A deletes a tracked file and claims it -> busy; restore -> free.
   connector(A, ['claim', 'README.md', '--note', 'removing']);

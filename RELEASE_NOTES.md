@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.7
+
+<!-- short
+- AI hooks retry transient lock uploads within one bounded deadline.
+- Recovered uploads no longer ask for manual synchronization.
+- Access refusals and competing owners remain explicit.
+-->
+<!-- short-ru
+- AI-хук автоматически повторяет отправку замков при временном сбое.
+- После успешного восстановления не требуется ручная синхронизация.
+- Отказы доступа и чужие замки обрабатываются отдельно.
+-->
+<!-- ru
+- ⚡ **Восстановление отправки замков.** После AI-правки первая отправка получает до шести секунд вместо прежнего отсечения через четыре. При временном сетевом сбое выполняется одна повторная попытка в остатке общего бюджета 11 секунд. Быстрый ответ завершает проверку сразу; повтор выполняется для всей пачки, а не отдельно для каждого файла.
+- **Понятное состояние без лишних ручных действий.** Успешное восстановление не выдаёт предупреждение. Если публикация остаётся неподтверждённой, локальные правки и записи замков сохраняются для повторной отправки при завершении хода и фоновой синхронизации активного проекта. Одиночный тайм-аут больше не требует от пользователя вручную восстанавливать координацию.
+- **Подтверждение без подмены результата.** Отказ в доступе, некорректная локальная проверка и конфликт владельцев не считаются успешной отправкой. При гонке сохраняется уже опубликованный чужой замок; режим офлайн останавливает дальнейшие сетевые попытки. Проверки сборки включают отдельный Git-сервер, второго клиента, потерянное подтверждение успешной отправки и постоянный сбой.
+-->
+
+- ⚡ **Lock upload recovery.** After an AI edit, the first upload gets up to six seconds instead of the former four-second cutoff. A transient transport failure gets one retry within the remaining shared 11-second budget. Fast responses complete immediately; recovery covers the whole batch rather than each file separately.
+- **Clear status without unnecessary manual action.** Successful recovery emits no warning. Unconfirmed publication retains local edits and claim records for the end-of-turn retry and active-project background synchronization. A single timeout no longer tells the user to repair coordination manually.
+- **Confirmation without false success.** Access refusals, invalid local verification and competing ownership never count as successful publication. A racing upload preserves the remote incumbent; Offline mode stops further network attempts. Build checks cover an independent Git server and reader, a lost successful-upload acknowledgement, and persistent failure.
+
 ## 0.41.6
 
 <!-- short
