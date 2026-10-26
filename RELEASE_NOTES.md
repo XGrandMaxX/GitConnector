@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.8
+
+<!-- short
+- Saved GitLab sign-in gets a quiet recovery attempt before a browser prompt.
+- Project metadata updates no longer discard rotated account tokens.
+- Renewed access is confirmed through live coordination.
+-->
+<!-- short-ru
+- Сохранённый вход в GitLab восстанавливается до предложения войти через браузер.
+- Обновление данных проекта больше не приводит к потере продлённого токена.
+- После восстановления проверяется настоящая синхронизация.
+-->
+<!-- ru
+- **Меньше повторных входов.** Перед предложением войти через браузер выполняется ограниченная тихая попытка восстановления через менеджер учётных данных Git. Продление получает до 30 секунд и не открывает браузер или окно ввода пароля. Если восстановление удалось, окно входа не показывается; отозванный или невосстанавливаемый вход по-прежнему требует подтверждения пользователя.
+- **Продлённый токен сохраняется.** Обновление данных другого проекта, прав или другого провайдера больше не отбрасывает новый токен после обновления на сервере. Новые метаданные также сохраняются. Отключение аккаунта, смена его ключей и офлайн по-прежнему отменяют устаревший результат.
+- **Одна попытка вместо конкурирующих запросов.** Повторные сообщения об ошибке объединяются. Во время тихого продления фоновые запросы не запускают дополнительные короткоживущие менеджеры учётных данных. Неудачные попытки имеют ограниченную паузу; временная ошибка связи не считается истечением входа.
+- **Подтверждение доступа и защита секретов.** Восстановление считается успешным только после настоящей синхронизации. Срок действия и ключ продления от Git-помощника сохраняются без подмены адреса репозитория. Пароли и токены не возвращаются интерфейсу и не попадают в настройки или журнал. Проверки установленной сборки включают медленное тихое продление и сохранение обновлённых токенов.
+-->
+
+- **Fewer repeated sign-ins.** Before offering browser sign-in, a bounded quiet recovery uses Git's credential manager. Renewal gets up to 30 seconds without opening a browser or password window. Successful recovery suppresses the sign-in dialog; revoked or unrecoverable credentials still require user confirmation.
+- **Keep renewed tokens.** Updates to another project's metadata, roles or another provider no longer discard a replacement token after server-side rotation. New metadata is retained too. Disconnecting, replacing credentials and Offline mode still invalidate stale results.
+- **One recovery instead of competing requests.** Repeated errors coalesce. Background requests do not start additional short-lived credential managers during quiet renewal. Failed attempts have a bounded cooldown; a transient connection failure is not treated as expired sign-in.
+- **Verified access and secret handling.** Recovery succeeds only after live coordination. Credential-helper expiry and refresh information is preserved without accepting a different repository destination. Passwords and tokens stay out of renderer responses, settings and logs. Packaged-build checks cover slow quiet renewal and retention of refreshed tokens.
+
 ## 0.41.7
 
 <!-- short

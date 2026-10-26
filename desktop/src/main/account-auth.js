@@ -94,10 +94,16 @@ function createTokens({ vault, offline, post = request, now = Date.now }) {
     const job = (async () => {
       const result = await post(provider, PROVIDERS[provider].token, { client_id: before.oauth.clientId,
         grant_type: 'refresh_token', refresh_token: before.oauth.refreshToken }, null, controller.signal);
-      if (result.error) fail('EXPIRED');
+      if (result.error) fail(['invalid_grant', 'invalid_token'].includes(result.error) ? 'EXPIRED' : 'NETWORK');
       const record = tokenRecord(result, before.oauth.clientId, now);
-      if (offline() || version !== epoch || JSON.stringify(get(provider)) !== JSON.stringify(before)) fail('CHANGED');
-      set(provider, record); return record.token;
+      const current = get(provider);
+      // Links/permissions for another project can change during a refresh. They
+      // must not discard the replacement token after the server rotated the old
+      // refresh token. Only an actual change of credentials invalidates this job.
+      if (offline() || version !== epoch || current?.token !== before.token ||
+          !!current?.credentialSource !== !!before.credentialSource ||
+          JSON.stringify(current?.oauth) !== JSON.stringify(before.oauth)) fail('CHANGED');
+      set(provider, { ...current, ...record }); return record.token;
     })().finally(() => { refreshing.delete(provider); controllers.delete(controller); });
     refreshing.set(provider, job); return job;
   }

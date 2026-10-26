@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { createAuthentication, gitLabUrl, needsSignIn } = require('../src/main/git-auth');
+const { createAuthentication, createRecoveryNotices, gitLabUrl, needsSignIn } = require(process.env.GC_TEST_GIT_AUTH_MODULE || '../src/main/git-auth');
 const prompt = require('../src/renderer/auth-prompt');
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
 let checks = 0;
@@ -60,6 +60,39 @@ async function backend() {
   while (!release) await new Promise(resolve => setImmediate(resolve));
   f.manager.cancel('repo'); release({ ok: true, stdout: 'username=demo\npassword=' + secret });
   check((await first).errorCode === 'AUTH_CANCELLED' && !f.calls.some(c => c.sync || c.args?.includes('approve')), 'cancel stops late follow-up work');
+  f = fixture(); check((await f.manager.recover('repo')).ok && f.verified() === 1, 'quiet recovery requires successful live coordination');
+  const quiet = f.calls.find(c => c.args?.includes('fill'));
+  check(quiet.opts.timeoutMs === 30000 && quiet.opts.env.GCM_INTERACTIVE === 'never' && quiet.opts.env.GCM_GUI_PROMPT === 'false' &&
+    quiet.args.includes('credential.interactive=false'), 'refresh has its own bounded budget and cannot display a login dialog');
+  f = fixture({ fill: () => ({ ok: false, stderr: 'Cannot prompt because terminal prompts have been disabled' }) });
+  check(!(await f.manager.recover('repo')).ok && !(await f.manager.recover('repo')).ok && f.calls.filter(c => c.args?.includes('fill')).length === 1,
+    'repeated failed polls share a bounded recovery cooldown');
+  f = fixture({ fill: () => ({ ok: false, timedOut: true }) });
+  check((await f.manager.recover('repo')).errorCode === 'AUTH_TIMEOUT', 'slow silent renewal does not become a completed login');
+  f = fixture({ fill: () => ({ ok: false, stderr: 'OAuth token refresh failed: Connection reset. Cannot prompt because terminal prompts have been disabled.' }) });
+  check((await f.manager.recover('repo')).errorCode === 'AUTH_TIMEOUT', 'temporary GCM refresh failure is not an expired-login verdict');
+  f = fixture({ fill: () => ({ ok: true, stdout: 'username=demo\npassword=' + secret + '\noauth_refresh_token=synthetic-refresh\npassword_expiry_utc=2000000000\nhost=evil.invalid\n' }) });
+  check((await f.manager.start('repo')).ok, 'OAuth metadata can be saved');
+  const metadata = f.calls.find(c => c.args?.includes('approve')).opts.input;
+  check(metadata.includes('oauth_refresh_token=synthetic-refresh\n') && metadata.includes('password_expiry_utc=2000000000\n') &&
+    !metadata.includes('evil.invalid'), 'approval preserves refresh/expiry but never helper-supplied destination');
+  let show = 0, retries = 0, restores = 0, finish;
+  const authFailure = { access: { detail: 'Authentication failed' } };
+  const notice = createRecoveryNotices({ isOffline: () => false, show: () => show++, retry: () => retries++,
+    recover: () => { restores++; return new Promise(resolve => { finish = resolve; }); } });
+  const job = notice('repo', authFailure); notice('repo', authFailure); await Promise.resolve();
+  check(restores === 1 && show === 0 && notice.pending(), 'a burst of auth errors waits for one recovery before showing any modal');
+  finish({ ok: true }); await job; check(show === 0 && retries === 0 && !notice.pending(), 'successful silent renewal suppresses the browser-login notice and releases the poll gate');
+  for (const code of ['AUTH_BUSY', 'AUTH_TIMEOUT', 'AUTH_SYNC_UNVERIFIED', 'AUTH_CANCELLED', 'AUTH_CHANGED']) {
+    const gate = createRecoveryNotices({ isOffline: () => false, recover: async () => ({ ok: false, errorCode: code }),
+      show: () => show++, retry: () => retries++ });
+    await gate('repo', authFailure);
+  }
+  check(show === 0 && retries === 5, 'busy/offline-transition/network-verification failures retry without demanding browser login');
+  const failed = createRecoveryNotices({ isOffline: () => false, recover: async () => ({ ok: false, errorCode: 'AUTH_NOT_COMPLETED' }),
+    show: () => show++, retry: () => retries++ });
+  await failed('repo', authFailure); check(show === 1, 'unrecoverable saved credentials still produce an honest sign-in notice');
+  failed('repo', { pushed: { detail: '403 Forbidden' } }); check(show === 2, 'permissions refusal keeps its own notice and is never treated as credential renewal');
 }
 function dom() {
   const elements = new Map(); let active = null; const listeners = new Set();
@@ -106,7 +139,7 @@ async function credentialProtocol() {
 process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
  const command=process.argv.at(-1);
  if(command==='get'&&fs.existsSync(path.join(__dirname,'wait.flag'))){fs.writeFileSync(path.join(__dirname,'waiting.json'),JSON.stringify({pid:process.pid}));setTimeout(()=>{},15000);return;}
- if(command==='get'&&(process.env.GCM_INTERACTIVE==='true'||fs.existsSync(stored)))process.stdout.write('username=demo\\npassword=fixture-password-value\\n');
+ if(command==='get'&&(process.env.GCM_INTERACTIVE==='true'||fs.existsSync(stored))){const emit=()=>process.stdout.write('username=demo\\npassword=fixture-password-value\\noauth_refresh_token=synthetic-refresh\\npassword_expiry_utc=2000000000\\n');if(fs.existsSync(path.join(__dirname,'renew.flag')))setTimeout(emit,4500);else emit();}
  if(command==='store'){const lines=input.split('\\n');fs.writeFileSync(stored,JSON.stringify({canonicalHost:lines.includes('host=gitlab.com'),hasCredential:lines.includes('password=fixture-password-value'),noPublisher:!process.env.GITLAB_DIST_TOKEN,terminalOff:process.env.GIT_TERMINAL_PROMPT==='0'}));}
 });`);
     git(['config','credential.helper','!node "'+helper.replace(/\\/g,'/')+'"']);
@@ -123,6 +156,10 @@ process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
     check(result.ok === true && headlessVerified, 'real Git credential fill/approve works in the subsequent headless context');
     const stored = JSON.parse(fs.readFileSync(path.join(temporary, 'approval.json'), 'utf8'));
     check(stored.canonicalHost && stored.hasCredential && stored.noPublisher && stored.terminalOff, 'real helper uses canonical host, stdin and clean environment');
+    fs.writeFileSync(path.join(temporary, 'renew.flag'), 'fixture');
+    const renewed = await manager.recover(temporary);
+    check(renewed.ok === true && headlessVerified, 'real helper renews quietly beyond the old 4s network cutoff and verifies headless access');
+    fs.unlinkSync(path.join(temporary, 'renew.flag'));
     fs.writeFileSync(path.join(temporary, 'wait.flag'), 'fixture');
     const waiting = manager.start(temporary), waitingFile = path.join(temporary, 'waiting.json'), deadline = Date.now() + 5000;
     while (!fs.existsSync(waitingFile) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));

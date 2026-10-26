@@ -177,6 +177,27 @@ async function start(f) { const result = await f.manager.begin('demo-repo', f.s.
     f.s.onPost = async () => { f.s.store.token = ''; f.s.store.oauth = null; };
     await rejects(() => f.tokens.token('gitlab'), 'CHANGED'); assert.equal(f.s.store.token, '');
   });
+  await test('project metadata updates cannot discard a rotated refresh token', async () => {
+    const f = fixture(); f.s.store = { ...f.s.store, ...tokenRecord(fresh(), 'demo-public-client', () => 0) }; f.s.time = 7200000;
+    f.s.onPost = async () => { f.s.store.links.other = { projectId: 303 }; f.s.store.pending.other = { requested: true }; };
+    assert.equal(await f.tokens.token('gitlab'), fresh().access_token);
+    assert.equal(f.s.store.oauth.refreshToken, fresh().refresh_token);
+    assert.equal(f.s.store.links.other.projectId, 303); assert.equal(f.s.store.pending.other.requested, true);
+    f.s.time += 7200000; await f.tokens.token('gitlab');
+    assert.equal(f.s.calls.at(-1).values.refresh_token, fresh().refresh_token);
+  });
+  await test('other provider changes and role metadata survive refresh', async () => {
+    const f = fixture('github'); f.s.store.oauthAccounts = { github: { ...tokenRecord(fresh(), 'demo-public-client', () => 0), role: 'member' } }; f.s.time = 7200000;
+    f.s.onPost = async () => { f.s.store.token = 'synthetic-other-provider'; f.s.store.oauthAccounts.github.role = 'admin'; };
+    await f.tokens.token('github');
+    assert.equal(f.s.store.token, 'synthetic-other-provider'); assert.equal(f.s.store.oauthAccounts.github.role, 'admin');
+  });
+  await test('transient refresh error is not an expired-login verdict', async () => {
+    const f = fixture(); f.s.store = { ...f.s.store, ...tokenRecord(fresh(), 'demo-public-client', () => 0) }; f.s.time = 7200000;
+    f.s.result = { error: 'temporarily_unavailable' }; await rejects(() => f.tokens.token('gitlab'), 'NETWORK');
+    f.s.result = fresh(); assert.equal(await f.tokens.token('gitlab'), fresh().access_token);
+    f.s.time += 7200000; f.s.result = { error: 'invalid_grant' }; await rejects(() => f.tokens.token('gitlab'), 'EXPIRED');
+  });
   await test('offline roundtrip invalidates an in-flight refresh even after returning online', async () => {
     const f = fixture(); f.s.store = { ...f.s.store, ...tokenRecord(fresh(), 'demo-public-client', () => 0) }; f.s.time = 7200000;
     f.s.onPost = async () => { f.s.offline = true; f.manager.cancel(); f.s.offline = false; };

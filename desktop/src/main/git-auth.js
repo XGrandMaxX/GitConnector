@@ -13,8 +13,9 @@ function gitLabUrl(value) {
 
 // Interactive only after the explicit sign-in button. Credentials remain between
 // Git and its configured credential helper, never in IPC, settings or app logs.
-function createAuthentication({ runGit, config, sync, isOffline, onVerified = () => {} }) {
+function createAuthentication({ runGit, config, sync, isOffline, onVerified = () => {}, now = Date.now }) {
   let active = null;
+  const recovered = new Map();
   const failure = errorCode => ({ ok: false, errorCode });
   async function target(repo, signal) {
     const cfg = await config(repo);
@@ -24,7 +25,7 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
     const url = r.ok && gitLabUrl(r.stdout);
     return url ? { remote, url: url.href } : null;
   }
-  async function authenticate(repo, controller) {
+  async function authenticate(repo, controller, interactive = true) {
     const signal = controller.signal;
     const stopped = () => signal.aborted || isOffline();
     const stopResult = () => failure(isOffline() ? 'AUTH_OFFLINE' : 'AUTH_CANCELLED');
@@ -38,14 +39,17 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
       });
       if (stopped()) return stopResult();
       if (!helpers.ok || !String(helpers.stdout || '').trim()) return failure('AUTH_HELPER_UNAVAILABLE');
-      const options = { readOnly: true, interactive: true, timeoutMs: 180000, maxBuffer: 65536, signal,
-        env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'true', GCM_GUI_PROMPT: 'true', GCM_GITLAB_AUTHMODES: 'browser',
+      const options = { readOnly: true, interactive: true, timeoutMs: interactive ? 180000 : 30000, maxBuffer: 65536, signal,
+        env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: interactive ? 'true' : 'never', GCM_GUI_PROMPT: interactive ? 'true' : 'false', GCM_GITLAB_AUTHMODES: 'browser',
           GCM_TRACE: '0', GCM_TRACE_SECRETS: '0', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: '0' } };
-      const credential = await runGit(repo, ['-c', 'credential.interactive=true', '-c', 'credential.guiPrompt=true',
+      const credential = await runGit(repo, ['-c', 'credential.interactive=' + (interactive ? 'true' : 'false'), '-c', 'credential.guiPrompt=' + (interactive ? 'true' : 'false'),
         '-c', 'credential.gitLabAuthModes=browser', 'credential', 'fill'], { ...options, input: 'url=' + before.url + '\n\n' });
       if (stopped()) return stopResult();
       if (!credential.ok) {
         const missingHelper = /not a git command|cannot (?:spawn|run)[^\r\n]*credential|credential[^\r\n]*(?:not found|no such file|not recognized)/i.test(String(credential.stderr || ''));
+        if (!interactive && /OAuth token (?:refresh|info request) failed/i.test(credential.stderr || '') &&
+            /timed? out|timeout|temporarily unavailable|connection|network|name resolution|no such host/i.test(credential.stderr || '') &&
+            !/invalid_grant|revoked|unauthorized/i.test(credential.stderr || '')) return failure('AUTH_TIMEOUT');
         return failure(credential.timedOut ? 'AUTH_TIMEOUT' : missingHelper ? 'AUTH_HELPER_UNAVAILABLE' : 'AUTH_NOT_COMPLETED');
       }
       const fields = new Map();
@@ -53,8 +57,9 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
         const at = line.indexOf('=');
         if (at < 0) continue;
         const key = line.slice(0, at), value = line.slice(at + 1);
-        if (!['username', 'password'].includes(key)) continue;
+        if (!['username', 'password', 'oauth_refresh_token', 'password_expiry_utc'].includes(key)) continue;
         if (fields.has(key) || !value || value.length > 8192 || /[\x00-\x1f\x7f]/.test(value)) return failure('AUTH_NOT_COMPLETED');
+        if (key === 'password_expiry_utc' && (!/^\d{1,13}$/.test(value) || !Number.isSafeInteger(Number(value)))) return failure('AUTH_NOT_COMPLETED');
         fields.set(key, value);
       }
       if (!fields.has('username') || !fields.has('password')) return failure('AUTH_NOT_COMPLETED');
@@ -65,7 +70,8 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
       // Ignore any helper-supplied URL/host. Approval is bound to the saved remote.
       const approved = await runGit(repo, ['credential', 'approve'], { ...options, interactive: false, timeoutMs: 10000,
         env: { ...options.env, GCM_INTERACTIVE: 'never' }, input: 'protocol=https\nhost=gitlab.com\npath=' + url.pathname.slice(1) +
-          '\nusername=' + fields.get('username') + '\npassword=' + fields.get('password') + '\n\n' });
+          '\nusername=' + fields.get('username') + '\npassword=' + fields.get('password') + '\n' +
+          ['oauth_refresh_token', 'password_expiry_utc'].filter(key => fields.has(key)).map(key => key + '=' + fields.get(key) + '\n').join('') + '\n' });
       fields.clear(); credential.stdout = '';
       if (stopped()) return stopResult();
       if (!approved.ok) return failure('AUTH_NOT_COMPLETED');
@@ -82,6 +88,13 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
       return { ok: true, synchronized: true };
     } catch { return failure(stopped() ? (isOffline() ? 'AUTH_OFFLINE' : 'AUTH_CANCELLED') : 'AUTH_NOT_COMPLETED'); }
   }
+  function begin(repo, interactive) {
+    const controller = new AbortController();
+    const attempt = { repo, controller, interactive, promise: null };
+    active = attempt;
+    attempt.promise = authenticate(repo, controller, interactive).finally(() => { if (active === attempt) active = null; });
+    return attempt.promise;
+  }
   return {
     async describe(repo) {
       if (isOffline()) return { supported: false };
@@ -90,15 +103,52 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
     },
     start(repo) {
       if (isOffline()) return Promise.resolve(failure('AUTH_OFFLINE'));
-      if (active) return active.repo === repo ? active.promise : Promise.resolve(failure('AUTH_BUSY'));
-      const controller = new AbortController();
-      const attempt = { repo, controller, promise: null };
-      active = attempt;
-      attempt.promise = authenticate(repo, controller).finally(() => { if (active === attempt) active = null; });
-      return attempt.promise;
+      recovered.delete(repo);
+      if (active) {
+        if (!active.interactive) return active.promise.then(() => this.start(repo));
+        return active.repo === repo ? active.promise : Promise.resolve(failure('AUTH_BUSY'));
+      }
+      return begin(repo, true);
     },
-    cancel(repo) { if (active && (!repo || active.repo === repo)) active.controller.abort(); return { ok: true }; },
+    recover(repo) {
+      if (isOffline()) return Promise.resolve(failure('AUTH_OFFLINE'));
+      if (active) return active.repo === repo ? active.promise : Promise.resolve(failure('AUTH_BUSY'));
+      const previous = recovered.get(repo);
+      // A burst of failed polls must not spawn a helper for each poll. A cached
+      // success is never proof of current repository access: only coalesce failures.
+      if (previous && now() < previous.until) return Promise.resolve(previous.result);
+      return begin(repo, false).then(result => {
+        if (!result.ok && !['AUTH_CANCELLED', 'AUTH_OFFLINE', 'AUTH_CHANGED'].includes(result.errorCode)) {
+          recovered.delete(repo); recovered.set(repo, { result, until: now() + 30000 });
+          while (recovered.size > 48) recovered.delete(recovered.keys().next().value);
+        }
+        return result;
+      });
+    },
+    cancel(repo) { if (repo) recovered.delete(repo); else recovered.clear(); if (active && (!repo || active.repo === repo)) active.controller.abort(); return { ok: true }; },
   };
 }
 
-module.exports = { createAuthentication, gitLabUrl, needsSignIn };
+// Hold a login notice while GCM gets one quiet opportunity to renew its saved
+// OAuth session. Credential lookup is never sufficient proof: recover verifies Sync.
+function createRecoveryNotices({ recover, show, retry, isOffline }) {
+  const jobs = new Map();
+  const notify = (repo, result) => {
+    if (isOffline()) return;
+    if (!needsSignIn(result?.access?.detail || result?.pushed?.detail || '')) { show(repo, result); return; }
+    if (jobs.has(repo)) return jobs.get(repo);
+    if (jobs.size >= 48) { retry(repo); return; }
+    const job = Promise.resolve().then(() => recover(repo)).then(outcome => {
+      if (isOffline() || outcome?.ok) return;
+      if (['AUTH_BUSY', 'AUTH_TIMEOUT', 'AUTH_SYNC_UNVERIFIED', 'AUTH_CANCELLED', 'AUTH_CHANGED', 'AUTH_OFFLINE'].includes(outcome?.errorCode)) {
+        retry(repo); return;
+      }
+      show(repo, result);
+    }).catch(() => { if (!isOffline()) retry(repo); }).finally(() => jobs.delete(repo));
+    jobs.set(repo, job); return job;
+  };
+  notify.pending = () => jobs.size > 0;
+  return notify;
+}
+
+module.exports = { createAuthentication, createRecoveryNotices, gitLabUrl, needsSignIn };

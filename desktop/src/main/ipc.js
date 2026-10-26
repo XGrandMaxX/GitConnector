@@ -36,6 +36,10 @@ let shutdownReservation = null;
 let authentication = null;
 let accountAuthentication = null;
 function cancelAuthentication(repo) { accountAuthentication?.cancel(repo); return authentication?.cancel(repo); }
+function recoverAuthentication(repo) {
+  if (mutationShutdownReserved()) return Promise.resolve({ ok: false, errorCode: 'AUTH_CANCELLED' });
+  return authentication?.recover(repo) || Promise.resolve({ ok: false, errorCode: 'AUTH_HELPER_UNAVAILABLE' });
+}
 
 /**
  * Atomically stop new index/ref mutations once an installer has reached its final gate.
@@ -916,7 +920,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
 }
 
 module.exports = {
-  cancelAuthentication,
+  cancelAuthentication, recoverAuthentication,
   registerIpc, mutationsInFlight, userGitCanBypassMutationGate,
   reserveMutationShutdown, releaseMutationShutdown, mutationShutdownReserved,
 };

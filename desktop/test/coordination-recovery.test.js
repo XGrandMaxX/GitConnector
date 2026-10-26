@@ -33,9 +33,10 @@ f.recovery.dispose(); f.recovery.schedule('demo'); check(f.pending.size === 0, '
 
 const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
 const start = main.indexOf('const netHealth = new Map();'), end = main.indexOf('\n/**', main.indexOf('function noteNetResult(', start));
-const integration = fixture(); let wall = 1000, calendar = 1000;
+const integration = fixture(); let wall = 1000, calendar = 1000, renewing = false;
 const health = vm.runInNewContext(main.slice(start, end) + '\n({noteNetResult,netReady,recovery:coordinationRecovery});', {
   activeRepo: 'demo', Date: { now: () => calendar }, performance: { now: () => wall }, pollActiveRepo: () => integration.calls.push('poll'),
+  authenticationNotices: { pending: () => renewing },
   require: name => name === './coordination-recovery' ? { createRecovery: options => createRecovery({ ...options,
     setTimer: integration.options.setTimer, clearTimer: integration.options.clearTimer }) } :
     { coordinationMode: { isOffline: () => false } },
@@ -44,6 +45,10 @@ health.noteNetResult('demo', { hasRemote: true, synchronized: false });
 check(!health.netReady('demo') && integration.delays.at(-1) === 1000, 'real main-process transport failure arms early recovery');
 calendar -= 300000; wall += 1000; integration.fire();
 check(health.netReady('demo') && integration.calls.length === 1, 'a backwards system-clock jump cannot postpone the monotonic retry');
+renewing = true;
+check(!health.netReady('demo') && !health.netReady('other'), 'quiet credential renewal pauses competing background helpers across projects');
+renewing = false;
+check(health.netReady('demo'), 'normal network polling resumes after credential renewal');
 health.recovery.schedule('demo');
 health.noteNetResult('demo', { hasRemote: true, fetched: true, synchronized: true });
 check(integration.pending.size === 1, 'network success alone does not reset an unfinished local recovery');

@@ -371,6 +371,9 @@ const coordinationRecovery = require('./coordination-recovery').createRecovery({
   retry: () => { pollActiveRepo(); },
 });
 function netReady(repo) {
+  // Do not start another short-lived helper against the same saved OAuth session
+  // while its longer, quiet renewal is still in progress.
+  if (authenticationNotices.pending()) return false;
   const h = netHealth.get(repo);
   return !h || performance.now() >= h.nextAt;
 }
@@ -411,7 +414,16 @@ function noteNetResult(repo, r) {
  * seconds is one people learn to click away.
  */
 const pushRefused = createCoordinationPushTracker();
+const authenticationNotices = require('./git-auth').createRecoveryNotices({
+  recover: repo => require('./ipc').recoverAuthentication(repo),
+  show: reportPushRefused,
+  retry: repo => coordinationRecovery.schedule(repo),
+  isOffline: () => require('./engine').coordinationMode.isOffline(),
+});
 function notePushRefused(repo, r) {
+  authenticationNotices(repo, r);
+}
+function reportPushRefused(repo, r) {
   const notice = pushRefused.note(repo, r);
   if (!notice) return;
   if (win && !win.isDestroyed()) {

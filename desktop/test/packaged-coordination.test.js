@@ -23,7 +23,7 @@ async function main(){try{
  const scratch=path.resolve(desktop,'../.cache');fs.mkdirSync(scratch,{recursive:true});
  const extracted=fs.mkdtempSync(path.join(scratch,'membership-asar-'));
  try{
-  for(const file of ['gitlab-members.js','safe-quit.js','discard-undo.js','ipc-security.js','conflict-markers.js','hidden.js','atomic-file-replace.js']){
+  for(const file of ['gitlab-members.js','safe-quit.js','discard-undo.js','ipc-security.js','conflict-markers.js','hidden.js','atomic-file-replace.js','git-auth.js']){
    const bytes=await asar.extractFile(path.join(resources,'app.asar'),path.join('src','main',file));
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src/main',file)))throw Error('Packaged membership/safety module differs from staging');
    fs.writeFileSync(path.join(extracted,file),bytes);
@@ -33,10 +33,11 @@ async function main(){try{
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src',relative)))throw Error('Packaged profile module differs from staging');
    const target=path.join(extracted,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);
   }
-  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted,GC_TEST_PROFILE_ROOT:extracted,GC_TEST_ACCOUNT_ROOT:path.join(extracted,'main')};
-  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization','account-auth','conflict-markers','hidden-policy','discard-undo','offline-hook','atomic-file-replace','discard-concurrency'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:360000,encoding:'utf8',maxBuffer:32000});
+  fs.writeFileSync(path.join(extracted,'engine.js'),'module.exports={auth:require('+JSON.stringify(path.join(installed,'auth-status.js'))+')};\n');
+  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted,GC_TEST_PROFILE_ROOT:extracted,GC_TEST_ACCOUNT_ROOT:path.join(extracted,'main'),GC_TEST_GIT_AUTH_MODULE:path.join(extracted,'git-auth.js')};
+  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization','account-auth','git-auth','conflict-markers','hidden-policy','discard-undo','offline-hook','atomic-file-replace','discard-concurrency'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:360000,encoding:'utf8',maxBuffer:32000});
   console.log((proof.stdout||'').slice(-12000));
-  if(proof.status!==0||!/12\/12 passed/.test(proof.stdout)||!/conflict marker safety 22 checks/.test(proof.stdout)||!/hidden policy 45 checks/.test(proof.stdout)||!/OFFLINE HOOK: 12 passed/.test(proof.stdout)||!/atomic file replacement 12 checks/.test(proof.stdout)||!/discard concurrency 55 checks/.test(proof.stdout))throw Error('Packaged membership/profile/crash/account/content safety qualification failed');
+  if(proof.status!==0||!/13\/13 passed/.test(proof.stdout)||!/GitLab authentication 70 checks/.test(proof.stdout)||!/ACCOUNT AUTH: 38 passed, 0 failed/.test(proof.stdout)||!/conflict marker safety 22 checks/.test(proof.stdout)||!/hidden policy 45 checks/.test(proof.stdout)||!/OFFLINE HOOK: 12 passed/.test(proof.stdout)||!/atomic file replacement 12 checks/.test(proof.stdout)||!/discard concurrency 55 checks/.test(proof.stdout))throw Error('Packaged membership/profile/crash/account/content safety qualification failed');
   console.log('PACKAGED CONTENT SAFETY: committed markers, native commit guard, hidden-policy denials and discard Undo passed');
   console.log('PACKAGED MEMBERSHIP SAFETY: encrypted credentials, double confirmation, local peers and crash recovery passed');
   console.log('PACKAGED PROFILE: image bounds, authenticated roles, publication readback and cache safety passed');
