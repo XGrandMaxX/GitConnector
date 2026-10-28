@@ -547,8 +547,21 @@ async function undo(repo, token, { force = false } = {}) {
   }
 }
 
+const cleanupJobs = new Map();
 async function cleanup(repo) {
   const root = undoRoot(repo);
+  // Discard starts retention in the background. Another Discard/Undo or an explicit
+  // sweep must wait for that pass: observing its partially removed manifest is not
+  // evidence that cleanup has finished. Queue a fresh pass so new snapshots count too.
+  const key = process.platform === 'win32' ? root.toLowerCase() : root;
+  const previous = cleanupJobs.get(key) || Promise.resolve();
+  const current = previous.catch(() => {}).then(() => cleanupRoot(root));
+  cleanupJobs.set(key, current);
+  try { await current; }
+  finally { if (cleanupJobs.get(key) === current) cleanupJobs.delete(key); }
+}
+
+async function cleanupRoot(root) {
   let dirs;
   try { dirs = await fsp.readdir(root, { withFileTypes: true }); } catch { return; }
   const snapshots = [];

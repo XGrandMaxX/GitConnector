@@ -42,11 +42,13 @@ why you would restart now", not "this mentions performance".
 - **Репозиторий по ссылке.** В меню «+» доступны открытие существующей папки и клонирование по ссылке. Укажите адрес проекта GitLab, GitHub или другого совместимого сервера по HTTPS/SSH, затем выберите место в системном окне. После успешной загрузки проект добавляется и открывается отдельной вкладкой.
 - **Понятная загрузка.** Отображаются настоящие проценты получения объектов и подготовки файлов. Используется сохранённый вход Git; при необходимости менеджер учётных данных предлагает авторизацию. Загрузку можно отменить вместе с дочерними процессами Git.
 - **Защита существующих файлов.** Проект скачивается только в новую подпапку. Уже существующая папка не перезаписывается. Незавершённая загрузка не выдаётся за успешную и не добавляется как готовый проект; путь к возможным частичным данным остаётся на экране. Пароли и токены в ссылках не принимаются и не возвращаются интерфейсу.
+- **Последовательная очистка снимков Discard.** Перекрывающиеся фоновые очистки одного репозитория дожидаются друг друга. Завершение очистки больше не сообщается, пока предыдущая ещё удаляет просроченные снимки. Незавершённое восстановление по-прежнему защищено от автоматического удаления.
 -->
 
 - **Clone from a link.** The + menu offers opening an existing folder and cloning a repository. Enter a GitLab, GitHub or other compatible HTTPS/SSH project address, then choose a destination in the system dialog. A completed download is added and opened in its own tab.
 - **Visible download progress.** Real object-transfer and file-preparation percentages are shown. Saved Git credentials are used; the credential manager can request authorization when needed. Cancellation stops Git and its child processes.
 - **Protect existing files.** Downloads use a new child folder and never overwrite an existing destination. An incomplete download is not reported or registered as a completed project; the possible partial-data location stays visible. Repository URLs containing passwords or tokens are rejected, and credentials are not returned to the interface.
+- **Serialized Discard retention cleanup.** Overlapping background sweeps of one repository wait for each other. Cleanup no longer reports completion while an earlier sweep is still removing expired snapshots. Unfinished recovery remains protected from automatic deletion.
 
 ## 0.41.8
 

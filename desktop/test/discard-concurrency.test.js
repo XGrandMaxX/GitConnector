@@ -84,6 +84,21 @@ const digest=async file=>{const hash=crypto.createHash('sha256');for await(const
   check(fs.readFileSync(outside,'utf8')==='hardlink draft\n','an unexpected hardlink target outside the selection is not truncated');
  }
  {
+  const repo=fixture('overlapping-retention'),directory=path.join(repo,'.git','gitconnector','undo','a'.repeat(24));
+  fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(path.join(directory,'manifest.json'),JSON.stringify({createdAt:1}));
+  const remove=fsp.rm.bind(fsp);let enter,release,secondSettled=false;
+  const entered=new Promise(resolve=>{enter=resolve;}),blocked=new Promise(resolve=>{release=resolve;});
+  let first,second;
+  try {
+   fsp.rm=async function(target,options){if(target===directory){fs.unlinkSync(path.join(directory,'manifest.json'));enter();await blocked;}return remove(target,options);};
+   first=safe.cleanup(repo);await entered;second=safe.cleanup(repo).then(()=>{secondSettled=true;});
+   await new Promise(resolve=>setTimeout(resolve,30));
+   check(!secondSettled&&fs.existsSync(directory),'overlapping cleanup waits for the earlier partially removed snapshot');
+   release();await Promise.all([first,second]);
+   check(!fs.existsSync(directory),'a completed cleanup promise includes earlier retention removals');
+  } finally {release();await Promise.allSettled([first,second]);fsp.rm=remove;}
+ }
+ {
   const repo=fixture('retention'),file=path.join(repo,'draft.txt');fs.writeFileSync(file,'initial\n');
   const rename=fsp.rename.bind(fsp);let conflict,injected=false;
   try{fsp.rename=async function(from,to){const result=await rename(from,to);if(!injected&&from===file&&String(to).includes(path.sep+'displaced'+path.sep)){injected=true;fs.writeFileSync(file,'newer\n');}return result;};conflict=await safe.discard(repo,['draft.txt'],service.discard);}finally{fsp.rename=rename;}
