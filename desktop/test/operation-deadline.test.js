@@ -7,7 +7,23 @@ const deadline = require('../src/main/operation-deadline');
 const git = require('../src/main/git-service');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 (async () => {
-  assert.strictEqual(deadline.budget(900000), 300000);
+  assert.strictEqual(deadline.budget(900000), 900000);
+  assert.strictEqual(deadline.budget(1800000), 900000);
+  assert.strictEqual(deadline.budget(), 300000);
+  assert.strictEqual(deadline.limitFor('git:push'), 900000);
+  assert.strictEqual(deadline.limitFor('git:prepareLargePush'), 900000);
+  for(const channel of ['git:stage','git:commit','git:fetch','git:status','lock:sync','git:run'])
+    assert.strictEqual(deadline.limitFor(channel),300000,'ordinary operations retain a five-minute bound');
+  assert(await deadline.run('git:push',async()=>deadline.budget(900000)>899000),'Push has fifteen minutes across nested Git steps');
+  assert(await deadline.run('git:stage',async()=>deadline.budget(900000)<=300000),'Stage stays capped at five minutes');
+  const clock=Date.now;
+  try {
+    await deadline.run('git:push',async()=>{
+      const offset=6*60*1000;Date.now=()=>clock()+offset;
+      deadline.check();assert(deadline.budget(900000)>8*60*1000,'LFS can continue after the old five-minute cut-off');
+      assert((await git.runGit(__dirname,['--version'],{timeoutMs:900000})).ok,'real Git can run beyond the former shared deadline');
+    });
+  } finally {Date.now=clock;}
   assert.strictEqual(deadline.budget(100), 100);
   const values = await Promise.all([
     deadline.run('short', async () => { await wait(20); return deadline.budget(100000); }, 500),
@@ -78,7 +94,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       assert.throws(() => process.kill(pid, 0), `orphan process ${pid} survived the deadline`);
     }
     for (let i = 0; i < 1000; i++) await deadline.run('quick', async () => deadline.check());
-    assert.strictEqual(deadline.budget(900000), 300000);
+    assert.strictEqual(deadline.budget(900000), 900000);
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
   console.log('OPERATION DEADLINE: all pass; queue expiry, shared budget, isolation, real Git kill and 1000 clean scopes');
 })().catch(error => { console.error(error); process.exitCode = 1; });

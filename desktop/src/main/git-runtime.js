@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const release = require('./git-runtime-release.json');
+const commands = new WeakMap();
+function gitCommand(env = process.env) { return commands.get(env) || 'git'; }
 
 // Installed Windows builds own their Git version. Never edit the system installation,
 // registry, user's Git configuration or credentials. Development keeps using PATH.
@@ -43,7 +45,10 @@ function activateBundledGit({ packaged = false, platform = process.platform,
   const commandDirectory = path.join(root, 'cmd');
   env[key] = commandDirectory + path.delimiter + (env[key] || '');
   env.GIT_EXEC_PATH = path.join(root, 'ucrt64', 'libexec', 'git-core');
+  // Keep the path which passed integrity validation, rather than resolving PATH
+  // afresh for every model read. Helpers can modify their environment independently.
+  commands.set(env, path.join(commandDirectory, 'git.exe'));
   return { bundled: true, version: expected.version, commandDirectory };
 }
 
-module.exports = { activateBundledGit };
+module.exports = { activateBundledGit, gitCommand };

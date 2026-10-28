@@ -171,7 +171,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
         const work = () => fn(payload, evt);
         const data = await operationDeadline.run(channel,
           () => observed && !STOP_BETWEEN_STEPS.has(channel) ? operationDeadline.finishSafely(work) : work(),
-          operationDeadline.MAX_OPERATION_MS, {
+          operationDeadline.limitFor(channel), {
             onControl: control => operationObserver.control(observed, control),
             onStep: step => operationObserver.step(observed, step),
           });

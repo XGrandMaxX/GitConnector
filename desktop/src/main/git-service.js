@@ -11,6 +11,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { TextDecoder } = require('util');
 const { execFile, spawn } = require('child_process');
+const { gitCommand } = require('./git-runtime');
 const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security');
 
 const fsp = fs.promises;
@@ -297,7 +298,7 @@ function runGit(repo, args, {
     const progressArgs = interactive && ['fetch','push','pull'].includes(args[0]) && !args.includes('--quiet')
       ? [args[0], '--progress', ...args.slice(1)] : args;
     const child = execFile(
-      'git',
+      gitCommand(),
       ['-c', 'protocol.ext.allow=never', ...progressArgs],
       {
         cwd: repo, env, encoding:rawOutput?'buffer':'utf8',
@@ -776,7 +777,7 @@ function runGitRaw(repo, args, {
   return new Promise((resolve) => {
     let control;
     let untrack = null;
-    const child = execFile('git', ['-c', 'protocol.ext.allow=never', ...args], {
+    const child = execFile(gitCommand(), ['-c', 'protocol.ext.allow=never', ...args], {
       cwd: repo,
       env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...(envOverride || {}) }),
       encoding: 'buffer', maxBuffer, windowsHide: true,
@@ -3142,7 +3143,7 @@ async function push(repo, opts = {}) {
   if (!destination || urls.length !== 1 || expectedTags.length > 1024*1024)
     return {ok:false,code:'PUSH_UNCONFIRMED',stderr:'Cannot identify a single push destination for server verification.'};
   // Started by a click, so a credential window is help rather than a hang.
-  const r = await runGit(repo, buildPushArgs(opts), { interactive: true });
+  const r = await runGit(repo, buildPushArgs(opts), { interactive: true, timeoutMs: operationDeadline.MAX_OPERATION_MS });
   if (r.ok) {
     // Exit code 0 is not enough: verify the intended server branch/tags, not a stale
     // tracking ref or an unrelated remote. Do not publish a success toast if uncertain.
@@ -4088,7 +4089,7 @@ function isRepo(dir) {
   try {
     if (!fs.existsSync(dir)) return false;
     // cheap sync check is fine here (used only when adding repos)
-    return require('child_process').spawnSync('git', ['-c', 'protocol.ext.allow=never', 'rev-parse', '--is-inside-work-tree'], {
+    return require('child_process').spawnSync(gitCommand(), ['-c', 'protocol.ext.allow=never', 'rev-parse', '--is-inside-work-tree'], {
       cwd: dir,
       env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }),
       windowsHide: true,

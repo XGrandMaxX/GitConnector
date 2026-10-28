@@ -11,7 +11,7 @@ async function importCommit(message,files){
   const entries=files.map(([name,body])=>'M 100644 inline '+name+'\ndata '+Buffer.byteLength(body)+'\n'+body+'\n').join('');
   await git(['fast-import','--quiet'],'commit refs/heads/main\ncommitter DemoUser <demo@example.com> 1760000000 +0000\ndata '+Buffer.byteLength(message)+'\n'+message+'\nfrom '+parent+'\n'+entries+'\n');
 }
-const runner=async(cwd,args,opts)=>{calls.push(args);if(args[0]==='rev-list')inputs.push(opts.input);if(args.includes('lfs')){if(args.includes('push'))uploads.push({args,input:opts.input});return{ok:true,stdout:'',stderr:''};}return run(cwd,args,opts);};
+const runner=async(cwd,args,opts)=>{calls.push(args);if(args[0]==='rev-list')inputs.push(opts.input);if(args.includes('lfs')){if(args.includes('push'))uploads.push({args,input:opts.input,timeoutMs:opts.timeoutMs});return{ok:true,stdout:'',stderr:''};}return run(cwd,args,opts);};
 const opts={remote:'origin',branch:'main',remoteBranch:'main'};
 (async()=>{try{
   const body='version https://git-lfs.github.com/spec/v1\noid sha256:'+ 'a'.repeat(64)+'\nsize 12345\n';
@@ -45,6 +45,7 @@ const opts={remote:'origin',branch:'main',remoteBranch:'main'};
   fs.writeFileSync(path.join(repo,'asset.bin'),pointer);await git(['add','.']);await git(['commit','-m','LFS pointer']);
   calls=[];check((await service.upload(repo,opts)).ok&&calls.some(args=>args.includes('lfs')&&args.includes('push')),'real pointer headers retain LFS upload');
   check(uploads.at(-1).args.includes('--object-id')&&!uploads.at(-1).args.includes('--all')&&uploads.at(-1).input==='a'.repeat(64)+'\n','native LFS uploads only the inspected immutable payload IDs');
+  check(uploads.at(-1).timeoutMs===900000,'LFS upload gets fifteen minutes rather than a nested five-minute timeout');
   await git(['rm','asset.bin']);await git(['commit','-m','Delete tip pointer']);
   calls=[];check((await service.upload(repo,opts)).ok&&calls.some(args=>args.includes('lfs')&&args.includes('push')),'historical deleted pointers still upload');
   await git(['branch','plain','HEAD~2']);
@@ -71,5 +72,12 @@ const opts={remote:'origin',branch:'main',remoteBranch:'main'};
   calls=[];const tagResult=await cold.upload(repo,{...opts,tags:true});await git(['tag','new-demo-tag']);
   const wrongTags=await gitService.push(repo,{...opts,tags:true,lfsProof:tagResult.pushProof});
   check(wrongTags.code==='LFS_PLAN_CHANGED','changed tags refuse Push until LFS is rechecked');
+  const warm=createLargeFiles({runGit:runner}),warmOpts={...opts,remote:'other'};
+  check((await warm.inspect(repo,warmOpts,{})).ok,'large-file preview builds a reusable immutable inventory');
+  calls=[];check((await warm.upload(repo,warmOpts)).ok,'upload reuses a successful preview');
+  check(!calls.some(args=>args[0]==='rev-list'),'preview followed by upload performs no duplicate history walk');
+  check(!calls.some(args=>args[0]==='cat-file'&&args[1].startsWith('--batch-check')),'empty server needs no repeated object-size pass after preview');
+  await importCommit('Next preview source',[['next.txt','Next source\n']]);calls=[];
+  check((await warm.upload(repo,warmOpts)).ok&&calls.some(args=>args[0]==='rev-list'),'changed source cannot reuse the previous preview inventory');
   console.log(`ALL PASS: LFS fast path ${count} checks`);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}})().catch(error=>{console.error('FAIL: '+error.message);process.exitCode=1;});

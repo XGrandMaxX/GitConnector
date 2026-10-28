@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.10
+
+<!-- short
+- Push and large-file preparation now have a shared 15-minute budget.
+- Reuse verified object metadata instead of scanning outgoing history twice.
+- Installed Git reads and cloning use the verified executable directly.
+-->
+<!-- short-ru
+- Для Push и подготовки крупных файлов лимит увеличен до 15 минут.
+- Исходящая история больше не проверяется повторно без необходимости.
+- Встроенный Git запускается напрямую, независимо от изменений PATH.
+-->
+<!-- ru
+- **Больше времени для больших Push.** Общий предел Push и подготовки крупных файлов увеличен с 5 до 15 минут. Тайм-аут вложенной отправки LFS и миграции также увеличен, поэтому операция не обрывается прежним внутренним пределом. Обычные локальные операции сохраняют прежние ограничения. Таймер, настоящий прогресс и безопасная остановка продолжают работать.
+- **Меньше повторной подготовки.** Между предварительной проверкой размеров и отправкой LFS повторно используется ограниченный набор метаданных тех же коммитов. Перед использованием снова проверяются адрес и опубликованные ссылки сервера. Изменение исходного коммита, тегов или сервера требует новой проверки. Содержимое больших файлов для этой оптимизации не загружается в память; собственная передача и проверки Git LFS сохраняются.
+- **Прямой запуск встроенного Git.** После проверки целостности Windows-сборка использует полный путь к встроенному Git для чтения репозитория и клонирования. Изменения PATH больше не переключают эти операции на отсутствующую или другую копию Git. Отсутствующий или повреждённый runtime по-прежнему требует восстановления установки.
+-->
+
+- **More time for large pushes.** Push and large-file preparation now have a shared 15-minute limit instead of five minutes. Nested LFS upload and migration timeouts are extended too. Ordinary local operations retain their previous bounds. Elapsed time, real progress and safe stopping remain available.
+- **Less repeated preparation.** A bounded object inventory is reused between size inspection and LFS upload for the same commits. The server destination and advertised refs are revalidated first. A changed source, tags or server requires a new inspection. Large asset contents are not buffered for this optimisation; native Git LFS transfer and checks remain active.
+- **Launch the bundled Git directly.** After integrity verification, Windows builds use the bundled executable's full path for repository reads and cloning. Later PATH changes cannot select a missing or different Git for these operations. A missing or damaged runtime still requires repairing the installation.
+
 ## 0.41.9
 
 <!-- short

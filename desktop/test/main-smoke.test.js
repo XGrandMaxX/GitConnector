@@ -167,6 +167,14 @@ Module._load = originalLoad;
     'sandboxed real preload must expose the API without Node access');
   const added = await invoke('repos:add', { path: repo, name: 'Main smoke fixture' });
   check(added.ok && added.data.ok, 'real repo registration failed');
+  if(process.env.GC_MAIN_SMOKE_PACKAGE&&process.platform==='win32'){
+    const keys=Object.keys(process.env).filter(key=>/^path$/i.test(key)),saved=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+    try {
+      for(const key of keys)delete process.env[key];process.env.PATH=path.join(temporary,'missing-programs');
+      const read=await invoke('git:branches',{repo});
+      check(read.ok&&read.data.local.some(branch=>branch.name==='main'),'packaged model reads must use validated Git even if PATH changes');
+    } finally {delete process.env.PATH;Object.assign(process.env,saved);}
+  }
   // Drive the real sandboxed clone capability and native destination boundary.
   // Only the picker and SSH transport are fixtures; packaged Git does the transfer.
   {

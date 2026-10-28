@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { activateBundledGit } = require('../src/main/git-runtime');
+const { activateBundledGit, gitCommand } = require('../src/main/git-runtime');
 const pin = require('../src/main/git-runtime-release.json');
 let passed = 0;
 function check(fn) { fn(); passed++; }
@@ -29,11 +29,15 @@ try {
     assert.equal(env.PATH, path.join(root, 'cmd') + path.delimiter + 'original-path');
     assert.equal(env.GIT_EXEC_PATH, path.join(root, 'ucrt64', 'libexec', 'git-core'));
     assert.equal(env.GIT_SSH_COMMAND, '<test-ssh-command>'); assert.equal(env.GIT_CONFIG_GLOBAL, '<test-global-config>');
+    assert.equal(gitCommand(env),path.join(root,'cmd','git.exe'));
+    env.PATH='missing-path';
+    assert.equal(gitCommand(env),path.join(root,'cmd','git.exe'),'validated Git does not depend on later PATH changes');
   });
   check(() => {
     for (const settings of [{ packaged: false }, { platform: 'linux' }, { platform: 'darwin' }]) {
       const env = { PATH: 'original' }; assert.deepEqual(activateBundledGit({ ...options, ...settings, env }), { bundled: false });
       assert.deepEqual(env, { PATH: 'original' });
+      assert.equal(gitCommand(env),'git','development keeps the configured system Git');
     }
   });
   check(() => {

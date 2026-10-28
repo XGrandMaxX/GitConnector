@@ -5,7 +5,11 @@
 // and cleanup finish. Only a queued request may return early; it cannot start later.
 const { AsyncLocalStorage } = require('async_hooks');
 const storage = new AsyncLocalStorage();
-const MAX_OPERATION_MS = 5 * 60 * 1000;
+const DEFAULT_OPERATION_MS = 5 * 60 * 1000;
+const MAX_OPERATION_MS = 15 * 60 * 1000;
+function limitFor(command) {
+  return ['git:push', 'git:prepareLargePush'].includes(command) ? MAX_OPERATION_MS : DEFAULT_OPERATION_MS;
+}
 function timeoutError(scope) {
   const error = new Error(`${scope.command} exceeded its ${scope.limitMs} ms operation deadline`);
   error.code = 'OPERATION_TIMEOUT';
@@ -34,10 +38,10 @@ function checkQueued() {
   const scope = storage.getStore();
   if (scope?.stop.requested) throw stoppedError(scope);
 }
-function budget(requested = MAX_OPERATION_MS) {
+function budget(requested = DEFAULT_OPERATION_MS) {
   check();
   const scope = storage.getStore();
-  const limit = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : MAX_OPERATION_MS;
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : DEFAULT_OPERATION_MS;
   return Math.max(1, Math.min(limit, MAX_OPERATION_MS, scope ? scope.deadlineAt - Date.now() : MAX_OPERATION_MS));
 }
 function signal(prior) {
@@ -45,7 +49,7 @@ function signal(prior) {
   const scope = storage.getStore();
   return scope ? (prior ? AbortSignal.any([prior, scope.signal]) : scope.signal) : prior;
 }
-async function run(command, work, limitMs = MAX_OPERATION_MS, options = {}) {
+async function run(command, work, limitMs = limitFor(command), options = {}) {
   const started = Date.now();
   const controller = new AbortController();
   const scope = { command, limitMs: Math.min(MAX_OPERATION_MS, Math.max(1, limitMs)),
@@ -101,5 +105,5 @@ function settleLocalChange(work) {
 function processStep(command, state, detail = {}) {
   try { storage.getStore()?.step?.({command, state, ...detail}); } catch { /* diagnostics cannot fail Git */ }
 }
-module.exports = { MAX_OPERATION_MS, run, check, checkQueued, budget, signal, waitQueued, finishSafely, settleLocalChange, processStep,
-  deadlineAt: () => storage.getStore()?.deadlineAt || Date.now() + MAX_OPERATION_MS };
+module.exports = { DEFAULT_OPERATION_MS, MAX_OPERATION_MS, limitFor, run, check, checkQueued, budget, signal, waitQueued, finishSafely, settleLocalChange, processStep,
+  deadlineAt: () => storage.getStore()?.deadlineAt || Date.now() + DEFAULT_OPERATION_MS };

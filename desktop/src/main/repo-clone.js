@@ -5,6 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const git = require('./git-service');
 const { parse } = require('./git-progress');
+const { gitCommand } = require('./git-runtime');
 
 // Accept repository addresses, never local paths, helper commands or embedded tokens.
 function cloneTarget(value) {
@@ -38,7 +39,7 @@ function runClone(parent, target, address, signal, progress, timeoutMs = 60 * 60
     const args = ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always',
       'clone', '--progress', '--template=', '--', address, target];
     let control, settled = false, diagnostic = '', last = '', lastAt = 0;
-    const child = spawn('git', args, { cwd: parent, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(gitCommand(), args, { cwd: parent, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     const finish = async code => {
       if (settled) return;
       settled = true;
