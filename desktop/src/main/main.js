@@ -624,6 +624,15 @@ app.whenReady().then(() => {
     nativeImage: require('electron').nativeImage, config: LockService.getConfig,
     offline: () => require('./engine').coordinationMode.isOffline() });
   registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers, profiles, accountAuth,
+    pickCloneParent: async name => {
+      const ru = appSettings.get().language === 'ru';
+      const res = await dialog.showOpenDialog(win, {
+        title: ru ? `Куда скачать ${name}?` : `Where to download ${name}?`,
+        buttonLabel: ru ? 'Скачать сюда' : 'Download here',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return res.canceled ? null : res.filePaths[0];
+    },
     onAuthenticationVerified: repo => {
       netHealth.delete(repo);
       coordinationRecovery.success(repo);

@@ -42,12 +42,12 @@ const INVOKE_CHANNELS = new Set([
   'lock:setIntegrationBranch', 'lock:summary', 'lock:sync', 'lock:undoReceive',
   'repo:forecast', 'repo:localOverview', 'repo:overview', 'repo:fileTimes',
   'repos:add', 'repos:importFork', 'repos:list', 'repos:radar', 'repos:readFork',
-  'repos:remove', 'repos:reorder',
+  'repos:remove', 'repos:reorder', 'repos:clone', 'repos:cancelClone',
   'update:builds', 'update:check', 'update:download', 'update:install',
   'update:installBuild', 'update:state',
 ]);
 const EVENT_CHANNELS = new Set([
-  'app:visibility', 'app:windowState',
+  'app:visibility', 'app:windowState', 'repos:cloneProgress',
   'coord:pushRefused', 'git:stageProgress', 'git:operationState', 'repo:changed', 'update:available', 'update:downloaded',
   'update:progress', 'update:state', 'update:waiting',
 ]);

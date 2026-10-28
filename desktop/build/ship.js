@@ -842,7 +842,7 @@ async function main() {
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
   if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
   const coordinationRecoverySmoke = spawnSync(process.execPath, [
-    path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth',
+    path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone',
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:180000});
   if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache/authentication safety tests failed. Nothing was uploaded.');
 

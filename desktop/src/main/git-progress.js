@@ -5,9 +5,10 @@ const fs = require('fs');
 const path = require('path');
 const deadline = require('./operation-deadline');
 const phases = {'Compressing objects':'compress','Writing objects':'send','Receiving objects':'receive',
-  'Resolving deltas':'resolve','Counting objects':'count','Rewriting commits':'lfsPrepare'};
+  'Resolving deltas':'resolve','Counting objects':'count','Rewriting commits':'lfsPrepare',
+  'Updating files':'checkout', 'Filtering content':'checkout'};
 function parse(line) {
-  const match = /(Compressing objects|Writing objects|Receiving objects|Resolving deltas|Counting objects|Rewriting commits):\s*(\d{1,3})%/.exec(line);
+  const match = /(Compressing objects|Writing objects|Receiving objects|Resolving deltas|Counting objects|Rewriting commits|Updating files|Filtering content):\s*(\d{1,3})%/.exec(line);
   if (match && Number(match[2]) <= 100) return {phase:phases[match[1]], percent:Number(match[2])};
   const lfs = /Uploading LFS objects:\s*(\d{1,3})%\s*\((\d+)\/(\d+)\)/.exec(line);
   if (lfs && Number(lfs[1]) <= 100) return {phase:'lfsUpload', percent:Number(lfs[1]), unit:'objects',

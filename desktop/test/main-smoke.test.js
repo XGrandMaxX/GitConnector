@@ -12,7 +12,7 @@ const scratch = path.resolve(__dirname, '../../.cache');
 if (!process.versions.electron) {
   fs.mkdirSync(scratch, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(scratch, 'main-smoke-'));
-  const env = { ...process.env, GC_MAIN_SMOKE_ROOT: temporary,
+  const env = { ...process.env, GC_MAIN_SMOKE_ROOT: temporary, GC_MAIN_SMOKE_NODE: process.execPath,
     USERPROFILE: path.join(temporary, 'home'), HOME: path.join(temporary, 'home'), APPDATA: path.join(temporary, 'app-data'),
     LOCALAPPDATA: path.join(temporary, 'app-data'), TEMP: temporary, TMP: temporary,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temporary, 'empty-gitconfig'),
@@ -167,6 +167,48 @@ Module._load = originalLoad;
     'sandboxed real preload must expose the API without Node access');
   const added = await invoke('repos:add', { path: repo, name: 'Main smoke fixture' });
   check(added.ok && added.data.ok, 'real repo registration failed');
+  // Drive the real sandboxed clone capability and native destination boundary.
+  // Only the picker and SSH transport are fixtures; packaged Git does the transfer.
+  {
+    const { dialog } = require('electron'), picker = dialog.showOpenDialog;
+    const parent = path.join(temporary,'clone-destination'), remote = path.join(temporary,'clone-remote.git');
+    fs.mkdirSync(parent);
+    git(['clone','--bare',repo,remote]);
+    const shim = path.join(temporary,'clone-ssh.cjs');
+    fs.writeFileSync(shim,"const {spawn}=require('child_process');if(process.env.GC_SMOKE_CLONE_DELAY)setTimeout(()=>{},30000);else{const p=spawn('git',['upload-pack',process.env.GC_SMOKE_CLONE_REMOTE],{stdio:'inherit',windowsHide:true});p.on('exit',c=>process.exit(c||0));}");
+    const keys=['GIT_SSH_COMMAND','GIT_SSH_VARIANT','GC_SMOKE_CLONE_REMOTE','GC_SMOKE_CLONE_DELAY'];
+    const old=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+    let dialogs=0;
+    dialog.showOpenDialog=async (_win,options)=>{dialogs++;check(options.properties.includes('openDirectory'),'clone must use native directory picker');return {canceled:false,filePaths:[parent]};};
+    try {
+      process.env.GIT_SSH_COMMAND=`"${process.env.GC_MAIN_SMOKE_NODE.replace(/\\/g,'/')}" "${shim.replace(/\\/g,'/')}"`;
+      process.env.GIT_SSH_VARIANT='ssh';process.env.GC_SMOKE_CLONE_REMOTE=remote;
+      await evaluate("window.__cloneSmoke=[];window.__cloneUnsubscribe=window.api.on('repos:cloneProgress',item=>window.__cloneSmoke.push(item));true");
+      const result=await invoke('repos:clone',{id:'clone-main',url:'ssh://git@example.invalid/team/downloaded.git',path:repo,parent:repo});
+      const target=path.join(parent,'downloaded');
+      check(result.ok&&result.data.ok&&result.data.path===target,'real clone IPC did not finish in the native-picked folder');
+      check(fs.readFileSync(path.join(target,'script.cs'),'utf8')==='class Fixture {}\n','clone did not check out committed file bytes');
+      check((await invoke('repos:list')).data.some(item=>item.path===target),'completed clone was not registered');
+      check(await evaluate("window.__cloneSmoke.some(item=>item.id==='clone-main'&&item.phase==='receive'&&item.percent===100)"),'real clone progress did not cross the sandboxed preload');
+      check((await invoke('repos:clone',{id:'clone-exists',url:'ssh://git@example.invalid/team/downloaded.git'})).data.errorCode==='EXISTS','clone must refuse an existing destination');
+      await invoke('repos:remove',{path:target});
+      process.env.GC_SMOKE_CLONE_DELAY='1';
+      const pending=invoke('repos:clone',{id:'clone-cancel',url:'ssh://git@example.invalid/team/cancelled.git'});
+      const ipc=require(path.join(path.dirname(mainFile),'ipc.js'));
+      const until=Date.now()+10000;
+      while(!fs.existsSync(path.join(parent,'cancelled'))&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,20));
+      check(ipc.mutationsInFlight()>0&&ipc.reserveMutationShutdown()===null,'update shutdown must wait for a running clone');
+      const stopped=await invoke('repos:cancelClone',{id:'clone-cancel'}), cancelled=await pending;
+      check(stopped.ok&&stopped.data.ok&&cancelled.data.errorCode==='CANCELLED','real clone cancellation failed');
+      check(!(await invoke('repos:list')).data.some(item=>item.path===path.join(parent,'cancelled')),'partial download must not be registered');
+      check(dialogs===3,'renderer destination must never bypass the native picker');
+      await evaluate('window.__cloneUnsubscribe();true');
+      console.log('main smoke: real clone IPC, native folder, content, progress, existing-folder refusal and cancellation passed');
+    } finally {
+      dialog.showOpenDialog=picker;
+      for(const key of keys)if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];
+    }
+  }
   const localStarted = performance.now();
   const [status, branches] = await Promise.all([
     invoke('git:statusAndBranch', { repo }), invoke('git:branches', { repo }),

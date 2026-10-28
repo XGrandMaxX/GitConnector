@@ -142,8 +142,17 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, onAuthenticationVerified = () => {} }) {
+function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, onAuthenticationVerified = () => {} }) {
   accountAuthentication = accountAuth || null;
+  require('./repo-clone').registerCloneIpc(ipcMain, { repoManager, isTrustedSender,
+    chooseParent: pickCloneParent || (async () => null),
+    offline: () => appSettings.get().offlineMode === true,
+    enter: () => {
+      if (shutdownReservation) return null;
+      inFlight++;
+      return () => { inFlight--; };
+    },
+  });
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {
       const started = Date.now();

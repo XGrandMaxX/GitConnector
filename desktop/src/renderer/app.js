@@ -1219,6 +1219,83 @@ async function loadRepos() {
   if (state.view === 'radar') renderTeamRadar();
 }
 
+const cloneUi = { busy: false, id: null };
+function setRepoAddMenu(open, focus = false) {
+  const menu = $('repo-add-menu');
+  menu.classList.toggle('hidden', !open);
+  if (open) {
+    menu.style.left = '0px';
+    const rect = menu.getBoundingClientRect();
+    const scale = rect.width / menu.offsetWidth || 1;
+    menu.style.left = `${Math.max(8 - rect.left, Math.min(0, innerWidth - rect.right - 8)) / scale}px`;
+  }
+  $('btn-add').setAttribute('aria-expanded', String(open));
+  if (focus) $(open ? 'repo-add-local' : 'btn-add').focus();
+}
+function openCloneDialog() {
+  setRepoAddMenu(false);
+  $('clone-modal').classList.remove('hidden');
+  if (!cloneUi.busy) {
+    $('clone-feedback').classList.remove('error');
+    $('clone-status').textContent = ''; $('clone-path').textContent = '';
+    $('clone-progress').classList.add('hidden');
+    $('clone-url').focus();
+  }
+}
+function cloneProgress(item = {}) {
+  if (!cloneUi.busy || item.id !== cloneUi.id) return;
+  const phases = {choose:'clone.choose', connect:'clone.connect', count:'operation.phase.count',
+    compress:'operation.phase.compress', receive:'operation.phase.receive', resolve:'operation.phase.resolve',
+    checkout:'clone.checkout', done:'clone.done'};
+  if (!Object.hasOwn(phases, item.phase)) return;
+  const percent = Number.isInteger(item.percent) && item.percent >= 0 && item.percent <= 100 ? item.percent : null;
+  $('clone-status').textContent = t(phases[item.phase]) + (percent === null ? '' : ` · ${percent}%`);
+  const bar = $('clone-progress'); bar.classList.toggle('hidden', item.phase === 'choose');
+  if (percent === null) bar.removeAttribute('value'); else bar.value = percent;
+  if (typeof item.path === 'string') $('clone-path').textContent = item.path;
+}
+async function cancelCloneDialog() {
+  if (cloneUi.busy) {
+    $('clone-cancel').disabled = true;
+    try { await window.api.invoke('repos:cancelClone', {id:cloneUi.id}); }
+    finally { $('clone-cancel').disabled = false; }
+    return;
+  }
+  $('clone-modal').classList.add('hidden'); $('btn-add').focus();
+}
+async function startClone(event) {
+  event.preventDefault();
+  if (cloneUi.busy) return;
+  cloneUi.busy = true; cloneUi.id = crypto.randomUUID();
+  $('clone-url').disabled = true; $('clone-go').disabled = true;
+  $('clone-feedback').classList.remove('error');
+  $('clone-status').textContent = t('clone.choose'); $('clone-path').textContent = '';
+  try {
+    const reply = await window.api.invoke('repos:clone', {url:$('clone-url').value.trim(), id:cloneUi.id});
+    const result = reply?.ok ? reply.data : {ok:false, errorCode:'FAILED'};
+    if (result?.ok) {
+      $('clone-modal').classList.add('hidden');
+      toast(t('clone.done'), 'ok');
+      await loadRepos();
+      const repo = state.repos.find(r => r.path === result.path);
+      if (repo) await selectRepo(repo);
+    } else {
+      const errors = {URL:'clone.error.URL', BUSY:'clone.error.BUSY', OFFLINE:'clone.error.OFFLINE',
+        CANCELLED:'clone.error.CANCELLED', TIMEOUT:'clone.error.TIMEOUT', ACCESS:'clone.error.ACCESS',
+        FAILED:'clone.error.FAILED', FOLDER:'clone.error.FOLDER', EXISTS:'clone.error.EXISTS', REGISTER:'clone.error.REGISTER'};
+      const code = Object.hasOwn(errors, result?.errorCode) ? result.errorCode : 'FAILED';
+      $('clone-feedback').classList.toggle('error', code !== 'CANCELLED');
+      $('clone-status').textContent = t(errors[code]) + (result?.partial ? ' ' + t('clone.partial') : '');
+      $('clone-path').textContent = result?.path || '';
+    }
+  } catch { $('clone-feedback').classList.add('error'); $('clone-status').textContent = t('clone.error.FAILED'); }
+  finally {
+    cloneUi.busy = false; cloneUi.id = null;
+    $('clone-url').disabled = false; $('clone-go').disabled = false;
+    $('clone-progress').classList.add('hidden');
+  }
+}
+
 // ---- Team Radar ----------------------------------------------------------
 // A deliberate, local snapshot. Nothing here owns an interval: opening Radar reads once,
 // and the Refresh button is the only thing that forces another all-repository scan.
@@ -10627,7 +10704,9 @@ function wire() {
   $('btn-radar').onclick = () => setView('radar');
   $('radar-refresh').onclick = () => { loadTeamRadar(true); };
   $('forecast-refresh').onclick = () => { ensureConflictForecast(true); };
-  $('btn-add').onclick = async () => {
+  $('btn-add').onclick = () => setRepoAddMenu($('repo-add-menu').classList.contains('hidden'), true);
+  $('repo-add-local').onclick = async () => {
+    setRepoAddMenu(false);
     const res = await window.api.pickFolder();
     if (res && res.ok && res.data) {
       const add = await invoke('repos:add', { path: res.data });
@@ -10635,6 +10714,25 @@ function wire() {
       await loadRepos();
     }
   };
+  $('repo-add-clone').onclick = openCloneDialog;
+  $('clone-form').onsubmit = startClone;
+  $('clone-close').onclick = $('clone-cancel').onclick = cancelCloneDialog;
+  window.api.on('repos:cloneProgress', cloneProgress);
+  document.addEventListener('pointerdown', event => {
+    if (!$('repo-add-actions').contains(event.target)) setRepoAddMenu(false);
+  });
+  window.addEventListener('resize', () => setRepoAddMenu(false));
+  $('repo-add-actions').addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); setRepoAddMenu(false, true); }
+    if (['ArrowDown','ArrowUp'].includes(event.key)) {
+      event.preventDefault(); setRepoAddMenu(true);
+      const next = document.activeElement === $('repo-add-local') ? 'repo-add-clone' : 'repo-add-local';
+      $(next).focus();
+    }
+  });
+  $('clone-modal').addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelCloneDialog(); }
+  });
   for (const it of document.querySelectorAll('.nav-item')) it.onclick = () => setView(it.dataset.view);
   for (const btn of document.querySelectorAll('#toolbar button')) btn.onclick = () => toolbar(btn.dataset.act);
   for (const btn of document.querySelectorAll('#view-coord [data-act="sync"]')) btn.onclick = () => toolbar('sync');

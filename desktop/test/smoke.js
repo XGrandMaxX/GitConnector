@@ -37,6 +37,7 @@ const deliveryFixture = require('./renderer-delivery-fixture');
 const profileFixture = require('./renderer-profile-fixture');
 const markerFixture = require('./renderer-conflict-markers-fixture');
 const discardSafetyFixture = require('./renderer-discard-safety-fixture');
+const cloneFixture = require('./renderer-clone-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -73,6 +74,7 @@ if (!process.versions.electron) {
         GC_RENDERER_PROGRESS_ONLY: process.argv.includes('--progress') ? '1' : '',
         GC_RENDERER_PROGRESS_CAPTURE: process.argv.includes('--capture-progress') ? '1' : '',
         GC_RENDERER_STATUS_UX_ONLY: process.argv.includes('--status-ux') ? '1' : '',
+        GC_RENDERER_CLONE_ONLY: process.argv.includes('--clone') ? '1' : '',
         GC_RENDERER_STATUS_UX_CAPTURE: process.argv.includes('--capture-status-ux') ? '1' : '',
         APPDATA: smokeRoot,
         LOCALAPPDATA: smokeRoot,
@@ -236,6 +238,7 @@ CANNED['app:avatars'] = {
   'grandmax@example.com': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 };
 let syncCalls = 0;
+let cloneReply = {ok:false,errorCode:'CANCELLED'}, cloneResolve = null, clonePayloads = [], cloneCancelled = [];
 let fullFileCalls = 0;
 let stageCalls = 0;
 let unstageCalls = 0;
@@ -265,6 +268,10 @@ let overviewDelay = 0, historyDelay = 0;
 // A 1x1 png, so a preview has something real to paint.
 const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 contextBridge.exposeInMainWorld('probe', {
+  setCloneReply: reply => { cloneReply=reply; },
+  clonePayloads: () => clonePayloads.slice(),
+  cloneCancelled: () => cloneCancelled.slice(),
+  finishClone: reply => { const resolve=cloneResolve;cloneResolve=null;resolve?.({ok:true,data:reply}); },
   windowControlCalls: () => windowControlCalls.slice(),
   resetWindowControlCalls: () => { windowControlCalls.length = 0; },
   setProfileReply: (state, resolved) => { CANNED['profile:state'] = state; CANNED['profile:resolve'] = resolved; CANNED['team:gitlabState'] = state; CANNED['account:state'] = state; },
@@ -328,6 +335,10 @@ contextBridge.exposeInMainWorld('api', {
     webFrame.setZoomFactor(zoom);return true;
   },
   invoke: (ch, payload) => {
+    if(ch==='repos:clone') { clonePayloads.push(payload);return cloneReply === null
+      ? new Promise(resolve=>{cloneResolve=resolve;}) : Promise.resolve({ok:true,data:cloneReply}); }
+    if(ch==='repos:cancelClone') { cloneCancelled.push(payload);const resolve=cloneResolve;cloneResolve=null;
+      resolve?.({ok:true,data:{ok:false,errorCode:'CANCELLED',partial:true,path:'D:/Projects/Incomplete'}});return Promise.resolve({ok:true,data:{ok:true}}); }
     if(ch==='app:windowAction'){
       windowControlCalls.push(payload.action);
       if(payload.action==='maximize')CANNED['app:windowState'].maximized=!CANNED['app:windowState'].maximized;
@@ -2652,6 +2663,12 @@ app.whenReady().then(async () => {
   await new Promise((r) => setTimeout(r, 900));
   await executeRenderer(ERR_HOOK).catch(() => {});
 
+  if (process.env.GC_RENDERER_CLONE_ONLY === '1') {
+    cloneFixture.verify(check, await executeRenderer(cloneFixture.drive));
+    console.log('CLONE UI: '+PASS+' passed, '+FAIL+' failed');
+    w.destroy(); app.exit(FAIL ? 1 : 0); return;
+  }
+
   if (process.env.GC_RENDERER_MARKERS_ONLY === '1') {
     markerFixture.verify(check, await executeRenderer(markerFixture.drive));
     discardSafetyFixture.verify(check, await executeRenderer(discardSafetyFixture.drive));
@@ -3605,6 +3622,7 @@ app.whenReady().then(async () => {
   profileFixture.verify(check, await executeRenderer(profileFixture.drive));
   markerFixture.verify(check, await executeRenderer(markerFixture.drive));
   discardSafetyFixture.verify(check, await executeRenderer(discardSafetyFixture.drive));
+  cloneFixture.verify(check, await executeRenderer(cloneFixture.drive));
   // [stall] is the app correctly reporting a long task - and in here the long task is this
   // test: the whole driver arrives as one synchronous burst of work through
   // executeJavaScript, which is not something anybody does by hand. Real stalls are what the

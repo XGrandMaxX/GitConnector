@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.9
+
+<!-- short
+- The + menu can now clone a repository from an HTTPS or SSH link.
+- Choose a destination, follow real progress and open the downloaded project automatically.
+- Existing folders are protected; downloads can be cancelled.
+-->
+<!-- short-ru
+- В меню + добавлено клонирование по ссылке HTTPS или SSH.
+- Выбор папки, настоящий прогресс и автоматическое открытие проекта после загрузки.
+- Существующие папки защищены от перезаписи; загрузку можно отменить.
+-->
+<!-- ru
+- **Репозиторий по ссылке.** В меню «+» доступны открытие существующей папки и клонирование по ссылке. Укажите адрес проекта GitLab, GitHub или другого совместимого сервера по HTTPS/SSH, затем выберите место в системном окне. После успешной загрузки проект добавляется и открывается отдельной вкладкой.
+- **Понятная загрузка.** Отображаются настоящие проценты получения объектов и подготовки файлов. Используется сохранённый вход Git; при необходимости менеджер учётных данных предлагает авторизацию. Загрузку можно отменить вместе с дочерними процессами Git.
+- **Защита существующих файлов.** Проект скачивается только в новую подпапку. Уже существующая папка не перезаписывается. Незавершённая загрузка не выдаётся за успешную и не добавляется как готовый проект; путь к возможным частичным данным остаётся на экране. Пароли и токены в ссылках не принимаются и не возвращаются интерфейсу.
+-->
+
+- **Clone from a link.** The + menu offers opening an existing folder and cloning a repository. Enter a GitLab, GitHub or other compatible HTTPS/SSH project address, then choose a destination in the system dialog. A completed download is added and opened in its own tab.
+- **Visible download progress.** Real object-transfer and file-preparation percentages are shown. Saved Git credentials are used; the credential manager can request authorization when needed. Cancellation stops Git and its child processes.
+- **Protect existing files.** Downloads use a new child folder and never overwrite an existing destination. An incomplete download is not reported or registered as a completed project; the possible partial-data location stays visible. Repository URLs containing passwords or tokens are rejected, and credentials are not returned to the interface.
+
 ## 0.41.8
 
 <!-- short
