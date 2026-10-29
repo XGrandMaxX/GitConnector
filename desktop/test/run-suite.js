@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
+  'registry-publication',
   'live-preview', 'live-preview-ipc', 'locked-preview',
   'repo-clone', 'profile-customization', 'account-auth', 'hook-preflight-recovery', 'hook-publication-recovery', 'conflict-markers', 'hidden-policy', 'atomic-file-replace', 'discard-concurrency',
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
@@ -52,7 +53,7 @@ async function run(name) {
       const lines = (carry + text).split(/\r?\n/);
       carry = lines.pop().slice(-1000);
       for (const line of lines) {
-        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:|ACCOUNT AUTH:|LIVE PREVIEW|LOCKED PREVIEW/.test(line)) summary = line.trim();
+        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:|ACCOUNT AUTH:|LIVE PREVIEW|LOCKED PREVIEW|REGISTRY PUBLICATION/.test(line)) summary = line.trim();
         if (/^\s*[✓✗]/u.test(line)) latest = line.trim().slice(0, 160);
       }
     };

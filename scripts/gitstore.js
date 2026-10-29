@@ -20,6 +20,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { runGit, gitOut, runGitBuffer } = require('./util');
+const registryPush = require('./registry-push');
 
 // Fallback reuse window, used only when the registry ref is packed and the cheap
 // mtime check below is unavailable. Long enough to cover one burst of reads.
@@ -661,16 +662,28 @@ class GitStore {
     let tip = this.localTip();
     if (!tip) return success({ reason: 'nothing-to-push' });
     let remoteExpected = this.remoteTip();
+    let contended = false;
+    if (tip === remoteExpected) return success({ reason: 'up-to-date', skipped: true });
+    // A different worker or ordinary Fetch can advance the tracking ref after the
+    // caller's reconciliation. Bind the outgoing union to the EXACT lease snapshot;
+    // using an old local tree with a newer lease silently erased other owners.
+    tip = this.reconcile({ remoteTip: remoteExpected, captureTip: true }).tip;
+    if (!tip) return success({ reason: 'nothing-to-push' });
     if (tip === remoteExpected) {
       return success({ reason: 'up-to-date', skipped: true });
     }
     for (let i = 0; i < attempts; i++) {
       const args = ['push', '--quiet'];
-      if (remoteExpected) args.push(`--force-with-lease=${this.remotePushRef}:${remoteExpected}`);
-      args.push(this.remote, `${this.localRef}:${this.remotePushRef}`);
-      const r = runGit(args, { cwd: this.root, timeoutMs: t });
-      if (r.ok) return success();
+      args.push(`--force-with-lease=${this.remotePushRef}:${remoteExpected || ''}`);
+      // Pin the exact object that was inspected. A parallel worker may move localRef
+      // while a pre-push hook is running; that newer object needs its own proof/receipt.
+      const lfsFree = registryPush.metadataOnly(this, tip);
+      args.push(this.remote, `${tip}:${this.remotePushRef}`);
+      const r = runGit(args, { cwd: this.root, timeoutMs: t,
+        env: { GIT_LFS_SKIP_PUSH: lfsFree ? '1' : '0' } });
+      if (r.ok) return success({ publishedTip: tip });
       if (r.timedOut) return { ok: false, reason: 'timeout' };
+      contended = registryPush.leaseConflict(r.stderr);
       // Credentials and branch policy do not improve by re-fetching the same
       // registry five times. Keep the actual refusal for the sign-in/policy UI.
       if (fetchAccessDenied(r.stderr) || /protected branch|pre-receive hook declined|not allowed.*force push|force push.*not allowed/i.test(r.stderr || '')) {
@@ -678,19 +691,19 @@ class GitStore {
       }
       // Lease failed or rejected: pull the other side in, union, and retry.
       this.fetch(t, { hasRemote: true, registryOnly: true });
-      const merged = this.reconcile();
+      remoteExpected = this.remoteTip();
+      const merged = this.reconcile({ remoteTip: remoteExpected, captureTip: true });
       // Whole-file conflicts are resolved remote-incumbent-first below. Inspect the
       // reconciled snapshot before retrying so callers get an explicit losing owner,
       // rather than a nominally successful push whose claim silently disappeared.
       inspectClaimGuards();
-      if (!merged.changed && i > 0) {
-        return { ok: false, reason: 'rejected', detail: r.stderr };
+      if (!merged.changed && i > 0 && !contended) {
+        return { ok: false, reason: 'rejected', detail: r.stderr, contended };
       }
-      tip = this.localTip();
+      tip = merged.tip;
       if (!tip) return success({ reason: 'nothing-to-push' });
-      remoteExpected = this.remoteTip();
     }
-    return { ok: false, reason: 'exhausted-retries' };
+    return { ok: false, reason: 'exhausted-retries', contended };
   }
 
   // ---- reconciliation ----------------------------------------------------
@@ -705,7 +718,7 @@ class GitStore {
    * Produces a new orphan commit with the union of both sides when they differ.
    * Returns { changed: bool }.
    */
-  reconcile() {
+  reconcile(options = {}) {
     // A fetch need not change either tip. Keep the immutable snapshot until a real
     // local-ref change; _snapshot checks its tip/stamp before reuse. Dropping it on
     // every idle sync re-read the entire registry and every blob for no new data.
@@ -716,8 +729,17 @@ class GitStore {
     // notices. It costs two git calls, and only when a ref is actually present.
     this.healBrokenRefs();
     const local = this.localTip();
-    const remote = this.remoteTip();
-    if (!remote) return { changed: false };
+    const remote = Object.prototype.hasOwnProperty.call(options, 'remoteTip') ? options.remoteTip : this.remoteTip();
+    const result = (changed, tip) => options.captureTip ? { changed, tip } : { changed };
+    if (!remote) return result(false, local);
+    const adoptRemote = changed => {
+      if (local !== remote) {
+        const adopted = this._casLocal(remote, local);
+        this._invalidate();
+        this._reconciled = adopted.ok ? `${remote}|${remote}` : null;
+      } else this._reconciled = `${remote}|${remote}`;
+      return result(changed, remote);
+    };
     // Validate BEFORE every fast path below. In particular, adopting a remote commit into
     // an empty local ref and returning an identical/one-sided tree used to bypass
     // _buildTree(), which is where this check previously lived. A hostile `con`, newline,
@@ -726,9 +748,7 @@ class GitStore {
     if (local) this._assertPortableTree(local);
     if (!local) {
       this._assertNoFutureRecords(remote);
-      runGit(['update-ref', this.localRef, remote], { cwd: this.root });
-      this._invalidate();
-      return { changed: true };
+      return adoptRemote(true);
     }
     // The same two commits produce the same union, so having answered once is having
     // answered. Without this every poll re-ran the whole merge just to conclude that
@@ -736,13 +756,14 @@ class GitStore {
     // both tips - a write() moves the local one, a fetch moves the remote one, and
     // either changes the key.
     const pair = `${local}|${remote}`;
-    if (this._reconciled === pair) return { changed: false };
+    if (this._reconciled === pair) return result(false, local);
     const localTree = this._treeOf(local);
     const remoteTree = this._treeOf(remote);
     if (localTree === remoteTree) {
       this._assertNoFutureRecords(remote);
-      this._reconciled = pair;
-      return { changed: false };
+      // Equal contents with different orphan IDs must converge on the server ID.
+      // Re-pushing equivalent local commits made idle clients bounce the lease forever.
+      return adoptRemote(false);
     }
     this._timeResolved = false;
     const unionTree = this._unionTrees(local, remote);
@@ -751,16 +772,17 @@ class GitStore {
     // carry updatedAt and never take that path; this mainly leaves legacy rules/settings conflicts
     // re-examined, which is what the pre-memo code always did.
     const settled = !this._timeResolved;
+    if (unionTree === remoteTree) return adoptRemote(true);
     if (unionTree === localTree) {
       if (settled) this._reconciled = pair;
-      return { changed: false };
+      return result(false, local);
     }
     const commit = this._commitTree(unionTree, [], 'connector: registry', [local, remote]);
     runGit(['update-ref', this.localRef, commit, local], { cwd: this.root });
     this._invalidate();
     // The new local tip already contains the union with THIS remote tip.
     if (settled) this._reconciled = `${commit}|${remote}`;
-    return { changed: true };
+    return result(true, commit);
   }
 
   /** List "<mode> <type> <sha>\t<path>" tree entries recursively for a commit. */
@@ -858,6 +880,25 @@ class GitStore {
         entries.set(p, ea);
       }
       else entries.set(p, this._resolveConflict(p, ea, eb, aNewer, records));
+    }
+    // This is derived data, not a last-writer-wins document. A newer presence
+    // heartbeat can carry an older table even when its JSON union is complete.
+    // Rebuild from the selected immutable records so native hooks see that union too.
+    const locks = require('./locks');
+    if (entries.has(locks.INDEX_PATH)) {
+      const view = {
+        ttlHours: this.ttlHours,
+        listPrefix: prefix => [...entries.keys()].filter(name => name.startsWith(prefix)),
+        readVersioned: name => {
+          const entry = entries.get(name);
+          return { content: entry ? JSON.stringify(records.get(entry.sha) || null) : null, oid: entry?.sha || null };
+        },
+      };
+      const index = locks.locksIndexChange(view, []);
+      const sha = runGit(['hash-object', '-w', '--stdin'], {
+        cwd: this.root, input: index.content, mustSucceed: true,
+      }).stdout.trim();
+      entries.set(locks.INDEX_PATH, { mode: '100644', sha });
     }
     // The union that IS one side needs no new tree at all - and this is the common case:
     // the other machine has nothing we lack. Decided here in JS, where it costs nothing,

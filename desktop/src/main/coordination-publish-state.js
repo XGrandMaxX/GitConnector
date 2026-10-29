@@ -37,7 +37,7 @@ function createCoordinationPushTracker(maxRepos = 48) {
         while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
         return { repo, syncUnverified: true, detail: '' };
       }
-      if (result?.syncIssue === 'publish-failed' && p?.ok === false && !['rejected', 'exhausted-retries'].includes(p.reason)) {
+      if (result?.syncIssue === 'publish-failed' && p?.ok === false && (p.contended || !['rejected', 'exhausted-retries'].includes(p.reason))) {
         if (failures.get(repo) === 'publish') return null;
         failures.delete(repo); failures.set(repo, 'publish');
         while (failures.size > maxRepos) failures.delete(failures.keys().next().value);

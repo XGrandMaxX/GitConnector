@@ -384,7 +384,7 @@ function noteNetResult(repo, r) {
   const reached = r.fetched || (r.pushed && r.pushed.ok && !r.pushed.skipped);
   if (reached) {
     netHealth.delete(repo);
-    if (r.syncIssue === 'publish-failed' && r.pushed?.reason === 'timeout') coordinationRecovery.schedule(repo);
+    if (r.syncIssue === 'publish-failed' && (r.pushed?.reason === 'timeout' || r.pushed?.contended)) coordinationRecovery.schedule(repo);
     return;
   }
   const h = netHealth.get(repo) || { fails: 0, nextAt: 0 };

@@ -27,4 +27,9 @@ assert.equal(tracker.note('partial',{...stale,synchronized:true,registryVerified
 const publish={hasRemote:true,synchronized:false,registryVerified:true,syncIssue:'publish-failed',pushed:{ok:false,reason:'timeout'}};
 assert.equal(tracker.note('publish',publish).syncPublishFailed,true);
 assert.equal(tracker.note('publish',publish),null);
-console.log('coordination publish state: 17 tests ok');
+const contended={...publish,pushed:{ok:false,reason:'exhausted-retries',contended:true}};
+assert.equal(tracker.note('contended',contended).syncPublishFailed,true);
+assert.equal(tracker.note('contended',contended),null);
+tracker.note('contended',{...contended,synchronized:true,pushed:{ok:true}});
+assert.equal(tracker.note('contended',contended).syncPublishFailed,true);
+console.log('coordination publish state: 20 tests ok');

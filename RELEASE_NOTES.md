@@ -26,6 +26,32 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.12
+
+<!-- short
+- Fix lost teammate locks after a concurrent Fetch or heartbeat.
+- Faster verified metadata publication, with normal project LFS preserved.
+- All teammates need this update to prevent older clients restoring stale snapshots.
+-->
+<!-- short-ru
+- Исправлена потеря чужих замков при одновременном Fetch или heartbeat.
+- Ускорена отправка проверенных метаданных; обычный LFS проекта сохранён.
+- Обновиться нужно всем участникам: старые клиенты ещё могут отправить устаревший снимок.
+-->
+<!-- ru
+- **Сохранение замков коллег.** Перед отправкой реестр объединяется с точным серверным снимком, для которого получена защита от параллельной записи. Обновление remote-tracking ref другим потоком больше не позволяет отправить старый локальный реестр с новой версией сервера и стереть чужие записи. Отправляется неизменяемый идентификатор проверенного снимка; параллельная локальная правка остаётся ожидающей отправки.
+- **Полная таблица для Git hook.** При объединении заново строится служебная таблица замков из выбранных JSON-записей. Более поздний heartbeat больше не может оставить в таблице только старую часть реестра, скрыв остальные замки от обычного commit hook.
+- ⚡ **Без повторной отправки одинаковых данных.** Клиенты с одинаковым содержимым принимают серверный идентификатор снимка. Это прекращает обмен эквивалентными orphan-коммитами и лишние отказы из-за смены версии реестра. Настоящие конфликты версий получают повторную попытку и явное предупреждение о неотправленных замках.
+- ⚡ **Быстрее служебная синхронизация.** Для ограниченного, проверенного снимка метаданных без истории и LFS-указателей не выполняется сканирование объектов в LFS pre-push. Все остальные Git hooks продолжают работать. При неподходящем формате сохраняются обычные проверки LFS; Push файлов проекта не меняется.
+- **Обновление всей команды.** Исправление должно быть установлено у каждого участника. Клиенты предыдущих версий ещё могут записать неполный снимок; один удачный Push не подтверждает совместимость оставшихся старых клиентов.
+-->
+
+- **Preserve teammate locks.** Before publication, the registry is merged with the exact server snapshot bound to its concurrency lease. Another worker advancing a remote-tracking ref can no longer pair an old local tree with a newer lease and erase peer records. The inspected immutable object is pushed; parallel local edits retain their pending status.
+- **Complete native-hook index.** Registry unions rebuild the derived lock table from the selected JSON records. A later heartbeat cannot leave only the older subset in the table and hide merged locks from the ordinary commit hook.
+- ⚡ **Stop equivalent snapshot churn.** Clients with identical contents adopt the server's snapshot identifier instead of bouncing equivalent orphan commits. Genuine lease contention receives a retry and an explicit unpublished-lock warning.
+- ⚡ **Faster coordination publication.** A bounded, verified metadata snapshot with no history or LFS pointers avoids LFS pre-push object scanning. Every other Git hook still runs. Unsupported snapshots retain ordinary LFS checks; project-file Push is unchanged.
+- **Update every teammate.** Every participant needs this fix. Previous clients can still publish an incomplete snapshot; one successful Push does not establish compatibility with remaining old clients.
+
 ## 0.41.11
 
 <!-- short
