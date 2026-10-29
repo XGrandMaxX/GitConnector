@@ -1502,6 +1502,7 @@ async function reorderTabs(from, to) {
   await loadRepos();
 }
 function resetToEmpty() {
+  closeLockedFile();
   for (const container of progressiveDiffRenders.keys()) cancelProgressiveDiff(container);
   cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
@@ -1597,6 +1598,7 @@ function repositoryAccessDenied(overview = state.overview) {
 
 async function selectRepo(r) {
   if (!(await mayLeaveFileEditor('', r.path))) return;
+  closeLockedFile();
   cancelSymbolNavigation();
   // Last click wins. Clicking a second tab while the first is still loading used to
   // interleave two loads, and the slower one would overwrite the newer one's data -
@@ -8413,47 +8415,62 @@ function renderSplitDiff(host, text, file) {
   host.innerHTML = `<table class="split-diff"><tbody>${html}${more}</tbody></table>`;
 }
 
-async function openLockedFile(l) {
-  const modal = $('locked-modal');
+let lockedFilePath = '';
+const lockedFilePreview = window.lockedPreview.create({
+  load: payload => invoke('git:wipRead', payload),
+  cancel: requestId => { invoke('preview:close', { requestId }); },
+  visible: () => !document.hidden && !$('locked-modal').classList.contains('hidden'),
+  paint: (result, meta) => {
+    const body = $('locked-body'), status = $('locked-status');
+    cancelProgressiveDiff(body);
+    if (meta.closed) {
+      body.replaceChildren(); status.textContent = ''; lockedFilePath = '';
+      $('locked-modal').classList.add('hidden');
+      return;
+    }
+    $('locked-diff-mode').classList.toggle('active', meta.mode === 'diff');
+    $('locked-full-mode').classList.toggle('active', meta.mode === 'full');
+    $('locked-diff-mode').setAttribute('aria-pressed', String(meta.mode === 'diff'));
+    $('locked-full-mode').setAttribute('aria-pressed', String(meta.mode === 'full'));
+    status.classList.remove('preview-warning');
+    if (!result) { body.textContent = t('diff.loadingFull'); status.textContent = ''; return; }
+    $('locked-full-mode').disabled = Number(result.bytes) > 5 * 1024 * 1024;
+    if (!result.ok) {
+      body.replaceChildren();
+      status.classList.add('preview-warning');
+      if (result.reason === 'confirmation') {
+        status.textContent = t(result.warning === 'large' ? 'live.warnLarge' : 'live.warnMedium', { size: fmtBytes(result.bytes) });
+        const button = document.createElement('button');
+        button.className = 'accent'; button.textContent = t('live.load');
+        const permission = result.warning;
+        button.onclick = () => { body.replaceChildren(); lockedFilePreview.allow(permission); };
+        body.appendChild(button);
+      } else status.textContent = t(result.reason === 'too-large' ? 'live.tooLarge' : result.reason === 'offline' ? 'live.offline' :
+        result.reason === 'not-published' ? 'live.notShared' : result.reason === 'excluded' ? 'live.excluded' : 'live.unavailable');
+      return;
+    }
+    status.textContent = t(result.committed ? 'live.committed' : 'live.updating') +
+      (result.at ? ' · ' + new Date(result.at).toLocaleTimeString() : '') +
+      (result.truncated ? ' · ' + t('live.truncated') : '');
+    if (result.full) body.textContent = result.text;
+    else if (result.same) body.textContent = t('lock.sameAsHere');
+    else {
+      const scroll = body.scrollTop;
+      renderSplitDiff(body, result.text || '', lockedFilePath);
+      body.scrollTop = scroll;
+    }
+  },
+});
+function openLockedFile(l) {
   $('locked-title').textContent = l.path.split('/').pop();
   $('locked-sub').textContent = t('lock.heldBy', { who: shortOwner(l.owner), branch: l.branch || '?' });
-  const body = $('locked-body');
-  body.textContent = t('diff.loadingFull');
-  modal.classList.remove('hidden');
+  $('locked-modal').classList.remove('hidden');
+  lockedFilePath = l.path;
+  $('locked-full-mode').disabled = false;
+  lockedFilePreview.open({ repo: state.repo, owner: l.owner, file: l.path, blob: l.divergedBlob });
   focusField($('locked-close'));
-  let r = await invoke('git:lockedFileDiff',
-    { repo: state.repo, file: l.path, blob: l.divergedBlob, ref: l.workBranch }).catch(() => null);
-  // Nothing committed to read - so ask for what they have RIGHT NOW. Their app publishes the
-  // working copy of every file it holds to a ref of its own, and this fetches that one ref.
-  // It is done here, on opening, rather than on a poll: the network cost lands where somebody
-  // is waiting for the answer.
-  let liveAt = '';
-  if (!r || r.ok === false) {
-    const live = await invoke('git:wipRead',
-      { repo: state.repo, owner: l.owner, file: l.path }).catch(() => null);
-    if (live && live.ok) { r = live; liveAt = live.at || ''; }
-  }
-  if (!r || r.ok === false) {
-    const why = r && (r.reason === 'not-published' || r.reason === 'not-fetched')
-      ? t('lock.notFetched', { ref: (r.ref || l.workBranch || '?') })
-      : t('lock.noWorkYet');
-    body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(why)}</div></div>`;
-    return;
-  }
-  // Uncommitted work is a moving target, so it is labelled with when it was published -
-  // reading it as though it were final is the one way this can mislead.
-  if (liveAt) $('locked-sub').textContent += ' · ' + t('lock.liveAt', { when: shortWhenAgo(Date.parse(liveAt) || Date.now()) });
-  if (r.same) { body.innerHTML = `<div class="bin-note centred"><div class="bd-title">${esc(t('lock.sameAsHere'))}</div></div>`; return; }
-  if (r.tooBig) {
-    body.innerHTML = '<div class="bin-note centred">' +
-      `<div class="bd-title">${esc(t('lock.tooBig', { size: fmtBytes(r.bytes) }))}</div>` +
-      `<div class="muted">${esc(t('lock.tooBigWhy'))}</div></div>`;
-    return;
-  }
-  body.textContent = '';
-  renderSplitDiff(body, r.added ? r.text.split('\n').map((x) => '+' + x).join('\n') : r.text, l.path);
 }
-function closeLockedFile() { $('locked-modal').classList.add('hidden'); }
+function closeLockedFile() { lockedFilePreview.close(); }
 
 /** Short form for a token count: nobody reads 42189327. */
 function fmtTokens(n) {
@@ -10995,6 +11012,14 @@ function wire() {
   // not a question you answered yes to.
   $('locked-x').onclick = closeLockedFile;
   $('locked-close').onclick = closeLockedFile;
+  $('locked-diff-mode').onclick = () => lockedFilePreview.mode('diff');
+  $('locked-full-mode').onclick = () => lockedFilePreview.mode('full');
+  $('locked-modal').addEventListener('click', event => { if (event.target === $('locked-modal')) closeLockedFile(); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !$('locked-modal').classList.contains('hidden') && $('confirm-modal').classList.contains('hidden')) closeLockedFile();
+  });
+  document.addEventListener('visibilitychange', () => lockedFilePreview.visibility());
+  window.addEventListener('beforeunload', closeLockedFile, { once: true });
   $('confirm-yes').onclick = () => closeConfirm(true);
   $('confirm-no').onclick = () => closeConfirm(false);
   $('confirm-x').onclick = () => closeConfirm(false);

@@ -38,6 +38,7 @@ const profileFixture = require('./renderer-profile-fixture');
 const markerFixture = require('./renderer-conflict-markers-fixture');
 const discardSafetyFixture = require('./renderer-discard-safety-fixture');
 const cloneFixture = require('./renderer-clone-fixture');
+const livePreviewFixture = require('./renderer-live-preview-fixture');
 
 // ---------------------------------------------------------------------------
 // Parent: pick the renderer to test, then re-run under Electron.
@@ -3623,6 +3624,7 @@ app.whenReady().then(async () => {
   markerFixture.verify(check, await executeRenderer(markerFixture.drive));
   discardSafetyFixture.verify(check, await executeRenderer(discardSafetyFixture.drive));
   cloneFixture.verify(check, await executeRenderer(cloneFixture.drive));
+  livePreviewFixture.verify(check, await executeRenderer(livePreviewFixture.drive));
   // [stall] is the app correctly reporting a long task - and in here the long task is this
   // test: the whole driver arrives as one synchronous burst of work through
   // executeJavaScript, which is not something anybody does by hand. Real stalls are what the

@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.41.11
+
+<!-- short
+- Live previews refresh saved teammate edits while open.
+- View changes separately; full files have 2/4/5 MiB safeguards.
+- Closing cancels loading and releases preview contents.
+-->
+<!-- short-ru
+- Предпросмотр обновляет сохранённые правки коллег, пока открыт.
+- Изменения отдельно от файла; пороги загрузки 2/4/5 МБ.
+- Закрытие отменяет загрузку и освобождает содержимое.
+-->
+<!-- ru
+- ⚡ **Живой просмотр правок.** Окно занятого файла проверяет обновления каждые три секунды. Сохранения в редакторе запускают отправку снимка и при свёрнутом GitConnector. Сетевые запросы не накладываются друг на друга; при скрытом окне чтение приостанавливается. Для отправки нужен явный выбор владельца в «Настройки → Проект», а для нового формата обеим сторонам нужна эта версия.
+- ⚡ **Изменения без загрузки всего файла.** По умолчанию открывается отдельный diff; полный текст запрашивается только в режиме «Весь файл». Свыше 2 МБ требуется подтверждение, свыше 4 МБ — усиленное предупреждение. Файлы больше 5 МБ целиком не открываются и не отправляются новым предпросмотром, но их изменения доступны. Очень длинный diff ограничивается с видимой отметкой об усечении.
+- **Очистка при закрытии.** Закрытие, смена проекта и завершение окна отменяют текущую загрузку, удаляют таймеры и очищают содержимое предпросмотра. Поздние ответы не возвращают закрытый файл на экран. Содержимое не сохраняется в кэше приложения; скачанные объекты остаются под управлением Git на диске.
+- **Приватность и восстановление.** Отправка по-прежнему выключена по умолчанию; секреты, двоичные и незатреканные файлы исключены. Офлайн-режим останавливает предпросмотр. Служебные снимки удаляются при отключении отправки и смене владельца; сохранённый реестр позволяет завершить очистку после перезапуска. История проекта и его индекс не изменяются.
+-->
+
+- ⚡ **Live teammate edits.** The claimed-file window checks for updates every three seconds. Editor saves trigger snapshot publication even while GitConnector is in the background. Requests never overlap, and reading pauses while the window is hidden. Sharing requires the owner's explicit Project setting; both sides need this version for the new format.
+- ⚡ **Changes without downloading the entire file.** A separate diff opens by default; complete text is requested only in Whole file mode. Files over 2 MiB require confirmation, with a stronger warning over 4 MiB. Files larger than 5 MiB cannot be opened or shared whole through the new preview, but their changes remain available. Very long diffs have a visible truncation notice.
+- **Release contents on close.** Closing, switching projects and destroying the window cancel loading, remove timers and clear the preview. Late replies cannot repopulate a closed view. The application keeps no content cache; downloaded objects remain managed by Git on disk.
+- **Privacy and recovery.** Sharing remains off by default; secrets, binary and untracked files are excluded. Offline mode stops previews. Service snapshots are withdrawn when sharing is disabled or ownership changes; a persistent ledger supports cleanup after restart. Project history and the real index remain untouched.
+
 ## 0.41.10
 
 <!-- short

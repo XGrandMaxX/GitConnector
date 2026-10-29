@@ -753,7 +753,34 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   // renderer draws whatever the list returns.
   handle('ai:usage', ({ repo, resets }) =>
     require('./usage-service').get(repo, { resets }));
-  handle('git:wipRead', ({ repo, owner, file }) => require('./wip').read(repo, owner, file));
+  const previewReaders = new WeakMap();
+  // Closing owns only a sender/request capability, so it also works after its
+  // repository tab was removed. It cannot select a file or access any repository.
+  handle('preview:close', ({ requestId }, evt) => {
+    const current = previewReaders.get(evt.sender);
+    if (current && current.id === requestId) { current.controller.abort(); previewReaders.delete(evt.sender); }
+    return { ok: true };
+  });
+  handle('git:wipRead', async ({ repo, owner, file, requestId, mode, allowed, known, blob }, evt) => {
+    if (require('./engine').coordinationMode.isOffline()) return { ok: false, reason: 'offline' };
+    if (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(requestId)) return { ok: false, reason: 'invalid-request' };
+    previewReaders.get(evt.sender)?.controller.abort();
+    const request = { id: requestId, controller: new AbortController() };
+    previewReaders.set(evt.sender, request);
+    const onDestroyed = () => { request.controller.abort(); previewReaders.delete(evt.sender); };
+    evt.sender.once('destroyed', onDestroyed);
+    try {
+      const config = await LockService.getConfig(repo);
+      if (request.controller.signal.aborted) return { ok: false, reason: 'cancelled' };
+      return await require('./live-preview').read(repo, owner, file, {
+        mode: mode === 'full' ? 'full' : 'diff', allowed, known, blob,
+        signal: request.controller.signal, remote: config?.remote || 'origin',
+      });
+    } finally {
+      evt.sender.removeListener('destroyed', onDestroyed);
+      if (previewReaders.get(evt.sender) === request) previewReaders.delete(evt.sender);
+    }
+  });
   handle('git:conflictInfo', ({ repo, file }) => gitSvc.conflictInfo(repo, file));
   handleMut('git:resolveConflict', ({ repo, file, side }) => gitSvc.resolveConflict(repo, file, side));
   handle('git:lockedFileDiff', ({ repo, file, blob, ref }) => gitSvc.lockedFileDiff(repo, { file, blob, ref }));

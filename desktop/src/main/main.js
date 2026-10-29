@@ -112,6 +112,7 @@ let repoManager = null;
 let activeRepo = null;
 let pollTimer = null;
 let unwatch = null;
+let previewPublishTimer = null;
 // True while somebody is waiting on a file - us, or a teammate on us. The poll runs much
 // faster during that, and only during that.
 let waitingOnSomething = false;
@@ -457,20 +458,52 @@ const automaticCoordination = require('./automatic-coordination').createAutomati
   onResult: (repo, result) => {
     if (result?.ok === false) { noteNetResult(repo, { hasRemote: true, synchronized: false }); notePushRefused(repo, result); }
     if (win && !win.isDestroyed() && ((result?.claimed || []).length || (result?.regioned || []).length)) win.webContents.send('repo:changed', { repo, localOnly: true });
+    if (result?.ok) requestWorkingPreview(repo);
   },
   onError: (repo, error) => noteCoordinationError(repo, error),
 });
+
+function publishWorkingPreview(repo, summary) {
+  if (!summary?.owner || require('./engine').coordinationMode.isOffline()) return;
+  const wip = require('./live-preview');
+  const job = summary.publishWorkingCopy === true
+    ? wip.publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin', summary.integrationBranch || '').then(result => {
+      // Retire the older preview format after successful migration, including its
+      // persisted owner namespaces. It must not leave a stale readable copy behind.
+      if (result?.ok && !require('./engine').coordinationMode.isOffline()) return require('./wip').withdraw(repo, summary.owner, summary.remote || 'origin');
+    })
+    : Promise.all([wip.withdraw(repo, summary.owner, summary.remote || 'origin'),
+      require('./wip').withdraw(repo, summary.owner, summary.remote || 'origin')]);
+  job.catch(() => {});
+}
+
+function requestWorkingPreview(repo) {
+  if (repo !== activeRepo || require('./engine').coordinationMode.isOffline()) return;
+  if (previewPublishTimer) clearTimeout(previewPublishTimer);
+  // Editor saves publish even while the app is in the background. Coalesce save
+  // bursts; live-preview serializes network work and retains only the latest request.
+  previewPublishTimer = setTimeout(async () => {
+    previewPublishTimer = null;
+    if (repo !== activeRepo || require('./engine').coordinationMode.isOffline()) return;
+    const summary = await LockService.summary(repo).catch(() => null);
+    if (repo === activeRepo) publishWorkingPreview(repo, summary);
+  }, 350);
+  previewPublishTimer.unref?.();
+}
 // Watch the working tree of whichever repo is on screen, so a save in Rider or Unity
 // reaches Local Changes when it happens rather than at the next tick of the poll. The
 // poll is paced for SHARED state, which has to come over the network; the file list is
 // on this disk, and had no reason to wait for it.
 function watchActiveRepo() {
   coordinationRecovery.reset();
+  if (previewPublishTimer) clearTimeout(previewPublishTimer);
+  previewPublishTimer = null;
   if (unwatch) { unwatch(); unwatch = null; }
   automaticCoordination.setRepo(activeRepo);
   if (!activeRepo) return;
   unwatch = watchRepo(activeRepo, (repo,paths) => {
     automaticCoordination.request(repo);
+    requestWorkingPreview(repo);
     // Same message the poll sends: the renderer re-reads local state (status, locks) on
     // the read worker and repaints. Mark it local so a save does not also walk history,
     // refs and commit counts; the network poll still sends a full refresh separately.
@@ -529,13 +562,7 @@ async function pollActiveRepo() {
     // Sharing working-copy bytes is independent from sharing claims and requires an explicit
     // project opt-in.  While off, reconcile/withdraw only refs this installation owns; this
     // also cleans up a former opt-in after a restart without uploading any content.
-    if (summary && summary.owner) {
-      const wip = require('./wip');
-      const job = summary.publishWorkingCopy === true
-        ? wip.publish(repo, summary.owner, summary.mine || [], summary.remote || 'origin', summary.integrationBranch || '')
-        : wip.withdraw(repo, summary.owner, summary.remote || 'origin');
-      job.catch(() => {});
-    }
+    publishWorkingPreview(repo, summary);
     // Is anyone waiting on anything right now - us on a file, or a teammate on us? That is
     // the window where poll latency is felt, and the only one.
     waitingOnSomething =
@@ -716,6 +743,7 @@ app.whenReady().then(() => {
     const identityChanged = Object.prototype.hasOwnProperty.call(safe, 'username') && safe.username !== appSettings.get().username;
     if (Object.prototype.hasOwnProperty.call(safe, 'offlineMode')) {
       require('./engine').coordinationMode.setOffline(safe.offlineMode);
+      require('./live-preview').setOffline(safe.offlineMode);
     }
     appSettings.set(safe);
     if (identityChanged) profiles.clear();
@@ -959,6 +987,8 @@ function shutdown() {
   shuttingDown = true;
   require('./ipc').cancelAuthentication();
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
+  if (previewPublishTimer) clearTimeout(previewPublishTimer);
+  require('./live-preview').setOffline(true);
   if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
   automaticCoordination.dispose();
   coordinationRecovery.dispose();

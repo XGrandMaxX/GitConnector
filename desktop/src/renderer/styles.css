@@ -2301,3 +2301,9 @@ body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+
+.locked-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.locked-toolbar button.active { border-color: var(--accent); color: var(--accent); }
+.locked-toolbar [role="status"] { flex: 1 1 220px; min-width: 0; color: var(--text-dim); font-size: calc(11px * var(--fs)); overflow-wrap: anywhere; }
+.locked-toolbar .preview-warning { color: var(--gold); }
+#locked-body { white-space: pre; overflow: auto; }

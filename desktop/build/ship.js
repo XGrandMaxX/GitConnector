@@ -844,6 +844,7 @@ async function main() {
   const coordinationRecoverySmoke = spawnSync(process.execPath, [
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone',
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
+    'live-preview', 'live-preview-ipc', 'locked-preview',
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:180000});
   if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache/authentication safety tests failed. Nothing was uploaded.');
 

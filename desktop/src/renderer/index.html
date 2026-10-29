@@ -333,7 +333,7 @@
             <div class="coord-wrap">
               <div class="coord-intro" data-i18n-html="coord.intro">
                 <b data-i18n="ui.coordination">Coordination</b> shows claimed files so teammates and agents do not collide.
-                Automatic claiming and working-copy previews are separate, off-by-default choices in Project settings.
+                Online coordination claims changes automatically. Working-copy previews are a separate, off-by-default choice in Project settings.
                 <b data-i18n="ui.syncLocks">Sync locks</b> exchanges claim metadata; contents are uploaded only after
                 preview sharing is explicitly enabled.
               </div>
@@ -772,6 +772,11 @@
             <span><span id="locked-title"></span> <span id="locked-sub" class="muted"></span></span>
             <span class="x" id="locked-x">✕</span>
           </div>
+          <div class="locked-toolbar" role="group" data-i18n-aria-label="live.modes" aria-label="Preview mode">
+            <button id="locked-diff-mode" type="button" aria-pressed="true" data-i18n="live.changes">Changes</button>
+            <button id="locked-full-mode" type="button" aria-pressed="false" data-i18n="live.whole">Whole file</button>
+            <span id="locked-status" role="status" aria-live="polite"></span>
+          </div>
           <div class="modal-body"><pre id="locked-body" class="diff locked-diff"></pre></div>
           <div class="modal-foot"><button id="locked-close" data-i18n="ui.close">Close</button></div>
         </div>
@@ -974,7 +979,7 @@
                   <div class="settings-card settings-toggle-list settings-project-options">
                     <p class="set-hint" data-i18n="ui.automaticCoordination">Online coordination is always active, including new files. Pause it only with Offline mode in Profile. Paths and locks are shared, not file contents.</p>
                     <label class="settings-toggle-row">
-                      <span class="settings-toggle-copy"><b data-i18n="ui.shareWorkingCopy">Share working-copy previews</b><small data-i18n="ui.shareWorkingCopyHint">Off by default. Uploads eligible tracked text files to hidden service refs on the remote; repository readers may fetch them. Secrets, untracked files and large files are excluded.</small></span>
+                      <span class="settings-toggle-copy"><b data-i18n="ui.shareWorkingCopy">Share working-copy previews</b><small data-i18n="ui.shareWorkingCopyHint">Off by default. Repository readers can view shared tracked text. Files up to 5 MiB may be shared whole; larger files share only a bounded diff. Secrets and untracked files are excluded.</small></span>
                       <span class="settings-switch"><input type="checkbox" id="set-share-wip" /><span aria-hidden="true"></span></span>
                     </label>
                   </div>
@@ -1261,6 +1266,7 @@
     <script src="profile-style.js"></script>
     <script src="profile-editor.js"></script>
     <script src="auth-prompt.js"></script>
+    <script src="locked-preview.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
