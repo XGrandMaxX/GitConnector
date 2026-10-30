@@ -228,6 +228,7 @@ class GitStore {
   }
 
   _rev(ref) {
+    if (!validRefName(ref)) return null;
     if (this._preflightRefReads && !process.env.GIT_NAMESPACE &&
         (ref === this.localRef || ref === this.remoteRef) && validRefName(ref)) {
       const file = this._preflightRefPath(ref);
@@ -248,7 +249,15 @@ class GitStore {
       } catch { /* missing/changing loose pointer: let Git resolve it */ }
       finally { if (fd !== undefined) fs.closeSync(fd); }
     }
-    return gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: this.root });
+    const resolved = runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: this.root });
+    if (resolved.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolved.stdout)) return resolved.stdout;
+    // Only Git's ordinary, silent absent-ref result means an empty registry.
+    // Resource failures must not seed an empty snapshot or display files as free.
+    if (resolved.code === 1 && !resolved.error && !resolved.stderr && !resolved.stdout) return null;
+    const error = new Error('GitStore: registry reference could not be read; its state was preserved');
+    error.code = 'COORDINATION_READ_UNVERIFIED';
+    error.command = 'rev-parse';
+    throw error;
   }
   localTip() {
     return this._rev(this.localRef);
@@ -420,12 +429,29 @@ class GitStore {
           // wrong. Fall through and put it through the object-existence test like any other.
         }
       }
-      const named = this._preflightRefReads ? this._rev(ref) : gitOut(['rev-parse', ref], { cwd: this.root });
+      const named = this._rev(ref);
       if (!named || !/^[0-9a-f]{7,64}$/.test(named)) continue;         // absent entirely: fine
       if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) continue; // healthy
+      // A failed process/read is not evidence that an object is gone. Confirm
+      // absence with Git's complete object protocol before deleting any ref.
+      // A transient spawn failure may recover here; persistent failures preserve
+      // the only local handle to unpublished claims and stop the repair.
+      const probe = runGit(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+        cwd: this.root, input: named + '\n', maxBuffer: 8192,
+      });
+      if (probe.ok && !probe.stderr && probe.stdout === `${named} commit`) continue;
+      const confirmedInvalid = probe.ok && !probe.stderr &&
+        (probe.stdout === `${named} missing` || probe.stdout === `${named} blob` || probe.stdout === `${named} tree`);
+      if (!confirmedInvalid) {
+        const error = new Error('GitStore: registry object could not be verified; its reference was preserved');
+        error.code = 'COORDINATION_READ_UNVERIFIED';
+        error.command = 'cat-file';
+        throw error;
+      }
       // With the value just read, and without following a symref: if another machine's claim
       // landed in the moment between the two questions, this fails instead of taking it.
-      runGit(['update-ref', '--no-deref', '-d', ref, named], { cwd: this.root });
+      const removed = runGit(['update-ref', '--no-deref', '-d', ref, named], { cwd: this.root });
+      if (!removed.ok) continue;
       // A corrupt reflog outlives the ref it belonged to, and git reads it during gc - their
       // second error named this file directly.
       try {
@@ -731,7 +757,13 @@ class GitStore {
   // ---- reconciliation ----------------------------------------------------
 
   _treeOf(commit) {
-    return gitOut(['rev-parse', `${commit}^{tree}`], { cwd: this.root });
+    const resolved = runGit(['rev-parse', `${commit}^{tree}`], { cwd: this.root });
+    if (resolved.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolved.stdout)) return resolved.stdout;
+    // Two failed reads must never compare equal and adopt an incomplete remote.
+    const error = new Error('GitStore: registry tree could not be read; its state was preserved');
+    error.code = 'COORDINATION_READ_UNVERIFIED';
+    error.command = 'rev-parse';
+    throw error;
   }
 
   /**
@@ -1634,14 +1666,14 @@ class GitStore {
       if (allowFetch) this.fetch();
       const seed = allowFetch && this.remoteTip() ? this.remoteTip() : null;
       if (seed) {
-        runGit(['update-ref', this.localRef, seed], { cwd: this.root });
+        this._casLocal(seed, null);
       } else {
         const emptyTree = gitOut(['hash-object', '-t', 'tree', '--stdin', '-w'], {
           cwd: this.root,
           input: '',
         });
         const commit = this._commitTree(emptyTree, [], 'connector: registry');
-        runGit(['update-ref', this.localRef, commit], { cwd: this.root });
+        this._casLocal(commit, null);
       }
     }
     this._collapseToOrphan();
@@ -1679,7 +1711,7 @@ class GitStore {
     // set - or mistyped - to a branch somebody actually works on, and adopting one of those
     // would delete it. Leaving a stale branch visible is a blemish; this would be a loss.
     if (!this._looksLikeRegistry(legacy)) return;
-    if (!this.localTip()) runGit(['update-ref', this.localRef, legacy], { cwd: this.root });
+    if (!this.localTip()) this._casLocal(legacy, null);
     // Don't delete a branch that is currently checked out.
     const head = gitOut(['symbolic-ref', '--quiet', 'HEAD'], { cwd: this.root });
     if (head !== this.legacyLocalRef) {

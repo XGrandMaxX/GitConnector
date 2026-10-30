@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.2
+
+<!-- short
+- Automatic recovery preserves healthy lock registries after temporary Git failures.
+- Concurrent startup cannot replace existing locks with an initial empty snapshot.
+-->
+<!-- short-ru
+- Автовосстановление сохраняет исправный реестр замков при временных сбоях Git.
+- Параллельный запуск больше не может заменить существующие замки пустым начальным снимком.
+-->
+<!-- ru
+- **Безопасное автовосстановление.** Ошибка запуска процесса или чтения Git больше не считается доказательством потери объекта реестра. Перед удалением служебной ссылки Git должен явно подтвердить отсутствие объекта или его неподходящий тип. Неполный, неоднозначный ответ и ошибка ввода-вывода сохраняют ссылку и останавливают восстановление. Ошибки чтения указателей и деревьев не считаются пустым или совпадающим реестром. Повторная независимая проверка может сразу восстановить работу после единичного сбоя. Файлы проекта не удаляются.
+- **Замки при параллельном запуске.** Начальный снимок и перенос старого реестра создаются только при подтверждённом отсутствии локальной ссылки. Если другой обработчик уже записал замки, его снимок сохраняется. Проигранная гонка удаления больше не выдаётся за успешное исправление.
+-->
+
+- **Safe automatic recovery.** A Git process or read failure no longer proves that a registry object is missing. Git must explicitly confirm an absent object or an unsuitable object type before its reference can be removed. Incomplete, ambiguous responses and I/O failures preserve the reference and stop recovery. Failed ref and tree reads never count as an empty or matching registry. An independent second check can immediately recover from a single transient failure. Project files are not deleted.
+- **Preserve locks during concurrent startup.** Initial snapshots and legacy-registry adoption create a reference only if it is still absent. If another worker has already saved claims, its snapshot remains intact. A lost deletion race is no longer reported as a successful repair.
+
 ## 0.42.1
 
 <!-- short
