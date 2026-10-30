@@ -19,6 +19,7 @@
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { runGit, gitOut, runGitBuffer } = require('./util');
 const registryPush = require('./registry-push');
 
@@ -1128,20 +1129,9 @@ class GitStore {
         });
       }
       const tree = gitOut(['write-tree'], { cwd: this.root, env });
-      // --index-info DROPS what it cannot take and still exits 0 - a path Windows cannot
-      // verify ("con", a trailing dot), or a file/directory collision - where the old
-      // per-entry form exited 128 and mustSucceed threw. A registry merge that silently
-      // omits a record is this system's stated worst failure: the pushed union would
-      // delete somebody's lock for the whole team. So the tree is counted, and any
-      // shortfall reproduces the old behaviour: a loud stop with the ref unmoved.
-      const written = (gitOut(['ls-tree', '-r', '-z', '--name-only', tree], { cwd: this.root }) || '')
-        .split('\0').filter(Boolean).length;
-      if (written !== entries.size) {
-        throw new Error(
-          `GitStore._buildTree: ${entries.size} entries in, ${written} written - ` +
-          'refusing a merge that would silently drop records'
-        );
-      }
+      // update-index can silently omit an unrepresentable path. Exact identity also
+      // catches an equal-sized replacement of this private index by another writer.
+      this._assertWrittenTree(tree, entries);
       return tree;
     } finally {
       try { fs.unlinkSync(idx); } catch { /* ignore */ }
@@ -1149,7 +1139,6 @@ class GitStore {
   }
 
   _tempIndexPath() {
-    GitStore._idxCounter = (GitStore._idxCounter || 0) + 1;
     // Some managed Windows installations allow the app to create ordinary files in
     // %TEMP% but prevent git.exe from creating the adjacent lock file used for an
     // alternate index. The repository's own administration directory is necessarily
@@ -1157,12 +1146,22 @@ class GitStore {
     // tree, and also avoids cross-volume/security-product surprises.
     if (this._gitDir === undefined) this._refFile();
     const base = this._gitDir || os.tmpdir();
-    // Windows reuses process ids quickly. If the app/test is killed between read-tree and
-    // finally, a later process can otherwise generate the same name and Git refuses the
-    // stale index with "unable to write new index file". Time + pid + counter keeps crash
-    // leftovers isolated; successful paths still unlink the file in their finally blocks.
-    return path.join(base,
-      `cc-index-${Date.now().toString(36)}-${process.pid}-${GitStore._idxCounter}`);
+    // Worker threads share a PID but have independent module counters. Timestamp + PID
+    // + counter can therefore select the SAME index in two lanes; a delayed read-tree
+    // can replace another write's base even when its own ref CAS later fails. Random
+    // allocation also keeps crash leftovers isolated across process/clock reuse.
+    return path.join(base, `cc-index-${crypto.randomUUID()}`);
+  }
+
+  /** Verify private index output before a commit can become a CAS/push candidate. */
+  _assertWrittenTree(tree, expected) {
+    const actual = this._lsTree(tree);
+    if (actual.size !== expected.size || [...expected].some(([p, entry]) => {
+      const written = actual.get(p);
+      return !written || written.sha !== entry.sha || written.mode !== String(entry.mode || '100644');
+    })) {
+      throw new Error('GitStore: temporary index changed; refusing an incomplete registry tree');
+    }
   }
 
   _commitTree(tree, parents, message, observed = []) {
@@ -1247,11 +1246,11 @@ class GitStore {
     }
     const tip = this.localTip();
     if (!tip) {
-      this._snap = { tip: null, at: now, stamp, map: new Map(), entries: new Map() };
+      this._snap = { tip: null, at: Date.now(), stamp, map: new Map(), entries: new Map() };
       return this._snap.map;
     }
     if (this._snap && this._snap.tip === tip) {
-      this._snap.at = now; // same content, just re-stamp
+      this._snap.at = Date.now(); // Same immutable content, validated just now.
       this._snap.stamp = stamp;
       return this._snap.map;
     }
@@ -1272,9 +1271,9 @@ class GitStore {
         if (content != null) map.set(p, content.replace(/\s+$/, '')); // match gitOut's trim
       }
     }
-    // Re-stamp AFTER reading: if the ref moved while we were reading, the stamp we
-    // store is the old one and the next call re-reads rather than trusting a torn view.
-    this._snap = { tip, at: now, stamp, map, entries };
+    // Start the short reuse window after validation finishes. Keep the PRE-read
+    // ref stamp: a pointer moved during the read must invalidate the next lookup.
+    this._snap = { tip, at: Date.now(), stamp, map, entries };
     return map;
   }
 
@@ -1541,6 +1540,7 @@ class GitStore {
 
       const idx = this._tempIndexPath();
       const env = { GIT_INDEX_FILE: idx };
+      const expectedEntries = tip ? this._lsTree(tip) : new Map();
       try {
         if (tip) runGit(['read-tree', tip], { cwd: this.root, env, mustSucceed: true });
         else runGit(['read-tree', '--empty'], { cwd: this.root, env, mustSucceed: true });
@@ -1559,8 +1559,14 @@ class GitStore {
           const lines = [];
           let w = 0;
           for (const ch of attemptChanges) {
-            if (ch.remove) lines.push(`0 0000000000000000000000000000000000000000\t${ch.path}`);
-            else lines.push(`100644 ${shas[w++]} 0\t${ch.path}`);
+            if (ch.remove) {
+              lines.push(`0 0000000000000000000000000000000000000000\t${ch.path}`);
+              expectedEntries.delete(ch.path);
+            } else {
+              const sha = shas[w++];
+              lines.push(`100644 ${sha} 0\t${ch.path}`);
+              expectedEntries.set(ch.path, { mode: '100644', sha });
+            }
           }
           runGit(['update-index', '--index-info'], {
             cwd: this.root,
@@ -1571,6 +1577,7 @@ class GitStore {
         }
 
         const tree = gitOut(['write-tree'], { cwd: this.root, env });
+        this._assertWrittenTree(tree, expectedEntries);
         // Orphan commit: no parent -> the registry never accumulates history.
         const commit = this._commitTree(tree, [], message, [tip]);
         // Carry the exact observed lease through deliberate local edits. Re-merging

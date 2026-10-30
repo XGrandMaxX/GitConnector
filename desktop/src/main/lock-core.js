@@ -1931,7 +1931,7 @@ const core = {
     return { migrated, aliases: [...aliases].slice(-128) };
   },
 
-  /** fetch -> auto-release resolved -> refresh deferred -> push. timeout bounds network. */
+  /** Fetch -> publish pending claims -> cleanup -> publish cleanup. timeout bounds network. */
   sync(repo, timeout = 0) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     // Fetch explicitly below: seeding a read-worker cache must not hide an extra fetch.
@@ -1990,6 +1990,32 @@ const core = {
       };
     }
     store.reconcile();
+    // Visibility of already-saved claims must not wait for optional profile repair,
+    // lease retirement or a large work-tree GC. Publish only after this pass has
+    // verified the registry; GitStore retains its native lease/union/CAS checks.
+    let pendingPublished = false;
+    if (hasRemote && registryVerified) {
+      const pushed = store.push(timeout, { hasRemote });
+      if (pushed?.ok !== true) {
+        return {
+          ok: true,
+          hasRemote,
+          fetched: accessProven,
+          synchronized: false,
+          registryVerified,
+          syncIssue: 'publish-failed',
+          cleanupDeferred: true,
+          registryFetched,
+          integrationFetched,
+          freed: [],
+          granted: [],
+          pushed,
+          retired: { owners: [], released: [], dequeued: [] },
+          access: { state: accessProven ? 'granted' : 'unknown', checkedAt: accessProven ? nowIso() : null, detail: '' },
+        };
+      }
+      pendingPublished = !pushed.skipped;
+    }
     // A fetch can replace shared coordination settings. loadConfig intentionally keeps a
     // short UI cache, but using its pre-fetch value here would run GC against yesterday's
     // integration branch and make the immediately following summary stale as well.
@@ -2051,7 +2077,7 @@ const core = {
     // Report that actual final proof, not the stale flags from the first network call.
     registryFetched = registryFetched || store.lastFetchResult?.registryFetched === true;
     registryVerified = registryVerified || registryFetched || store.lastFetchResult?.registryMissing === true;
-    const grantedAccess = accessProven || !!(pushed && pushed.ok && !pushed.skipped);
+    const grantedAccess = accessProven || pendingPublished || !!(pushed && pushed.ok && !pushed.skipped);
     return {
       ok: true,
       hasRemote,

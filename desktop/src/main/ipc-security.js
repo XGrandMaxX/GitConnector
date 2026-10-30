@@ -58,6 +58,32 @@ function registeredRepo(repoManager, value) {
   return null;
 }
 
+/** Same saved-repository/alias decision without blocking Electron on disk I/O. */
+async function registeredRepoAsync(repoManager, value) {
+  if (!value || typeof value !== 'string') return null;
+  let wanted;
+  try { wanted = pathKey(value); } catch { return null; }
+  const entries = repoEntries(repoManager).map(entry => ({ path: entry?.path }));
+  const stillSaved = candidate => repoEntries(repoManager).some(entry => {
+    try { return typeof entry?.path === 'string' && pathKey(entry.path) === pathKey(candidate); }
+    catch { return false; }
+  });
+  for (const entry of entries) {
+    if (typeof entry.path !== 'string') continue;
+    try {
+      if (pathKey(entry.path) === wanted) return stillSaved(entry.path) ? path.resolve(entry.path) : null;
+      // Retain first-saved alias canonicalisation: two spellings must share a gate.
+      // A busy/unavailable earlier project must not freeze the main event loop.
+      await Promise.all([fs.promises.access(entry.path), fs.promises.access(value)]);
+      const [saved, requested] = await Promise.all([
+        fs.promises.realpath(entry.path), fs.promises.realpath(value),
+      ]);
+      if (pathKey(saved) === pathKey(requested)) return stillSaved(entry.path) ? path.resolve(entry.path) : null;
+    } catch { /* malformed or temporarily unavailable entry */ }
+  }
+  return null;
+}
+
 function invalidPath(message, code = 'INVALID_PATH') {
   const error = new Error(message);
   error.code = code;
@@ -393,6 +419,7 @@ module.exports = {
   readRegisteredFile,
   readRepoFile,
   registeredRepo,
+  registeredRepoAsync,
   resolveRepoRelative,
   resolveRegisteredTarget,
   trustedRendererEvent,

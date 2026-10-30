@@ -21,7 +21,7 @@ const hidden = require('./hidden');
 const { LockService } = require('./lock-service');
 const { localReadFailure } = require('./coordination-read-error');
 const claudeSetup = require('./claude-setup');
-const { registeredRepo, validateUserGitArgv, validateGitPayload } = require('./ipc-security');
+const { registeredRepoAsync, validateUserGitArgv, validateGitPayload } = require('./ipc-security');
 
 /**
  * How many index-mutating git commands are running right now.
@@ -162,7 +162,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
         if (/^(?:repo|git|hidden|hooks|lock|team|profile|account):/.test(channel) ||
             (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
-          const saved = registeredRepo(repoManager, payload && payload.repo);
+          const saved = await registeredRepoAsync(repoManager, payload && payload.repo);
           if (!saved) throw new Error('IPC request rejected: repository is not saved in GitConnector');
           // Aliases of a saved repository share its cache keys and mutation gate.
           payload = { ...payload, repo: saved };

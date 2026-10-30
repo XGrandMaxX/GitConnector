@@ -26,6 +26,34 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.1
+
+<!-- short
+- Protect lock records during parallel coordination writes.
+- Publish pending locks before optional cleanup.
+- Faster large-registry reads and responsive project checks.
+- Queued synchronization requests keep their original time budget.
+-->
+<!-- short-ru
+- Защищены записи замков при параллельной синхронизации.
+- Замки отправляются до необязательной очистки.
+- Ускорено чтение больших реестров и убраны зависания при проверке проектов.
+- Ожидание в очереди учитывается в лимите синхронизации.
+-->
+<!-- ru
+- **Сохранность замков.** Каждая операция координации получает уникальный временный индекс. Перед сохранением проверяются все пути, идентификаторы объектов и режимы файлов. Параллельные потоки больше не могут случайно использовать один индекс и отправить неполный реестр. Проверки чужих замков и защита от одновременного обновления ветки сохраняются.
+- ⚡ **Более ранняя отправка замков.** После получения актуального реестра локальные замки публикуются до необязательной очистки и обслуживания профилей. Если отправка не подтверждена, очистка откладывается, а статус остаётся неподтверждённым.
+- ⚡ **Большие реестры без повторных чтений.** Короткий срок повторного использования снимка отсчитывается после завершения проверки Git. Медленный диск больше не делает только что прочитанный снимок немедленно устаревшим. Изменение указателя ветки продолжает отменять повторное использование.
+- **Тайм-ауты очереди.** Ожидание запроса учитывается в общем времени операции. Просроченный запрос не запускает новые команды Git непосредственно перед остановкой рабочего потока.
+- ⚡ **Отзывчивость интерфейса.** Проверка сохранённых проектов и альтернативных путей выполняется асинхронно. Занятый диск другого проекта больше не блокирует главный поток приложения; одинаковые репозитории продолжают использовать общую очередь изменений.
+-->
+
+- **Preserve lock records.** Every coordination write gets a unique private index. All paths, object IDs and file modes are verified before saving. Parallel worker threads can no longer accidentally reuse one index and publish an incomplete registry. Foreign-lock checks and concurrent ref-update protection remain enforced.
+- ⚡ **Publish locks earlier.** After verifying the current registry, pending local claims are published before optional cleanup and profile maintenance. Unconfirmed publication defers cleanup and retains an unconfirmed status.
+- ⚡ **Large registries without repeated reads.** The short snapshot reuse window starts after Git validation completes. A slow disk no longer makes a newly read snapshot immediately expire. A changed ref still invalidates reuse.
+- **Queue deadlines.** Time spent waiting consumes the original operation budget. An expired request cannot start fresh Git commands immediately before worker termination.
+- ⚡ **Responsive interface.** Saved-project and alternative-path checks run asynchronously. A busy disk belonging to another project no longer blocks the application's main thread; aliases still share one mutation gate.
+
 ## 0.42.0
 
 <!-- short

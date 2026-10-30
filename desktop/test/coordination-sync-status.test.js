@@ -7,13 +7,18 @@ const method = source.slice(start, source.indexOf('\n  /** Local read only', sta
 let checks = 0;
 function check(value, label) { assert(value, label); checks++; }
 function run(reads, { push = { ok: true, skipped: true }, remote = true, retryRead = null } = {}) {
-  const calls = [], counts = { gc: 0, presence: 0 };
+  const calls = [], counts = { gc: 0, presence: 0, pushes: 0 };
   const cfg = { integrationBranch: 'main', owner: 'Demo' };
   const store = {
     hasRemote: () => remote,
     fetch(timeout, opts) { calls.push(opts); this.lastFetchResult = reads[Math.min(calls.length - 1, reads.length - 1)]; return this.lastFetchResult.accessProven; },
     reconcile() {}, write() {},
-    push() { if (retryRead) this.lastFetchResult = retryRead; return push; },
+    push() {
+      if (retryRead) this.lastFetchResult = retryRead;
+      const receipt = Array.isArray(push) ? push[Math.min(counts.pushes, push.length - 1)] : push;
+      counts.pushes++;
+      return receipt;
+    },
   };
   const core = { _expireAccessLeases: () => ({ owners: [], released: [], dequeued: [] }) };
   const fn = vm.runInNewContext('({' + method + '}).sync', {
@@ -35,7 +40,13 @@ check(first.result.synchronized && first.result.registryVerified && first.counts
 const retry = run([failed, { ...fresh, integrationFetched: false }]);
 check(retry.result.synchronized && retry.calls[1].registryOnly === true, 'failed combined read retries the registry alone');
 check(!run([failed]).result.synchronized, 'a skipped push never conceals failed lock reads');
-check(run([fresh], { push: { ok: false, reason: 'timeout' } }).result.syncIssue === 'publish-failed', 'read and publication failures are distinct');
+const unpublished = run([fresh], { push: { ok: false, reason: 'timeout' } });
+check(unpublished.result.syncIssue === 'publish-failed' && unpublished.result.cleanupDeferred && unpublished.counts.gc === 0 && unpublished.counts.presence === 0,
+  'failed early publication defers optional cleanup and presence work');
+check(unpublished.counts.pushes === 1, 'failed early publication does not replay a final push');
+const firstPublication = run([{ ...failed, registryMissing: true }], { push: [{ ok: true, publishedTip: 'verified' }, { ok: true, skipped: true }] });
+check(firstPublication.result.synchronized && firstPublication.result.access.state === 'granted',
+  'a real early publication retains its access proof when final publication is unchanged');
 const denied = run([{ ...failed, accessDenied: true }]);
 check(!denied.result.synchronized && denied.calls.length === 1 && denied.counts.presence === 0, 'access denial neither retries nor writes presence');
 check(run([failed], { retryRead: fresh }).result.synchronized, 'a successful push lease retry counts its actual fresh registry');

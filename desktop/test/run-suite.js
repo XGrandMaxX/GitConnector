@@ -8,7 +8,7 @@ const path = require('path');
 
 const allTests = [
   'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan', 'push-performance', 'workflow-performance',
-  'registry-publication', 'lfs-progress',
+  'registry-publication', 'registry-integrity', 'registered-repo-async', 'lfs-progress', 'coordination-snapshot-cache', 'coordination-worker-deadline', 'coordination-early-publication',
   'live-preview', 'live-preview-ipc', 'locked-preview',
   'repo-clone', 'profile-customization', 'account-auth', 'hook-preflight-recovery', 'hook-publication-recovery', 'conflict-markers', 'hidden-policy', 'atomic-file-replace', 'discard-concurrency',
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',

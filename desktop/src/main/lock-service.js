@@ -93,6 +93,10 @@ function call(lane, op, ...args) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
     const timeoutMs = lane === 'net' ? NET_TIMEOUT_MS : READ_TIMEOUT_MS;
+    // Waiting in this lane consumes the same worker budget as execution. Leave
+    // the existing watchdog margin for reporting/termination instead of giving
+    // an old queued request a fresh 110/20 seconds immediately before its timer.
+    const deadlineAt = Math.min(operationDeadline.deadlineAt(), Date.now() + (lane === 'net' ? 110000 : 20000));
     const timer = setTimeout(() => {
       const failure = lane === 'read' ? localReadFailure({ code: LOCAL_READ_TIMEOUT, timeoutMs }) : null;
       const error = new Error(failure?.error || `${op} timed out after ${timeoutMs} ms`);
@@ -107,7 +111,7 @@ function call(lane, op, ...args) {
     if (timer && typeof timer.unref === 'function') timer.unref();
     pending.set(id, { resolve, reject, lane, worker: w, timer });
     try {
-      w.postMessage({ id, op, args, deadlineAt: operationDeadline.deadlineAt() });
+      w.postMessage({ id, op, args, deadlineAt });
     } catch (err) {
       finishPending(id, (p) => p.reject(err));
       if (LANES[lane] === w) LANES[lane] = null;
