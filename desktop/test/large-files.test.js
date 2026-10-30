@@ -121,7 +121,8 @@ async function main(){
   check(fs.readFileSync(path.join(repo,'rollback.asset')).equals(Buffer.alloc(4000,5)),'failure did not touch asset bytes');
   console.log(`ALL PASS: large files and Push diagnostics (${checks} checks)`);
 }
-main().catch(e=>{console.error(e.message.slice(0,2000));process.exitCode=1;}).finally(()=>{
+main().catch(e=>{console.error('LFS fixture failed after '+checks+' checks: '+e.message.slice(0,2000));process.exitCode=1;}).finally(()=>{
   if(path.dirname(temp)!==path.resolve(os.tmpdir())||!path.basename(temp).startsWith('gc-lfs-test-'))throw Error('Unsafe fixture cleanup');
-  fs.rmSync(temp,{recursive:true,force:true,maxRetries:3});
+  try {fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:250});}
+  catch(error){console.log('Task-owned LFS fixture retained for workspace maintenance ('+error.code+').');}
 });

@@ -440,7 +440,11 @@ function main(args=process.argv.slice(2)) {
       const [localRef,local,remoteRef,remote]=values;if(!/^[a-f0-9]{40,64}$/.test(local)||!/^[a-f0-9]{40,64}$/.test(remote))throw new Error('Malformed push object');
       append({findings:[...scanText('local-ref',localRef,policy),...scanText('remote-ref',remoteRef,policy)]});
       if(/^0+$/.test(local))continue;
-      if(localRef===REGISTRY_LOCAL_REF&&remoteRef===REGISTRY_REMOTE_REF) {
+      // Native Git reports the literal object ID as localRef for an immutable
+      // <OID>:<ref> push. Keep the exact service destination and validate the same
+      // strict metadata protocol; this is not an ordinary-source root exception.
+      const pinnedRegistry=localRef===local&&hashValue(localRef);
+      if(remoteRef===REGISTRY_REMOTE_REF&&(localRef===REGISTRY_LOCAL_REF||pinnedRegistry)) {
         if(String(git(root,['cat-file','-t',local])).trim()!=='commit')throw new Error('Registry target is not a commit');
         append(scanRegistryCommit(root,local,policy));continue;
       }
