@@ -90,9 +90,24 @@ try {
   check(b.store.push(10000).ok && JSON.parse(git(remote, ['show', `refs/heads/claude-connector:${transfer.path}`])).owner === 'DemoB#2',
     'a deliberate ownership change survives publication against its already-observed lease');
   a.store.write([claim('Assets/Seed.unity', 'DemoA#1')], 'competing stale claim');
+  const competingStart = attempts;
   const competing = a.store.push(10000, 3, { claimGuards: [{ path: transfer.path, owner: 'DemoA#1' }] });
-  check(!competing.ok && competing.reason === 'claim-conflict' && JSON.parse(a.store.read(transfer.path)).owner === 'DemoB#2',
-    'a stale writer preserves and reports the competing remote incumbent');
+  check(!competing.ok && competing.reason === 'claim-conflict' && JSON.parse(a.store.read(transfer.path)).owner === 'DemoB#2' && attempts === competingStart + 1,
+    'a stale writer reports the competing incumbent without a redundant network push');
+
+  a.store.write([claim('Assets/Seed.unity', 'DemoA#1')], 'pending transfer');
+  b.store.write([{ path: 'presence/demo-b.json', content: JSON.stringify({ owner: 'DemoB#2', at: new Date().toISOString() }) }], 'later heartbeat');
+  check(b.store.push(10000).ok, 'a competing server snapshot advances before the local CAS race');
+  a.store.fetch(10000, { registryOnly: true });
+  const cas = a.store._casLocal.bind(a.store);
+  a.store._casLocal = () => {
+    a.store._casLocal = cas;
+    a.store.write([claim('Assets/Seed.unity', 'DemoA#1')], 'parallel pending transfer');
+    return { ok: false };
+  };
+  const racedGuard = a.store.push(10000, 3, { claimGuards: [{ path: transfer.path, owner: 'DemoA#1' }] });
+  check(!racedGuard.ok && racedGuard.reason === 'claim-conflict' && JSON.parse(a.store.read(transfer.path)).owner === 'DemoA#1',
+    'a lost local CAS cannot turn an unpublished local owner into server-confirmed protection');
 
   const many = Array.from({ length: 1000 }, (_, i) => claim(
     `Assets/Generated/LongNestedDirectory/SharedScene/ExtendedTestFixture/Claim-${String(i).padStart(4, '0')}.unity`, 'DemoA#1'));
@@ -125,13 +140,15 @@ try {
   a.store.write([claim('Assets/Pinned.unity', 'DemoA#1')], 'inspected snapshot');
   const inspected = a.store.localTip();
   moveLocalOnPush = laterTip;
-  const pinned = a.store.push(10000);
+  const pinned = a.store.push(10000, 3, { claimGuards: [{ path: locks.lockStorePath('Assets/Pinned.unity'), owner: 'DemoA#1' }] });
   check(pinned.ok && pinned.publishedTip === inspected, 'push receipt names the inspected immutable snapshot');
   check(!serverRows().has(later.path), 'a parallel local update is not falsely included in the receipt');
   check(a.store.localTip() === laterTip, 'parallel local work remains intact');
   check(!a.store.publishedRecords().has(later.path), 'unpublished parallel records retain their pending status');
   check(a.store.push(10000).ok && serverRows().has(later.path) && serverRows().has(locks.lockStorePath('Assets/Pinned.unity')),
     'the next publication preserves both the accepted snapshot and parallel local work');
+  const missing = a.store.push(10000, 3, { claimGuards: [{ path: 'locks/missing.json', owner: 'DemoA#1' }] });
+  check(!missing.ok && missing.reason === 'verification', 'an absent server claim cannot be reported as verified protection');
   const parented = a.store._commitTree(a.store._treeOf(laterTip), [laterTip], 'history fixture');
   check(!metadataOnly(a.store, parented), 'snapshots with ancestry retain ordinary LFS checks');
 

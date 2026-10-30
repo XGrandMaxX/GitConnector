@@ -631,26 +631,38 @@ class GitStore {
       ? opts.claimGuards.filter((g) => g && g.path && g.owner)
       : [];
     const claimConflicts = new Map();
-    const inspectClaimGuards = () => {
+    const unverifiedClaims = new Set();
+    const inspectClaimGuards = (tip) => {
+      if (!claimGuards.length) return;
+      // A concurrent writer can defeat reconciliation's local CAS. Verify the
+      // immutable outgoing/server snapshot, never a newer unpublished local ref.
+      const entries = tip ? this._lsTree(tip) : new Map();
+      const records = this._readBlobJsonBatch(claimGuards.flatMap(g => {
+        const entry = entries.get(g.path); return entry ? [entry.sha] : [];
+      }));
       for (const guard of claimGuards) {
-        let rec = null;
-        try { rec = JSON.parse(this.read(guard.path) || 'null'); } catch { /* corrupt = no proof */ }
+        const entry = entries.get(guard.path);
+        const rec = entry ? records.get(entry.sha) : null;
         if (rec && rec.status === 'active' && rec.owner && rec.owner !== guard.owner) {
           claimConflicts.set(guard.path, { path: guard.path, owner: rec.owner });
+        } else if (!rec || rec.status !== 'active' || rec.owner !== guard.owner) {
+          unverifiedClaims.add(guard.path);
         }
       }
     };
-    const success = (extra = {}) => {
-      inspectClaimGuards();
+    const guardFailure = () => {
       if (claimConflicts.size) {
         return {
-          ...extra,
           ok: false,
           reason: 'claim-conflict',
           conflicts: [...claimConflicts.values()],
         };
       }
-      return { ok: true, ...extra };
+      return unverifiedClaims.size ? { ok: false, reason: 'verification' } : null;
+    };
+    const success = (extra = {}, tip = null) => {
+      inspectClaimGuards(tip);
+      return { ok: true, ...extra, ...guardFailure() };
     };
     const hasRemote = typeof opts.hasRemote === 'boolean' ? opts.hasRemote : this.hasRemote();
     if (!hasRemote) return { ok: false, reason: 'no-remote' };
@@ -663,7 +675,7 @@ class GitStore {
     if (!tip) return success({ reason: 'nothing-to-push' });
     let remoteExpected = this.remoteTip();
     let contended = false;
-    if (tip === remoteExpected) return success({ reason: 'up-to-date', skipped: true });
+    if (tip === remoteExpected) return success({ reason: 'up-to-date', skipped: true }, tip);
     // A different worker or ordinary Fetch can advance the tracking ref after the
     // caller's reconciliation. Bind the outgoing union to the EXACT lease snapshot;
     // using an old local tree with a newer lease silently erased other owners.
@@ -672,7 +684,7 @@ class GitStore {
     }
     if (!tip) return success({ reason: 'nothing-to-push' });
     if (tip === remoteExpected) {
-      return success({ reason: 'up-to-date', skipped: true });
+      return success({ reason: 'up-to-date', skipped: true }, tip);
     }
     for (let i = 0; i < attempts; i++) {
       const args = ['push', '--quiet'];
@@ -683,7 +695,7 @@ class GitStore {
       args.push(this.remote, `${tip}:${this.remotePushRef}`);
       const r = runGit(args, { cwd: this.root, timeoutMs: t,
         env: { GIT_LFS_SKIP_PUSH: lfsFree ? '1' : '0' } });
-      if (r.ok) return success({ publishedTip: tip });
+      if (r.ok) return success({ publishedTip: tip }, tip);
       if (r.timedOut) return { ok: false, reason: 'timeout' };
       contended = registryPush.leaseConflict(r.stderr);
       // Credentials and branch policy do not improve by re-fetching the same
@@ -698,7 +710,11 @@ class GitStore {
       // Whole-file conflicts are resolved remote-incumbent-first below. Inspect the
       // reconciled snapshot before retrying so callers get an explicit losing owner,
       // rather than a nominally successful push whose claim silently disappeared.
-      inspectClaimGuards();
+      inspectClaimGuards(merged.tip);
+      // The incumbent is already known. Re-pushing its snapshot cannot acquire our
+      // claim and used to spend the hook's remaining deadline on a redundant push.
+      const failure = guardFailure();
+      if (failure) return failure;
       if (!merged.changed && i > 0 && !contended) {
         return { ok: false, reason: 'rejected', detail: r.stderr, contended };
       }

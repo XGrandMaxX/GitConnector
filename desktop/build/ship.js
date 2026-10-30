@@ -846,7 +846,7 @@ async function main() {
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
     'live-preview', 'live-preview-ipc', 'locked-preview',
     'registry-publication',
-  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:180000});
+  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:240000});
   if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache/authentication safety tests failed. Nothing was uploaded.');
 
   // --ask keeps the old behaviour on top: useful when the change is visual and no
