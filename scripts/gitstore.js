@@ -667,7 +667,9 @@ class GitStore {
     // A different worker or ordinary Fetch can advance the tracking ref after the
     // caller's reconciliation. Bind the outgoing union to the EXACT lease snapshot;
     // using an old local tree with a newer lease silently erased other owners.
-    tip = this.reconcile({ remoteTip: remoteExpected, captureTip: true }).tip;
+    if (this._reconciled !== `${tip}|${remoteExpected}`) {
+      tip = this.reconcile({ remoteTip: remoteExpected, captureTip: true }).tip;
+    }
     if (!tip) return success({ reason: 'nothing-to-push' });
     if (tip === remoteExpected) {
       return success({ reason: 'up-to-date', skipped: true });
@@ -1539,12 +1541,18 @@ class GitStore {
         const tree = gitOut(['write-tree'], { cwd: this.root, env });
         // Orphan commit: no parent -> the registry never accumulates history.
         const commit = this._commitTree(tree, [], message, [tip]);
+        // Carry the exact observed lease through deliberate local edits. Re-merging
+        // against that same already-observed snapshot would undo a valid handoff.
+        // A concurrent Fetch changes the lease and invalidates this proof at push.
+        const observedRemote = this.remoteTip();
+        const observed = tip === observedRemote || this._reconciled === `${tip}|${observedRemote}`;
 
         // Compare-and-swap: only move the ref if it still points at `tip`
         // (empty oldvalue = "must not exist yet" for the first-ever write).
         const cas = this._casLocal(commit, tip);
         if (cas.ok) {
           this._invalidate(); // the very next read must see what we just wrote
+          this._reconciled = observed ? `${commit}|${observedRemote}` : null;
           const result = { sha: commit, applied: active.map((ch) => ch.path), skipped };
           return detailed ? result : commit;
         }

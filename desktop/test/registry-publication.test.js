@@ -85,6 +85,15 @@ try {
   check(git(remote, ['rev-parse', 'refs/heads/claude-connector']) === serverTip, 'equivalent snapshots do not bounce the server tip');
   check(b.store.localTip() === serverTip, 'an equivalent local tree adopts the actual server receipt');
 
+  const transfer = claim('Assets/Seed.unity', 'DemoB#2');
+  b.store.write([transfer], 'observed ownership transfer');
+  check(b.store.push(10000).ok && JSON.parse(git(remote, ['show', `refs/heads/claude-connector:${transfer.path}`])).owner === 'DemoB#2',
+    'a deliberate ownership change survives publication against its already-observed lease');
+  a.store.write([claim('Assets/Seed.unity', 'DemoA#1')], 'competing stale claim');
+  const competing = a.store.push(10000, 3, { claimGuards: [{ path: transfer.path, owner: 'DemoA#1' }] });
+  check(!competing.ok && competing.reason === 'claim-conflict' && JSON.parse(a.store.read(transfer.path)).owner === 'DemoB#2',
+    'a stale writer preserves and reports the competing remote incumbent');
+
   const many = Array.from({ length: 1000 }, (_, i) => claim(
     `Assets/Generated/LongNestedDirectory/SharedScene/ExtendedTestFixture/Claim-${String(i).padStart(4, '0')}.unity`, 'DemoA#1'));
   a.store.fetch(10000, { registryOnly: true }); a.store.reconcile();
