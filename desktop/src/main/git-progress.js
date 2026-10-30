@@ -3,6 +3,7 @@
 // Parse only numerical progress. Never forward filenames, URLs or arbitrary tool output.
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const deadline = require('./operation-deadline');
 const phases = {'Compressing objects':'compress','Writing objects':'send','Receiving objects':'receive',
   'Resolving deltas':'resolve','Counting objects':'count','Rewriting commits':'lfsPrepare',
@@ -37,10 +38,43 @@ function attach(child, command, remap) {
     stream.on('end', () => consume('\n', true));
   }
 }
-async function withLfsProgress(directory, phase, work) {
-  const temporary = await fs.promises.mkdtemp(path.join(directory, 'gitconnector-progress-'));
-  const file = path.join(temporary, 'progress');
-  const handle = await fs.promises.open(file, 'wx+');
+function progressCacheBases({platform = process.platform, env = process.env, tempDirectory = os.tmpdir()} = {}) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const absolute = value => typeof value === 'string' && paths.isAbsolute(value) &&
+    (platform !== 'win32' || !/^[\\/]$/.test(paths.parse(value).root));
+  const bases = [];
+  if (platform === 'win32' && absolute(env.LOCALAPPDATA))
+    bases.push(paths.join(env.LOCALAPPDATA, 'GitConnector', 'Cache', 'LfsProgress'));
+  if (absolute(tempDirectory)) bases.push(paths.join(tempDirectory, 'GitConnector', 'LfsProgress'));
+  return [...new Map(bases.map(base => [platform === 'win32' ? base.toLowerCase() : base, base])).values()];
+}
+async function openProgressCache(bases, io) {
+  for (const base of bases.slice(0, 2)) {
+    if (typeof base !== 'string' || !path.isAbsolute(base)) continue;
+    let temporary = null;
+    try {
+      await io.mkdir(base, {recursive:true, mode:0o700});
+      const stat = await io.lstat(base);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+      temporary = await io.mkdtemp(path.join(base, 'gitconnector-progress-'));
+      const file = path.join(temporary, 'progress');
+      const handle = await io.open(file, 'wx+', 0o600);
+      return {temporary, file, handle};
+    } catch {
+      if (temporary) await io.rm(temporary, {recursive:true, force:true, maxRetries:4, retryDelay:50}).catch(() => {});
+    }
+  }
+  return null;
+}
+async function withLfsProgress(_directory, phase, work, {cacheBases = progressCacheBases(), fileSystem = fs.promises} = {}) {
+  // Native LFS fsyncs this optional counter journal for every transfer chunk. Keep
+  // it in private OS storage, rather than competing with assets on the project disk.
+  const cache = await openProgressCache(cacheBases, fileSystem);
+  const env = {GIT_LFS_PROGRESS:'', GIT_LFS_FORCE_PROGRESS:'1', LC_ALL:'C', LANG:'C'};
+  // Missing telemetry storage must not repeat or prevent an actual upload. Native
+  // stderr counters remain available; the callback executes exactly once.
+  if (!cache) return work(env);
+  const {temporary, file, handle} = cache;
   let offset = 0, carry = '', reading = false;
   const poll = async () => {
     if (reading) return;
@@ -64,14 +98,14 @@ async function withLfsProgress(directory, phase, work) {
   };
   const timer = setInterval(() => {poll().catch(() => {});}, 200);
   timer.unref?.();
-  try {return await work({GIT_LFS_PROGRESS:file, GIT_LFS_FORCE_PROGRESS:'1', LC_ALL:'C', LANG:'C'});}
+  try {return await work({...env, GIT_LFS_PROGRESS:file});}
   finally {
     clearInterval(timer);
     // An in-flight read must finish before its handle/owned directory is removed.
     while (reading) await new Promise(resolve => setTimeout(resolve, 5));
     await poll().catch(() => {});
-    await handle.close();
-    await fs.promises.rm(temporary, {recursive:true, force:true}).catch(() => {});
+    await handle.close().catch(() => {});
+    await fileSystem.rm(temporary, {recursive:true, force:true, maxRetries:4, retryDelay:50}).catch(() => {});
   }
 }
-module.exports = {parse, attach, withLfsProgress};
+module.exports = {parse, attach, withLfsProgress, progressCacheBases};

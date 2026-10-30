@@ -18,13 +18,14 @@ async function main(){
   const resources=path.join(build,'resources');
   require('../src/main/git-runtime').activateBundledGit({packaged:true,resourcesPath:resources,env});
   require('../src/main/git-lfs-runtime').activateBundledLfs({packaged:true,resourcesPath:resources,env});
-  const tests=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'large-files','lfs-state'],
+  const tests=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'large-files','lfs-state','lfs-progress'],
     {cwd:desktop,env,windowsHide:true,encoding:'utf8',maxBuffer:65536,timeout:10*60*1000});
   const output=(tests.stdout||'')+(tests.stderr||'');
   console.log(output.slice(-24000));
-  if(tests.status!==0||!/44 checks/.test(output)||!/20 checks/.test(output)||!/2\/2 passed/.test(output))throw Error('Packaged LFS verification failed');
+  const progressChecks=Number(/LFS PROGRESS: (\d+) checks passed/.exec(output)?.[1]);
+  if(tests.status!==0||!/44 checks/.test(output)||!/20 checks/.test(output)||!/3\/3 passed/.test(output)||progressChecks<10||!Number.isSafeInteger(progressChecks))throw Error('Packaged LFS verification failed');
   fs.mkdirSync(path.join(root,'.cache'),{recursive:true});
-  fs.writeFileSync(path.join(root,'.cache','packaged-lfs-proof.json'),JSON.stringify({ok:true,largeFileChecks:44,stateChecks:20,asarBundleMatches:true,gitLfs:'3.8.0'}));
-  console.log('PACKAGED LFS: ASAR bundle integrity, pinned runtimes and 64 real transfer/state checks passed');
+  fs.writeFileSync(path.join(root,'.cache','packaged-lfs-proof.json'),JSON.stringify({ok:true,largeFileChecks:44,stateChecks:20,progressChecks,asarBundleMatches:true,gitLfs:'3.8.0'}));
+  console.log('PACKAGED LFS: ASAR bundle integrity, pinned runtimes, 64 real transfer/state checks and '+progressChecks+' progress-cache checks passed');
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

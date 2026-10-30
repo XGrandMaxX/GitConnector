@@ -16,14 +16,15 @@ async function main(){
   check(progress.parse('Uploading LFS objects: 20% (1/5), 32 MB | 2 MB/s').percent===20,'native LFS counters');
   check(progress.parse('Uploading LFS objects: 999% (1/5)')===null,'invalid progress rejected');
   check(progress.parse('secret filename or URL')===null,'arbitrary output never forwarded');
-  const counters=[];
+  const counters=[];let counterDirectory;
   await deadline.run('prepare',()=>progress.withLfsProgress(root,'lfsPrepareFile',async env=>{
+    counterDirectory=path.dirname(env.GIT_LFS_PROGRESS);
     fs.appendFileSync(env.GIT_LFS_PROGRESS,'upload 1/2 50/100 private-name.bin\n');
     await new Promise(resolve=>setTimeout(resolve,250));
   }),5000,{onStep:event=>{if(event.state==='progress')counters.push(event);}});
   check(counters.some(x=>x.percent===50&&x.unit==='file'&&x.bytes===50),'real byte percentages');
   check(!JSON.stringify(counters).includes('private-name'),'filenames excluded from events');
-  check(!fs.readdirSync(root).some(x=>x.startsWith('gitconnector-progress-')),'progress caches removed');
+  check(counterDirectory&&!fs.existsSync(counterDirectory)&&!fs.readdirSync(root).some(x=>x.startsWith('gitconnector-progress-')),'private progress cache removed without project files');
 
   const repo=init('source'),remote=path.join(root,'server.git');git(root,['init','--bare',remote]);
   fs.writeFileSync(path.join(repo,'base.txt'),'Demo fixture\n');git(repo,['add','.']);git(repo,['commit','-m','Initial']);
