@@ -48,6 +48,14 @@ Reverting work or explicitly releasing a claim ends the active editing reservati
 Both teammates need the current coordination protocol. Optional working-copy previews and explicit
 hand-offs are separate content-sharing features, not implicit lock synchronization.
 
+Owners can opt into protected registry history with clients **0.42.3 or later**.
+The dedicated `claude-connector` branch then accepts only updates retaining the
+previous server commit. Disallow force pushes on that branch and publish the
+`settings/registry-protocol.json` marker with `{"version":1,"mode":"append-v1"}`.
+This retains coordination metadata history and prevents older clients from replacing
+it with an incomplete snapshot. Upgrade every participant before enabling it.
+Source branches and working files are not part of this migration.
+
 ## Safety and limits
 
 **GitLab member management:** the verified repository owner can connect a personal

@@ -13,13 +13,15 @@ let calls = [];
 let corruptBatch = null;
 let corruptImport = null;
 let corruptIndexRead = null;
+const indexObjects = new Set();
 cp.spawnSync = (command, args, options) => {
   if (command === 'git') calls.push(args);
   const result = originalSpawnSync(command, args, options);
   if (command === 'git' && args.includes('cat-file') && args.includes('--batch') && corruptBatch) {
     return corruptBatch(result, options);
   }
-  if (command === 'git' && args.includes('cat-file') && args.includes('blob') && corruptIndexRead) {
+  if (command === 'git' && args.includes('cat-file') && args.includes('--batch') && corruptIndexRead &&
+      String(options.input).split('\n').some(sha => indexObjects.has(sha))) {
     return corruptIndexRead(result);
   }
   if (command === 'git' && args.includes('fast-import') && corruptImport) return corruptImport(result);
@@ -104,7 +106,7 @@ try {
   assert.strictEqual(calls.length, 2, 'validation must use one ls-tree and one cat-file batch');
   console.log(`Registry validation: 300 records, ${calls.length} Git processes, ${validateMs}ms`);
   calls=[];store._assertNoFutureRecords(a);
-  assert.strictEqual(calls.length,1,'repeated immutable validation must reuse tree parsing, not reread it');
+  assert.strictEqual(calls.length,0,'repeated immutable validation reuses verified tree and blob contents');
   const copied=store._lsTree(a),firstEntry=copied.values().next().value;
   copied.clear();assert.strictEqual(store._lsTree(a).size,300,'a caller cannot clear the private tree cache');
   assert(Object.isFrozen(firstEntry),'a caller cannot change cached object IDs or modes');
@@ -150,7 +152,7 @@ try {
   calls = [];
   const reusedTree = indexed._unionTrees(left, updated);
   assert.strictEqual(reusedTree, git(indexedRepo, ['rev-parse', updated + '^{tree}']), 'indexed union must retain the newer lock and exact table');
-  assert(calls.some(args => args.includes('cat-file') && args.includes('blob')), 'reuse must validate existing bytes with native Git');
+  assert(calls.some(args => args.includes('cat-file') && args.includes('--batch')), 'uncached index bytes are validated in a native batch');
   assert(!calls.some(args => args.includes('hash-object') && args.includes('-w')), 'an existing derived index must not be rewritten');
   assert(!calls.some(args => args.includes('write-tree')), 'an existing complete union tree must not be rebuilt');
   git(indexedRepo, ['update-ref', indexed.localRef, indexSeed]); indexed._invalidate();
@@ -169,6 +171,7 @@ try {
   git(indexedRepo, ['update-ref', indexed.remoteRef, right]);
   const indexedRefs = () => git(indexedRepo, ['for-each-ref', '--format=%(refname) %(objectname)']);
   const beforeIndexFailure = indexedRefs();
+  for (const tip of [left,right]) indexObjects.add(indexed._lsTree(tip).get(locks.INDEX_PATH).sha);
   for (const [label, transform] of [
     ['failed read', result => ({ ...result, status: 1 })],
     ['malformed bytes', result => ({ ...result, stdout: 'not a native byte buffer' })],
@@ -212,12 +215,12 @@ try {
     ['extra framing', (r) => ({ ...r, stdout: Buffer.concat([r.stdout, Buffer.from('unexpected\n')]) })],
   ];
   for (const [name, transform] of tamperings) {
-    store._invalidate();
+    const unread = new GitStore(repo,cfg);
     corruptBatch = transform;
-    try { assert.throws(() => store.captureSnapshotTip(), /registry JSON batch/, 'UI/AI snapshot: '+name); }
+    try { assert.throws(() => unread.captureSnapshotTip(), /registry JSON batch/, 'UI/AI snapshot: '+name); }
     finally { corruptBatch = null; store._invalidate(); }
     corruptBatch = transform;
-    try { assert.throws(() => store.reconcile(), /registry JSON batch/, name); }
+    try { assert.throws(() => new GitStore(repo,cfg).reconcile(), /registry JSON batch/, name); }
     finally { corruptBatch = null; }
     assert.strictEqual(store.localTip(), a, name + ' must preserve the local ref');
   }

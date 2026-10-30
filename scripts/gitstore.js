@@ -26,6 +26,11 @@ const registryPush = require('./registry-push');
 // Fallback reuse window, used only when the registry ref is packed and the cheap
 // mtime check below is unavailable. Long enough to cover one burst of reads.
 const SNAPSHOT_TTL_MS = 300;
+// Verified immutable blobs are shared by consecutive unions and metadata proofs.
+// One process-wide budget, including stores for previously opened repositories.
+const blobReads = new Map();
+const BLOB_CACHE_BYTES = 8 * 1024 * 1024;
+let blobReadBytes = 0, blobStoreSequence = 0;
 
 /**
  * Registry paths must round-trip on every supported OS and through update-index's
@@ -186,6 +191,7 @@ const COMMIT_IDENTITY = {
 
 class GitStore {
   constructor(root, cfg) {
+    this._blobCacheId = ++blobStoreSequence;
     this.root = root;
     this.remote = cfg.remote;
     this.branch = cfg.syncBranch;
@@ -715,21 +721,49 @@ class GitStore {
     if (tip === remoteExpected) {
       return success({ reason: 'up-to-date', skipped: true }, tip);
     }
+    let appendOnly = this._appendOnlyRemote === true;
     for (let i = 0; i < attempts; i++) {
+      const protocol = this._lsTree(tip).get('settings/registry-protocol.json');
+      if (!appendOnly && protocol) {
+        const record = this._readBlobJsonBatch([protocol.sha]).get(protocol.sha);
+        appendOnly = record?.version === 1 && record?.mode === 'append-v1';
+      }
+      if (appendOnly && remoteExpected) {
+        // Opt-in server protection rejects orphan rewrites. Publish the complete
+        // union as a direct child of the EXACT lease, preserving shared history.
+        const publication = this._commitTree(this._treeOf(tip), [remoteExpected],
+          'connector: registry', [tip, remoteExpected]);
+        const cas = this._casLocal(publication, tip);
+        if (cas.ok) {
+          this._invalidate(); this._reconciled = `${publication}|${remoteExpected}`;
+        }
+        tip = publication;
+      }
       const args = ['push', '--quiet'];
       args.push(`--force-with-lease=${this.remotePushRef}:${remoteExpected || ''}`);
       // Pin the exact object that was inspected. A parallel worker may move localRef
       // while a pre-push hook is running; that newer object needs its own proof/receipt.
-      const lfsFree = registryPush.metadataOnly(this, tip);
+      const lfsFree = registryPush.metadataOnly(this, tip, appendOnly ? remoteExpected : null);
       args.push(this.remote, `${tip}:${this.remotePushRef}`);
       const r = runGit(args, { cwd: this.root, timeoutMs: t,
         env: { GIT_LFS_SKIP_PUSH: lfsFree ? '1' : '0' } });
-      if (r.ok) return success({ publishedTip: tip }, tip);
+      if (r.ok) {
+        // Single-branch clones need not have a fetchspec covering this ref.
+        // Never overwrite a tracking ref concurrently advanced by another Fetch.
+        try {
+          if (this.remoteTip() === remoteExpected) {
+            runGit(['update-ref', this.remoteRef, tip, remoteExpected || ''], { cwd: this.root });
+          }
+        } catch { /* native server acceptance remains true if local bookkeeping fails */ }
+        return success({ publishedTip: tip }, tip);
+      }
       if (r.timedOut) return { ok: false, reason: 'timeout' };
       contended = registryPush.leaseConflict(r.stderr);
       // Credentials and branch policy do not improve by re-fetching the same
       // registry five times. Keep the actual refusal for the sign-in/policy UI.
-      if (fetchAccessDenied(r.stderr) || /protected branch|pre-receive hook declined|not allowed.*force push|force push.*not allowed/i.test(r.stderr || '')) {
+      const forceDenied = !appendOnly && /not allowed to force push|force.push[^\r\n]*protected branch/i.test(r.stderr || '');
+      if (forceDenied) { appendOnly = true; this._appendOnlyRemote = true; }
+      else if (fetchAccessDenied(r.stderr) || /protected branch|pre-receive hook declined|not allowed.*force push|force push.*not allowed/i.test(r.stderr || '')) {
         return { ok: false, reason: 'rejected', detail: r.stderr };
       }
       // Lease failed or rejected: pull the other side in, union, and retry.
@@ -954,15 +988,21 @@ class GitStore {
       // its presence/type and exact bytes before reusing an existing object ID.
       const candidates = [entries.get(locks.INDEX_PATH), ta.get(locks.INDEX_PATH), tb.get(locks.INDEX_PATH)];
       const inspected = new Set();
+      let candidateBodies;
+      try { candidateBodies = this._readBlobBatch(candidates.filter(Boolean).map(entry => entry.sha)); }
+      catch (error) {
+        if (error.code) throw error;
+        throw new Error('GitStore: failed to read the complete derived lock index');
+      }
       let sha = null;
       for (const existing of candidates) {
         if (!existing || inspected.has(existing.sha)) continue;
         inspected.add(existing.sha);
-        const found = runGitBuffer(['cat-file', 'blob', existing.sha], { cwd: this.root });
-        if (!found.ok || !Buffer.isBuffer(found.stdout)) {
+        const found = candidateBodies.get(existing.sha);
+        if (typeof found !== 'string') {
           throw new Error('GitStore: failed to read the complete derived lock index');
         }
-        if (found.stdout.equals(body)) { sha = existing.sha; break; }
+        if (Buffer.from(found, 'utf8').equals(body)) { sha = existing.sha; break; }
       }
       if (!sha) sha = runGit(['hash-object', '-w', '--stdin'], {
         cwd: this.root, input: index.content, mustSucceed: true,
@@ -1106,16 +1146,26 @@ class GitStore {
     const wanted = [...new Set((shas || []).filter(Boolean))];
     const out = new Map();
     if (!wanted.length) return out;
+    const missing = [];
+    for (const sha of wanted) {
+      const key = `${this._blobCacheId}:${sha}`, cached = blobReads.get(key);
+      if (!cached) missing.push(sha);
+      else {
+        blobReads.delete(key); blobReads.set(key, cached);
+        out.set(sha, cached.raw);
+      }
+    }
+    if (!missing.length) return out;
     const r = runGitBuffer(['cat-file', '--batch'], {
       cwd: this.root,
-      input: wanted.join('\n') + '\n',
+      input: missing.join('\n') + '\n',
     });
     // A failed/truncated batch is unknown, never an empty registry. In particular,
     // accepting the prefix could hide a future-dated record or an owner-set guard.
-    if (!r.ok) throw new Error('GitStore: failed to read the complete registry JSON batch');
+    if (!r.ok || !Buffer.isBuffer(r.stdout)) throw new Error('GitStore: failed to read the complete registry JSON batch');
     const buf = r.stdout;
     let off = 0;
-    for (const sha of wanted) {
+    for (const sha of missing) {
       const nl = buf.indexOf(0x0a, off);
       if (nl < 0) throw new Error('GitStore: truncated registry JSON batch header');
       const header = /^([0-9a-f]{40,64}) blob (\d+)$/.exec(buf.subarray(off, nl).toString('ascii'));
@@ -1130,6 +1180,19 @@ class GitStore {
       off = start + size + 1;
     }
     if (off !== buf.length) throw new Error('GitStore: unexpected trailing registry JSON batch content');
+    // Admit nothing from a partial/malformed batch. Never share an existence proof
+    // across stores: another repository may not contain an otherwise identical OID.
+    for (const sha of missing) {
+      const raw = out.get(sha), key = `${this._blobCacheId}:${sha}`;
+      const bytes = raw.length * 2 + key.length * 2 + 96;
+      if (bytes > 512 * 1024) continue;
+      while (blobReads.size >= 8192 || blobReadBytes + bytes > BLOB_CACHE_BYTES) {
+        const first = blobReads.keys().next().value;
+        blobReadBytes -= blobReads.get(first).bytes;
+        blobReads.delete(first);
+      }
+      blobReads.set(key, { raw, bytes }); blobReadBytes += bytes;
+    }
     return out;
   }
 
@@ -1138,7 +1201,7 @@ class GitStore {
     const idx = this._tempIndexPath();
     const env = { GIT_INDEX_FILE: idx };
     try {
-      runGit(['read-tree', '--empty'], { cwd: this.root, env });
+      runGit(['read-tree', '--empty'], { cwd: this.root, env, mustSucceed: true });
       // One process for the whole tree, not one per entry. The per-entry form cost a
       // spawn per registry file - measured at 553 processes and ~25 seconds per
       // reconcile on a 500-record registry, which was most of what "Sync locks is slow"
@@ -1162,7 +1225,7 @@ class GitStore {
           cwd: this.root, env, input: lines.join('\n') + '\n', mustSucceed: true,
         });
       }
-      const tree = gitOut(['write-tree'], { cwd: this.root, env });
+      const tree = this._writeTree(env);
       // update-index can silently omit an unrepresentable path. Exact identity also
       // catches an equal-sized replacement of this private index by another writer.
       this._assertWrittenTree(tree, entries);
@@ -1187,8 +1250,30 @@ class GitStore {
     return path.join(base, `cc-index-${crypto.randomUUID()}`);
   }
 
+  /** Require a complete native tree result before inspecting or publishing it. */
+  _writeTree(env) {
+    return this._writeObject(['write-tree'], { env });
+  }
+
+  _writeObject(args, options) {
+    const result = runGit(args, { cwd: this.root, ...options });
+    if (result.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(result.stdout)) return result.stdout;
+    // Preserve the failed step. Passing gitOut's null to ls-tree hid a write
+    // timeout behind an unrelated empty-revision error at the shared deadline.
+    const error = new Error(`GitStore: ${args[0]} ${result.timedOut ? 'timed out' : 'failed'}; the registry reference was preserved`);
+    error.code = result.timedOut ? 'GIT_PROCESS_TIMEOUT' : 'COORDINATION_WRITE_UNVERIFIED';
+    error.command = args[0];
+    error.gitResult = result;
+    throw error;
+  }
+
   /** Verify private index output before a commit can become a CAS/push candidate. */
   _assertWrittenTree(tree, expected) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree || '')) {
+      const error = new Error('GitStore: invalid written tree; the registry reference was preserved');
+      error.code = 'COORDINATION_WRITE_UNVERIFIED';
+      throw error;
+    }
     const actual = this._lsTree(tree);
     if (actual.size !== expected.size || [...expected].some(([p, entry]) => {
       const written = actual.get(p);
@@ -1215,8 +1300,7 @@ class GitStore {
     }, 0);
     const logical = Math.max(wall, newest + 1);
     const date = `${logical} +0000`;
-    return gitOut(args, {
-      cwd: this.root,
+    return this._writeObject(args, {
       env: { ...COMMIT_IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
     });
   }
@@ -1610,7 +1694,7 @@ class GitStore {
           });
         }
 
-        const tree = gitOut(['write-tree'], { cwd: this.root, env });
+        const tree = this._writeTree(env);
         this._assertWrittenTree(tree, expectedEntries);
         // Orphan commit: no parent -> the registry never accumulates history.
         const commit = this._commitTree(tree, [], message, [tip]);

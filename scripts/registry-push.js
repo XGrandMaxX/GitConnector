@@ -1,25 +1,28 @@
 'use strict';
 
 // The LFS pre-push hook normally scans outgoing project objects. A registry snapshot
-// may omit that work ONLY after proving its immutable commit is an orphan containing
-// bounded, ordinary coordination metadata. All other Git hooks still run unchanged.
+// may omit that work ONLY after proving bounded metadata with no new ancestry,
+// or a direct child of the exact shared server tip. Other Git hooks still run.
 const { runGit } = require('./util');
 const proofs = new WeakMap();
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const MAX_RECORD = 128 * 1024, MAX_TOTAL = 8 * 1024 * 1024;
 
-function metadataOnly(store, tip) {
+function metadataOnly(store, tip, sharedParent = null) {
   if (!OID.test(tip || '')) return false;
+  if (sharedParent !== null && !OID.test(sharedParent || '')) return false;
   let cache = proofs.get(store);
   if (!cache) { cache = new Map(); proofs.set(store, cache); }
-  if (cache.has(tip)) return cache.get(tip);
+  const key = tip + '|' + (sharedParent || '');
+  if (cache.has(key)) return cache.get(key);
   const remember = value => {
-    cache.set(tip, value);
+    cache.set(key, value);
     while (cache.size > 32) cache.delete(cache.keys().next().value);
     return value;
   };
   const ancestry = runGit(['rev-list', '--parents', '-n', '1', tip], { cwd: store.root, maxBuffer: 8192 });
-  if (!ancestry.ok || ancestry.stdout.trim() !== tip) return remember(false);
+  const expected = sharedParent ? `${tip} ${sharedParent}` : tip;
+  if (!ancestry.ok || ancestry.stdout.trim() !== expected) return remember(false);
   const entries = store._lsTree(tip);
   if (entries.size > 20000) return remember(false);
   for (const [name, entry] of entries) {

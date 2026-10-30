@@ -66,8 +66,9 @@ const { GitStore } = require('../../scripts/gitstore');
 class EagerSnapshotStore extends GitStore {
   reconcile() {
     this._invalidate();
-    // The old-mode baseline must not inherit the new immutable-tree cache.
+    // The old-mode baseline must not inherit either new immutable cache.
     this._treeReads.clear(); this._treeReadEntries=0; this._treeReadBytes=0;
+    this._blobCacheId = 'eager-baseline-' + (this._baselineGeneration = (this._baselineGeneration || 0) + 1);
     return super.reconcile();
   }
 }

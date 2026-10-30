@@ -29,6 +29,8 @@ const { CODE: LOCAL_READ_TIMEOUT, localReadFailure } = require('./coordination-r
 const LANES = { read: null, net: null };
 const stopReasons = new WeakMap();
 const pending = new Map();
+const syncRequests = new Map();
+let mutationGeneration = 0;
 let seq = 0;
 const READ_TIMEOUT_MS = 30000;
 const NET_TIMEOUT_MS = 120000;
@@ -89,6 +91,12 @@ function call(lane, op, ...args) {
     try { return Promise.resolve(require('./coordination-offline').result(op, args)); }
     catch (error) { return Promise.reject(error); }
   }
+  // A later Sync must still publish a write requested since the running pass
+  // started. Ordinary UI reads do not invalidate an otherwise shareable pass.
+  if ((lane === 'net' && op !== 'sync') ||
+      ['release', 'enqueue', 'dequeue', 'handoff', 'undoReceive', 'setConfig', 'setProfile'].includes(op)) {
+    mutationGeneration++;
+  }
   const w = ensureWorker(lane);
   return new Promise((resolve, reject) => {
     const id = ++seq;
@@ -109,19 +117,54 @@ function call(lane, op, ...args) {
       try { w.terminate(); } catch { /* already stopped */ }
     }, timeoutMs);
     if (timer && typeof timer.unref === 'function') timer.unref();
-    pending.set(id, { resolve, reject, lane, worker: w, timer });
-    try {
-      w.postMessage({ id, op, args, deadlineAt });
-    } catch (err) {
-      finishPending(id, (p) => p.reject(err));
-      if (LANES[lane] === w) LANES[lane] = null;
-      try { w.terminate(); } catch { /* already stopped */ }
-    }
+    const request = { resolve, reject, lane, worker: w, timer, dispatched: false };
+    pending.set(id, request);
+    const dispatch = () => {
+      if (pending.get(id) !== request) return;
+      request.dispatched = true;
+      try {
+        w.postMessage({ id, op, args, deadlineAt });
+      } catch (err) {
+        finishPending(id, (p) => p.reject(err));
+        if (LANES[lane] === w) LANES[lane] = null;
+        try { w.terminate(); } catch { /* already stopped */ }
+      }
+    };
+    // Collapse a burst before dispatch. Once sent, a fresh Sync must run again:
+    // an external AI hook can have saved claims without using this service.
+    if (op === 'sync') Promise.resolve().then(dispatch);
+    else dispatch();
   });
 }
 
 const read = (op, ...args) => call('read', op, ...args);
 const net = (op, ...args) => call('net', op, ...args);
+
+function sync(repo, timeout) {
+  try { operationDeadline.check(); } catch (error) { return Promise.reject(error); }
+  const key = typeof repo === 'string' ? path.resolve(repo) : repo;
+  const normalized = process.platform === 'win32' && typeof key === 'string' ? key.toLowerCase() : key;
+  const deadlineAt = Math.min(operationDeadline.deadlineAt(), Date.now() + 110000);
+  const prior = syncRequests.get(normalized);
+  if (!require('./engine').coordinationMode.isOffline() && prior &&
+      prior.job && pending.get(prior.id) === prior.job && !prior.job.dispatched &&
+      prior.generation === mutationGeneration && prior.deadlineAt <= deadlineAt) {
+    // Share work, never extend its original deadline or enqueue a second full
+    // fetch/merge/push behind it. Each caller retains its own IPC deadline.
+    return prior.promise.then(result => { operationDeadline.check(); return result; });
+  }
+  const previousSeq = seq;
+  const promise = netThenInvalidate('sync', repo, timeout).then(result => {
+    repoAccess.note(repo, result);
+    return result;
+  });
+  const request = { promise, generation: mutationGeneration, deadlineAt,
+    id: seq, job: seq > previousSeq ? pending.get(seq) : null };
+  syncRequests.set(normalized, request);
+  const clear = () => { if (syncRequests.get(normalized) === request) syncRequests.delete(normalized); };
+  promise.then(clear, clear);
+  return promise;
+}
 
 /** A net worker can move the registry ref, but the read worker owns a separate cfg cache. */
 async function netThenInvalidate(op, repo, ...args) {
@@ -196,10 +239,7 @@ const LockService = {
   // Every route to Sync (poller and button alike) updates the main-process access verdict.
   // An ordinary network outage returns "unknown" and deliberately leaves the last proven
   // state alone; only an explicit denial or a successful remote operation changes it.
-  sync: (repo, timeout) => netThenInvalidate('sync', repo, timeout).then((r) => {
-    repoAccess.note(repo, r);
-    return r;
-  }),
+  sync,
   rulesSet: (repo, text) => net('rulesSet', repo, text),
   // A machine-local file write: it must not queue behind an in-flight fetch or push,
   // which is what made saving Settings sit there for seconds at a time.
