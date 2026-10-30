@@ -228,7 +228,6 @@ class GitStore {
   }
 
   _rev(ref) {
-    if (!validRefName(ref)) return null;
     if (this._preflightRefReads && !process.env.GIT_NAMESPACE &&
         (ref === this.localRef || ref === this.remoteRef) && validRefName(ref)) {
       const file = this._preflightRefPath(ref);

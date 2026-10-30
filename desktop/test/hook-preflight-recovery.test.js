@@ -80,9 +80,9 @@ try{
  git(['pack-refs','--all','--prune']);check(store.localTip()===b&&store.remoteTip()===b,'packed references fall back to Git without losing registry state');
  git(['symbolic-ref',store.localRef,'refs/heads/main']);check(store.localTip()===a,'symbolic registry pointers use Git resolution');
  git(['update-ref','--no-deref','-d',store.localRef]);
- fs.writeFileSync(local,'a'.repeat(1000));check(store.localTip()===null,'oversized loose pointers cannot become object IDs');
- fs.writeFileSync(local,Buffer.alloc(40,0xe1));check(store.localTip()===null,'non-ASCII bytes cannot be masked into hexadecimal object IDs');
- fs.writeFileSync(local,'a'.repeat(39));check(store.localTip()===null,'truncated loose pointers are not accepted');
+ fs.writeFileSync(local,'a'.repeat(1000));assert.throws(()=>store.localTip(),{code:'COORDINATION_READ_UNVERIFIED'});check(true,'oversized loose pointers remain unknown instead of an empty registry');
+ fs.writeFileSync(local,Buffer.alloc(40,0xe1));assert.throws(()=>store.localTip(),{code:'COORDINATION_READ_UNVERIFIED'});check(true,'non-ASCII pointers remain unknown instead of an empty registry');
+ fs.writeFileSync(local,'a'.repeat(39));assert.throws(()=>store.localTip(),{code:'COORDINATION_READ_UNVERIFIED'});check(true,'truncated loose pointers remain unknown instead of an empty registry');
  fs.writeFileSync(local,b+'\n');
  const linked=path.join(fixtureRoot,'linked');git(['worktree','add','--quiet','--detach',linked,'HEAD']);
  const shared=new(require(path.join(engine,'gitstore')).GitStore)(linked,cfg);shared.enablePreflightRefReads();

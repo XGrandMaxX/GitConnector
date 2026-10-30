@@ -19,6 +19,7 @@ try {
   const store=new GitStore(repo,cfg);store.ensureBranch({allowFetch:false});
   store.write([{path:'locks/claim.json',content:'{"owner":"DemoUser#1","status":"active"}'}],'Synthetic claim');
   const good=store.localTip(), baseline=store._lsTree(good);
+  check(store._rev('HEAD')===git(['rev-parse','HEAD']),'unrelated symbolic revisions retain native Git resolution');
   check(store.healBrokenRefs().length===0&&store.localTip()===good,'a healthy registry is preserved');
   for(const code of ['EAGAIN','ENOMEM','EIO','ENOENT','ETIMEDOUT']) {
     intercept=(_command,args)=>args.includes('rev-parse')&&args.includes(store.localRef)?refusal(code):null;
