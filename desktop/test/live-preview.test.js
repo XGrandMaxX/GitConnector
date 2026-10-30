@@ -10,7 +10,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-live-preview-'));
 const a = path.join(root, 'publisher'), b = path.join(root, 'viewer'), remote = path.join(root, 'remote.git');
 const git = (repo, args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const owner = 'PreviewPeer#12345678';
-let passed = 0;
+let passed = 0, failed = false;
 function check(value, message) { assert.ok(value, message); passed++; }
 
 (async () => {
@@ -24,6 +24,8 @@ function check(value, message) { assert.ok(value, message); passed++; }
 
   fs.mkdirSync(a); fs.mkdirSync(b); fs.mkdirSync(remote);
   git(remote, ['init', '--bare', '-q']);
+  // Snapshot refs exceed MAX_PATH below this deeply nested Windows test server.
+  if (process.platform === 'win32') git(remote, ['config', 'core.longpaths', 'true']);
   git(a, ['init', '-q', '-b', 'main']);
   git(a, ['config', 'user.name', 'Preview Test']);
   git(a, ['config', 'user.email', 'preview@example.test']);
@@ -37,6 +39,11 @@ function check(value, message) { assert.ok(value, message); passed++; }
   const head = git(a, ['rev-parse', 'HEAD']), index = git(a, ['write-tree']);
   fs.writeFileSync(absolute, 'class Example { void First() {} }\n');
   let published = await preview.publish(a, owner, [{ path: file }]);
+  if (!published.ok) console.error('Live preview publication diagnostics: ' + JSON.stringify({
+    errorClass: 'unconfirmed-publication', published: false,
+    pushed: Number.isSafeInteger(published.pushed) ? published.pushed : null,
+    publisherPrefixLength: a.length, remotePrefixLength: remote.length,
+  }));
   check(published.ok, 'snapshot published to a real bare remote');
   let read = await preview.read(b, owner, file);
   check(read.ok && /First/.test(read.text), 'teammate sees uncommitted changes');
@@ -108,7 +115,8 @@ function check(value, message) { assert.ok(value, message); passed++; }
   fs.writeFileSync(ledger, '{invalid');
   check((await restarted.publish(a, renamed, [{ path: '.gitignore' }])).ok === false, 'corrupt cleanup ledger fails closed');
   console.log(`LIVE PREVIEW: ${passed} checks passed`);
-})().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(() => {
+})().catch(error => { failed = true; console.error(error.message); process.exitCode = 1; }).finally(() => {
   // Only the exact fixture directory created above is disposable.
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (failed) console.error('Live preview fixture retained for local failure diagnosis');
+  else fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
