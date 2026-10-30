@@ -470,7 +470,10 @@ class GitStore {
 
   /** Kept as a method so the failure/retry policy can be tested without touching a server. */
   _runFetch(argv, opts) {
-    return runFetch(argv, opts);
+    // Registry updates are often small orphan packs. Unpacking each heartbeat into
+    // loose files stalls busy disks. Keep Git's verified pack while the existing
+    // common-object pack budget permits it; native maintenance/durability remain on.
+    return runFetch(this._canPackBlobs() ? ['--keep', ...argv] : argv, opts);
   }
 
   _runRegistryProbe(timeoutMs) {

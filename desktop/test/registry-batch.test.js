@@ -244,6 +244,33 @@ try {
   store._writeBlobBatch(Array.from({ length: 30 }, (_, i) => ({ content: `small-batch-${i}` })));
   assert(!calls.some((args) => args.includes('fast-import')), 'small heartbeat-sized batches must not create packs');
   const worktree = path.join(temporary, 'worktree');
+  // Native transport: keep a verified small registry pack instead of unpacking it
+  // into many loose files, but preserve the existing common-object pack ceiling.
+  const remote = path.join(temporary, 'registry-server.git'), receiver = path.join(temporary, 'receiver');
+  git(temporary, ['init', '--bare', '-q', '-b', 'main', remote]);
+  git(repo, ['push', '-q', remote, store.localRef + ':refs/heads/registry-test']);
+  git(temporary, ['init', '-q', '-b', 'main', receiver]);
+  git(receiver, ['remote', 'add', 'origin', require('url').pathToFileURL(remote).href]);
+  git(receiver, ['config', 'fetch.unpackLimit', '1000000']);
+  const receiving = new GitStore(receiver, { ...cfg, remote: 'origin', syncBranch: 'registry-test', integrationBranch: null });
+  calls = [];
+  assert(receiving.fetch(15000, { hasRemote: true, registryOnly: true }));
+  assert(receiving.lastFetchResult.registryFetched, 'native packed fetch proves a fresh registry');
+  assert(calls.some(args => args.includes('fetch') && args.includes('--keep')), 'coordination fetch requests the verified native pack');
+  const receivedPacks = () => fs.readdirSync(path.join(receiver, '.git/objects/pack')).filter(name => name.endsWith('.pack')).length;
+  assert(receivedPacks() > 0, 'even a registry below the configured unpack limit remains packed');
+  assert.deepStrictEqual(receiving._lsTree(receiving.remoteTip()), store._lsTree(store.localTip()), 'every fetched path, mode and object ID matches the server');
+  assert.strictEqual(git(receiver, ['config', '--get', 'fetch.unpackLimit']), '1000000', 'no persistent Git policy is rewritten');
+  assert.strictEqual(git(receiver, ['status', '--porcelain']), '', 'registry transport leaves the working copy and user index untouched');
+  receiving._canPackBlobs = () => false;
+  store.write([{ path: 'presence/packed-fetch.json', content: '{"owner":"DemoUser#1","active":true}' }], 'Synthetic next registry');
+  git(repo, ['push', '-q', '--force', remote, store.localRef + ':refs/heads/registry-test']);
+  const packsBeforeFallback = receivedPacks(); calls = [];
+  assert(receiving.fetch(15000, { hasRemote: true, registryOnly: true }));
+  assert(!calls.some(args => args.includes('fetch') && args.includes('--keep')), 'a full or unreadable pack budget retains native unpack handling');
+  assert.strictEqual(receivedPacks(), packsBeforeFallback, 'the fallback does not add another tiny pack');
+  assert.deepStrictEqual(receiving._lsTree(receiving.remoteTip()), store._lsTree(store.localTip()), 'fallback fetch still reads the exact fresh registry');
+  console.log('REGISTRY PACKED FETCH: 11 checks passed');
   git(repo, ['worktree', 'add', '--quiet', '--detach', worktree, 'HEAD']);
   const worktreeStore = new GitStore(worktree, cfg);
   const packDirectory = path.resolve(repo, git(repo, ['rev-parse', '--git-path', 'objects/pack']));

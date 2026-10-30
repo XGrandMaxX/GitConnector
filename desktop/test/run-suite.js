@@ -54,7 +54,7 @@ async function run(name) {
       const lines = (carry + text).split(/\r?\n/);
       carry = lines.pop().slice(-1000);
       for (const line of lines) {
-        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:|LFS PROGRESS:|ACCOUNT AUTH:|LIVE PREVIEW|LOCKED PREVIEW|REGISTRY PUBLICATION|STAGE PLAN:|CHANGE SIZES:|CHANGE SIZE UI:|PUSH PLAN:|PUSH PERFORMANCE:|WORKFLOW PERFORMANCE:/.test(line)) summary = line.trim();
+        if (/ALL PASS|RESULT:|OK:|tests?: ok|boundaries:|bounded HTTP:|THIRD-PARTY NOTICES:|BULK INDEX:|BULK STAGE:|LFS PROGRESS:|ACCOUNT AUTH:|LIVE PREVIEW|LOCKED PREVIEW|REGISTRY PUBLICATION|REGISTRY PACKED FETCH|STAGE PLAN:|CHANGE SIZES:|CHANGE SIZE UI:|PUSH PLAN:|PUSH PERFORMANCE:|WORKFLOW PERFORMANCE:/.test(line)) summary = line.trim();
         if (/^\s*[✓✗]/u.test(line)) latest = line.trim().slice(0, 160);
       }
     };
