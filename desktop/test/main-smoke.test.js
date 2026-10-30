@@ -518,7 +518,12 @@ Module._load = originalLoad;
     // download filters into its disposable global config before cloning, just as
     // a fresh LFS client does. Never borrow the user's installed configuration.
     git(['lfs','install','--skip-repo']);
-    git(['clone','--branch','main',remote,clone]);
+    // The full clone IPC/content flow was checked above. This independent client
+    // checks the uploaded LFS object; avoid re-checking out 1,700 unrelated fixture
+    // files inside one synchronous bootstrap deadline on a busy Windows disk.
+    git(['clone','--no-checkout','--branch','main',remote,clone]);
+    git(['-C',clone,'checkout','main','--','.gitattributes']);
+    git(['-C',clone,'checkout','main','--','large.bin']);
     check(await hashFile(path.join(clone,'large.bin'))===originalHash,'packaged LFS content was not available to a fresh clone');
     check(await evaluate('window.__lfsEvents.some(x=>x.phase==="lfsPrepareFile"&&x.unit==="bytes"&&x.percent===100)'), 'packaged LFS preparation has no real byte progress');
     console.log('main smoke: packaged LFS IPC >100 MiB prepare/upload/clone, byte progress and history/counters passed');
