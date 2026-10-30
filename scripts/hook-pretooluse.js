@@ -225,10 +225,10 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
     const hasRemote = ctx.store.hasRemote();
     if (!hasRemote) { ctx._registryFresh = true; return true; }
     const deadline = ctx._preflightDeadline || now() + APPLY_PATCH_PREFLIGHT_BUDGET_MS;
-    const configured = Number(ctx.cfg.hookNetTimeoutMs);
     // Windows helpers and a busy disk can push a healthy fetch past 4s. Prefer
-    // finishing one request; the shared deadline still reserves local time.
-    const firstTimeout = Number.isFinite(configured) && configured >= 750 ? Math.min(6000, configured) : 6000;
+    // finishing one request, including repositories retaining the old 4s setting.
+    // Only automatic preflight gets this cap; the shared deadline reserves local time.
+    const firstTimeout = 6000;
     let verified = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       // A repository's 10s network preference must not consume the entire command hook.

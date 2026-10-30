@@ -82,6 +82,10 @@ async function run(name) {
   console.log(`DESKTOP SUITE: ${passed}/${tests.length} passed${failed.length ? '; failed: ' + failed.join(', ') : ''}`);
   if (failed.length) process.exitCode = 1;
 })().catch((error) => { console.error(error.message); process.exitCode = 1; }).finally(() => {
+  if (process.exitCode) {
+    console.log('Failed suite cache retained for diagnostics.');
+    return;
+  }
   // The exact directory was minted above and all its child tests have exited.
   try { fs.rmSync(temporary, { recursive: true, force: true, maxRetries:8, retryDelay:250 }); }
   catch { console.log('Disposable suite cache retained for later workspace maintenance.'); }

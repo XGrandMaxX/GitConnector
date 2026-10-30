@@ -83,7 +83,10 @@ async function createReplacementSession() {
       const id=++nextId;
       return new Promise(resolve=>{
         const timer=setTimeout(stop,30000);pending={id,resolve,timer};
-        child.stdin.write(JSON.stringify({id,source,target,backup})+'\n',error=>{if(error)stop();});
+        // Windows PowerShell's .NET filesystem API needs extended-length paths.
+        // Convert only after every ordinary-path identity and recovery guard above.
+        child.stdin.write(JSON.stringify({id,source:path.toNamespacedPath(source),
+          target:path.toNamespacedPath(target),backup:path.toNamespacedPath(backup)})+'\n',error=>{if(error)stop();});
       });
     },
     close,

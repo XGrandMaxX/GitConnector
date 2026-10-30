@@ -45,6 +45,13 @@ f.ctx.store.reconcile=()=>{if(f.ctx._probeCost>4000)throw timeout();};
 f.run();check(f.ctx._registryFresh===true&&f.calls.length===1,'a changed registry needs only one round trip and retains local validation time');
 f=fixture((ctx,n,ms,advance)=>{advance(5000);if(ms<5000)throw timeout();ctx.store.lastFetchResult={registryFetched:true};});
 f.run();check(f.ctx._registryFresh===true&&f.calls.length===1,'a healthy 5s registry fetch is not killed by an arbitrary 4s cutoff');
+const actualDefaults=require(path.join(engine,'config')).defaults('D:/Projects/DemoGame',{lazy:true});
+for(const [label,cfg] of [['actual defaults',actualDefaults],['saved legacy 4s preference',{hookNetTimeoutMs:4000}]]){
+ f=fixture((ctx,n,ms,advance)=>{advance(Math.min(ms,5000));if(ms<5000)throw timeout();ctx.store.lastFetchResult={registryFetched:true};});
+ f.ctx.cfg=cfg;f.run();
+ check(f.ctx._registryFresh===true&&f.calls.length===1&&f.calls[0].ms===6000,
+  label+' allows one healthy 5s automatic fetch without changing the shared hook deadline');
+}
 check(APPLY_PATCH_PREFLIGHT_BUDGET_MS<PREFLIGHT_GIT_DEADLINE_MS&&PREFLIGHT_GIT_DEADLINE_MS<=12000,'return a supported verdict before the installed 15s host timeout');
 // Live loose refs can be reread without launching a process each time. Only
 // cache their Git-resolved paths: replacement with the same mtime must be seen.

@@ -7,7 +7,18 @@ const eng={base:engineBase};for(const key of ['connector','config','gitstore','l
 eng.coordinationMode=require(path.join(engineBase,'coordination-mode.js'));
 require.cache[require.resolve('../src/main/engine')]={exports:eng};
 const {core}=require('../src/main/lock-core'),{freshness}=require(path.join(engineBase,'coordination-safety.js'));
-let checks=0;
+let checks=0,failed=false,lastRelease=null,lastReleaseSync=null,lastGuard=null;
+const safeLocation=require('../../tools/repository-privacy.cjs').safeLocation;
+function publicationFields(value){return value?{ok:value.ok,synchronized:value.synchronized,hasRemote:value.hasRemote,
+ registryFetched:value.registryFetched,syncIssue:value.syncIssue,released:value.released?.length,
+ pushed:value.pushed?{ok:value.pushed.ok,reason:value.pushed.reason,skipped:value.pushed.skipped}:undefined}:null;}
+function releaseRecord(client,ref){
+ const result=cp.spawnSync('git',['show',ref+':'+eng.locks.lockStorePath('Assets/Scene.asset')],{
+  cwd:path.join(temp,client),env:{...process.env,GIT_OPTIONAL_LOCKS:'0'},encoding:'utf8',windowsHide:true,timeout:2000,maxBuffer:4096,stdio:['ignore','pipe','pipe']});
+ let value;try{value=JSON.parse(result.stdout);}catch{}
+ return {client,readable:result.status===0,status:value?.status,
+  ownerRole:value?.owner==='DemoB#2'?'peer':value?.owner==='DemoA#1'?'self':value?.owner?'other':undefined,errorCode:result.error?.code};
+}
 function check(ok,label){assert(ok,label);checks++;console.log('  PASS '+label);}
 function git(repo,args){return cp.execFileSync('git',args,{cwd:repo,windowsHide:true,encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe']}).trim();}
 const put=(repo,file,text)=>{const full=path.join(repo,file);fs.mkdirSync(path.dirname(full),{recursive:true});fs.writeFileSync(full,text);};
@@ -17,6 +28,7 @@ function pre(repo,file,oldText='value: base',newText='value: change',preload=nul
  check(result.status===0,'guard returns a supported decision before runtime timeout');
  let value={};try{value=JSON.parse(result.stdout||'{}');}catch{}
  const resultValue=value.hookSpecificOutput||{};
+ lastGuard={decision:resultValue.permissionDecision,reason:safeLocation(resultValue.permissionDecisionReason||'')};
  const network=/PREFLIGHT_NETWORK (\{[^\r\n]+\})/.exec(result.stderr||'');
  if(network)resultValue.fixtureNetwork=JSON.parse(network[1]);
  return resultValue;
@@ -63,7 +75,7 @@ try{
  git(b,['config','core.excludesFile',path.join(temp,'empty-ignore')]);
  put(b,'.gitignore','*.private\n');put(b,'Hidden.private','value: private\n');
  core.autoClaimChanges(b,['Hidden.private']);check(!core.lockMap(b)['Hidden.private'],'Git-ignored untracked files remain unpublished with mandatory coordination');
- core.release(b,['Assets/Scene.asset']);core.sync(b,4000);
+ lastRelease=core.release(b,['Assets/Scene.asset']);lastReleaseSync=core.sync(b,4000);
  const released=pre(a,'Assets/Scene.asset');check(released.permissionDecision!=='deny','remote release is observed before the next edit');
  // A transient transport failure must not stall an own-file edit or bypass a foreign lock.
  const ownPath='src/owned.cs';put(a,ownPath,'value: own base\n');core.claim(a,[ownPath],'Demo own script',{full:true});
@@ -105,5 +117,11 @@ try{
  check(freshness({hasRemote:()=>true,lastFetchResult:{registryMissing:true}}).registry,'explicit server proof of a missing registry is distinguished from network failure');
  check(freshness({hasRemote:()=>false}).registry,'local repositories remain usable without a server');
  console.log('ALL PASS: coordination end-to-end '+checks+' checks; isolated clients, real claim/release and fail-closed AI writes');
-}catch(error){console.error('Coordination fixture failed: '+String(error.message).split('\n')[0]);process.exitCode=1;
-}finally{if(path.dirname(temp)!==path.resolve(os.tmpdir()))throw Error('Unsafe fixture cleanup');try{fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:250});}catch{console.error('Fixture cleanup deferred to suite owner');}}
+}catch(error){failed=true;console.error('Coordination fixture failed: '+String(error.message).split('\n')[0]);process.exitCode=1;
+ const diagnostics={release:publicationFields(lastRelease),sync:publicationFields(lastReleaseSync),lastGuard,
+  records:[releaseRecord('server.git','refs/heads/claude-connector'),releaseRecord('client-b','refs/claude-connector/registry'),releaseRecord('client-a','refs/claude-connector/registry')]};
+ console.error('Coordination diagnostics: '+JSON.stringify(diagnostics));
+ try{fs.writeFileSync(path.join(temp,'failure-diagnostics.json'),JSON.stringify(diagnostics,null,2));}catch{}
+}finally{if(path.dirname(temp)!==path.resolve(os.tmpdir()))throw Error('Unsafe fixture cleanup');
+ if(failed)console.error('Coordination fixture retained for local failure diagnosis');
+ else try{fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:250});}catch{console.error('Fixture cleanup deferred to suite owner');}}
