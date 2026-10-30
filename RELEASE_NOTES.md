@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.3
+
+<!-- short
+- Faster registry merges, clearer write failures, and optional server protection against legacy registry rewrites. Update all participants before enabling protected history.
+-->
+<!-- short-ru
+- Быстрее объединение замков, точные ошибки записи и защита сервера от перезаписи реестра старыми клиентами. Перед включением защиты необходимо обновить всех участников.
+-->
+<!-- ru
+- ⚡ **Быстрее объединение замков.** Проверенные неизменившиеся объекты используются повторно; общий кеш ограничен 8 МиБ. Таблицы замков читаются одним запросом.
+- **Сохранение локального реестра.** Сбой записи дерева или коммита останавливает следующие операции и сохраняет исходную причину ошибки.
+- **Защищённая история реестра.** Добавлен режим, совместимый с серверным запретом перезаписи служебной ветки. Включается владельцем после обновления участников и сохраняет историю метаданных координации.
+- **Проверка служебной отправки.** Ускоренный путь LFS привязан к точной серверной версии. Обычные Git-хуки и проверка версии реестра сохраняются.
+- **Точные результаты синхронизации.** Исправлены подтверждения отправки для клонов одной ветки. Дубли Sync объединяются только до запуска; последующие изменения ИИ требуют новой проверки.
+-->
+
+- ⚡ **Faster registry merges.** Reuse complete verified objects with an 8 MiB process-wide cache limit. Read derived lock tables in one batch.
+- **Preserve the local registry.** Tree and commit write failures stop later operations and retain the original failure reason.
+- **Protected registry history.** Add an owner-enabled mode compatible with server rejection of registry rewrites. Upgrade participants before enabling it; coordination metadata history is retained.
+- **Verify metadata publication.** Bind the LFS fast path to the exact shared server parent. Keep ordinary Git hooks and publication leases active.
+- **Accurate synchronization results.** Update publication receipts for single-branch clones. Collapse duplicate Sync requests only before dispatch; later AI edits still require a fresh check.
+
 ## 0.42.2
 
 <!-- short
