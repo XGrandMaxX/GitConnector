@@ -10,6 +10,7 @@ const repoAccess = require('./repo-access');
 const appSettings = require('./app-settings');
 const fileRecency = require('./file-recency');
 const gitSvc = require('./git-service');
+const changeSizes = require('./change-sizes').createChangeSizes({runGit:gitSvc.runGit});
 const largeFiles = require('./git-large-files').createLargeFiles({runGit:gitSvc.runGit, writeBarrier:gitSvc.withRepoWriteBarrier});
 const discardUndo = require('./discard-undo');
 const conflictForecast = require('./conflict-forecast');
@@ -455,6 +456,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   });
   handle('repo:fileTimes', ({repo,paths}) => appSettings.get().recentFileIndicators
     ? fileRecency.read(repo,paths) : {enabled:false,files:[]});
+  // Independent metadata read: never delay the file list or an index mutation.
+  handle('repo:changeSizes', ({repo,staged,unstaged}) => changeSizes.measure(repo,{staged,unstaged}));
 
   // Explicit and local-only: Conflict Forecast does a few deeper comparisons, so it runs
   // when the person opens/refreshes the forecast rather than on the eight-second poll.

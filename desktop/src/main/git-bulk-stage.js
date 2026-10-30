@@ -2,6 +2,7 @@
 
 const fs = require('fs').promises;
 const path = require('path');
+const {createStagePlan} = require('./git-stage-plan');
 
 const MIN_PATHS = 256;
 const CHUNK_SIZE = 512;
@@ -28,9 +29,16 @@ function createBulkStage({runGit, writeBarrier, platform = process.platform} = {
     if (!attributes.ok) return attributes.aborted || attributes.timedOut ? attributes : null;
     const values = attributes.stdout.split('\0');
     if (values.length !== files.length * 3 + 1 || values[values.length - 1] !== '') return null;
+    const preparedFiles = [];
     for (let i = 2; i < values.length; i += 3) {
-      if (values[i - 1] !== 'filter' || !['unspecified', 'unset'].includes(values[i])) return null;
+      if (values[i - 1] !== 'filter' || values[i - 2] !== files[(i - 2) / 3]) return null;
+      // A few LFS assets must not disable parallel preparation for thousands of
+      // ordinary files. LFS runs once, in the final native add of the FULL selection.
+      if (values[i] === 'lfs') continue;
+      if (!['unspecified', 'unset'].includes(values[i])) return null;
+      preparedFiles.push(files[(i - 2) / 3]);
     }
+    if (preparedFiles.length < MIN_PATHS) return null;
     const sparse = await runGit(repo, ['config', '--bool', '--get', 'core.sparseCheckout'], opts);
     if (sparse.aborted || sparse.timedOut) return sparse;
     if (sparse.stdout === 'true' || ![0, 1].includes(sparse.code)) return null;
@@ -52,6 +60,9 @@ function createBulkStage({runGit, writeBarrier, platform = process.platform} = {
       const workerOpts = {...opts, signal};
       let failure = null;
       try {
+        // Alphabetic groups often put almost all texture bytes in one worker.
+        const plan = createStagePlan({maxPaths:Math.min(CHUNK_SIZE, Math.ceil(preparedFiles.length / WORKERS))});
+        const {groups} = await plan(repo, preparedFiles, {signal});
         scratch = await fs.mkdtemp(path.join(objects, 'gitconnector-stage-'));
         const temporaryObjects = path.join(scratch, 'objects'), hooks = path.join(scratch, 'hooks');
         await fs.mkdir(temporaryObjects);
@@ -60,7 +71,7 @@ function createBulkStage({runGit, writeBarrier, platform = process.platform} = {
         const preparationEnv = {...opts.env, ...literal, GIT_OBJECT_DIRECTORY: temporaryObjects,
           GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects.replace(/\\/g, '/')),
           GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0'};
-        const preparationArgs = ['-c', 'core.fsync=none', '-c', 'core.fsyncObjectFiles=false',
+        const preparationArgs = ['-c', 'core.fsync=none', '-c', 'core.fsyncObjectFiles=false', '-c', 'core.looseCompression=1',
           '-c', 'core.hooksPath=' + hooks, '-c', 'core.splitIndex=false', '-c', 'core.fsmonitor=false',
           'add', '--pathspec-from-file=-', '--pathspec-file-nul'];
         let cursor = 0, completed = 0;
@@ -70,8 +81,8 @@ function createBulkStage({runGit, writeBarrier, platform = process.platform} = {
           try {
             const index = path.join(scratch, 'index-' + worker);
             try {await fs.copyFile(paths[0], index);} catch (error) {if (error.code !== 'ENOENT') throw error;}
-            while (!failure && !signal.aborted && cursor < files.length) {
-              const group = files.slice(cursor, cursor += CHUNK_SIZE);
+            while (!failure && !signal.aborted && cursor < groups.length) {
+              const group = groups[cursor++];
               const result = await runGit(repo, preparationArgs, {...workerOpts,
                 input: nulInput(group), env: {...preparationEnv, GIT_INDEX_FILE: index}});
               if (!result.ok) {if (!failure) failure = result; controller.abort();}
@@ -110,6 +121,7 @@ function createBulkStage({runGit, writeBarrier, platform = process.platform} = {
         return await finalAdd();
       } catch (error) {
         controller.abort();
+        if (error?.code === 'ABORT_ERR') return {ok: false, aborted: true, stderr: 'Stage cancelled before index update'};
         throw error;
       } finally {
         if (scratch) {

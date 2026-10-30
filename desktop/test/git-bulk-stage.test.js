@@ -31,10 +31,11 @@ const ok = stdout => ({ok: true, code: 0, stdout: stdout || '', stderr: ''});
       const bulk = createBulkStage({platform: 'win32', writeBarrier: async (_, fn) => {
         gates++; try {return await fn();} finally {gates--;}
       }, runGit: async (_, args, options = {}) => {
-        if (args[0] === 'check-attr') return ok(failAt === 'filter' ? attrs.replace('unspecified', 'custom') : attrs);
+        if (args[0] === 'check-attr') return ok(failAt === 'filter' ? attrs.replace('unspecified', 'custom') : failAt === 'lfs' ? attrs.replace('unspecified', 'lfs') : attrs);
         if (args[0] === 'config') return {code: 1, stdout: '', stderr: ''};
         if (args[0] === 'rev-parse') return ok(index + '\n' + objects);
         if (args.includes('add')) {
+          if (failAt === 'lfs') check('LFS content is never processed by preparation workers', !options.input.split('\0').includes(files[0]));
           check('preparation has its own index', options.env.GIT_INDEX_FILE !== index);
           check('only throwaway objects omit fsync', args.includes('core.fsync=none') && options.env.GIT_OBJECT_DIRECTORY !== objects);
           check('preparation chunks are bounded', options.input.split('\0').length - 1 <= CHUNK_SIZE);
@@ -70,6 +71,8 @@ const ok = stdout => ({ok: true, code: 0, stdout: stdout || '', stderr: ''});
       check(phase + ' failure cannot update the live index', !result.result.ok && result.final === 0);
     }
     check('custom clean filters retain the ordinary path', (await simulate('filter')).result === null);
+    const mixed = await simulate('lfs');
+    check('one LFS file does not disable bulk preparation of ordinary files', mixed.result.ok && mixed.final === 1 && mixed.prepared > 0);
     const controller = new AbortController(); controller.abort();
     check('pre-cancelled requests do no preparation', (await simulate('', {signal: controller.signal})).prepared === 0);
     const during = new AbortController();

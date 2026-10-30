@@ -3,6 +3,9 @@ const { localReadFailure } = require('./coordination-read-error');
 const { needsSignIn } = require('./git-auth');
 
 function coordinationFailureResult(error) {
+  // Stage/Pull deliberately cancel disposable local status reads. This is not a
+  // failed registry fetch and must not reset freshness, warn, or back off networking.
+  if (error?.code === 'GIT_MODEL_READ_TRANSIENT' && error.aborted === true) return null;
   return { hasRemote: true, synchronized: false, registryFetched: false,
     ...(localReadFailure(error) ? { syncIssue: 'local-read-timeout' } : {}) };
 }

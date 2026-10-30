@@ -22,6 +22,7 @@ const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
 });
 const bulkStage = require('./git-bulk-stage').createBulkStage({runGit, writeBarrier: withRepoWriteBarrier});
+const pushPlan = require('./git-push-plan').createPushPlan({runGit});
 const conflictChecks = require('./conflict-markers').createConflictChecks({runGit});
 
 function gitEnvironment(overrides = {}) {
@@ -2672,7 +2673,9 @@ async function unstage(repo, files, opts = {}) {
       }
     }
   }
-  return runSelectedPathsMut(repo, ['reset', '-q', 'HEAD'], [...wanted], opts);
+  // The authoritative status refresh follows this mutation. Do not clean/hash
+  // the same reset paths twice, especially large LFS and custom-filter files.
+  return runSelectedPathsMut(repo, ['reset', '--no-refresh', '-q', 'HEAD'], [...wanted], opts);
 }
 /**
  * Throw local changes away.
@@ -3143,17 +3146,40 @@ async function push(repo, opts = {}) {
   if (!destination || urls.length !== 1 || expectedTags.length > 1024*1024)
     return {ok:false,code:'PUSH_UNCONFIRMED',stderr:'Cannot identify a single push destination for server verification.'};
   // Started by a click, so a credential window is help rather than a hang.
-  const r = await runGit(repo, buildPushArgs(opts), { interactive: true, timeoutMs: operationDeadline.MAX_OPERATION_MS });
+  let plan = await pushPlan.plan(repo, opts, {source, urls});
+  let trackingBefore = '';
+  if (plan) {
+    const previous = await runGit(repo, ['rev-parse','--verify','--quiet',plan.trackingRef], {readOnly:true});
+    if (previous.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(previous.stdout)) trackingBefore = previous.stdout;
+    else if (previous.code !== 1 || previous.aborted || previous.timedOut || previous.stderr) plan = null;
+  }
+  const pushArgs = plan ? [...buildPushArgs({...opts, remote:plan.remote, branch:undefined}), plan.refspec] : buildPushArgs(opts);
+  const r = await runGit(repo, pushArgs, { interactive: true, timeoutMs: operationDeadline.MAX_OPERATION_MS,
+    env: {GIT_LFS_SKIP_PUSH: plan ? '1' : '0'} });
   if (r.ok) {
     // Exit code 0 is not enough: verify the intended server branch/tags, not a stale
     // tracking ref or an unrelated remote. Do not publish a success toast if uncertain.
-    const advertised = await runGit(repo, ['ls-remote','--heads','--tags','--',urls[0]], {interactive:true, maxBuffer:2*1024*1024});
+    const advertised = await runGit(repo, ['ls-remote','--heads','--tags','--',urls[0],
+      'refs/heads/'+destination, ...(opts.tags ? ['refs/tags/*'] : [])], {interactive:true, maxBuffer:2*1024*1024});
     const refs = new Map((advertised.stdout || '').split('\n').filter(Boolean).map(line=>line.trim().split(/\s+/).reverse()));
     const tagsMatch = expectedTags.split('\n').filter(Boolean).every(line=>{const [oid,ref]=line.split(' ');return refs.get(ref)===oid;});
     if (!advertised.ok || refs.get('refs/heads/'+destination)!==source || !tagsMatch)
       return {...r,ok:false,code:'PUSH_UNCONFIRMED',pushAccepted:true,
         stderr:[r.stderr,advertised.stderr,'Push completed, but the intended server tip could not be confirmed. Fetch before retrying.'].filter(Boolean).join('\n')};
+    if (plan && trackingBefore !== source) {
+      // URL-targeted pushes do not advance the named tracking ref themselves.
+      // Preserve a concurrent Fetch rather than overwriting its newer observation.
+      const updated = await runGit(repo, ['update-ref',plan.trackingRef,source,trackingBefore]);
+      if (!updated.ok) {
+        const current = await out(repo, ['rev-parse','--verify','--quiet',plan.trackingRef]);
+        if (current === trackingBefore || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(current)) return {
+          ...r, ok:false, code:'PUSH_UNCONFIRMED', pushAccepted:true,
+          stderr:'The server accepted this snapshot, but the local tracking ref could not be refreshed. Fetch before retrying.',
+        };
+      }
+    }
     r.verified = true;
+    r.lfsFastPath = !!plan;
   }
   const pushOutput = `${r.stdout}\n${r.stderr}`;
   let mrUrl = mergeRequestUrl(pushOutput);

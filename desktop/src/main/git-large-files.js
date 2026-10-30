@@ -178,7 +178,7 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
           while(pointerPresence.size>128||cachedPointers>32768){const oldest=pointerPresence.keys().next().value;cachedPointers-=pointerPresence.get(oldest)?.length||0;pointerPresence.delete(oldest);}
         }
       }
-      if (pointers?.length===0) return {ok:true,lfsSkipped:true,pushProof:proof};
+      if (pointers?.length===0) return {ok:true,lfsSkipped:true,pushProof:{...proof,lfsObjectsVerified:true}};
       await noCustomEndpoint(repo,opts.remote || 'origin');
       if(await git(repo,['remote','get-url','--push','--all',snapshot.remote])!==snapshot.url)throw Error('LFS_PLAN_CHANGED');
       const common=path.resolve(repo,await git(repo,['rev-parse','--git-common-dir']));
@@ -187,7 +187,7 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
       // of every historical commit. Exceptional budget fallback keeps --all.
       const result=await withLfsProgress(common,'lfsUpload',env => runGit(repo,['-c','lfs.allowincompletepush=false','lfs','push',pointers?'--object-id':'--all','--stdin',snapshot.remote],
         {input:(pointers||refs).join('\n')+'\n',env,interactive:true,timeoutMs:deadline.MAX_OPERATION_MS}));
-      return result.ok?{...result,pushProof:proof}:result;
+      return result.ok?{...result,pushProof:{...proof,lfsObjectsVerified:Array.isArray(pointers)}}:result;
     } catch(e) {return e.result || failure(e.message==='LFS_CUSTOM_ENDPOINT'?'LFS_CUSTOM_ENDPOINT':'LFS_UPLOAD_FAILED',e.message);}
   }
   async function prepare(repo, token, owner) {

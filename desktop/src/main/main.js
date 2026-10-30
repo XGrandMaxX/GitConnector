@@ -434,6 +434,7 @@ function reportPushRefused(repo, r) {
 
 function noteCoordinationError(repo, error) {
   const result = coordinationFailureResult(error);
+  if (!result) return;
   // A slow local disk/process is not evidence of a network failure. In particular it
   // must not postpone the next server sync for up to two minutes via netHealth backoff.
   if (result.syncIssue !== 'local-read-timeout') noteNetResult(repo, result);

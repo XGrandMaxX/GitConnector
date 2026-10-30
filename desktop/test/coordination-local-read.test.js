@@ -90,6 +90,54 @@ report('fixture', localError);
 check(net.length === 0 && notices.length === 1 && notices[0][1].syncIssue === 'local-read-timeout', 'local failures do not increase network backoff');
 report('fixture', new Error('network failure'));
 check(net.length === 1 && notices.length === 2 && !notices[1][1].syncIssue, 'real unclassified/network errors keep the previous safe sync-failure path');
+const { modelReadError } = require('../src/main/git-model-read');
+report('fixture', modelReadError(['status'], { aborted: true, stderr: 'git command cancelled' }));
+check(net.length === 1 && notices.length === 2, 'deliberately cancelled status does not warn about locks or increase network backoff');
+for (const error of [modelReadError(['status'], { timedOut: true }), Object.assign(new Error('network abort'), { aborted: true })]) {
+  check(coordinationFailureResult(error)?.synchronized === false, 'a timeout or unrelated abort is not silently treated as write-barrier cancellation');
+}
+
+async function stageReadRoundTrip() {
+  const os = require('os'), svc = require('../src/main/git-service');
+  const { createAutomaticCoordination } = require('../src/main/automatic-coordination');
+  const temporaryRoot = path.resolve(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(temporaryRoot, 'stage-coordination-'));
+  let automatic;
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  async function until(condition) {
+    const deadline = performance.now() + 5000;
+    while (!condition()) { if (performance.now() > deadline) throw Error('Stage coordination fixture deadline'); await wait(5); }
+  }
+  try {
+    const initialized = originalSpawn('git', ['init', '-q'], { cwd: directory, windowsHide: true, encoding: 'utf8' });
+    assert.equal(initialized.status, 0, 'fixture Git initialization failed');
+    fs.writeFileSync(path.join(directory, 'Held.asset'), 'held\n');
+    fs.writeFileSync(path.join(directory, 'Free.asset'), 'free\n');
+    const errors = [], claims = [], before = { net: net.length, notices: notices.length };
+    let ensured = 0;
+    automatic = createAutomaticCoordination({
+      delayMs: 1, isOffline: () => false, status: repo => svc.status(repo),
+      ensure: async () => { ensured++; },
+      lockMap: async () => ({ 'Held.asset': { state: 'busy', owner: 'DemoPeer#2' } }),
+      claim: async (_repo, paths) => { claims.push(paths); return { ok: true }; },
+      onError: (_repo, error) => { errors.push(error); report('fixture', error); },
+    });
+    await svc.withRepoWriteBarrier(directory, async () => {
+      automatic.setRepo(directory);
+      await until(() => errors.length === 1);
+      check(errors[0].code === 'GIT_MODEL_READ_TRANSIENT' && errors[0].aborted === true, 'real Stage write barrier deliberately cancels the automatic local status read');
+      check(ensured === 0 && claims.length === 0, 'cancelled reads cannot turn into empty/free locks or publish claims');
+      check(net.length === before.net && notices.length === before.notices, 'real automatic coordination cancellation leaves network health and notices untouched');
+    });
+    automatic.request(directory);
+    await until(() => claims.length === 1);
+    check(ensured === 1 && claims[0].length === 1 && claims[0][0] === 'Free.asset', 'after Stage the next request reads fresh status and still excludes the foreign locked file');
+  } finally {
+    automatic?.dispose();
+    if (path.dirname(path.resolve(directory)) !== temporaryRoot || fs.lstatSync(directory).isSymbolicLink()) throw Error('Unsafe Stage fixture cleanup');
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
 
 async function ipcRoundTrip() {
   const { LockService } = require('../src/main/lock-service');
@@ -203,5 +251,5 @@ async function serviceRoundTrip() {
     check(errors.every(error => error.code === CODE) && workers[0].terminated, 'read watchdog and every queued request retain the local timeout classification after worker termination');
   } finally { service.dispose(); }
 }
-ipcRoundTrip().then(workerRoundTrip).then(serviceRoundTrip).then(() => console.log('ALL PASS: coordination local read ' + checks + ' checks'))
+stageReadRoundTrip().then(ipcRoundTrip).then(workerRoundTrip).then(serviceRoundTrip).then(() => console.log('ALL PASS: coordination local read ' + checks + ' checks'))
   .catch(error => { console.error(error); process.exitCode = 1; });

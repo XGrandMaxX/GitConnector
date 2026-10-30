@@ -4582,6 +4582,23 @@ function paintMarkerWarning(status) {
   box.appendChild(list);
 }
 
+const changeSizeMeter = window.changeSizes.create({
+  load: (repo, staged, unstaged) => invoke('repo:changeSizes', {repo, staged, unstaged}),
+  changed: () => paintChangeSizeLabels(),
+});
+window.addEventListener('beforeunload', () => changeSizeMeter.dispose(), {once:true});
+function paintChangeSizeLabels() {
+  const sizes = changeSizeMeter.value();
+  for (const side of ['staged','unstaged']) {
+    const header = $('h-' + side);
+    if (!header?.dataset.countLabel) continue;
+    const bytes = sizes?.[side]?.bytes;
+    const label = header.dataset.fileCount === '0' ? fmtBytes(0) : !sizes ? '…' :
+      Number.isSafeInteger(bytes) && bytes >= 0 ? fmtBytes(bytes) : '—';
+    header.textContent = header.dataset.countLabel + ' · ' + label;
+    header.title = side === 'staged' ? t('changes.size.staged') : t('changes.size.unstaged');
+  }
+}
 function renderChanges() {
   if (!state.overview) return;
   const { status } = state.overview;
@@ -4623,8 +4640,13 @@ function renderChanges() {
   syncRecentVisibility();
   // Both sections always visible, with live counts.
   const count = (visible, total) => changeFilter === 'all' ? total : `${visible}/${total}`;
-  $('h-staged').textContent = `${t('ui.staged')} (${count(visibleStaged.length, status.staged.length)})`;
-  $('h-unstaged').textContent = `${t('ui.unstaged')} (${recentMode?`${visibleChanged.length}/${changed.length}`:count(visibleChanged.length, changed.length)})`;
+  $('h-staged').dataset.countLabel = `${t('ui.staged')} (${count(visibleStaged.length, status.staged.length)})`;
+  $('h-unstaged').dataset.countLabel = `${t('ui.unstaged')} (${recentMode?`${visibleChanged.length}/${changed.length}`:count(visibleChanged.length, changed.length)})`;
+  $('h-staged').dataset.fileCount = String(status.staged.length);
+  $('h-unstaged').dataset.fileCount = String(changed.length);
+  const indexBusy = [...activeOperations.values()].some(op => op.repo === state.repo && ['git:stage','git:unstage','git:pull','git:commit'].includes(op.channel));
+  changeSizeMeter.request(state.repo, status.staged.filter(f=>f.code!=='D').map(f=>f.path), [...new Set(changed.map(f=>f.path))], indexBusy);
+  paintChangeSizeLabels();
   // Header buttons always act on the full list; selected-file actions live in the menu.
   paintChangeActionLabels();
   indexOperationProgress.sync(state.repo, [...activeOperations.values()], busyCount > 0);
@@ -11245,7 +11267,7 @@ function wire() {
     logEvent(warning ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
   });
   window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
-    if (repo === state.repo) {if(localOnly)recency.invalidate(changedPaths);refreshActive({ localOnly: !!localOnly });}
+    if (repo === state.repo) {if(localOnly){recency.invalidate(changedPaths);changeSizeMeter.invalidate(repo);}refreshActive({ localOnly: !!localOnly });}
   });
 }
 
