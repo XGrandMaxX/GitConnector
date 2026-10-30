@@ -28,7 +28,14 @@ function fixture(respond, start = 0) {
     }) };
 }
 let f = fixture((n, ms, advance) => { advance(5000); return { ok: ms >= 5000, reason: 'timeout' }; });
-check(f.run().ok && f.calls.length === 1 && f.calls[0].ms === 6000, 'healthy 5s publication survives the old 4s cutoff');
+const util = require(path.join(engine, 'util')), withDeadline = util.withGitDeadline;
+let firstResult, sharedBudget;
+try {
+  util.withGitDeadline = (ms, callback) => { sharedBudget = ms; return withDeadline(ms, callback); };
+  firstResult = f.run();
+} finally { util.withGitDeadline = withDeadline; }
+check(firstResult.ok && f.calls.length === 1 && f.calls[0].ms === 6000 && sharedBudget === POST_BUDGET_MS,
+  'publication retains the 6s network limit and the full shared 11s recovery budget');
 f = fixture((n, ms, advance) => { advance(n === 1 ? ms : 1000); return n === 1 ? { ok: false, reason: 'timeout' } : { ok: true }; });
 check(f.run().ok && f.calls.length === 2 && f.calls[1].ms === 5000, 'transient timeout recovers inside one 11s budget');
 check(f.calls.every(c => c.attempts === 2 && c.options.hasRemote && c.options.claimGuards[0].owner === 'DemoUser#1'), 'both attempts retain lease recovery and ownership guards');
@@ -75,7 +82,10 @@ try {
   const { GitStore } = require(path.join(engine, 'gitstore'));
   require(path.join(engine, 'connector')).initRepo(author, { owner: cfg.owner });
   git(author, ['add', '.gitignore']); git(author, ['commit', '-qm', 'Demo local coordination setup']);
-  const store = new GitStore(author, cfg); store.ensureBranch();
+  const locks = require(path.join(engine, 'locks'));
+  // Match H.activeContext: every production write maintains the derived index.
+  // Repair of stale legacy tables is exercised separately by registry tests.
+  const store = locks.attachIndex(new GitStore(author, cfg)); store.ensureBranch();
   const rel = 'locks/demo.json', content = JSON.stringify({ path: 'Assets/Demo.asset', owner: cfg.owner,
     status: 'active', mode: 'file', updatedAt: new Date().toISOString() });
   store.write([{ path: rel, content }], 'Demo claim');
@@ -88,7 +98,7 @@ try {
   };
   const result = publishClaims({ cfg, store }, [rel], { deadline: performance.now() + POST_BUDGET_MS });
   check(result.ok && attempts === 2, 'ambiguous successful upload is recovered without losing the local claim');
-  const reader = new GitStore(peer, cfg); reader.fetch(6000, { registryOnly: true }); reader.reconcile();
+  const reader = locks.attachIndex(new GitStore(peer, cfg)); reader.fetch(6000, { registryOnly: true }); reader.reconcile();
   check(reader.read(rel) === content, 'independent peer receives the exact claim');
   check(store.read(rel) === content, 'recovery never rewrites the local claim');
   check(git(author, ['status', '--porcelain']) === '', 'publication does not edit working files or the index');
@@ -99,7 +109,6 @@ try {
     input: JSON.stringify({ cwd: author, tool_name: 'Write', tool_input: { file_path: path.join(author, 'Assets/Hook.asset') }, tool_response: { success: true } }) });
   check(child.status === 0 && !child.stdout.trim(), 'real PostToolUse recovers ambiguous acknowledgement without emitting a manual-sync warning');
   reader.fetch(6000, { registryOnly: true }); reader.reconcile();
-  const locks = require(path.join(engine, 'locks'));
   check(JSON.parse(reader.read(locks.lockStorePath('Assets/Hook.asset'))).owner === cfg.owner, 'real PostToolUse publication reaches the independent peer');
   check(git(author, ['status', '--porcelain']) === edited, 'automatic hook recovery leaves the saved edit untouched');
   fs.writeFileSync(path.join(author, 'Assets/Pending.asset'), 'Demo pending content\n');
@@ -116,7 +125,8 @@ try {
   store.push = originalPush;
   const incumbent = JSON.stringify({ ...JSON.parse(content), owner: 'DemoPeer#2' });
   reader.write([{ path: rel, content: incumbent }], 'Demo competing claim');
-  check(reader.push(6000).ok, 'peer publishes the competing claim');
+  check(reader.push(6000).ok && JSON.parse(git(remote, ['show', 'refs/heads/claude-connector:' + rel])).owner === 'DemoPeer#2',
+    'server confirms the peer competing claim before lease recovery');
   store.write([{ path: rel, content: JSON.stringify({ ...JSON.parse(content), updatedAt: new Date().toISOString() }) }], 'Demo pending claim');
   const lost = publishClaims({ cfg, store }, [rel], { deadline: performance.now() + POST_BUDGET_MS });
   check(!lost.ok && lost.reason === 'claim-conflict', 'lease recovery reports a real competing owner instead of claiming successful protection');

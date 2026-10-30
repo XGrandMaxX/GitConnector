@@ -913,7 +913,23 @@ class GitStore {
         },
       };
       const index = locks.locksIndexChange(view, []);
-      const sha = runGit(['hash-object', '-w', '--stdin'], {
+      const body = Buffer.from(index.content, 'utf8');
+      // The derived table often already exists on one side. Even rewriting that
+      // identical loose blob can wait on a filesystem flush. Native reads verify
+      // its presence/type and exact bytes before reusing an existing object ID.
+      const candidates = [entries.get(locks.INDEX_PATH), ta.get(locks.INDEX_PATH), tb.get(locks.INDEX_PATH)];
+      const inspected = new Set();
+      let sha = null;
+      for (const existing of candidates) {
+        if (!existing || inspected.has(existing.sha)) continue;
+        inspected.add(existing.sha);
+        const found = runGitBuffer(['cat-file', 'blob', existing.sha], { cwd: this.root });
+        if (!found.ok || !Buffer.isBuffer(found.stdout)) {
+          throw new Error('GitStore: failed to read the complete derived lock index');
+        }
+        if (found.stdout.equals(body)) { sha = existing.sha; break; }
+      }
+      if (!sha) sha = runGit(['hash-object', '-w', '--stdin'], {
         cwd: this.root, input: index.content, mustSucceed: true,
       }).stdout.trim();
       entries.set(locks.INDEX_PATH, { mode: '100644', sha });

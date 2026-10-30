@@ -32,11 +32,13 @@ why you would restart now", not "this mentions performance".
 - Faster mixed-file Stage, Unstage and verified LFS Push.
 - File sizes next to both change-list counters.
 - No false lock-sync warning while Stage is running.
+- Faster automatic lock-publication recovery.
 -->
 <!-- short-ru
 - Ускорены Stage смешанных файлов, Unstage и проверенный Push LFS.
 - Рядом со счётчиками файлов показан их размер.
 - Убрано ложное предупреждение о замках во время Stage.
+- Ускорено автоматическое восстановление отправки замков.
 -->
 <!-- ru
 - ⚡ **Большой Stage с LFS.** Наличие нескольких LFS-файлов больше не отключает быструю подготовку остальных файлов. Работа распределяется по объёму, а не только по количеству путей. В изолированном тесте 2444 файлов объёмом около 600 МиБ Stage сократился с 282,8 до 49,5 секунды; результат зависит от диска и данных. Итоговый индекс совпал с обычным Git. Подготовленные объекты сохраняются надёжно, а окончательное добавление повторно читает текущие файлы и индекс.
@@ -44,6 +46,7 @@ why you would restart now", not "this mentions performance".
 - ⚡ **Push без повторной отправки LFS.** Обычная отправка ветки может использовать уже проверенный неизменяемый снимок после загрузки LFS. Проверка сервера сохраняется; локальный указатель ветки обновляется с защитой от параллельного Fetch. Пользовательские hooks, особые настройки remote, теги и другие неподходящие случаи сохраняют штатный путь Git/LFS.
 - **Размеры файлов рядом со счётчиками.** В обоих разделах изменений показан полный размер файлов: для индекса — размер подготовленного снимка с исходным объёмом LFS, для рабочей копии — размер на диске. Измерение идёт асинхронно, без чтения больших файлов и задержки Stage. Недоступные данные не подменяются нулём.
 - **Правильные предупреждения.** Отмена фонового чтения статуса во время Stage больше не выдаётся за потерю связи с реестром замков и не откладывает следующие сетевые проверки. Реальные ошибки синхронизации продолжают отображаться.
+- ⚡ **Восстановление отправки замков.** Сетевой лимит больше не обрезает время локальной проверки после гонки за замок: восстановление использует остаток общего бюджета без увеличения его предела. Неизменившийся служебный индекс повторно не записывается; совпадение байтов проверяется через Git. Чужие замки и ошибки чтения продолжают останавливать неподтверждённую публикацию.
 -->
 
 - ⚡ **Large mixed-LFS Stage.** A few LFS assets no longer disable fast preparation for ordinary files. Batches balance bytes as well as path counts. In an isolated 2444-file, approximately 600 MiB test, Stage fell from 282.8 to 49.5 seconds; results depend on storage and data. The resulting index matched native Git. Prepared objects are durable, and the final add re-reads current files and index entries.
@@ -51,6 +54,7 @@ why you would restart now", not "this mentions performance".
 - ⚡ **Avoid duplicate LFS work during Push.** Ordinary branch pushes can use the verified immutable snapshot after LFS upload. Server verification remains, and tracking refs update without overwriting a concurrent Fetch. Custom hooks, special remote settings, tags and unsupported cases retain native Git/LFS handling.
 - **Sizes beside file counters.** Both change lists show full file sizes: the staged snapshot includes original LFS payload sizes, while unstaged files use working-copy sizes. Asynchronous metadata reads do not open large files or delay Stage. Unavailable measurements are never presented as zero.
 - **Accurate warnings.** Cancelling a background status read during Stage no longer impersonates a lock-server outage or postpones network checks. Genuine synchronization failures remain visible.
+- ⚡ **Lock-publication recovery.** The network timeout no longer cuts short local verification after a lease race: recovery uses the remaining shared budget without increasing its limit. An unchanged derived index is reused only after Git verifies identical bytes. Competing claims and read failures still prevent unconfirmed publication.
 
 ## 0.41.12
 

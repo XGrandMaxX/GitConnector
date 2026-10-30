@@ -845,7 +845,7 @@ async function main() {
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone',
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
     'live-preview', 'live-preview-ipc', 'locked-preview',
-    'registry-publication',
+    'registry-publication', 'registry-batch',
     'git-bulk-stage', 'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan',
     'push-performance', 'workflow-performance',
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:900000});

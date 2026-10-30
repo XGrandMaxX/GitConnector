@@ -47,7 +47,9 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
     // request up to 6s; reserve the remainder for one recovery, below the 15s host cap.
     const timeout = Math.min(6000, available);
     try {
-      pushed = H.util.withGitDeadline(timeout, () => store.push(timeout, 2, { claimGuards, hasRemote: true }));
+      // A Git network call has its own timeout. Lease recovery also needs local
+      // verification/reconciliation, within the remaining shared hook budget.
+      pushed = H.util.withGitDeadline(available, () => store.push(timeout, 2, { claimGuards, hasRemote: true }));
     } catch (error) {
       if (error.code === 'GIT_DEADLINE_EXPIRED') return { ok: false, reason: 'hook-budget' };
       if (error.code !== 'GIT_PROCESS_TIMEOUT' || !['push', 'fetch', 'ls-remote'].includes(error.command)) {

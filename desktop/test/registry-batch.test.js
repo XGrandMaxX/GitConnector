@@ -12,18 +12,23 @@ const originalSpawnSync = cp.spawnSync;
 let calls = [];
 let corruptBatch = null;
 let corruptImport = null;
+let corruptIndexRead = null;
 cp.spawnSync = (command, args, options) => {
   if (command === 'git') calls.push(args);
   const result = originalSpawnSync(command, args, options);
   if (command === 'git' && args.includes('cat-file') && args.includes('--batch') && corruptBatch) {
     return corruptBatch(result, options);
   }
+  if (command === 'git' && args.includes('cat-file') && args.includes('blob') && corruptIndexRead) {
+    return corruptIndexRead(result);
+  }
   if (command === 'git' && args.includes('fast-import') && corruptImport) return corruptImport(result);
   return result;
 };
-const { GitStore } = require('../../scripts/gitstore');
-const config = require('../../scripts/config');
-const cache = path.resolve(__dirname, '../../.cache');
+const engine = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
+const { GitStore } = require(path.join(engine, 'gitstore'));
+const config = require(path.join(engine, 'config'));
+const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(__dirname, '../../.cache'));
 fs.mkdirSync(cache, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(cache, 'registry-batch-'));
 const savedEnvironment = {};
@@ -124,6 +129,67 @@ try {
   assert(store._treeReads.size<=4&&store._treeReadEntries<=20000,'immutable tree reuse stays memory bounded');
   console.log(`Registry union: 300 conflicts, 6 Git processes, ${unionMs}ms`);
 
+  // Real application stores attach the native-hook table to every JSON lock write.
+  // Reusing that exact blob must avoid a redundant object write and filesystem flush.
+  const locks = require(path.join(engine, 'locks'));
+  const indexedRepo = path.join(temporary, 'indexed');
+  git(temporary, ['init', '-q', '-b', 'main', indexedRepo]);
+  git(indexedRepo, ['config', 'user.name', 'registry-batch']);
+  git(indexedRepo, ['config', 'user.email', 'registry-batch@test.invalid']);
+  git(indexedRepo, ['commit', '--allow-empty', '-qm', 'indexed baseline']);
+  const indexedCfg = { ...config.defaults(indexedRepo, { lazy: true }), owner: 'batch#1', integrationBranch: 'main' };
+  const indexed = locks.attachIndex(new GitStore(indexedRepo, indexedCfg));
+  indexed.ensureBranch({ allowFetch: false });
+  const indexSeed = indexed.localTip();
+  const claim = (name, updatedAt) => ({ path: locks.lockStorePath(name), content: JSON.stringify({
+    path: name, owner: indexedCfg.owner, status: 'active', mode: 'file', branch: 'main',
+    updatedAt: new Date(updatedAt).toISOString(),
+  }) });
+  const left = indexed.write([claim('Assets/Left.asset', stamp)], 'indexed left');
+  const updated = indexed.write([claim('Assets/Left.asset', stamp + 1000)], 'indexed update');
+  calls = [];
+  const reusedTree = indexed._unionTrees(left, updated);
+  assert.strictEqual(reusedTree, git(indexedRepo, ['rev-parse', updated + '^{tree}']), 'indexed union must retain the newer lock and exact table');
+  assert(calls.some(args => args.includes('cat-file') && args.includes('blob')), 'reuse must validate existing bytes with native Git');
+  assert(!calls.some(args => args.includes('hash-object') && args.includes('-w')), 'an existing derived index must not be rewritten');
+  assert(!calls.some(args => args.includes('write-tree')), 'an existing complete union tree must not be rebuilt');
+  git(indexedRepo, ['update-ref', indexed.localRef, indexSeed]); indexed._invalidate();
+  const right = indexed.write([claim('Assets/Right.asset', stamp)], 'indexed right');
+  calls = [];
+  const changedTree = indexed._unionTrees(left, right);
+  assert.strictEqual(calls.filter(args => args.includes('hash-object') && args.includes('-w')).length, 1,
+    'a genuinely new combined table retains one durable native object write');
+  const changedIndex = git(indexedRepo, ['show', changedTree + ':' + locks.INDEX_PATH]);
+  assert(changedIndex.includes('Assets/Left.asset\tbatch#1\tfile') && changedIndex.includes('Assets/Right.asset\tbatch#1\tfile'),
+    'a changed derived table must contain both independent claims');
+  assert.strictEqual(git(indexedRepo, ['ls-tree', '-r', '--name-only', changedTree]).split('\n').length, 3,
+    'the rebuilt union retains both JSON records and their derived table');
+
+  git(indexedRepo, ['update-ref', indexed.localRef, left]);
+  git(indexedRepo, ['update-ref', indexed.remoteRef, right]);
+  const indexedRefs = () => git(indexedRepo, ['for-each-ref', '--format=%(refname) %(objectname)']);
+  const beforeIndexFailure = indexedRefs();
+  for (const [label, transform] of [
+    ['failed read', result => ({ ...result, status: 1 })],
+    ['malformed bytes', result => ({ ...result, stdout: 'not a native byte buffer' })],
+  ]) {
+    corruptIndexRead = transform;
+    try { assert.throws(() => new GitStore(indexedRepo, indexedCfg).reconcile(), /complete derived lock index/, label); }
+    finally { corruptIndexRead = null; }
+    assert.strictEqual(indexedRefs(), beforeIndexFailure, label + ' cannot move either registry ref');
+  }
+  for (const [label, oid] of [['missing object', 'f'.repeat(40)], ['wrong object type', left]]) {
+    const damaged = new GitStore(indexedRepo, indexedCfg), lsTree = damaged._lsTree.bind(damaged);
+    damaged._lsTree = tip => {
+      const entries = lsTree(tip), entry = entries.get(locks.INDEX_PATH);
+      if (entry) entries.set(locks.INDEX_PATH, { ...entry, sha: oid });
+      return entries;
+    };
+    assert.throws(() => damaged.reconcile(), /complete derived lock index/, label + ' must fail native blob validation');
+    assert.strictEqual(indexedRefs(), beforeIndexFailure, label + ' cannot move either registry ref');
+  }
+  console.log('Derived registry index: exact existing bytes reused, new union written, 4 failed reads preserve refs');
+
   // A one-sided forged record is not rescued by batch parsing or an adoption fast path.
   const future = store.write([{ path: 'settings/future.json', content: JSON.stringify({
     updatedAt: new Date(Date.now() + 24 * 3600000).toISOString(), poison: true,
@@ -157,7 +223,7 @@ try {
   }
   store.reconcile();
   assert.strictEqual(git(repo, ['rev-parse', `${store.localTip()}^{tree}`]), union);
-  const {freshness,maintenanceAllowed}=require('../../scripts/coordination-safety');
+  const {freshness,maintenanceAllowed}=require(path.join(engine, 'coordination-safety'));
   const advertised=new GitStore(repo,cfg);let networkFetches=0;
   advertised._runRegistryProbe=()=>({ok:true,stdout:b+'\t'+advertised.remotePushRef,stderr:''});
   advertised._runFetch=()=>{networkFetches++;git(repo,['update-ref',advertised.remoteRef,b]);return {ok:true,stdout:'',stderr:''};};
@@ -220,6 +286,7 @@ try {
 } finally {
   corruptBatch = null;
   corruptImport = null;
+  corruptIndexRead = null;
   for (const [key, value] of Object.entries(savedEnvironment)) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
