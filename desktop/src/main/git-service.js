@@ -323,7 +323,8 @@ function runGit(repo, args, {
         operationDeadline.processStep(step, 'end', {token,
           outputWaitMs:exitedAt == null ? 0 : Math.max(0,Date.now()-exitedAt)});
         const reason = control.reason();
-        const failure = processFailure(err, stderr, reason, deadline);
+        const launchDiagnostic = await require(path.join(require('./engine').base, 'git-launch')).diagnose(err, repo, gitCommand());
+        const failure = processFailure(err, stderr, reason, deadline, launchDiagnostic);
         const tooLarge = !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
         resolve({
           ok: !err && !reason && !inputError,
@@ -791,7 +792,8 @@ function runGitRaw(repo, args, {
       if (untrack) untrack();
       await control.waitForKill();
       const reason = control.reason();
-      const failure = processFailure(err, (stderr || Buffer.alloc(0)).toString('utf8'), reason, deadline);
+      const launchDiagnostic = await require(path.join(require('./engine').base, 'git-launch')).diagnose(err, repo, gitCommand());
+      const failure = processFailure(err, (stderr || Buffer.alloc(0)).toString('utf8'), reason, deadline, launchDiagnostic);
       resolve({
         ok: !err && !reason,
         tooLarge: !!(err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'),
@@ -4075,7 +4077,7 @@ function applyPatchOnce(repo, patch, {
     const args = ['apply', '--cached', '--recount', '--whitespace=nowarn'];
     if (reverse) args.push('--reverse');
     args.push('-');
-    const ch = spawn('git', ['-c', 'protocol.ext.allow=never', ...args], {
+    const ch = spawn(gitCommand(), ['-c', 'protocol.ext.allow=never', ...args], {
       cwd: repo,
       windowsHide: true,
       detached: process.platform !== 'win32',

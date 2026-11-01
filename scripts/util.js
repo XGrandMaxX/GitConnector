@@ -58,6 +58,7 @@ function gitEnvironment(overrides) {
  * outer 30-second watchdog has to kill the worker.
  */
 const gitExecution = {
+  command: 'git',
   defaultTimeoutMs: 0,
   treeReadRetryTimeoutMs: 0,
   throwOnTimeout: false,
@@ -66,6 +67,12 @@ const gitExecution = {
 
 function configureGitExecution(options = {}) {
   const previous = { ...gitExecution };
+  if (Object.prototype.hasOwnProperty.call(options, 'command')) {
+    if (typeof options.command !== 'string' || !path.isAbsolute(options.command)) {
+      throw new Error('Git executable must be an absolute validated path.');
+    }
+    gitExecution.command = options.command;
+  }
   if (Object.prototype.hasOwnProperty.call(options, 'defaultTimeoutMs')) {
     const n = Number(options.defaultTimeoutMs);
     gitExecution.defaultTimeoutMs = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
@@ -127,12 +134,12 @@ function throwTimedOut(args, out, timeoutMs) {
  * of an incomplete tree: persistent failures must still fail closed.
  */
 function spawnGit(args, options, timeoutMs) {
-  let result = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], options);
+  let result = spawnSync(gitExecution.command, ['-c', 'protocol.ext.allow=never', ...args], options);
   const immutableTree = args.length === 4 && args[0] === 'ls-tree' && args[1] === '-r' &&
     args[2] === '-z' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args[3]);
   if (result.error?.code === 'ETIMEDOUT' && immutableTree && gitExecution.treeReadRetryTimeoutMs > 0) {
     timeoutMs = processTimeout(args, gitExecution.treeReadRetryTimeoutMs);
-    result = spawnSync('git', ['-c', 'protocol.ext.allow=never', ...args], { ...options, timeout: timeoutMs });
+    result = spawnSync(gitExecution.command, ['-c', 'protocol.ext.allow=never', ...args], { ...options, timeout: timeoutMs });
   }
   return { result, timeoutMs };
 }
@@ -184,6 +191,7 @@ function runGit(args, opts = {}) {
     ok: res.status === 0,
     timedOut: !!res.error && res.error.code === 'ETIMEDOUT',
     error: res.error || null,
+    launchDiagnostic: require('./git-launch').diagnoseSync(res.error, cwd, gitExecution.command),
   };
 
   throwTimedOut(args, out, processTimeoutMs);

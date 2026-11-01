@@ -36,6 +36,7 @@ function fixture(lane, outerDeadline = null) {
     const port = new EventEmitter();
     port.postMessage = reply => workers[0].emit('message',reply);
     const workerDependencies = {
+      './coordination-git-runtime': { initialize() {} },
       worker_threads:{parentPort:port,workerData:{lane}},
       './engine':{coordinationMode:{isOffline:() => false},util:{configureGitExecution() {},withGitDeadline:(ms,fn) => {budgets.push(ms); return fn();}}},
       './coordination-read-error':{localReadFailure:() => null},

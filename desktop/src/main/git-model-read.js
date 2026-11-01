@@ -2,7 +2,7 @@
 
 // stderr may contain harmless warnings even when Git later crashes or is stopped.
 // Keep the process failure first, then preserve Git's original diagnostic output.
-function processFailure(error, stderr, reason, timeoutMs) {
+function processFailure(error, stderr, reason, timeoutMs, launchDiagnostic = '') {
   const exitCode = Number.isSafeInteger(error?.code) ? error.code : null;
   const processErrorCode = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : null;
   const signal = /^SIG[A-Z0-9]{1,16}$/.test(error?.signal || '') ? error.signal : null;
@@ -12,7 +12,7 @@ function processFailure(error, stderr, reason, timeoutMs) {
   if (reason === 'timeout') cause = `git command timed out after ${timeoutMs} ms`;
   else if (reason === 'abort') cause = 'git command cancelled';
   else if (reason === 'maxBuffer' || processErrorCode === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') cause = 'Git output exceeded the configured buffer limit.';
-  else if (processErrorCode) cause = `Git could not run (${processErrorCode}).`;
+  else if (processErrorCode) cause = launchDiagnostic || `Git could not run (${processErrorCode}).`;
   else if (signal) cause = `Git was terminated by ${signal}.`;
   else if (abnormalExit) {
     cause = `Git exited with code ${exitCode} (0x${(exitCode >>> 0).toString(16).toUpperCase()})` +

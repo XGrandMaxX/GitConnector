@@ -259,7 +259,8 @@ class GitStore {
     // Only Git's ordinary, silent absent-ref result means an empty registry.
     // Resource failures must not seed an empty snapshot or display files as free.
     if (resolved.code === 1 && !resolved.error && !resolved.stderr && !resolved.stdout) return null;
-    const error = new Error('GitStore: registry reference could not be read; its state was preserved');
+    const error = new Error('GitStore: registry reference could not be read; its state was preserved' +
+      (resolved.launchDiagnostic ? '. ' + resolved.launchDiagnostic : ''));
     error.code = 'COORDINATION_READ_UNVERIFIED';
     error.command = 'rev-parse';
     throw error;

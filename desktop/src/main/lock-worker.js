@@ -7,6 +7,7 @@
 
 const { parentPort, workerData } = require('worker_threads');
 const eng = require('./engine');
+require('./coordination-git-runtime').initialize(eng.util);
 const { localReadFailure } = require('./coordination-read-error');
 
 // The read lane is a strict local-only safety boundary.  Its engine is synchronous, so
