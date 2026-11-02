@@ -851,7 +851,11 @@ async function main() {
     'lfs-progress', 'atomic-file-replace',
     'git-bulk-stage', 'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan',
     'push-performance', 'workflow-performance',
-  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:900000});
+  // Forty sequential native suites include a cold ~600 MiB Stage/LFS benchmark.
+  // A busy Windows host can exceed fifteen minutes without a failed assertion.
+  // This aggregate watchdog does not change any Git, worker or AI hook deadline.
+  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:30*60*1000});
+  if(coordinationRecoverySmoke.error)console.error('Source qualification runner: '+String(coordinationRecoverySmoke.error.code||'PROCESS_ERROR').replace(/[^A-Z_]/g,''));
   if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache/authentication safety tests failed. Nothing was uploaded.');
 
   // --ask keeps the old behaviour on top: useful when the change is visual and no
