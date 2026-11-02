@@ -61,4 +61,29 @@ webContents.emit('will-frame-navigate', { isMainFrame: false, url, preventDefaul
 webContents.emit('will-frame-navigate', { isMainFrame: true, url: 'file:///secret', preventDefault: () => prevented++ });
 webContents.emit('will-frame-navigate', { isMainFrame: true, url, preventDefault: () => prevented++ });
 check(prevented === 2);
+
+// Native read errors may coexist with exit status 0 (for example ENOBUFS after
+// a short-lived child has already exited). Complete-looking stdout is still invalid.
+const cp = require('child_process');
+const nativeSpawn = cp.spawnSync;
+const utilId = require.resolve('../../scripts/util');
+const previousUtil = require.cache[utilId];
+let result = { status: 0, error: Object.assign(new Error('bounded fixture'), { code: 'ENOBUFS' }),
+  stdout: '{"complete":true}', stderr: '' };
+try {
+  cp.spawnSync = () => result;
+  delete require.cache[utilId];
+  const util = require(utilId);
+  check(!util.runGit(['cat-file', '-p', 'fixture']).ok);
+  check(util.runGit(['cat-file', '-p', 'fixture']).code === -1);
+  check(util.gitOut(['cat-file', '-p', 'fixture']) === null);
+  result = { ...result, stdout: Buffer.from('{"complete":true}'), stderr: Buffer.alloc(0) };
+  check(!util.runGitBuffer(['cat-file', '-p', 'fixture']).ok);
+  result = { status: 0, stdout: 'complete', stderr: '' };
+  check(util.runGit(['cat-file', '-p', 'fixture']).ok);
+} finally {
+  cp.spawnSync = nativeSpawn;
+  delete require.cache[utilId];
+  if (previousUtil) require.cache[utilId] = previousUtil;
+}
 console.log(`runtime boundaries: ${passed} passed`);

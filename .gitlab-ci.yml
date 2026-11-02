@@ -62,6 +62,7 @@ desktop-headless:
     - echo "e455e00f15d9b95661b8d53498ffb0c3367962cf1ec73c31ab7369516cd6ab8d  .cache/ci-lfs/runtime.tar.gz" | sha256sum --check
     - tar --extract --gzip --file .cache/ci-lfs/runtime.tar.gz --directory .cache/ci-lfs
     - install -m 0755 .cache/ci-lfs/git-lfs-3.8.0/git-lfs /usr/local/bin/git-lfs
+    - git lfs install --system --skip-repo
     - git lfs version
     - npm ci --prefix desktop --no-audit --no-fund
     - npm test --prefix desktop

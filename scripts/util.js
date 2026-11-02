@@ -185,10 +185,10 @@ function runGit(args, opts = {}) {
   processTimeoutMs = spawned.timeoutMs;
 
   const out = {
-    code: res.status == null ? -1 : res.status,
+    code: res.error || res.status == null ? -1 : res.status,
     stdout: (res.stdout || '').replace(/\s+$/, ''),
     stderr: (res.stderr || '').replace(/\s+$/, ''),
-    ok: res.status === 0,
+    ok: res.status === 0 && !res.error,
     timedOut: !!res.error && res.error.code === 'ETIMEDOUT',
     error: res.error || null,
     launchDiagnostic: require('./git-launch').diagnoseSync(res.error, cwd, gitExecution.command),
@@ -228,7 +228,7 @@ function runGitBuffer(args, opts = {}) {
   const res = spawned.result;
   processTimeoutMs = spawned.timeoutMs;
   const out = {
-    ok: res.status === 0,
+    ok: res.status === 0 && !res.error,
     stdout: res.stdout || Buffer.alloc(0),
     timedOut: !!res.error && res.error.code === 'ETIMEDOUT',
     error: res.error || null,

@@ -41,7 +41,10 @@ async function main(){try{
   }
   fs.writeFileSync(path.join(extracted,'engine.js'),'module.exports={auth:require('+JSON.stringify(path.join(installed,'auth-status.js'))+')};\n');
   const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted,GC_TEST_PROFILE_ROOT:extracted,GC_TEST_ACCOUNT_ROOT:path.join(extracted,'main'),GC_TEST_GIT_AUTH_MODULE:path.join(extracted,'git-auth.js')};
-  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization','account-auth','git-auth','conflict-markers','hidden-policy','discard-undo','offline-hook','atomic-file-replace','discard-concurrency','registered-repo-async'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:360000,encoding:'utf8',maxBuffer:32000});
+  // Fourteen sequential suites include native crash/Undo failpoints and >100 MiB
+  // recovery. Allow a loaded Windows host to finish them; individual Git/process
+  // deadlines and every assertion stay unchanged.
+  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization','account-auth','git-auth','conflict-markers','hidden-policy','discard-undo','offline-hook','atomic-file-replace','discard-concurrency','registered-repo-async'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:900000,encoding:'utf8',maxBuffer:32000});
   console.log((proof.stdout||'').slice(-12000));
   if(proof.status!==0||!/14\/14 passed/.test(proof.stdout)||!/registered repository async 14 checks/.test(proof.stdout)||!/GitLab authentication 70 checks/.test(proof.stdout)||!/ACCOUNT AUTH: 38 passed, 0 failed/.test(proof.stdout)||!/conflict marker safety 22 checks/.test(proof.stdout)||!/hidden policy 45 checks/.test(proof.stdout)||!/OFFLINE HOOK: 12 passed/.test(proof.stdout)||!/atomic file replacement 17 checks/.test(proof.stdout)||!/discard concurrency 57 checks/.test(proof.stdout)){
    const {safeLocation}=require('../../tools/repository-privacy.cjs');

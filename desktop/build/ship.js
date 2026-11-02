@@ -836,7 +836,7 @@ async function main() {
   if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
   const coordinationRecoverySmoke = spawnSync(process.execPath, [
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone',
-    'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'build-compatibility',
+    'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'build-compatibility', 'runtime-boundaries',
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
     'live-preview', 'live-preview-ipc', 'locked-preview',
     'registry-publication', 'registry-batch', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'coordination-snapshot-cache', 'coordination-git-runtime', 'git-launch-diagnostic',

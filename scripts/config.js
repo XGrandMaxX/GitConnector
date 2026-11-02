@@ -221,7 +221,7 @@ function sharedFile(root, storePath, registryTip = undefined) {
     cwd: root, maxBuffer: MAX_CONFIG_RECORD_BYTES,
   });
   let value = null;
-  try { value = raw ? JSON.parse(raw) : null; } catch { value = null; }
+  try { value = raw && Buffer.byteLength(raw, 'utf8') <= MAX_CONFIG_RECORD_BYTES ? JSON.parse(raw) : null; } catch { value = null; }
   if (value && value.updatedAt) {
     const t = Date.parse(value.updatedAt);
     if (Number.isFinite(t) && t > Date.now() + 5 * 60 * 1000) value = null; // dated ahead: ignored

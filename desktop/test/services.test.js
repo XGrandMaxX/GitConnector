@@ -2727,6 +2727,7 @@ async function main() {
         locksMod.gcPrecomp = (_root, _cfg, paths) => {
           precompPaths.push(paths.slice());
           return {
+            working: new Map(paths.map(p => [p, null])),
             blobAt: (_ref, rel) => rel === 'Assets/Mine.asset'
               ? null : 'blob-' + /F(\d+)/.exec(rel)[1],
           };
