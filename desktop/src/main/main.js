@@ -757,7 +757,12 @@ app.whenReady().then(() => {
       netHealth.clear();
       coordinationRecovery.reset();
       pollAgain = false;
-      if (!appSettings.get().offlineMode) pollActiveRepo();
+      if (!appSettings.get().offlineMode) {
+        // Catch up local edits immediately, including when a prior network poll is
+        // still settling. A hidden window has no renderer refresh to wake this job.
+        automaticCoordination.request(activeRepo);
+        pollActiveRepo();
+      }
       if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo: activeRepo });
     }
     // The OS entry is the truth for "launch at login"; the setting mirrors it, so a

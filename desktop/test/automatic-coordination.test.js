@@ -69,6 +69,20 @@ function fixture(overrides = {}) {
   disabled.setOffline(false); disabled.worker.request('demo'); await until(() => disabled.calls.results.length === 1);
   check(disabled.calls.batches.length === 1, 'returning online resumes without additional switches'); disabled.worker.dispose();
 
+  const pausedRead = gate(); let resumeReads = 0;
+  const catchup = fixture({ status: async () => {
+    const read = ++resumeReads;
+    if (read === 1) await pausedRead.promise;
+    return { untracked: [read === 1 ? 'BeforeOffline.asset' : 'WhileOffline.asset'] };
+  } });
+  catchup.worker.setRepo('demo'); await until(() => resumeReads === 1);
+  catchup.setOffline(true); catchup.worker.pause();
+  catchup.setOffline(false); catchup.worker.request('demo'); pausedRead.resolve();
+  await until(() => catchup.calls.results.length === 1);
+  check(catchup.calls.batches.length === 1 && catchup.calls.batches[0].paths.join() === 'WhileOffline.asset',
+    'returning online behind an old read claims only the fresh offline-created file');
+  catchup.worker.dispose();
+
   for (const boundary of ['status', 'ensure', 'lockMap', 'claim']) {
     const held = gate(); let entered = false;
     const normal = boundary === 'status' ? { untracked: [{ path: 'New.asset' }] } : boundary === 'lockMap' ? {} : { ok: true };

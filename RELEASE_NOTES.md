@@ -36,14 +36,14 @@ why you would restart now", not "this mentions performance".
 -->
 <!-- ru
 - ⚡ **Быстрее проверка замков.** Пакетное чтение путей реестра и повторное использование проверок объектов внутри одной попытки восстановления уменьшают число запусков Git. Неизменившийся удалённый реестр не требует повторной полной сборки локального состояния.
-- **Автоматическое восстановление хуков.** Свежая проверка замков повторяет локальное согласование после временного сбоя чтения. Незавершённая публикация не выдаётся за успешную; чужие замки и проверки целостности остаются обязательными.
+- **Автоматическое восстановление хуков.** Свежая проверка замков повторяет локальное согласование после временного сбоя чтения. При возврате онлайн локальный автозахват запускается напрямую, не ожидая фонового сетевого опроса. Незавершённая публикация не выдаётся за успешную; чужие замки и проверки целостности остаются обязательными.
 - **Атомарное обновление интеграций.** Каждая версия движка хранится в отдельном проверенном снимке. Переключение настроек происходит после его подготовки; старая открытая версия приложения не перезаписывает новый движок.
 - **Публичная загрузка без служебного токена.** Новый установщик и канал обновлений доступны без учётных данных издателя. Проверки источника, версии и SHA-512 установщика сохранены. Упрощены описание проекта и начало работы.
 - **Ограниченное чтение метаданных.** Ошибка запуска или переполнение буфера не считаются успешной проверкой даже при коде завершения Git 0. Слишком большие общие настройки отвергаются до разбора и кэширования.
 -->
 
 - ⚡ **Faster lock checks.** Batch registry path reads and reuse object probes within one recovery attempt to reduce Git process launches. An unchanged remote registry no longer requires rebuilding the full local state.
-- **Automatic hook recovery.** A fresh lock check retries local reconciliation after a transient read failure. Unconfirmed publication is never reported as success; foreign locks and integrity checks remain mandatory.
+- **Automatic hook recovery.** A fresh lock check retries local reconciliation after a transient read failure. Returning online wakes local automatic claims directly instead of waiting for a background network poll. Unconfirmed publication is never reported as success; foreign locks and integrity checks remain mandatory.
 - **Atomic integration updates.** Keep each engine version in a separate verified snapshot. Switch configuration after preparation; an older open app cannot overwrite the newer engine.
 - **Public downloads without a service token.** The new installer and update channel need no publisher credentials. Installer source, version and SHA-512 checks remain enforced. Simplify the project introduction and getting started.
 - **Bounded metadata reads.** A process error or buffer overflow is never accepted as a successful check, even with Git exit status 0. Reject oversized shared settings before parsing or caching them.
