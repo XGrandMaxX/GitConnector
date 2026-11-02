@@ -262,28 +262,42 @@ async function overviewDependencyOrdering(repo) {
   let releaseStatus;
   const slowStatus = new Promise((resolve) => { releaseStatus = resolve; });
   const started = [];
+  let notifyStarted;
+  const independentReads = new Promise(resolve => { notifyStarted = resolve; });
+  const markStarted = name => { started.push(name); if (started.length === 2) notifyStarted(); };
+  let startTimer;
+  const statusResult = {
+    branch: { branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0 },
+    status: { staged: [], unstaged: [], untracked: [], conflicted: [] },
+  };
   try {
     gitService.statusAndBranch = () => slowStatus;
     gitService.refsSignature = async () => 'test-ref-signature';
-    gitService.commitCount = async () => { started.push('count'); return 42; };
-    gitService.upstreamStale = async () => { started.push('incoming'); return ['incoming.txt']; };
+    gitService.commitCount = async () => { markStarted('count'); return 42; };
+    gitService.upstreamStale = async () => { markStarted('incoming'); return ['incoming.txt']; };
     hidden.list = async () => [];
     LockService.summary = async () => ({ initialized: true, integrationBranch: 'main', remote: 'origin' });
     LockService.lockMap = async () => ({});
     const pending = handlers.get('repo:overview')({}, { repo });
-    await new Promise((resolve) => setImmediate(resolve));
+    // Repository authorization includes asynchronous filesystem I/O. Wait for
+    // actual reads to start while status remains blocked, rather than assuming
+    // that all authorization completes in one event-loop iteration.
+    await Promise.race([
+      independentReads,
+      pending.then(() => { throw new Error('overview finished before independent reads started'); }),
+      new Promise((_, reject) => { startTimer = setTimeout(() => reject(new Error('independent overview reads did not start')), 10000); }),
+    ]);
     assert.deepStrictEqual(started.sort(), ['count', 'incoming'],
       'independent overview data must load while the working-tree status is still pending');
-    releaseStatus({
-      branch: { branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0 },
-      status: { staged: [], unstaged: [], untracked: [], conflicted: [] },
-    });
+    releaseStatus(statusResult);
     const response = await pending;
     assert.strictEqual(response.ok, true, response.error);
     assert.strictEqual(response.data.commitCount, 42);
     assert.deepStrictEqual(response.data.stale, ['incoming.txt']);
     console.log('backend overview: independent ref/count/incoming reads start before slow working-tree status completes');
   } finally {
+    clearTimeout(startTimer);
+    releaseStatus(statusResult);
     for (const [object, key, fn] of originals) object[key] = fn;
   }
 }
