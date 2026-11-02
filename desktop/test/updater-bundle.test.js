@@ -71,6 +71,9 @@ const { bundleUpdater, isProductionInput } = require('../build/bundle-updater');
     const started = performance.now();
     bundled = require(outfile);
     const runtime = bundled.autoUpdater;
+    // Exercise the actual bundled transport on Linux CI as well as Windows without
+    // requiring this fixture to be launched from an installed AppImage.
+    runtime.forceDevUpdateConfig = true;
     const loadMs = Math.round(performance.now() - started);
     assert.equal(packageLoads, 0);
     assert.equal(runtime.currentVersion.version, '1.0.0');

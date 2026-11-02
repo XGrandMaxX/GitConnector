@@ -55,6 +55,8 @@ coordination-engine:
 desktop-headless:
   stage: test
   script:
+    - apt-get update -qq && apt-get install -y --no-install-recommends git-lfs
+    - git lfs version
     - npm ci --prefix desktop --no-audit --no-fund
     - npm test --prefix desktop
     - node desktop/test/prune.test.js

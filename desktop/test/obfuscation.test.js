@@ -58,7 +58,7 @@ function execute(code, globals) {
   const forwarded = [];
   const listeners = new Map();
   let api;
-  execute(preload.code, { require: (name) => {
+  execute(preload.code, { process: { platform: process.platform }, require: (name) => {
     assert.equal(name, 'electron');
     return { contextBridge: { exposeInMainWorld: (key, value) => { assert.equal(key, 'api'); api = value; } },
       ipcRenderer: { invoke: async (...args) => { forwarded.push(args); return 'ok'; },
