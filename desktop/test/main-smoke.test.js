@@ -31,7 +31,7 @@ if (!process.versions.electron) {
   try {
     const result = cp.spawnSync(require('electron'), ['--disable-gpu', __filename, '--autostart'], {
       cwd: path.resolve(__dirname, '..'), env, windowsHide: true,
-      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 300000,
+      encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 600000,
     });
     // Chromium diagnostics can be noisy on CI. Retain the meaningful smoke report and
     // only a short diagnostic tail on failure, never an unbounded renderer console.
@@ -71,8 +71,10 @@ fs.writeFileSync(path.join(userData, 'app-settings.json'), JSON.stringify({
 fs.writeFileSync(path.join(userData, 'repos.json'), JSON.stringify({ repos: [] }));
 function git(args) {
   if (process.env.GC_MAIN_SMOKE_PROFILE) console.log(`main smoke: fixture git ${args[0]}`);
-  const result = cp.spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 15000 });
-  assert.strictEqual(result.status, 0, `fixture git ${args[0]} failed: ${result.stderr}`);
+  // Bootstrap includes a cold >100 MiB LFS checkout on a busy Windows filesystem.
+  const result = cp.spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  const operation = args[0] === '-C' ? args[2] : args[0];
+  assert.strictEqual(result.status, 0, `fixture git ${operation} failed (${result.error?.code || result.signal || result.status}): ${result.stderr}`);
   return result.stdout.trim();
 }
 git(['init', '-q', '-b', 'main']);
@@ -366,7 +368,8 @@ Module._load = originalLoad;
   window.hide();
   fs.writeFileSync(path.join(repo, 'automatic-proof.asset'), 'new local asset\n');
   const waitForClaim = async file => {
-    const end = Date.now() + 30000;
+    // Real cold-process claims measured 22-25 seconds before this assertion on Windows.
+    const end = Date.now() + 60000;
     while (Date.now() < end) {
       const answer = await invoke('lock:map', { repo });
       if (answer.ok && answer.data[file]?.state === 'self') return true;
