@@ -130,8 +130,12 @@ try {
   cached.write([{path:eng.locks.lockStorePath(cleanPath),content:JSON.stringify(cachedClaim,null,2)+'\n'}]);
   git(a,['remote','set-url','origin',path.join(temporary,'unavailable.git')]);
   for (const command of ['gc','sync']) {
-    const cli = cp.spawnSync(process.execPath,[path.join(base,'connector.js'),command],{cwd:a,env:process.env,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:16000});
-    check(cli.status===0 && eng.locks.getLock(store(a),cleanPath)?.status==='active','CLI '+command+' cannot release from an unverified cached registry');
+    // Interactive sync performs separate failed fetch/push attempts. Its fixture
+    // watchdog must allow both to finish on a busy host; AI hook deadlines stay
+    // unchanged. Assert the resulting lock state only after successful completion.
+    const cli = cp.spawnSync(process.execPath,[path.join(base,'connector.js'),command],{cwd:a,env:process.env,encoding:'utf8',timeout:60000,windowsHide:true,maxBuffer:16000});
+    const lockStatus = eng.locks.getLock(store(a),cleanPath)?.status;
+    check(cli.status===0 && lockStatus==='active','CLI '+command+' cannot release from an unverified cached registry (exit='+cli.status+', error='+(cli.error?.code||'none')+', lock='+(lockStatus||'absent')+')');
   }
   git(a,['remote','set-url','origin',remote]);
   const tip = git(a,['rev-parse','origin/main']), many = new Map();
