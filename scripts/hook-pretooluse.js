@@ -22,14 +22,14 @@ const path = require('path');
 const H = require('./hook-common');
 const patchJournal = require('./apply-patch-journal');
 
-// A command hook that hits Codex's configured 15-second timeout fails open. Large patches can
+// A command hook that hits Codex's configured 30-second timeout fails open. Large patches can
 // otherwise spend that budget spawning per-file git checks, so reject them while there is still
 // time to return a real deny. PostToolUse still understands the parser's full 512-target ceiling
 // in case an older or untrusted runtime lets such a patch run.
 const APPLY_PATCH_PREFLIGHT_TARGET_LIMIT = 64;
-const APPLY_PATCH_PREFLIGHT_BUDGET_MS = 10000;
-const PREFLIGHT_GIT_DEADLINE_MS = 12000;
-const PREFLIGHT_LOCAL_RESERVE_MS = 2000;
+const APPLY_PATCH_PREFLIGHT_BUDGET_MS = 20000;
+const PREFLIGHT_GIT_DEADLINE_MS = 25000;
+const PREFLIGHT_LOCAL_RESERVE_MS = 4000;
 
 /**
  * The lines this edit actually touches, as a range in the CURRENT file.
@@ -232,7 +232,7 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
     let verified = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       // A repository's 10s network preference must not consume the entire command hook.
-      // Reserve local classification/journaling time and stay below the host's 15s limit.
+      // Reserve local classification/journaling time and stay below the host's 30s limit.
       const available = Math.floor(deadline - now() - PREFLIGHT_LOCAL_RESERVE_MS);
       if (available < 750) { ctx._refreshFailure = 'time-budget'; break; }
       ctx.store.lastFetchResult = null;
@@ -259,7 +259,14 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
     }
     // Still consume a concurrently fetched ref for precise foreign-lock denials, but a
     // failed request never becomes permission merely because a cached own claim exists.
-    ctx.store.reconcile();
+    try { ctx.store.reconcile(); }
+    catch (error) {
+      // A timed-out local read does not invalidate a successful fetch. Retry
+      // validation once on the live refs, without another network round trip.
+      // Both attempts still share the original process/preflight deadline.
+      if (error.code !== 'GIT_PROCESS_TIMEOUT' || deadline - now() < PREFLIGHT_LOCAL_RESERVE_MS) throw error;
+      ctx.store.reconcile();
+    }
     ctx._registryFresh = verified && require('./coordination-safety').freshness(ctx.store, hasRemote).registry;
   } catch (e) { ctx._refreshFailure = e.code === 'GIT_PROCESS_TIMEOUT' ? 'local-timeout' : 'verification'; }
   return true;
@@ -376,7 +383,7 @@ function main(input = H.readInput()) {
         'git-connector: current team locks could not be verified. No files were changed. '+
         (ctx._refreshFailure === 'sign-in' ? 'Git authentication needs renewal in GitConnector. ' :
           ctx._refreshFailure === 'access-denied' ? 'The server denied repository or coordination-branch access. ' :
-          ctx._refreshFailure === 'local-timeout' ? 'A local Git check timed out under load. ' :
+          ctx._refreshFailure === 'local-timeout' ? 'A local Git check timed out under load. Report a persistent local timeout; do not request an app restart or browser login solely for this timeout. ' :
           'The bounded coordination refresh did not complete, including automatic transient recovery when possible. ') +
         'A cached own claim is not proof of current team locks. Do not bypass this check with another write tool.', input);
     }
@@ -663,12 +670,12 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
 if (require.main === module) {
   const input = H.readInput();
   try {
-    H.util.configureGitExecution({ defaultTimeoutMs: 2500, treeReadRetryTimeoutMs: 1500, throwOnTimeout: true });
+    H.util.configureGitExecution({ defaultTimeoutMs: 5000, treeReadRetryTimeoutMs: 2500, throwOnTimeout: true });
     H.util.withGitDeadline(PREFLIGHT_GIT_DEADLINE_MS, () => main(input));
   } catch (e) {
     H.decide('deny', 'git-connector: lock verification failed or exceeded its safe time budget. '+
       'No files were changed. ' + (e.code === 'GIT_PROCESS_TIMEOUT' && !['fetch', 'ls-remote'].includes(e.command)
-        ? 'A local Git read timed out under load; this is not evidence of a foreign lock or an expired sign-in. '
+        ? 'A local Git read timed out under load; this is not evidence of a foreign lock or an expired sign-in. Do not request an app restart or browser login solely for this local timeout. '
         : 'Current coordination state is unverified; this is not evidence that another user owns the file. ') +
       'Do not bypass verification with another write tool.', input);
   }

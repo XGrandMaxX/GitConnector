@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook-pretooluse.js\"",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }
@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hook-posttooluse.js\"",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }

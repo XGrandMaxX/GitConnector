@@ -13,7 +13,8 @@
 
 const H = require('./hook-common');
 const patchJournal = require('./apply-patch-journal');
-const POST_BUDGET_MS = 11000;
+const POST_BUDGET_MS = 20000;
+const POST_GIT_DEADLINE_MS = 25000;
 function unconfirmed(reason = 'pending') {
   const action = reason === 'claim-conflict'
     ? 'A competing claim was confirmed. Defer further edits to the affected files; do not bypass coordination.'
@@ -44,7 +45,7 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
     const available = remaining();
     if (available < 750) break;
     // The historical 4s preference killed healthy 5s pushes. Give the first
-    // request up to 6s; reserve the remainder for one recovery, below the 15s host cap.
+    // request up to 6s; reserve the remainder for one recovery, below the 30s host cap.
     const timeout = Math.min(6000, available);
     try {
       // A Git network call has its own timeout. Lease recovery also needs local
@@ -52,15 +53,16 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
       pushed = H.util.withGitDeadline(available, () => store.push(timeout, 2, { claimGuards, hasRemote: true }));
     } catch (error) {
       if (error.code === 'GIT_DEADLINE_EXPIRED') return { ok: false, reason: 'hook-budget' };
-      if (error.code !== 'GIT_PROCESS_TIMEOUT' || !['push', 'fetch', 'ls-remote'].includes(error.command)) {
+      if (error.code !== 'GIT_PROCESS_TIMEOUT') {
         return { ok: false, reason: 'verification' };
       }
-      pushed = { ok: false, reason: 'timeout' };
+      // Readback may time out after an upload. Retry its guarded proof, never the edit.
+      pushed = { ok: false, reason: ['push', 'fetch', 'ls-remote'].includes(error.command) ? 'timeout' : 'local-timeout' };
     }
     if (pushed.ok) return pushed;
     // Store.push already handles lease races. Credentials, policy and competing
     // ownership must never be retried as if they were a slow connection.
-    const transient = pushed.reason === 'timeout' ||
+    const transient = ['timeout', 'local-timeout'].includes(pushed.reason) ||
       (['rejected', 'exhausted-retries'].includes(pushed.reason) &&
         !require('./auth-status').needsSignIn(pushed.detail) &&
         !/access denied|forbidden|not allowed|protected branch|pre-receive hook declined/i.test(pushed.detail || '') &&
@@ -306,11 +308,11 @@ function writeBatch(store, pending, cfg, decisionOids, decisionTip = null) {
 
 if (require.main === module) {
   try {
-    H.util.withGitDeadline(12000, () => main());
+    H.util.withGitDeadline(POST_GIT_DEADLINE_MS, () => main());
   } catch {
     unconfirmed();
     process.exit(0);
   }
 }
 
-module.exports = { main, writeBatch, commitTargets, captureTargetOids, recoverJournals, publishClaims, POST_BUDGET_MS };
+module.exports = { main, writeBatch, commitTargets, captureTargetOids, recoverJournals, publishClaims, POST_BUDGET_MS, POST_GIT_DEADLINE_MS };

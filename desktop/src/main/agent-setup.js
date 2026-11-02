@@ -14,7 +14,7 @@
  * cover the local agent installation only, not a Codex/ChatGPT session running in a browser or
  * cloud environment. Shell commands and external editors also remain outside the edit matcher.
  *
- * The engine is copied once to ~/.claude/gitconnector-engine and shared by both. That path is
+ * Complete engine snapshots live under ~/.claude/gitconnector-engine and are shared by both. That path is
  * historical - it is where existing installs already point, including Codex's - so it stays
  * put rather than being "tidied" into a move that breaks every machine already set up.
  *
@@ -25,6 +25,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { spawnSync, execFile } = require('child_process');
 
 const MARKER = 'gitconnector-engine'; // identifies our hook entries in an agent's config
@@ -70,18 +71,27 @@ function targetOf(id) {
   return TARGETS.find((t) => t.id === id) || null;
 }
 
-function hookCmd(script) {
-  return `node "${path.join(engineDir(), script)}"`;
+function activeEngine() {
+  try {
+    const active = JSON.parse(fs.readFileSync(path.join(engineDir(), 'ACTIVE.json'), 'utf8'));
+    if (!/^engine-[a-f0-9]{64}(?:-[a-f0-9]{16})?$/.test(active.directory) ||
+        !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(active.version)) return null;
+    const directory = path.join(engineDir(), active.directory);
+    const stat = fs.lstatSync(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    return { ...active, directory };
+  } catch { return null; }
 }
 
-function hookConfig() {
+function hookConfig(directory = activeEngine()?.directory || engineDir()) {
+  const hookCmd = script => `node "${path.join(directory, script)}"`;
   return {
     SessionStart: [{ hooks: [{ type: 'command', command: hookCmd('hook-sessionstart.js'), timeout: 20 }] }],
     PreToolUse: [
-      { matcher: 'apply_patch|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-pretooluse.js'), timeout: 15 }] },
+      { matcher: 'apply_patch|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-pretooluse.js'), timeout: 30 }] },
     ],
     PostToolUse: [
-      { matcher: 'apply_patch|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-posttooluse.js'), timeout: 15 }] },
+      { matcher: 'apply_patch|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('hook-posttooluse.js'), timeout: 30 }] },
     ],
     Stop: [{ hooks: [{ type: 'command', command: hookCmd('hook-stop.js'), timeout: 20 }] }],
   };
@@ -140,7 +150,7 @@ function configuredStatusOf(id) {
     complete,
     detected: fs.existsSync(t.home()),
     configPath: t.config(),
-    engineDir: engineDir(),
+    engineDir: activeEngine()?.directory || engineDir(),
   };
 }
 
@@ -251,14 +261,69 @@ function appVersion() {
   try { return require('../../package.json').version || '0'; } catch { return '0'; }
 }
 
+function atomicJson(file, value) {
+  const temporary = file + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } finally { try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+}
+
+function newerVersion(a, b) {
+  const left = a.split(/[.-]/).slice(0, 3).map(Number), right = b.split(/[.-]/).slice(0, 3).map(Number);
+  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i] > right[i];
+  return !a.includes('-') && b.includes('-');
+}
+
 function copyEngine() {
   const src = engineSourceDir();
   if (!src) throw new Error('bundled engine not found');
+  const active = activeEngine();
+  if (active && newerVersion(active.version, appVersion())) return active.directory;
+  // Publish a complete, immutable snapshot before switching any hook command.
+  // An old app only overwrites legacy flat files, so it cannot downgrade these hooks.
+  const files = fs.readdirSync(src).filter(f => f.endsWith('.js')).sort().map(name =>
+    [name, fs.readFileSync(path.join(src, name))]);
+  const intact = directory => {
+    try {
+      const stat = fs.lstatSync(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+      return files.every(([name, bytes]) => {
+        const file = path.join(directory, name), stat = fs.lstatSync(file);
+        return stat.isFile() && !stat.isSymbolicLink() && bytes.equals(fs.readFileSync(file));
+      });
+    } catch { return false; }
+  };
+  if (active?.version === appVersion() && intact(active.directory)) return active.directory;
+  const digest = crypto.createHash('sha256');
+  digest.update(appVersion() + '\0');
+  for (const [name, bytes] of files) digest.update(name + '\0' + bytes.length + '\0').update(bytes);
   fs.mkdirSync(engineDir(), { recursive: true });
-  for (const f of fs.readdirSync(src)) {
-    if (f.endsWith('.js')) fs.copyFileSync(path.join(src, f), path.join(engineDir(), f));
+  const base = 'engine-' + digest.digest('hex');
+  let directory = path.join(engineDir(), base);
+  if (!intact(directory)) {
+    // Keep a damaged/in-use snapshot in place. Repair switches to a fresh directory.
+    if (fs.existsSync(directory)) directory += '-' + crypto.randomBytes(8).toString('hex');
+    const staging = fs.mkdtempSync(path.join(engineDir(), '.staging-'));
+    try {
+      for (const [name, bytes] of files) fs.writeFileSync(path.join(staging, name), bytes, { flag: 'wx' });
+      fs.writeFileSync(path.join(staging, 'VERSION'), appVersion() + '\n', { flag: 'wx' });
+      try { fs.renameSync(staging, directory); }
+      catch (error) { if (!intact(directory)) throw error; }
+    } finally {
+      // A failed copy (or an identical concurrent publisher) must not accumulate
+      // abandoned caches. Only unlink the exact files minted in our staging dir.
+      if (path.dirname(staging) === engineDir() && fs.existsSync(staging) &&
+          fs.lstatSync(staging).isDirectory() && !fs.lstatSync(staging).isSymbolicLink()) {
+        for (const name of [...files.map(([name]) => name), 'VERSION']) {
+          try { fs.unlinkSync(path.join(staging, name)); } catch { /* preserve unexpected/unremovable entries */ }
+        }
+        try { fs.rmdirSync(staging); } catch { /* preserve unexpected/unremovable entries */ }
+      }
+    }
   }
-  try { fs.writeFileSync(path.join(engineDir(), 'VERSION'), appVersion() + '\n'); } catch { /* best effort */ }
+  atomicJson(path.join(engineDir(), 'ACTIVE.json'), { version: appVersion(), directory: path.basename(directory) });
+  return directory;
 }
 
 /**
@@ -275,16 +340,16 @@ function copyEngine() {
 function refreshEngine() {
   try {
     if (!configuredStatusAll().some((s) => s.configured)) return { refreshed: false, reason: 'not installed' };
-    let have = '';
-    try { have = fs.readFileSync(path.join(engineDir(), 'VERSION'), 'utf8').trim(); } catch { /* never stamped */ }
-    const source = engineSourceDir();
-    const intact = source && fs.readdirSync(source).filter(f => f.endsWith('.js')).every(f => {
-      try { return fs.readFileSync(path.join(source, f)).equals(fs.readFileSync(path.join(engineDir(), f))); }
-      catch { return false; }
-    });
-    if (have === appVersion() && intact) return { refreshed: false, reason: 'current' };
-    copyEngine();
-    return { refreshed: true, from: have || 'unstamped', to: appVersion() };
+    let have = activeEngine()?.version || '';
+    if (!have) try { have = fs.readFileSync(path.join(engineDir(), 'VERSION'), 'utf8').trim(); } catch { /* never stamped */ }
+    const directory = copyEngine();
+    let changed = false;
+    for (const target of TARGETS) {
+      if (!configuredStatusOf(target.id).configured) continue;
+      changed = updateHookConfig(target, directory) || changed;
+    }
+    if (!changed && have === activeEngine()?.version) return { refreshed: false, reason: 'current' };
+    return { refreshed: true, from: have || 'unstamped', to: activeEngine()?.version || appVersion() };
   } catch (e) {
     return { refreshed: false, error: String(e.message || e) };
   }
@@ -299,6 +364,17 @@ function stripOurs(hooks) {
   return out;
 }
 
+function updateHookConfig(target, directory) {
+  const cfg = readConfig(target);
+  const hooks = stripOurs(cfg.hooks || {}), ours = hookConfig(directory);
+  for (const event of Object.keys(ours)) hooks[event] = [...(hooks[event] || []), ...ours[event]];
+  if (JSON.stringify(cfg.hooks) === JSON.stringify(hooks)) return false;
+  const file = target.config();
+  if (fs.existsSync(file) && !fs.existsSync(file + '.gitconnector-bak')) fs.copyFileSync(file, file + '.gitconnector-bak');
+  atomicJson(file, { ...cfg, hooks });
+  return true;
+}
+
 function installFor(id) {
   const t = targetOf(id);
   if (!t) return { ok: false, error: `unknown agent: ${id}` };
@@ -308,18 +384,11 @@ function installFor(id) {
       return { ok: false, error: 'Node.js 18 or newer must be available as "node" on PATH before agent hooks can be enabled.' };
     }
     fs.mkdirSync(t.home(), { recursive: true });
-    copyEngine();
-    const cfg = readConfig(t);
-    // Back the file up once, before the first time we ever touch it.
-    const p = t.config();
-    try {
-      if (fs.existsSync(p) && !fs.existsSync(p + '.gitconnector-bak')) fs.copyFileSync(p, p + '.gitconnector-bak');
-    } catch { /* ignore */ }
-    const hooks = stripOurs(cfg.hooks || {});
-    const ours = hookConfig();
-    for (const ev of Object.keys(ours)) hooks[ev] = [...(hooks[ev] || []), ...ours[ev]];
-    cfg.hooks = hooks;
-    fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
+    const directory = copyEngine();
+    updateHookConfig(t, directory);
+    for (const other of TARGETS) {
+      if (other.id !== id && configuredStatusOf(other.id).configured) updateHookConfig(other, directory);
+    }
     return { ok: true, ...statusOf(id) };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };

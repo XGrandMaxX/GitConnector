@@ -344,9 +344,15 @@ function main() {
     bobMarkerPost.tool_response = 'Done!';
     bobMarkerPost.tool_input.command =
       '*** Begin Patch\n*** Update File: src/marker-lines.js\n@@\n-line 40\n+line 40 by Bob\n*** End Patch';
-    hook(POST, bob, bobMarkerPost);
+    const markerPost = hook(POST, bob, bobMarkerPost);
     connector(bob, ['sync']);
     connector(alice, ['sync']);
+    const markerOwner = loadConfig(bob).owner;
+    const markerReader = new GitStore(alice, loadConfig(alice));
+    const markerClaim = common.locks.ownRegionRecord(markerReader, 'src/marker-lines.js', markerOwner);
+    check('Post publishes the marker fixture claim to the independent peer before enforcement',
+      markerClaim?.status === 'active' && markerClaim.regions?.some(r => r.s <= 40 && r.e >= 40),
+      JSON.stringify({ record: !!markerClaim, pending: /could not confirm publication/.test(markerPost.result.stdout) }));
 
     const otherLine = hook(PRE, alice, codexUpdate(alice, 'line 2', 'line 2 by Alice'));
     check('Codex can patch a non-overlapping line in a file another user is editing',
@@ -474,7 +480,7 @@ function main() {
       input: JSON.stringify(atLimitPayload), timeout: 15000, allowFail: true,
     });
     const atLimitMs = Date.now() - atLimitStarted;
-    check('a 64-target clean preflight returns before the installed 15-second command timeout',
+    check('a 64-target healthy preflight stays below 15 seconds without using recovery headroom',
       atLimit.status === 0 && atLimitMs < 15000 && !(atLimit.error && atLimit.error.code === 'ETIMEDOUT'),
       `${atLimitMs}ms ${atLimit.stderr || atLimit.stdout}`);
     require('./apply-patch-journal').remove(alice, atLimitPayload);
@@ -803,7 +809,13 @@ function main() {
     check('Stop emits valid JSON even outside an initialized repository',
       stopped.json && Object.keys(stopped.json).length === 0, stopped.result.stdout);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    if (!fail) {
+      if (path.dirname(tmp) !== path.resolve(os.tmpdir()) ||
+          !path.basename(tmp).startsWith('gitconnector-codex-hooks-') || fs.lstatSync(tmp).isSymbolicLink()) {
+        throw Error('Unsafe hook fixture cleanup');
+      }
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } else console.log('Hook fixtures retained for diagnostics.');
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

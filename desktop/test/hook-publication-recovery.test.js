@@ -3,12 +3,12 @@
 const assert = require('assert/strict');
 const fs = require('fs'), path = require('path'), cp = require('child_process');
 const engine = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
-const { publishClaims, POST_BUDGET_MS } = require(path.join(engine, 'hook-posttooluse'));
+const { publishClaims, POST_BUDGET_MS, POST_GIT_DEADLINE_MS } = require(path.join(engine, 'hook-posttooluse'));
 // Match the real hook host (hooks.json and agent-setup), including Node startup.
-// The hook's own shared 11s recovery budget remains independently asserted below.
-const HOOK_HOST_TIMEOUT_MS = 15000;
+// The hook's shared recovery budget remains independently asserted below.
+const HOOK_HOST_TIMEOUT_MS = require('../../hooks/hooks.json').hooks.PostToolUse[0].hooks[0].timeout * 1000;
 // Protocol integration needs time for real Git on a busy host. The deterministic
-// fixtures above/below separately assert the unchanged 6s/11s production limits.
+// fixtures above/below separately assert the network cap and shared recovery limit.
 const INTEGRATION_TIMEOUT_MS = 60000;
 if (process.argv.includes('--post-child') || process.argv.includes('--pending-child')) {
   const { GitStore } = require(path.join(engine, 'gitstore'));
@@ -41,13 +41,13 @@ try {
   firstResult = f.run();
 } finally { util.withGitDeadline = withDeadline; }
 check(firstResult.ok && f.calls.length === 1 && f.calls[0].ms === 6000 && sharedBudget === POST_BUDGET_MS,
-  'publication retains the 6s network limit and the full shared 11s recovery budget');
+  'publication retains the 6s network limit and the full shared recovery budget');
 f = fixture((n, ms, advance) => { advance(n === 1 ? ms : 1000); return n === 1 ? { ok: false, reason: 'timeout' } : { ok: true }; });
-check(f.run().ok && f.calls.length === 2 && f.calls[1].ms === 5000, 'transient timeout recovers inside one 11s budget');
+check(f.run().ok && f.calls.length === 2 && f.calls[1].ms === 6000, 'transient timeout recovers inside the original shared budget');
 check(f.calls.every(c => c.attempts === 2 && c.options.hasRemote && c.options.claimGuards[0].owner === 'DemoUser#1'), 'both attempts retain lease recovery and ownership guards');
 f = fixture((n, ms, advance) => { advance(ms); return { ok: false, reason: 'timeout' }; });
 check(!f.run().ok && f.calls.length === 2, 'persistent failure stays unconfirmed with bounded retries');
-f = fixture(() => ({ ok: true }), 10400);
+f = fixture(() => ({ ok: true }), POST_BUDGET_MS - 600);
 check(!f.run().ok && !f.calls.length, 'spent local budget cannot launch a network operation');
 for (const failure of [
   { reason: 'claim-conflict' }, { reason: 'verification' },
@@ -62,8 +62,13 @@ f = fixture(n => n === 1 ? { ok: false, reason: 'rejected', detail: 'Connection 
 check(f.run().ok && f.calls.length === 2, 'connection reset is automatically retried');
 f = fixture(() => { throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'push' }); });
 check(!f.run().ok && f.calls.length === 2, 'thrown network deadline is bounded and never reported successful');
+f = fixture(n => { if(n===1) throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'cat-file' }); return {ok:true}; });
+check(f.run().ok && f.calls.length === 2, 'one timed-out local readback recovers through the same guarded publisher');
 f = fixture(() => { throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'cat-file' }); });
-check(f.run().reason === 'verification' && f.calls.length === 1, 'local disk timeout is not treated as a transient network failure');
+check(f.run().reason === 'local-timeout' && f.calls.length === 2, 'persistent local failures remain unconfirmed with exactly one retry');
+check(POST_BUDGET_MS < POST_GIT_DEADLINE_MS && POST_GIT_DEADLINE_MS < HOOK_HOST_TIMEOUT_MS &&
+ require('../src/main/agent-setup').expectedHooks().PostToolUse[0].hooks[0].timeout*1000 === HOOK_HOST_TIMEOUT_MS,
+ 'desktop and plugin hosts allow a complete publication verdict before their timeout');
 f = fixture(() => { throw new Error('invalid registry'); });
 check(!f.run().ok && f.calls.length === 1, 'unexpected local failure is not retried as a network timeout');
 f = fixture(() => { f.offline(); return { ok: false, reason: 'timeout' }; });

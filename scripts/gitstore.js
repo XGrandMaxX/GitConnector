@@ -227,8 +227,18 @@ class GitStore {
     if (!this._preflightRefPaths.has(ref)) {
       // Ask Git once: linked worktrees, common dirs and repository environment
       // overrides must use Git's actual path, not an assumed root/.git layout.
-      const resolved = gitOut(['rev-parse', '--git-path', ref], { cwd: this.root });
-      this._preflightRefPaths.set(ref, resolved ? path.resolve(this.root, resolved) : null);
+      const refs = [this.localRef, this.remoteRef];
+      if (refs.includes(ref) && refs.every(validRefName)) {
+        const resolved = gitOut(['rev-parse', ...refs.flatMap(name => ['--git-path', name])], { cwd: this.root });
+        const paths = resolved.split(/\r?\n/);
+        if (paths.length === refs.length && paths.every(Boolean)) {
+          refs.forEach((name, index) => this._preflightRefPaths.set(name, path.resolve(this.root, paths[index])));
+        }
+      }
+      if (!this._preflightRefPaths.has(ref)) {
+        const resolved = gitOut(['rev-parse', '--git-path', ref], { cwd: this.root });
+        this._preflightRefPaths.set(ref, resolved ? path.resolve(this.root, resolved) : null);
+      }
     }
     return this._preflightRefPaths.get(ref);
   }
@@ -396,6 +406,9 @@ class GitStore {
 
   healBrokenRefs() {
     const healed = [];
+    // The two refs normally name the same immutable commit. Verify its object
+    // once per repair pass; never retain this proof across subsequent passes.
+    const verifiedCommits = new Set();
     const gitDir = (this._preflightRefReads && this._preflightGitDir) ||
       gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
     if (this._preflightRefReads && gitDir) this._preflightGitDir = gitDir;
@@ -437,7 +450,11 @@ class GitStore {
       }
       const named = this._rev(ref);
       if (!named || !/^[0-9a-f]{7,64}$/.test(named)) continue;         // absent entirely: fine
-      if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) continue; // healthy
+      if (verifiedCommits.has(named)) continue;
+      if (runGit(['cat-file', '-e', `${named}^{commit}`], { cwd: this.root }).ok) {
+        verifiedCommits.add(named);
+        continue;
+      }
       // A failed process/read is not evidence that an object is gone. Confirm
       // absence with Git's complete object protocol before deleting any ref.
       // A transient spawn failure may recover here; persistent failures preserve
@@ -445,7 +462,10 @@ class GitStore {
       const probe = runGit(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
         cwd: this.root, input: named + '\n', maxBuffer: 8192,
       });
-      if (probe.ok && !probe.stderr && probe.stdout === `${named} commit`) continue;
+      if (probe.ok && !probe.stderr && probe.stdout === `${named} commit`) {
+        verifiedCommits.add(named);
+        continue;
+      }
       const confirmedInvalid = probe.ok && !probe.stderr &&
         (probe.stdout === `${named} missing` || probe.stdout === `${named} blob` || probe.stdout === `${named} tree`);
       if (!confirmedInvalid) {
@@ -845,6 +865,11 @@ class GitStore {
     // either changes the key.
     const pair = `${local}|${remote}`;
     if (this._reconciled === pair) return result(false, local);
+    if (local === remote) {
+      this._assertNoFutureRecords(remote);
+      this._reconciled = pair;
+      return result(false, local);
+    }
     const localTree = this._treeOf(local);
     const remoteTree = this._treeOf(remote);
     if (localTree === remoteTree) {

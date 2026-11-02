@@ -5098,10 +5098,10 @@ async function main() {
       JSON.stringify(cx.hooks));
     check('agents: ...pointing at the shared engine', /gitconnector-engine/.test(JSON.stringify(cx.hooks)));
     check('agents: the engine is on disk', fs.existsSync(P.join(home, '.claude', 'gitconnector-engine')));
-    const installedPre = P.join(home, '.claude', 'gitconnector-engine', 'hook-pretooluse.js');
+    const installedPre = P.join(ag.statusOf('codex').engineDir, 'hook-pretooluse.js');
     fs.appendFileSync(installedPre, '\n// stale fixture copy\n');
-    check('agents: a same-version stale engine is repaired without changing hook config',
-      ag.refreshEngine().refreshed === true && fs.readFileSync(installedPre).equals(
+    check('agents: a same-version stale engine is repaired by switching to a complete snapshot',
+      ag.refreshEngine().refreshed === true && fs.readFileSync(P.join(ag.statusOf('codex').engineDir, 'hook-pretooluse.js')).equals(
         fs.readFileSync(P.join(__dirname, '../../scripts/hook-pretooluse.js'))));
 
     // Disconnecting one must leave the other working - the engine is shared.

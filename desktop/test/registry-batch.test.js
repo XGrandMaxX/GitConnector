@@ -203,6 +203,11 @@ try {
   git(repo, ['update-ref', store.localRef, a]);
   assert.throws(() => store.reconcile(), /future-dated/);
   assert.strictEqual(store.localTip(), a, 'future record cannot move the local ref');
+  git(repo, ['update-ref', store.localRef, future]);
+  assert.throws(() => new GitStore(repo, cfg).reconcile(), /future-dated/,
+    'equal-tip optimization must still reject future-dated records');
+  assert.strictEqual(store.localTip(), future, 'validation failure preserves even an already matching local ref');
+  git(repo, ['update-ref', store.localRef, a]);
 
   git(repo, ['update-ref', store.remoteRef, b]);
   const tamperings = [
