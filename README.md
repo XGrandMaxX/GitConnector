@@ -29,8 +29,10 @@ Coordination metadata is publicly readable in a public repository.
 
 [Installation & AI setup](INSTALL.md) · [Security & limits](SECURITY.md) · [Release history](https://gitlab.com/XGrandMaxX/gitconnector/-/releases)
 
+## По-русски
+
 <details>
-<summary id="по-русски"><strong>По-русски</strong></summary>
+<summary><strong>Кратко о GitConnector</strong></summary>
 
 **Git-клиент для разработчиков и их локальных ИИ.** Показывает, кто занял файл, и помогает избежать одновременных конфликтующих правок.
 
