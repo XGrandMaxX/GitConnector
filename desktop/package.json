@@ -70,7 +70,7 @@
     ],
     "publish": {
       "provider": "generic",
-      "url": "https://gitlab.com/api/v4/projects/84583184/packages/generic/gitconnector/latest/",
+      "url": "https://gitlab.com/api/v4/projects/84578514/packages/generic/gitconnector/latest/",
       "channel": "latest",
       "useMultipleRangeRequest": false
     },

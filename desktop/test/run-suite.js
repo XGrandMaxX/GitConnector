@@ -18,7 +18,7 @@ const allTests = [
   'services', 'ipc-mutations', 'security-boundaries', 'gitlab-members', 'participant-removal', 'safe-quit', 'crash-file-safety', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
   'git-model-read', 'git-runtime', 'coordination-git-runtime', 'git-launch-diagnostic', 'disk-pressure', 'operation-stop', 'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
-  'subject-search', 'renderer', 'index-progress', 'commit-performance', 'update-integrity', 'updater-reservation', 'updater-lazy', 'updater-bundle',
+  'subject-search', 'renderer', 'index-progress', 'commit-performance', 'update-integrity', 'public-updates', 'updater-reservation', 'updater-lazy', 'updater-bundle',
   'renderer-lifecycle', 'release-manifest', 'third-party-notices', 'worker-cache', 'build-compatibility', 'obfuscation',
 ];
 const selected = process.argv.slice(2);

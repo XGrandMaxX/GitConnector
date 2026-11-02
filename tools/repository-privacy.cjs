@@ -18,6 +18,7 @@ const ROOT_DIRS = new Set(['.claude-plugin','commands','hooks','skills','scripts
 const DOC_SVGS = new Set(['docs/images/desktop-overview.svg','docs/images/coordination-flow.svg']);
 const rules = [
   ['gitlab-token', /\b(?:glpat|gldt|glrt|glcbt|glptt)-[A-Za-z0-9_-]{20,}\b/g],
+  ['gitlab-runner-registration', /\bGR1348941[A-Za-z0-9_-]{16,}\b/g],
   ['github-token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{35,})\b/g],
   ['ai-api-key', /\bsk-(?:ant-api\d+-|proj-)?[A-Za-z0-9_-]{30,}\b/g],
   ['aws-access-key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],

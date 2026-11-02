@@ -14,8 +14,8 @@
  *     survivable when builds were hand-delivered. With auto-update, a half-obfuscated
  *     build is pushed to every install at once, so any failure here is FATAL.
  *
- * Also injects the update feed's read token (from the environment) so it is never
- * committed to the repository.
+ * Public builds contain no update credential. Legacy private deployments may
+ * supply a scoped read token through the environment, never through Git.
  *
  * Run: node build/stage.js [--obfuscate]
  */
@@ -161,13 +161,19 @@ function copyTrackedSources({
 }
 
 /**
- * The token the app uses to READ its update feed. Scoped to downloading packages
- * only - it cannot reach source code. Written at build time from the environment so
- * it never lands in git. Absent in a dev build: the updater then stays disabled
- * rather than failing at runtime.
+ * Public builds contain only the anonymous-feed marker, even if the build host has
+ * release credentials. The previous private feed is retained solely for compatibility;
+ * its explicitly scoped read token never authorizes source or package writes.
  */
-function writeUpdateConfig() {
-  const token = process.env.GITLAB_DIST_READ_TOKEN || '';
+function updateConfigForBuild(pkg, env = process.env) {
+  const feed = pkg?.build?.publish?.url;
+  if (feed === 'https://gitlab.com/api/v4/projects/84578514/packages/generic/gitconnector/latest/') {
+    return { publicUpdates: true };
+  }
+  if (feed !== 'https://gitlab.com/api/v4/projects/84583184/packages/generic/gitconnector/latest/') {
+    throw new Error('stage: unapproved update feed');
+  }
+  const token = env.GITLAB_DIST_READ_TOKEN || '';
   if (token) {
     const { readTokenProblem } = require('./upload-gitlab');
     const problem = readTokenProblem(token);
@@ -175,9 +181,15 @@ function writeUpdateConfig() {
       throw new Error(`stage: refusing GITLAB_DIST_READ_TOKEN: ${problem}`);
     }
   }
+  return { readToken: token };
+}
+
+function writeUpdateConfig() {
+  const cfg = updateConfigForBuild(require(path.join(DESKTOP, 'package.json')));
   const file = path.join(STAGE, 'src', 'main', 'update-config.json');
-  fs.writeFileSync(file, JSON.stringify({ readToken: token }, null, 2) + '\n');
-  console.log(token ? '  update token: injected' : '  update token: ABSENT (updater will stay disabled)');
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+  console.log(cfg.publicUpdates ? '  public updates: no embedded credential' :
+    cfg.readToken ? '  legacy private updates: scoped credential configured' : '  updates: not configured');
 }
 
 /**
@@ -310,4 +322,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { trackedInputPaths, copyTrackedSources, OBFUSCATION_OPTIONS: OPTIONS };
+module.exports = { trackedInputPaths, copyTrackedSources, updateConfigForBuild, OBFUSCATION_OPTIONS: OPTIONS };

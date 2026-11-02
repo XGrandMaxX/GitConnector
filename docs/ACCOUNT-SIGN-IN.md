@@ -1,4 +1,30 @@
-# Browser account confirmation
+# Sign in with your Git account
+
+## Connect your account
+
+**Settings → Profile → Confirm Git account → GitLab / GitHub → Continue in browser.**
+The provider must match the repository's fetch and push destinations. GitLab opens
+the normal browser; approve GitConnector and return, with no copying or setup.
+GitHub's device flow uses a displayed short code once its publisher client is enabled.
+Success requires an actual API identity and project-role
+check. Closing the dialog, changing repository, going offline, or quitting cancels it.
+
+Access/refresh tokens stay in OS-encrypted storage in the main process. They are not
+returned to the renderer, written to project files, sent to Git, or placed in logs.
+Expired OAuth tokens are refreshed once per provider, with concurrent requests
+coalesced; disconnected accounts cannot be restored by a late refresh response.
+
+Red nickname shades and pulse require verified ownership, not a local nickname,
+coordination admin flag or generic repository admin permission. GitHub organization
+ownership requires active organization-admin membership. GitHub account confirmation
+and local appearance are supported; **team appearance sharing remains GitLab-only**.
+The dialog never rewrites repository URLs, Git credentials or Git history.
+
+References: [GitLab OAuth device flow](https://docs.gitlab.com/api/oauth2/#device-authorization-grant-flow),
+[GitHub device flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow).
+
+<details>
+<summary><strong>For the publisher: OAuth app registration</strong></summary>
 
 Git transport credentials and account API authorization are different. Opening a
 repository or a normal sign-in page does not grant GitConnector API permissions.
@@ -33,25 +59,4 @@ settings cannot replace the publisher application. An unavailable provider shows
 simple availability message and cannot start authorization. GitHub registration
 remains a publisher task before enabling its button in a release.
 
-## User flow
-
-**Settings → Profile → Confirm Git account → GitLab / GitHub → Continue in browser.**
-The provider must match the repository's fetch and push destinations. GitLab opens
-the normal browser; approve GitConnector and return, with no copying or setup.
-GitHub's device flow uses a displayed short code once its publisher client is enabled.
-Success requires an actual API identity and project-role
-check. Closing the dialog, changing repository, going offline, or quitting cancels it.
-
-Access/refresh tokens stay in OS-encrypted storage in the main process. They are not
-returned to the renderer, written to project files, sent to Git, or placed in logs.
-Expired OAuth tokens are refreshed once per provider, with concurrent requests
-coalesced; disconnected accounts cannot be restored by a late refresh response.
-
-Red nickname shades and pulse require verified ownership, not a local nickname,
-coordination admin flag or generic repository admin permission. GitHub organization
-ownership requires active organization-admin membership. GitHub account confirmation
-and local appearance are supported; **team appearance sharing remains GitLab-only**.
-The dialog never rewrites repository URLs, Git credentials or Git history.
-
-References: [GitLab OAuth device flow](https://docs.gitlab.com/api/oauth2/#device-authorization-grant-flow),
-[GitHub device flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow).
+</details>

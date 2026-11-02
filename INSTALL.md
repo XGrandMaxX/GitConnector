@@ -1,114 +1,99 @@
-# Установка и раздача `git-connector`
+# Install GitConnector
 
-## Требования
-- **Node.js >= 18** и **git** на машине каждого разработчика.
-- Git нужен **в самих проектах**, которые вы координируете: реестр блокировок хранится на
-  git-ветке `claude-connector` и синхронизируется через общий remote (origin). Без git в
-  проекте координировать нечего. А вот **раздавать сам плагин** можно и без git (см. ниже).
+## Windows desktop
 
----
+1. [Download the latest Windows installer](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe).
+2. Run it, then open GitConnector.
+3. Use **+** to open an existing repository or clone one by URL. Choose its local destination folder.
+4. Sign in to your Git host when prompted.
 
-## Способ 1 — через Git-хостинг (рекомендуется, есть авто-обновления)
+The desktop build includes Git and Git LFS. Teammates need access to the same remote repository.
+Downloads are supplied under the included [proprietary license](LICENSE).
 
-Ты один раз публикуешь репозиторий плагина:
-```
-git init && git add -A && git commit -m "git-connector plugin"
-git remote add origin https://github.com/<you>/git-connector.git
-git push -u origin main
-```
-Каждый разработчик (в интерактивном терминале `claude`):
-```
-/plugin marketplace add https://github.com/<you>/git-connector.git
+## Connect a local AI tool
+
+1. Install the local tool you use: **Claude Code** or **Codex**.
+2. Make sure **Node.js 18+** is available as `node`.
+3. In GitConnector, open **Settings → AI integrations** and connect that tool.
+4. Complete any hook-trust prompt in the local AI tool. Check the integration status.
+
+GitConnector updates its connected hooks with the application. The integrations cover supported local edit tools;
+they do not intercept arbitrary shell commands, external editors or cloud-only sessions.
+
+## Work with your team
+
+- Use the same shared integration branch.
+- Keep **Settings → Profile → Offline mode** off for online coordination.
+- Open **Coordination** to see participants and occupied files.
+- Modified and new/untracked files are claimed automatically when eligible and free.
+- A commit keeps the active claim. Published-work metadata protects teammates who have not received the change yet;
+  Fetch alone does not update their working copy.
+
+Lock synchronization exchanges metadata. Enable **working-copy previews** separately if you want to share eligible file contents.
+In public repositories, coordination metadata is public.
+
+Git transport sign-in and optional profile/account verification are separate.
+For profile verification, use **Settings → Profile → Confirm Git account → Continue in browser**.
+[Account sign-in details](docs/ACCOUNT-SIGN-IN.md) · [Security and limitations](SECURITY.md) · [Coordination diagram](docs/images/coordination-flow.svg)
+
+## Updates
+
+The public Windows build downloads updates without a shared client credential.
+Existing installations can receive the migration build through their previous update channel.
+To update manually, run the current Windows installer. Normal installation does not require cloning this source repository.
+
+<details>
+<summary><strong>Advanced: plugin and CLI deployments for maintainers</strong></summary>
+
+The source is provided for inspection under [LICENSE](LICENSE). Deployment and redistribution must follow its terms.
+
+### Claude Code plugin
+
+For an authorized deployment, add the supplied marketplace:
+
+```text
+/plugin marketplace add https://gitlab.com/XGrandMaxX/gitconnector.git
 /plugin install git-connector@gitconnector
 ```
-Обновление у всех: `/plugin marketplace update gitconnector`.
 
-> Подойдёт любой git-хостинг (GitHub / GitLab / Bitbucket / self-hosted) — нужен просто
-> git-URL, доступный команде.
+For a supplied local plugin, use its local directory as the marketplace source.
+Use `/plugin marketplace update gitconnector` to refresh that deployment.
 
----
+### Tracked-only plugin archive
 
-## Способ 2 — через общую/сетевую папку (без Git-хостинга)
+Maintainers preparing a plugin build should pass the privacy checks and export only required tracked files:
 
-Плагин уже готов быть локальным marketplace (есть `.claude-plugin/marketplace.json`).
-Положи папку на общий/сетевой диск, доступный команде, и каждый добавляет её по пути:
+```powershell
+npm run privacy:check
+npm run test:privacy
+git archive --format=zip --output=D:/Builds/GitConnector-plugin.zip HEAD .claude-plugin scripts hooks commands skills package.json LICENSE
 ```
-/plugin marketplace add "\\\\server\\share\\git-connector"     # UNC-путь на Windows
-# или локально скопированную папку:
-/plugin marketplace add "D:\\tools\\git-connector"
-/plugin install git-connector@gitconnector
+
+Keep the archive outside the tracked source tree. A working directory can contain credentials, private settings and build caches;
+do not zip the whole checkout for distribution.
+
+### Manual hook configuration
+
+The canonical event definitions and current timeouts are in [hooks/hooks.json](hooks/hooks.json).
+Replace `${CLAUDE_PLUGIN_ROOT}` with the authorized installation directory when configuring a manual deployment.
+The desktop setup is recommended for Codex because it writes the matching local command-hook format automatically.
+
+The coordination CLI runs from the supplied engine:
+
+```powershell
+node D:/Tools/GitConnector/scripts/connector.js status --json
+node D:/Tools/GitConnector/scripts/connector.js sync
 ```
-Обновление: перезаписать папку новой версией и `/plugin marketplace update gitconnector`.
 
----
+Keep the engine files together and use the same current protocol across the team.
 
-## Способ 3 — zip-архив (без Git-хостинга)
+</details>
 
-1. Заархивируй эту папку (всю, вместе с `.claude-plugin/`, `scripts/`, `hooks/`,
-   `commands/`, `skills/`).
-2. Разработчик распаковывает к себе и добавляет как локальный marketplace (как в Способе 2):
-   ```
-   /plugin marketplace add "C:\\Users\\<name>\\git-connector"
-   /plugin install git-connector@gitconnector
-   ```
+## По-русски
 
----
+Скачайте Windows-установщик, откройте репозиторий или клонируйте его по ссылке через **+**.
+Git и Git LFS уже входят в приложение. Для локального ИИ нужен Node.js 18+;
+подключение находится в **Настройки → AI-интеграции**.
 
-## Способ 4 — вручную через settings.json (без системы плагинов)
-
-Если не хочешь пользоваться marketplace, пропиши хуки напрямую в `~/.claude/settings.json`
-(или `<project>/.claude/settings.json`), подставив абсолютный путь к папке `scripts`:
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-sessionstart.js\"", "timeout": 20 } ] }
-    ],
-    "PreToolUse": [
-      { "matcher": "apply_patch|Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-pretooluse.js\"", "timeout": 15 } ] }
-    ],
-    "PostToolUse": [
-      { "matcher": "apply_patch|Edit|Write|MultiEdit|NotebookEdit", "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-posttooluse.js\"", "timeout": 15 } ] }
-    ],
-    "Stop": [
-      { "hooks": [ { "type": "command", "command": "node \"C:/path/to/git-connector/scripts/hook-stop.js\"", "timeout": 20 } ] }
-    ]
-  }
-}
-```
-Минус способа: путь абсолютный и свой на каждой машине; команды/скил через marketplace
-подключать всё равно удобнее. Плюс: не нужен marketplace вовсе.
-
-Для локального Codex тот же объект `hooks` записывается в `~/.codex/hooks.json`. Codex
-передаёт файловые правки как `tool_name: "apply_patch"`, а сам патч — в
-`tool_input.command`; matcher выше и скрипты учитывают этот формат. После установки проверь
-и доверь определения через `/hooks`, как требует
-[документация Codex hooks](https://developers.openai.com/codex/hooks).
-Само наличие `~/.codex/hooks.json` означает только, что hook настроен: конкретная версия
-локального Codex должна показать его trusted/active в `/hooks` и действительно остановить
-тестовый deny до того, как на эту защиту можно полагаться. `policy=ask` для Codex работает
-как безопасный defer: текущий hook API не даёт одноразового approval, поэтому пользователь
-должен сам выбрать другую policy в GitConnector Settings перед повтором.
-
-Desktop-подключение проверяет, что команда `node` версии 18+ доступна в `PATH`, и считает
-подключение исправным только при наличии всех четырёх hook events. Это всё ещё не доказывает
-trust/activation внутри Codex — это подтверждается только через `/hooks` и тестовый deny.
-Один вызов `apply_patch` ограничен 64 целями: более крупный патч нужно разделить, иначе
-проверка не уложится в timeout. Если сам patch engine успел изменить ранний файл, а затем
-упал на более позднем, локальный pre-image journal восстанавливает claims на Stop/SessionStart.
-
-Это подключение машинное: оно не распространяется на Codex/ChatGPT, запущенный в браузере
-или в отдельном cloud-окружении. Оно также не перехватывает произвольную запись файла через
-shell-команду или внешний редактор — такие изменения обнаруживаются только постфактум.
-
----
-
-## После установки — ничего настраивать не надо
-При первой сессии в проекте с общим remote всё инициализируется автоматически
-(создаётся локальный `.claude-connector/config.json`, ветка `claude-connector`, стартовые
-правила). Отключить авто-инициализацию: `GIT_CONNECTOR_AUTOINIT=0`.
-
-## Проверка, что всё живо
-```
-node scripts/selftest.js     # e2e-тест плагина: должно быть "ALL PASS"
-```
+Участникам нужны доступ к одному remote, одинаковая общая ветка и включённая онлайн-координация.
+Замки передают метаданные; отправка предпросмотра содержимого включается отдельно.

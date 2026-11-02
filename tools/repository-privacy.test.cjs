@@ -21,6 +21,12 @@ test('neutral examples and upstream notices remain valid',()=>{
   assert.deepEqual(guard.scanText('desktop/THIRD-PARTY-NOTICES.txt','Copyright author <'+address+'>'),[]);
   assert(guard.scanText('README.md',address).length);
 });
+test('legacy runner registration credentials are rejected without echoing values',()=>{
+  const value='GR1348941'+'q'.repeat(24);
+  const findings=guard.scanText('scripts/example.js',JSON.stringify({runners_token:value}));
+  assert(findings.some(f=>f.rule==='gitlab-runner-registration'));
+  assert(!JSON.stringify(findings).includes(value));
+});
 test('personal paths without hardcoding owner values',()=>{
   const user=['private','user'].join('-');
   assert(guard.scanText('README.md','C:/Users/'+user+'/Desktop/example').length);

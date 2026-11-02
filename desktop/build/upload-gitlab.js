@@ -32,6 +32,7 @@ const { URL } = require('url');
  */
 function authHeader(token) {
   const t = String(token || '');
+  if (!t) return {};
   if (t.startsWith('gldt-')) return { 'DEPLOY-TOKEN': t };
   if (t.startsWith('glcbt-') || t.startsWith('glcbt_')) return { 'JOB-TOKEN': t };
   return { 'PRIVATE-TOKEN': t };

@@ -6,14 +6,15 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 
-async function scenario({ token = 'gldt-test-only', safeTransport = true, missingRuntime = false } = {}, test) {
+async function scenario({ token = 'gldt-test-only', publicUpdates = false, safeTransport = true, missingRuntime = false } = {}, test) {
   const events = [];
   const timers = [];
   const deliveries = [];
   const autoUpdater = new EventEmitter();
   autoUpdater.checkForUpdates = async () => {
     events.push('request');
-    assert.equal(autoUpdater.requestHeaders['DEPLOY-TOKEN'], token);
+    if (publicUpdates) assert.deepEqual(autoUpdater.requestHeaders, {});
+    else assert.equal(autoUpdater.requestHeaders['DEPLOY-TOKEN'], token);
     assert.deepEqual(events.slice(0, 2), ['protect:DEPLOY-TOKEN', 'load']);
     assert.equal(autoUpdater.listenerCount('update-downloaded'), 1);
     autoUpdater.emit('checking-for-update');
@@ -48,7 +49,7 @@ async function scenario({ token = 'gldt-test-only', safeTransport = true, missin
       return originalLoad.call(this, request, parent, isMain);
     };
     fs.readFileSync = function (file, ...args) {
-      if (String(file).endsWith(`${path.sep}update-config.json`)) return JSON.stringify({ readToken: token });
+      if (String(file).endsWith(`${path.sep}update-config.json`)) return JSON.stringify({ readToken: token, publicUpdates });
       return originalRead.call(this, file, ...args);
     };
     global.setTimeout = (fn, ms) => {
@@ -114,6 +115,12 @@ async function scenario({ token = 'gldt-test-only', safeTransport = true, missin
     await updater.check();
     assert.equal(updater.publicState().enabled, false);
     assert.equal(events.length, 0, 'tokenless builds never load the heavy dependency');
+  });
+  await scenario({ publicUpdates: true }, async ({ updater, events, autoUpdater }) => {
+    assert.equal(updater.publicState().enabled, true, 'public builds work without a credential');
+    await updater.check();
+    assert.deepEqual(autoUpdater.requestHeaders, {}, 'a stray legacy credential is never sent by a public build');
+    assert.deepEqual(events, ['protect:DEPLOY-TOKEN', 'load', 'request']);
   });
   await scenario({ safeTransport: false }, async ({ updater, events }) => {
     await updater.check();

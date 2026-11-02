@@ -91,8 +91,9 @@ const { bundleUpdater, isProductionInput } = require('../build/bundle-updater');
 
     // Run our real facade with the real bundled runtime and a transport fixture. No
     // network, installer, account data or app quit is involved in this integration check.
+    let configuration = { readToken: 'gldt-test-only' };
     fs.readFileSync = function (file, ...args) {
-      if (String(file).endsWith(`${path.sep}update-config.json`)) return JSON.stringify({ readToken: 'gldt-test-only' });
+      if (String(file).endsWith(`${path.sep}update-config.json`)) return JSON.stringify(configuration);
       return originalRead.call(this, file, ...args);
     };
     const facadePath = require.resolve('../src/main/updater');
@@ -116,6 +117,21 @@ const { bundleUpdater, isProductionInput } = require('../build/bundle-updater');
     assert.equal(runtime.autoInstallOnAppQuit, false);
     assert.equal(runtime.allowDowngrade, false);
     assert(deliveries.some(([channel]) => channel === 'update:available'));
+
+    configuration = { publicUpdates: true, readToken: 'gldt-test-only' };
+    facade.init({ window: { isDestroyed: () => false, webContents: {
+      isLoading: () => false, send: (...args) => deliveries.push(args),
+    } } });
+    runtime.setFeedURL({ provider: 'generic', url: 'https://gitlab.com/api/v4/projects/84578514/packages/generic/gitconnector/latest/' });
+    runtime.httpExecutor.request = async (request) => {
+      requests++;
+      assert(!request.headers['DEPLOY-TOKEN'] && !request.headers.Authorization,
+        'the real public updater must discard any legacy credential');
+      return `version: 1.2.4\nfiles:\n  - url: GitConnector-Setup-1.2.4.exe\n    sha512: ${Buffer.alloc(64, 2).toString('base64')}\n    size: 43\n`;
+    };
+    const publicState = await facade.check();
+    assert.equal(requests, 2);
+    assert.equal(publicState.available.version, '1.2.4');
 
     const previousOutput = fs.readFileSync(outfile);
     fs.writeFileSync(entry, Buffer.concat([entryBytes, Buffer.from('\nrequire("./not-production.js");\n')]));

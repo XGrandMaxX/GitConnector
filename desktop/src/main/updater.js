@@ -133,18 +133,23 @@ function localizedError() {
     : ('Служба обновлений вернула ошибку' + (raw ? ': ' + raw : '.'));
 }
 
-function readToken() {
-  // Written into the packaged app by build/stage.js from the environment.
+function updateConfiguration() {
   try {
     const file = path.join(__dirname, 'update-config.json');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const token = String(cfg.readToken || '');
-    // Defence in depth for an old/mis-staged build: never transmit an embedded account or
-    // project access token. Only a read-scoped deploy token is acceptable in client code.
-    return token.startsWith('gldt-') ? token : '';
-  } catch {
-    return '';
-  }
+    return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+  } catch { return {}; }
+}
+
+function publicUpdates() { return updateConfiguration().publicUpdates === true; }
+
+function readToken() {
+  const cfg = updateConfiguration();
+  // Public builds never use a credential, including one in a malformed old config.
+  if (cfg.publicUpdates === true) return '';
+  const token = String(cfg.readToken || '');
+  // Compatibility with previously supplied private builds; never accept account tokens.
+  return token.startsWith('gldt-') ? token : '';
 }
 
 function acquireInstallReservation(kind) {
@@ -345,14 +350,17 @@ function feedBase() {
 }
 
 function approvedFeed(value) {
-  // The embedded deploy credential is scoped to this release package only.
-  const approved = 'https://gitlab.com/api/v4/projects/84583184/packages/generic/gitconnector/latest/';
+  // Bind each access mode to one exact project. Legacy credentials must never
+  // follow a rewritten config to a different package or the new public channel.
+  const approved = publicUpdates()
+    ? 'https://gitlab.com/api/v4/projects/84578514/packages/generic/gitconnector/latest/'
+    : 'https://gitlab.com/api/v4/projects/84583184/packages/generic/gitconnector/latest/';
   return String(value).trim().replace(/\/?$/, '/') === approved ? approved : '';
 }
 
 async function fetchUrl(urlStr, token, _depth = 0, options = {}) {
   const result = await transfer(urlStr, { ...options,
-    headers: { 'DEPLOY-TOKEN': token }, totalTimeoutMs: 45000 });
+    headers: token ? { 'DEPLOY-TOKEN': token } : {}, totalTimeoutMs: 45000 });
   return result.buffer;
 }
 
@@ -378,7 +386,7 @@ async function fetchBuildList(token, base) {
 async function builds() {
   const token = readToken();
   const base = feedBase();
-  if (!token || !base) return { ok: false, error: 'this build has no update feed' };
+  if (!base || (!token && !publicUpdates())) return { ok: false, error: 'this build has no update feed' };
   try {
     const buf = await fetchUrl(base + 'versions.json', token, 0, {
       maxBytes: 2 * 1024 * 1024,
@@ -411,7 +419,7 @@ async function builds() {
 async function installBuild(file) {
   const token = readToken();
   const base = feedBase();
-  if (!token || !base) return { ok: false, error: 'this build has no update feed' };
+  if (!base || (!token && !publicUpdates())) return { ok: false, error: 'this build has no update feed' };
   // Re-read the manifest at the moment of installation. A build withdrawn after the
   // list was opened must not remain executable merely because it is cached in memory.
   let firstList;
@@ -431,7 +439,7 @@ async function installBuild(file) {
     const dest = path.join(dir, entry.file);
     await transfer(base + encodeURIComponent(entry.file), {
       destination: dest,
-      headers: { 'DEPLOY-TOKEN': token },
+      headers: token ? { 'DEPLOY-TOKEN': token } : {},
       maxBytes: entry.size || 1024 * 1024 * 1024,
       expectedSize: entry.size,
       timeoutMs: 30000,
@@ -550,10 +558,8 @@ function init(opts = {}) {
   if (typeof opts.language === 'function') getLanguage = opts.language;
 
   const token = readToken();
-  if (!token) {
-    // A build made without the update token can never update itself. Saying so plainly
-    // matters: the alternative is a Check button that does nothing at all.
-    state.lastError = 'this build was made without an update token';
+  if (!token && (!publicUpdates() || !feedBase())) {
+    state.lastError = 'this build has no update feed';
     state.enabled = false;
     log('updater disabled: ' + state.lastError);
     return state;
@@ -573,11 +579,9 @@ function init(opts = {}) {
 }
 
 function configureUpdater() {
-  // GitLab uses a DIFFERENT header per token type, and the wrong one is a bare 401.
-  // The embedded read token is required to be a deploy token (gldt-), because that is the
-  // only kind that can be scoped to read_package_registry alone. It always goes out as
-  // DEPLOY-TOKEN; account/project tokens are rejected by staging and again by readToken().
-  autoUpdater.requestHeaders = { 'DEPLOY-TOKEN': configuredToken };
+  // Explicitly clear all headers for public builds, even when reinitializing a
+  // previously configured runtime. Legacy builds retain only their scoped read token.
+  autoUpdater.requestHeaders = configuredToken ? { 'DEPLOY-TOKEN': configuredToken } : {};
   autoUpdater.autoDownload = false;
 
   // Which feed to read: latest.yml or beta.yml. A stable release is published to both,

@@ -17,7 +17,7 @@ const readline = require('readline');
 const { execFileSync, spawn, spawnSync } = require('child_process');
 const {
   uploadAll, exists, rangeWorks, authHeader, putText, getText, getSha512,
-  tokenProblem, readTokenProblem,
+  tokenProblem,
 } = require('./upload-gitlab');
 
 const DESKTOP = path.join(__dirname, '..');
@@ -32,7 +32,7 @@ const RELEASE_BRANCH = 'master';
 const RELEASE_SOURCE_ID = 'gitlab.com/XGrandMaxX/gitconnector';
 const RELEASE_LEASE_REF = 'refs/heads/gitconnector-release-lock';
 const RELEASE_FEED = Object.freeze({
-  projectId: '84583184', packageName: 'gitconnector', packageVersion: 'latest',
+  projectId: '84578514', packageName: 'gitconnector', packageVersion: 'latest',
 });
 
 /**
@@ -605,19 +605,11 @@ async function main() {
   });
   assertReleaseLicense();
   const token = process.env.GITLAB_DIST_TOKEN;
-  const readToken = process.env.GITLAB_DIST_READ_TOKEN;
+  const readToken = ''; // The official public build must work anonymously.
   // Check the SHAPE before spending a network call on it: the most common failure is
   // storing the example text from an instruction instead of the actual secret.
   const wp = tokenProblem(token);
   if (wp) die(`GITLAB_DIST_TOKEN ${wp}.\n  It should be the value copied from GitLab, e.g. starting with "glpat-".`);
-  const rp = readTokenProblem(readToken);
-  if (rp) die(`GITLAB_DIST_READ_TOKEN ${rp}.\n  It should be the deploy token's PASSWORD, starting with "gldt-".`);
-  if (!readToken.startsWith('gldt-')) {
-    die(
-      'GITLAB_DIST_READ_TOKEN must be a gldt- deploy token scoped only to read_package_registry.\n' +
-      '  Refusing to embed a personal/project access token in every installed client.'
-    );
-  }
   const url = feedUrl();
   const dirty = capture('git', ['status', '--porcelain']);
   if (dirty) {
@@ -644,12 +636,10 @@ async function main() {
   });
   console.log('  ok: dependencies installed without release credentials');
 
-  // Prove the tokens actually work BEFORE spending three minutes on a build. A 401
-  // discovered at the upload step wastes the whole build and the smoke test.
+  // Prove publisher access and anonymous downloads before spending time on a build.
   const probeUrl = (url.endsWith('/') ? url : url + '/') + 'ship-preflight.txt';
   const wKind = Object.keys(authHeader(token))[0];
-  const rKind = Object.keys(authHeader(process.env.GITLAB_DIST_READ_TOKEN))[0];
-  console.log(`  write token sent as ${wKind}, app token sent as ${rKind}`);
+  console.log(`  publisher authenticated as ${wKind}; client downloads are anonymous`);
   const probe = await putText(probeUrl, `preflight ${version}`, token).catch((e) => ({ status: 0, body: e.message }));
   if (probe.status !== 200 && probe.status !== 201) {
     die(
@@ -664,24 +654,27 @@ async function main() {
   }
   console.log('  ok: the write token can publish to the dist project');
 
-  // And the OTHER token - the one that ships inside the app and does the downloading.
-  // Checking only the write token is how a release once went out with a read token that
-  // nobody could use: publishing succeeded, and every client silently failed to update.
+  const publicProbe = await getText(probeUrl, '');
+  if (publicProbe.status !== 200 || publicProbe.body !== `preflight ${version}`) {
+    die('the public update package is not anonymously readable; nothing was built');
+  }
+
+  // The write probe alone is insufficient: installed clients must read the same feed
+  // anonymously. A first public release has no manifest yet, but the probe above
+  // must already be readable without a credential.
   const feedFile = (url.endsWith('/') ? url : url + '/') + 'latest.yml';
   const readProbeResponse = await getText(feedFile, readToken)
     .catch((err) => ({ status: 0, body: err.message }));
   const readProbe = readProbeResponse.status;
   if (readProbe === 404) {
-    console.log('  ok: read token accepted (no feed published yet - first release)');
+    console.log('  ok: public package readable (no feed published yet - first public release)');
   } else if (readProbe !== 200) {
     die(
-      `the app's read token cannot fetch the update feed (HTTP ${readProbe}).\n` +
-        `  It was sent as ${rKind}. Every client would silently fail to update.\n` +
-        '  Check the deploy token in the dist project: Settings > Repository > Deploy tokens.\n' +
-        '  It needs the read_package_registry scope and must not be expired.'
+      `anonymous clients cannot fetch the update feed (HTTP ${readProbe}).\n` +
+        '  Check public package-registry access before publishing.'
     );
   } else {
-    console.log('  ok: the app\'s read token can fetch the update feed');
+    console.log('  ok: clients can read the update feed without a token');
   }
 
   step(2, 'Version');
@@ -724,7 +717,7 @@ async function main() {
   run('node', [
     'build/stage.js', '--obfuscate', '--tracked-only', `--source-commit=${provenance.commit}`,
   ], {
-    env: sanitizedChildEnv({ allowReadToken: true }),
+    env: sanitizedChildEnv(),
   });
 
   // A version carrying a prerelease tag (0.15.0-beta.1) is a beta.
@@ -843,6 +836,7 @@ async function main() {
   if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
   const coordinationRecoverySmoke = spawnSync(process.execPath, [
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone',
+    'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'build-compatibility',
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
     'live-preview', 'live-preview-ipc', 'locked-preview',
     'registry-publication', 'registry-batch', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'coordination-snapshot-cache', 'coordination-git-runtime', 'git-launch-diagnostic',

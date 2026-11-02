@@ -26,6 +26,26 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.5
+
+<!-- short
+- Public Windows downloads and credential-free updates. Faster lock checks, automatic recovery from local Git read timeouts, and atomic AI hook updates.
+-->
+<!-- short-ru
+- Публичная загрузка Windows-версии и обновления без встроенного токена. Быстрее проверка замков, автоматическое восстановление после тайм-аутов Git и атомарное обновление ИИ-хуков.
+-->
+<!-- ru
+- ⚡ **Быстрее проверка замков.** Пакетное чтение путей реестра и повторное использование проверок объектов внутри одной попытки восстановления уменьшают число запусков Git. Неизменившийся удалённый реестр не требует повторной полной сборки локального состояния.
+- **Автоматическое восстановление хуков.** Свежая проверка замков повторяет локальное согласование после временного сбоя чтения. Незавершённая публикация не выдаётся за успешную; чужие замки и проверки целостности остаются обязательными.
+- **Атомарное обновление интеграций.** Каждая версия движка хранится в отдельном проверенном снимке. Переключение настроек происходит после его подготовки; старая открытая версия приложения не перезаписывает новый движок.
+- **Публичная загрузка без служебного токена.** Новый установщик и канал обновлений доступны без учётных данных издателя. Проверки источника, версии и SHA-512 установщика сохранены. Упрощены описание проекта и начало работы.
+-->
+
+- ⚡ **Faster lock checks.** Batch registry path reads and reuse object probes within one recovery attempt to reduce Git process launches. An unchanged remote registry no longer requires rebuilding the full local state.
+- **Automatic hook recovery.** A fresh lock check retries local reconciliation after a transient read failure. Unconfirmed publication is never reported as success; foreign locks and integrity checks remain mandatory.
+- **Atomic integration updates.** Keep each engine version in a separate verified snapshot. Switch configuration after preparation; an older open app cannot overwrite the newer engine.
+- **Public downloads without a service token.** The new installer and update channel need no publisher credentials. Installer source, version and SHA-512 checks remain enforced. Simplify the project introduction and getting started.
+
 ## 0.42.4
 
 <!-- short
