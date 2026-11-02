@@ -145,6 +145,8 @@ function userGitCanBypassMutationGate(argv) {
 
 function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, onAuthenticationVerified = () => {} }) {
   const gateRepo = Symbol('validated physical repository');
+  const previewCapability = Symbol('owned preview request');
+  const previewReaders = new WeakMap();
   const ready = engineReady ? Promise.resolve(engineReady).finally(() => { inFlight--; }) : Promise.resolve();
   if (engineReady) inFlight++;
   ready.catch(() => {});
@@ -162,8 +164,22 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
     ipcMain.handle(channel, async (evt, payload = {}) => {
       const started = Date.now();
       let observed = null;
+      let ownedPreview = null;
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
+        // Register ownership before asynchronous repository validation. Close or a
+        // newer request must cancel a read that is still waiting for filesystem I/O.
+        if (channel === 'git:wipRead' && typeof payload.requestId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(payload.requestId)) {
+          previewReaders.get(evt.sender)?.controller.abort();
+          const request = { id: payload.requestId, controller: new AbortController() };
+          const onDestroyed = () => { request.controller.abort(); if (previewReaders.get(evt.sender) === request) previewReaders.delete(evt.sender); };
+          const onAborted = () => evt.sender.removeListener('destroyed', onDestroyed);
+          ownedPreview = { request, onDestroyed, onAborted };
+          previewReaders.set(evt.sender, request);
+          evt.sender.once('destroyed', onDestroyed);
+          request.controller.signal.addEventListener('abort', onAborted, { once: true });
+          payload = { ...payload, [previewCapability]: request };
+        }
         if (/^(?:agents|claude|hooks):/.test(channel)) await ready;
         if (/^(?:repo|git|hidden|hooks|lock|team|profile|account):/.test(channel) ||
             (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
@@ -215,6 +231,11 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
         }
         return failure;
       } finally {
+        if (ownedPreview) {
+          evt.sender.removeListener('destroyed', ownedPreview.onDestroyed);
+          ownedPreview.request.controller.signal.removeEventListener('abort', ownedPreview.onAborted);
+          if (previewReaders.get(evt.sender) === ownedPreview.request) previewReaders.delete(evt.sender);
+        }
         operationObserver.finish(observed);
       }
     });
@@ -768,7 +789,6 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
   // renderer draws whatever the list returns.
   handle('ai:usage', ({ repo, resets }) =>
     require('./usage-service').get(repo, { resets }));
-  const previewReaders = new WeakMap();
   // Closing owns only a sender/request capability, so it also works after its
   // repository tab was removed. It cannot select a file or access any repository.
   handle('preview:close', ({ requestId }, evt) => {
@@ -776,25 +796,18 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
     if (current && current.id === requestId) { current.controller.abort(); previewReaders.delete(evt.sender); }
     return { ok: true };
   });
-  handle('git:wipRead', async ({ repo, owner, file, requestId, mode, allowed, known, blob }, evt) => {
+  handle('git:wipRead', async (payload) => {
+    const { repo, owner, file, requestId, mode, allowed, known, blob } = payload;
     if (require('./engine').coordinationMode.isOffline()) return { ok: false, reason: 'offline' };
     if (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(requestId)) return { ok: false, reason: 'invalid-request' };
-    previewReaders.get(evt.sender)?.controller.abort();
-    const request = { id: requestId, controller: new AbortController() };
-    previewReaders.set(evt.sender, request);
-    const onDestroyed = () => { request.controller.abort(); previewReaders.delete(evt.sender); };
-    evt.sender.once('destroyed', onDestroyed);
-    try {
-      const config = await LockService.getConfig(repo);
-      if (request.controller.signal.aborted) return { ok: false, reason: 'cancelled' };
-      return await require('./live-preview').read(repo, owner, file, {
-        mode: mode === 'full' ? 'full' : 'diff', allowed, known, blob,
-        signal: request.controller.signal, remote: config?.remote || 'origin',
-      });
-    } finally {
-      evt.sender.removeListener('destroyed', onDestroyed);
-      if (previewReaders.get(evt.sender) === request) previewReaders.delete(evt.sender);
-    }
+    const request = payload[previewCapability];
+    if (request.controller.signal.aborted) return { ok: false, reason: 'cancelled' };
+    const config = await LockService.getConfig(repo);
+    if (request.controller.signal.aborted) return { ok: false, reason: 'cancelled' };
+    return await require('./live-preview').read(repo, owner, file, {
+      mode: mode === 'full' ? 'full' : 'diff', allowed, known, blob,
+      signal: request.controller.signal, remote: config?.remote || 'origin',
+    });
   });
   handle('git:conflictInfo', ({ repo, file }) => gitSvc.conflictInfo(repo, file));
   handleMut('git:resolveConflict', ({ repo, file, side }) => gitSvc.resolveConflict(repo, file, side));
