@@ -55,7 +55,13 @@ coordination-engine:
 desktop-headless:
   stage: test
   script:
-    - apt-get update -qq && apt-get install -y --no-install-recommends git-lfs
+    # Match the runtime shipped in the Windows client; Bookworm's older template
+    # correctly takes the native fallback instead of the verified fast path.
+    - mkdir -p .cache/ci-lfs
+    - curl --fail --location --retry 3 --output .cache/ci-lfs/runtime.tar.gz https://github.com/git-lfs/git-lfs/releases/download/v3.8.0/git-lfs-linux-amd64-v3.8.0.tar.gz
+    - echo "e455e00f15d9b95661b8d53498ffb0c3367962cf1ec73c31ab7369516cd6ab8d  .cache/ci-lfs/runtime.tar.gz" | sha256sum --check
+    - tar --extract --gzip --file .cache/ci-lfs/runtime.tar.gz --directory .cache/ci-lfs
+    - install -m 0755 .cache/ci-lfs/git-lfs-3.8.0/git-lfs /usr/local/bin/git-lfs
     - git lfs version
     - npm ci --prefix desktop --no-audit --no-fund
     - npm test --prefix desktop

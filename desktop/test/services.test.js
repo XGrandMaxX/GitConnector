@@ -2408,8 +2408,9 @@ async function main() {
     .replace(/\r\n/g, '\n');
   const pushSource = gsSrc.slice(gsSrc.indexOf('async function push(repo,'));
   const pushBody = pushSource.slice(0, pushSource.indexOf('\n}\n') + 3);
-  check('push may ask for credentials',
-    /runGit\(repo, buildPushArgs\(opts\), \{ interactive: true \}\)/.test(pushBody));
+  const pushNetworkCalls = pushBody.match(/runGit\(repo, (?:pushArgs|\['ls-remote')[^;]+/g) || [];
+  check('push and its server verification may ask for credentials',
+    pushNetworkCalls.length === 2 && pushNetworkCalls.every(call => /interactive:\s*true/.test(call)));
   // Every git in fetch(), not one particular line of it: the function grew a fallback and
   // a retry, and an assertion pinned to the old shape passed for the wrong reason once and
   // then failed for the wrong reason. What matters is that NO path there is silent.
