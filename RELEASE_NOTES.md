@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.6
+
+<!-- short
+- Fix false conflict-marker warnings during Stage/Unstage. Separate interrupted background checks from real conflicts while preserving Commit/Push protection.
+-->
+<!-- short-ru
+- Исправлены ложные предупреждения о маркерах конфликта при Stage/Unstage. Отмена фоновой проверки больше не выдаётся за найденный конфликт; защита Commit/Push сохранена.
+-->
+<!-- ru
+- **Корректная проверка после Stage/Unstage.** Отменённое фоновое чтение сохраняет прежнее состояние интерфейса до повторной проверки после записи в индекс. Оно больше не показывает ложное предупреждение о конфликте.
+- **Понятные предупреждения.** Незавершённая проверка отображается как предупреждение и не утверждает, что маркеры найдены. Обнаруженные маркеры по-прежнему показываются с файлами и строками.
+- **Независимая защита Push.** Проверка отправляемого коммита не наследует отмену более раннего фонового чтения. Реальные маркеры и ошибки обязательной проверки по-прежнему останавливают Commit/Push; файлы и индекс сохраняются.
+-->
+
+- **Correct checks after Stage/Unstage.** An interrupted background read preserves the previous interface state until the post-write refresh. It no longer raises a false conflict warning.
+- **Clear warnings.** An incomplete check appears as a warning without claiming markers were found. Confirmed markers still show their file paths and line numbers.
+- **Independent Push protection.** The outgoing snapshot check no longer inherits cancellation from an older background read. Actual markers and failed mandatory checks still stop Commit/Push while preserving files and the index.
+
 ## 0.42.5
 
 <!-- short

@@ -4596,12 +4596,17 @@ function paintMarkerWarning(status) {
   const files = status.markerConflicts || [];
   const count = files.length + (status.hiddenMarkerCount || 0);
   box.classList.toggle('hidden', !count && !status.markerScanFailed);
+  box.classList.toggle('unverified', status.markerScanFailed === true);
+  box.setAttribute('role', status.markerScanFailed ? 'status' : 'alert');
   box.replaceChildren();
   if (!count && !status.markerScanFailed) return;
   const title = document.createElement('strong');
   title.textContent = t(status.markerScanFailed ? 'markers.failed' : 'markers.title', { n: count });
-  const note = document.createElement('p'); note.textContent = t('markers.explain');
-  box.append(title, note);
+  box.appendChild(title);
+  if (!status.markerScanFailed && count) {
+    const note = document.createElement('p'); note.textContent = t('markers.explain');
+    box.appendChild(note);
+  }
   const list = document.createElement('div'); list.className = 'marker-warning-files';
   for (const row of files.slice(0, 50)) {
     const button = document.createElement('button'); button.type = 'button';

@@ -3029,7 +3029,8 @@ async function pull(repo, opts = {}) {
     }
     if (res.ok) {
       const safety = await conflictChecks.inspect(repo);
-      return { ...res, contentConflicts: safety.files, conflictScanFailed: !safety.ok };
+      return { ...res, contentConflicts: safety.files,
+        conflictScanFailed: !safety.ok&&!safety.deferred, conflictScanDeferred: safety.deferred===true };
     }
     return res;
   } catch (e) {

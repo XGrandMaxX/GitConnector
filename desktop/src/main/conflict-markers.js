@@ -4,6 +4,9 @@
 // Results contain paths/line numbers only, never source lines or conflict-side contents.
 const PATTERN='^(<{7,}([[:blank:]].*)?|>{7,}([[:blank:]].*)?|={7,}|[|]{7,}([[:blank:]].*)?)\r?$';
 const OID=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+function interruptedScan() {
+  return Object.assign(Error('Conflict-marker display scan interrupted by a repository update'), {code:'CONFLICT_CHECK_DEFERRED'});
+}
 function parse(output,revision='') {
   const files=new Map();let at=0;
   while(at<output.length){
@@ -29,15 +32,19 @@ function createConflictChecks({runGit}) {
     if(index)args.push('--cached');if(revision)args.push(revision);args.push('--');
     if(paths)args.push(...paths.map(p=>':(literal)'+p));
     const result=await runGit(repo,args,{readOnly:true,rawOutput:true,maxBuffer:2*1024*1024});
+    if(result.aborted&&!result.timedOut)throw interruptedScan();
     if(!result.ok&&result.code!==1)throw Error('Conflict-marker scan did not complete');
     if(result.tooLarge||result.timedOut||result.aborted)throw Error('Conflict-marker scan did not complete');
     return parse(String(result.stdout||''),revision);
   }
-  async function revisionFiles(repo,revision) {
+  async function revisionFiles(repo,revision,{isolated=false}={}) {
     if(!OID.test(revision||''))throw Error('Invalid source revision');
     const key=repo+'|'+revision;
     if(committed.has(key))return committed.get(key).map(row=>({...row}));
-    if(!pending.has(key)){
+    // A publication guard must not inherit cancellation/deadline ownership from
+    // a background overview. Successful immutable results remain shared.
+    const pendingKey=isolated?Symbol('publication marker check'):key;
+    if(!pending.has(pendingKey)){
       const job=(async()=>{
         const prior=[...committed.keys()].reverse().find(candidate=>candidate.startsWith(repo+'|'));
         if(prior){
@@ -64,9 +71,9 @@ function createConflictChecks({runGit}) {
         committed.set(key,files.map(row=>Object.freeze({...row})));
         while(committed.size>12)committed.delete(committed.keys().next().value);
         return files;
-      }).finally(()=>pending.delete(key));pending.set(key,job);
+      }).finally(()=>pending.delete(pendingKey));pending.set(pendingKey,job);
     }
-    return (await pending.get(key)).map(row=>({...row}));
+    return (await pending.get(pendingKey)).map(row=>({...row}));
   }
   function failure(files) {
     return {ok:false,code:1,errorCode:'CONFLICT_MARKERS_PRESENT',contentConflicts:files,
@@ -78,12 +85,13 @@ function createConflictChecks({runGit}) {
     catch{return {ok:false,code:1,errorCode:'CONFLICT_CHECK_FAILED',stderr:'The staged snapshot could not be checked for conflict markers. Nothing was committed.'};}
   }
   async function checkRevision(repo,revision) {
-    try{const files=await revisionFiles(repo,revision);return files.length?failure(files):{ok:true};}
+    try{const files=await revisionFiles(repo,revision,{isolated:true});return files.length?failure(files):{ok:true};}
     catch{return {ok:false,code:1,errorCode:'CONFLICT_CHECK_FAILED',stderr:'The source snapshot could not be checked for conflict markers. Nothing was pushed.'};}
   }
   async function inspect(repo) {
     try{
       const head=await runGit(repo,['rev-parse','--verify','--quiet','HEAD'],{readOnly:true,maxBuffer:1024});
+      if(head.aborted&&!head.timedOut)throw interruptedScan();
       if(!head.ok){if(head.code===1&&!head.stderr&&!head.aborted&&!head.timedOut)return {ok:true,files:[]};throw Error('No source snapshot');}
       const known=await revisionFiles(repo,String(head.stdout||'').trim());
       if(!known.length)return {ok:true,files:[]};
@@ -99,7 +107,10 @@ function createConflictChecks({runGit}) {
       }
       if(batch.length)files.push(...await scan(repo,{paths:batch}));
       return {ok:true,files};
-    }catch{return {ok:false,files:[],errorCode:'CONFLICT_CHECK_FAILED'};}
+    }catch(error){
+      if(error.code==='CONFLICT_CHECK_DEFERRED')return {ok:false,files:[],deferred:true,errorCode:error.code};
+      return {ok:false,files:[],errorCode:'CONFLICT_CHECK_FAILED'};
+    }
   }
   return {checkIndex,checkRevision,inspect};
 }

@@ -422,6 +422,7 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 /* Changes */
 .split { flex: 1; display: flex; min-height: 0; }
 .marker-warning { flex: none; max-height: 180px; overflow: auto; padding: 10px 14px; border-bottom: 1px solid var(--red); background: color-mix(in srgb, var(--red) 10%, var(--bg)); color: var(--text); }
+.marker-warning.unverified { border-bottom-color: var(--gold); background: var(--warn-bg); }
 .marker-warning strong, .marker-warning p { display: block; margin: 0 0 5px; }
 .marker-warning-files { display: flex; flex-wrap: wrap; gap: 5px 10px; }
 .marker-warning-files button { max-width: 100%; overflow-wrap: anywhere; text-align: left; color: var(--text); }

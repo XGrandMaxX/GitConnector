@@ -76,6 +76,34 @@ async function main(){try{
  check((await malformedScanner.checkIndex(repo)).ok===false,'truncated marker framing fails closed');
  const notOwned=(await gitSvc.conflictMarkers(receiver)).files;notOwned.length=0;
  check((await gitSvc.conflictMarkers(receiver)).files.length===1,'callers cannot poison the committed revision cache');
+ let duringWrite;
+ await gitSvc.withRepoWriteBarrier(receiver,async()=>{duringWrite=await gitSvc.conflictMarkers(receiver);});
+ check(!duringWrite.ok&&duringWrite.deferred&&duringWrite.errorCode==='CONFLICT_CHECK_DEFERRED','Stage write-barrier cancellation is deferred, not evidence of conflict markers');
+ const afterWrite=await gitSvc.conflictMarkers(receiver);
+ check(afterWrite.ok&&afterWrite.files.length===1,'the next display check recovers and still reports actual committed markers');
+ check((await cancelledScanner.inspect(repo)).deferred===true,'a cancelled HEAD display read remains explicitly unverified');
+ check((await cancelledScanner.checkRevision(repo,bad)).errorCode==='CONFLICT_CHECK_FAILED','an interrupted publication check still fails closed');
+ const timedOutScanner=scanner.createConflictChecks({runGit:async()=>({ok:false,code:1,timedOut:true,stdout:''})});
+ const timedOutDisplay=await timedOutScanner.inspect(repo);
+ check(!timedOutDisplay.ok&&!timedOutDisplay.deferred,'a real timeout is not silently treated as normal Stage cancellation');
+ let firstRead,started;
+ const firstStarted=new Promise(resolve=>{started=resolve;});let greps=0;
+ const racing=scanner.createConflictChecks({runGit:async(_repo,args)=>{
+   if(args[0]==='rev-parse')return {ok:true,code:0,stdout:bad};
+   if(args[0]==='grep'){
+     greps++;
+     if(greps===1){started();return new Promise(resolve=>{firstRead=resolve;});}
+     return {ok:true,code:0,stdout:bad+':src/Concurrent.cs\0'+'2\0<<<<<<< HEAD\n'};
+   }
+   throw Error('Unexpected marker fixture command');
+ }});
+ const display=racing.inspect(repo);await firstStarted;
+ const publication=racing.checkRevision(repo,bad),independent=greps===2;
+ firstRead({ok:false,code:1,aborted:true,stdout:''});
+ const [displayResult,publicationResult]=await Promise.all([display,publication]);
+ check(independent&&publicationResult.errorCode==='CONFLICT_MARKERS_PRESENT','Push checks independently of an older cancellable display scan and still rejects real markers');
+ check(displayResult.deferred===true,'cancellation of the old display scan is not published as a scan failure');
+ check((await racing.checkRevision(repo,bad)).errorCode==='CONFLICT_MARKERS_PRESENT','a cancelled display scan cannot erase a successfully verified marker result');
  console.log('ALL PASS: conflict marker safety '+checks+' checks');
 }finally{if(path.dirname(temporary)!==cache||fs.lstatSync(temporary).isSymbolicLink())throw Error('Unsafe fixture cleanup');fs.rmSync(temporary,{recursive:true,force:true,maxRetries:8,retryDelay:250});}}
 main().catch(error=>{console.error(String(error.message).slice(0,400));process.exitCode=1;});

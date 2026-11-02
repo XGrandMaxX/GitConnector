@@ -101,6 +101,11 @@ async function statusFiltered(repo) {
 
 async function markerStatus(repo, st) {
   const result = await gitSvc.conflictMarkers(repo).catch(() => ({ ok: false, files: [] }));
+  // Stage/Unstage deliberately cancel disposable reads. Keep the last UI model
+  // and use its normal post-write refresh instead of publishing a false warning.
+  if (result.deferred) throw require('./git-model-read').modelReadError(['grep'], {
+    aborted:true, stderr:'Conflict-marker display scan interrupted by a repository update.',
+  });
   return { ...st, markerConflicts: result.files, markerScanFailed: !result.ok };
 }
 
