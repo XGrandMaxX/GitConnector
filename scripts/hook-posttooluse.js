@@ -75,7 +75,10 @@ function main() {
   const input = H.readInput();
   // PreToolUse already verified and seeded the registry. Repeating initialization
   // here spent much of the observation hook's budget on unrelated Git processes.
-  const ctx = H.activeContext(input, { ensure: false });
+  // Like edit preflight, publication needs identity/shared integration settings,
+  // not the UI-only remote-move announcement. Keep that extra Git read outside
+  // the observation hook's shared recovery budget.
+  const ctx = H.activeContext(input, { ensure: false, preflight: true });
   if (!ctx) process.exit(0);
   const { root, cfg, store } = ctx;
 
