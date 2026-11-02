@@ -9,6 +9,9 @@ require.cache[require.resolve('../src/main/engine')] = { exports: eng };
 const { core } = require('../src/main/lock-core');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-delivery-'));
 let checks = 0;
+// Exercise the same host cap as installed hooks, including bounded recovery.
+// Production hook/Git budgets and all publication assertions stay unchanged.
+const HOOK_HOST_TIMEOUT_MS = 30000;
 const check = (ok, label) => { assert(ok, label); checks++; };
 const git = (repo, args) => cp.execFileSync('git', args, { cwd: repo, env: process.env, encoding: 'utf8', timeout: 20000, windowsHide: true, stdio: ['ignore','pipe','pipe'] }).trim();
 const put = (repo, rel, text) => { const full = path.join(repo, rel); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, text); };
@@ -16,7 +19,7 @@ function pre(repo, rel, oldText = 'version: base') {
   const input = { cwd: repo, session_id: 'demo-delivery', tool_use_id: 'demo-delivery-call', tool_name: 'apply_patch',
     tool_input: { command: '*** Begin Patch\n*** Update File: ' + rel + '\n@@\n-' + oldText + '\n+version: next\n*** End Patch' } };
   const result = cp.spawnSync(process.execPath, [path.join(base, 'hook-pretooluse.js')], { cwd: repo, env: process.env,
-    input: JSON.stringify(input), encoding: 'utf8', timeout: 14000, windowsHide: true, maxBuffer: 16000 });
+    input: JSON.stringify(input), encoding: 'utf8', timeout: HOOK_HOST_TIMEOUT_MS, windowsHide: true, maxBuffer: 16000 });
   check(result.status === 0, 'hook returns a supported decision');
   return JSON.parse(result.stdout || '{}').hookSpecificOutput || {};
 }
@@ -24,7 +27,7 @@ function store(repo) { return new eng.gitstore.GitStore(repo, eng.config.loadCon
 function post(repo, rel) {
   return cp.spawnSync(process.execPath,[path.join(base,'hook-posttooluse.js')],{cwd:repo,env:process.env,
     input:JSON.stringify({cwd:repo,tool_name:'Write',tool_input:{file_path:path.join(repo,rel)},tool_response:{success:true}}),
-    encoding:'utf8',timeout:14000,windowsHide:true,maxBuffer:16000});
+    encoding:'utf8',timeout:HOOK_HOST_TIMEOUT_MS,windowsHide:true,maxBuffer:16000});
 }
 try {
   const remote = path.join(temporary, 'server.git'), a = path.join(temporary, 'author'), b = path.join(temporary, 'peer');

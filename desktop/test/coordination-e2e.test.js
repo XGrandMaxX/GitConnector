@@ -9,6 +9,9 @@ require.cache[require.resolve('../src/main/engine')]={exports:eng};
 const {core}=require('../src/main/lock-core'),{freshness}=require(path.join(engineBase,'coordination-safety.js'));
 let checks=0,failed=false,lastRelease=null,lastReleaseSync=null,lastGuard=null;
 const safeLocation=require('../../tools/repository-privacy.cjs').safeLocation;
+// Match the installed host's 30s hook cap. The hook's own 20s/25s budgets
+// remain authoritative; an older 14s fixture cap killed valid recovery work.
+const HOOK_HOST_TIMEOUT_MS=30000;
 function publicationFields(value){return value?{ok:value.ok,synchronized:value.synchronized,hasRemote:value.hasRemote,
  registryFetched:value.registryFetched,syncIssue:value.syncIssue,released:value.released?.length,
  pushed:value.pushed?{ok:value.pushed.ok,reason:value.pushed.reason,skipped:value.pushed.skipped}:undefined}:null;}
@@ -24,7 +27,7 @@ function git(repo,args){return cp.execFileSync('git',args,{cwd:repo,windowsHide:
 const put=(repo,file,text)=>{const full=path.join(repo,file);fs.mkdirSync(path.dirname(full),{recursive:true});fs.writeFileSync(full,text);};
 function pre(repo,file,oldText='value: base',newText='value: change',preload=null){
  const payload={cwd:repo,session_id:'demo-session',tool_use_id:'demo-call',hook_event_name:'PreToolUse',tool_name:'apply_patch',tool_input:{command:'*** Begin Patch\n*** Update File: '+file+'\n@@\n-'+oldText+'\n+'+newText+'\n*** End Patch'}};
- const result=cp.spawnSync(process.execPath,[...(preload?['--require',preload]:[]),path.join(engineBase,'hook-pretooluse.js')],{cwd:repo,env:process.env,input:JSON.stringify(payload),encoding:'utf8',timeout:14000,maxBuffer:16000,windowsHide:true});
+ const result=cp.spawnSync(process.execPath,[...(preload?['--require',preload]:[]),path.join(engineBase,'hook-pretooluse.js')],{cwd:repo,env:process.env,input:JSON.stringify(payload),encoding:'utf8',timeout:HOOK_HOST_TIMEOUT_MS,maxBuffer:16000,windowsHide:true});
  check(result.status===0,'guard returns a supported decision before runtime timeout');
  let value={};try{value=JSON.parse(result.stdout||'{}');}catch{}
  const resultValue=value.hookSpecificOutput||{};
