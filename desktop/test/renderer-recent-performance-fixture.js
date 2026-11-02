@@ -51,9 +51,31 @@ async function run(check,win,execute){
         const stamp=stamps.get(files[0].path);stamps.set(files[0].path,Date.now());
         recency.invalidate([files[0].path]);await tick(100);
         out.refilterOnEdit=!changeRowIndex.has('u:'+files[0].path);
-        selectRecentFilter('all');await tick(100);
-        const newest=changeRowIndex.get('u:'+files[0].path);
-        out.visibleLightning=newest.classList.contains('recent-flash')&&newest.querySelector('.recent-badge').classList.contains('fresh');
+        // Observe the transient flash itself; a fixed pause may outlive it.
+        let sawLightning=false,finishLightning,lightningTimer;
+        const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const lightningStarted=new Promise(resolve=>{finishLightning=resolve;});
+        const onLightning=event=>{
+          const row=event.target.closest?.('li');
+          if(event.animationName!=='recent-lightning-flash'||row!==changeRowIndex.get('u:'+files[0].path))return;
+          sawLightning=row.classList.contains('recent-flash')&&row.querySelector('.recent-badge').classList.contains('fresh')&&recentVisibility.isVisible(row);
+          finishLightning();
+        };
+        document.addEventListener('animationstart',onLightning,true);
+        try{
+          lightningTimer=setTimeout(finishLightning,5000);
+          selectRecentFilter('all');
+          if(reducedMotion){
+            for(let i=0;i<40;i++){
+              const row=changeRowIndex.get('u:'+files[0].path);
+              if(row?.classList.contains('recent-flash')&&recentVisibility.isVisible(row))break;
+              await tick(25);
+            }
+          }else await lightningStarted;
+          const newest=changeRowIndex.get('u:'+files[0].path);
+          out.visibleLightning=!!newest&&newest.querySelector('.recent-badge').classList.contains('fresh')&&(reducedMotion?newest.classList.contains('recent-flash')&&recentVisibility.isVisible(newest):sawLightning);
+          out.lightningDiagnostic={event:sawLightning,reducedMotion,visible:!!newest&&recentVisibility.isVisible(newest),flash:!!newest&&newest.classList.contains('recent-flash')};
+        }finally{clearTimeout(lightningTimer);document.removeEventListener('animationstart',onLightning,true);}
         const oldNow=Date.now;
         try{Date.now=()=>stamps.get(files[0].path)+599600;renderChanges();await tick(50);
           out.fadeBeforeExpiry=changeRowIndex.get('u:'+files[0].path)?.classList.contains('recent-expiring');
@@ -67,7 +89,7 @@ async function run(check,win,execute){
       }
       return out;
     })()`);
-    for(const [key,value]of Object.entries(out))if(!['frames','diagnostic','scrollDiagnostic','backDiagnostic'].includes(key))check('recent performance: '+key,value===true,JSON.stringify(key==='smooth'?out.frames:key==='scrolledOutStopped'?out.scrollDiagnostic:key==='scrolledBackRestarts'?out.backDiagnostic:out.diagnostic));
+    for(const [key,value]of Object.entries(out))if(!['frames','diagnostic','scrollDiagnostic','backDiagnostic','lightningDiagnostic'].includes(key))check('recent performance: '+key,value===true,JSON.stringify(key==='visibleLightning'?out.lightningDiagnostic:key==='smooth'?out.frames:key==='scrolledOutStopped'?out.scrollDiagnostic:key==='scrolledBackRestarts'?out.backDiagnostic:out.diagnostic));
     console.log('Recent animation frames: '+JSON.stringify(out.frames)+'; 2000 live files');
     win.webContents.setBackgroundThrottling(true);win.hide();
     await execute(`window.probe.emit('app:visibility',{visible:false})`);
