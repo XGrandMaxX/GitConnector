@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.4
+
+<!-- short
+- Faster startup and independent project loading. Fix obsolete tab requests, repeated Git errors, and bundled Git selection in coordination workers.
+-->
+<!-- short-ru
+- Быстрее запуск и независимая загрузка проектов. Исправлены запросы закрытых вкладок, повторяющиеся ошибки Git и выбор встроенного Git для координации.
+-->
+<!-- ru
+- ⚡ **Отзывчивый запуск.** Проверка и обновление движка агентских хуков выполняются в отдельном потоке. Работа с агентами дожидается готовности, а установка обновления учитывает незавершённую подготовку.
+- ⚡ **Независимые вкладки проектов.** Медленная загрузка одного проекта больше не удерживает очередь другого. Список вкладок появляется без обхода всех дисков; сведения о выбранном проекте загружаются отдельно.
+- **Корректное завершение запросов.** Ответы закрытых вкладок не запускают чтение веток с пустым путём и не показывают устаревшие ошибки IPC в другом проекте. Проверки доступа к сохранённым проектам и общая очередь записи для путей одного репозитория сохранены.
+- **Проверенный Git для координации.** Потоки замков используют встроенный Git по полному проверенному пути. Удалённая папка проекта и отсутствующий исполняемый файл получают разные сообщения; ошибка чтения сохраняет реестр замков.
+- **Читаемая диагностика.** Одинаковые ошибки чтения Git объединяются на короткое время. Исправленная операция сразу сбрасывает это объединение; новые ошибки остаются видимыми.
+-->
+
+- ⚡ **Responsive startup.** Verify and refresh the agent hook engine on a worker thread. Agent operations wait for readiness, and update installation accounts for unfinished preparation.
+- ⚡ **Independent project tabs.** A slow project no longer holds another project's refresh queue. Show saved tabs without walking every disk; load the selected project's display details separately.
+- **Correct request completion.** Closed tabs cannot start branch reads with an empty path or show obsolete IPC errors in another project. Preserve saved-project authorization and shared write serialization for aliases of one repository.
+- **Verified Git for coordination.** Lock workers use the full validated bundled Git path. Distinguish an unavailable project folder from a missing executable; preserve the registry on read failure.
+- **Readable diagnostics.** Briefly group identical Git read failures. A successful operation immediately resets grouping, and new failures remain visible.
+
 ## 0.42.3
 
 <!-- short
