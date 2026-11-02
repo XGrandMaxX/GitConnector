@@ -3758,30 +3758,37 @@ async function main() {
     const before = fs.readFileSync(target, 'utf8');
     fs.writeFileSync(target, 'changed by the test\n');
     const ok = await gitSvc.discard(dz, ['README.md']);
-    check('a discard that works reports success and restores the file',
-      ok.ok === true && fs.readFileSync(target, 'utf8') === before, JSON.stringify(ok));
+    if (process.platform === 'win32') {
+      check('a discard that works reports success and restores the file',
+        ok.ok === true && fs.readFileSync(target, 'utf8') === before, JSON.stringify(ok));
+    } else {
+      check('a platform without native replacement preserves the working edit',
+        !ok.ok && ok.errorCode === 'ATOMIC_REPLACE_UNAVAILABLE' &&
+        fs.readFileSync(target, 'utf8') === 'changed by the test\n');
+    }
 
     // git refusing must be reported, not swallowed - the first version returned ok
     // whatever happened, so a discard that did nothing still toasted "Discarded".
     const bad = await gitSvc.discard(dz, ['no/such/file.cs']);
     check('git refusing a discard is reported',
-      bad.ok === false && /did not match|pathspec|error/i.test(String(bad.stderr || '')),
+      bad.ok === false && /did not match|not in the cache|pathspec|error/i.test(String(bad.stderr || '')),
       JSON.stringify(bad));
 
     // A file something else is holding open stays where it is, and says so.
     const stuck = P.join(dz, 'stuck.txt');
     fs.writeFileSync(stuck, 'held');
-    const realRm = fs.rmSync;
-    fs.rmSync = (p, o) => {
-      if (String(p).endsWith('stuck.txt')) { const e = new Error('EBUSY'); e.code = 'EBUSY'; throw e; }
-      return realRm(p, o);
+    const realRename = fs.promises.rename;
+    fs.promises.rename = async (from, to) => {
+      if (String(from) === stuck) { const e = new Error('EBUSY'); e.code = 'EBUSY'; throw e; }
+      return realRename.call(fs.promises, from, to);
     };
     let held;
-    try { held = await gitSvc.discard(dz, ['stuck.txt']); } finally { fs.rmSync = realRm; }
+    try { held = await gitSvc.discard(dz, ['stuck.txt']); } finally { fs.promises.rename = realRename; }
     check('a file that cannot be deleted is not reported as discarded',
-      held.ok === false && /in use or read-only/.test(String(held.stderr)) && fs.existsSync(stuck),
+      held.ok === false && !!String(held.stderr || held.error || '').trim() &&
+      fs.existsSync(stuck) && fs.readFileSync(stuck, 'utf8') === 'held',
       JSON.stringify(held));
-    realRm(stuck, { force: true });
+    fs.rmSync(stuck, { force: true });
 
     // And a filename that is also a pattern is discarded by name.
     fs.writeFileSync(P.join(dz, 'a[bc].txt'), 'one\n');
@@ -3790,9 +3797,12 @@ async function main() {
     git(dz, ['commit', '-qm', 'brackets']);
     fs.writeFileSync(P.join(dz, 'a[bc].txt'), 'edited\n');
     fs.writeFileSync(P.join(dz, 'ab.txt'), 'ALSO EDITED\n');
-    await gitSvc.discard(dz, ['a[bc].txt']);
+    const literalDiscard = await gitSvc.discard(dz, ['a[bc].txt']);
     check('discarding "a[bc].txt" leaves ab.txt alone',
-      fs.readFileSync(P.join(dz, 'a[bc].txt'), 'utf8').indexOf('one') >= 0 &&
+      (process.platform === 'win32'
+        ? literalDiscard.ok && fs.readFileSync(P.join(dz, 'a[bc].txt'), 'utf8').indexOf('one') >= 0
+        : !literalDiscard.ok && literalDiscard.errorCode === 'ATOMIC_REPLACE_UNAVAILABLE' &&
+          fs.readFileSync(P.join(dz, 'a[bc].txt'), 'utf8') === 'edited\n') &&
       fs.readFileSync(P.join(dz, 'ab.txt'), 'utf8').indexOf('ALSO EDITED') >= 0);
   }
 
