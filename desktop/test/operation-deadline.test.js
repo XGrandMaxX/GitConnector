@@ -76,6 +76,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert(Date.now() - started < 5000, 'real Git process was killed promptly');
     // A cleared scope cannot keep aborting future work in the same process.
     assert((await git.runGit(repo, ['--version'])).ok);
+    // The distributed desktop client is Windows-only. Test its taskkill /T
+    // descendant cleanup on Windows; portable queue, abort and real-Git timeout
+    // assertions above remain active on the headless Linux CI runner.
+    if (process.platform === 'win32') {
     const helper = path.join(repo, 'tree.cjs');
     const marker = path.join(repo, 'tree.json');
     fs.writeFileSync(helper, `const fs=require('fs'),cp=require('child_process');
@@ -93,8 +97,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     for (const pid of JSON.parse(fs.readFileSync(marker, 'utf8'))) {
       assert.throws(() => process.kill(pid, 0), `orphan process ${pid} survived the deadline`);
     }
+    }
     for (let i = 0; i < 1000; i++) await deadline.run('quick', async () => deadline.check());
     assert.strictEqual(deadline.budget(900000), 900000);
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
-  console.log('OPERATION DEADLINE: all pass; queue expiry, shared budget, isolation, real Git kill and 1000 clean scopes');
+  console.log('OPERATION DEADLINE: all pass; queue expiry, shared budget, isolation, real Git timeout and 1000 clean scopes' +
+    (process.platform === 'win32' ? '; Windows descendant cleanup verified' : '; Windows descendant cleanup requires the Windows release runner'));
 })().catch(error => { console.error(error); process.exitCode = 1; });

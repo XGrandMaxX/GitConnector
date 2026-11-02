@@ -23,7 +23,15 @@ const allTests = [
 ];
 const selected = process.argv.slice(2);
 if (selected.some((name) => !allTests.includes(name))) throw new Error('Unknown test name');
-const tests = selected.length ? [...new Set(selected)] : allTests;
+// These suites require the Windows client's native ReplaceFileW implementation.
+// The portable atomic-file-replace suite still verifies fail-closed behavior on
+// other platforms. Windows release verification must run the native safety suites.
+const windowsOnly = new Set(['discard-concurrency', 'discard-undo', 'crash-file-safety']);
+const platformSkipped = !selected.length && process.platform !== 'win32'
+  ? allTests.filter(name => windowsOnly.has(name)) : [];
+const tests = selected.length ? [...new Set(selected)]
+  : allTests.filter(name => !platformSkipped.includes(name));
+if (platformSkipped.length) console.log('WINDOWS NATIVE SUITES (run in Windows release checks): ' + platformSkipped.join(', '));
 const desktop = path.resolve(__dirname, '..');
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(desktop, '..', '.cache'));
 fs.mkdirSync(cache, { recursive: true });
