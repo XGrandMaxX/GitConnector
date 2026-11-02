@@ -15,7 +15,7 @@ const INVOKE_CHANNELS = new Set([
   'app:setSettings', 'app:textScale', 'app:version', 'app:whatsNew', 'app:windowState', 'app:windowAction',
   'claude:install', 'claude:status', 'claude:uninstall',
   'git:addRemote', 'git:aheadBehind', 'git:apply', 'git:applyLines', 'git:blobBase64',
-  'git:authenticate', 'git:authenticationTarget', 'git:cancelAuthentication',
+  'git:authenticate', 'git:authenticationTarget', 'git:cancelAuthentication', 'repo:describe',
   'git:branchInfo', 'git:branches', 'git:cancelWorkingSymbol', 'git:checkout',
   'git:checkoutRemote', 'git:commit', 'git:commitDetail', 'git:commitFileDiff',
   'git:commitFiles', 'git:conflictInfo', 'git:createBranch', 'git:deleteBranch',

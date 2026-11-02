@@ -76,6 +76,8 @@ class RepoManager {
   constructor(userDataDir) {
     this.file = path.join(userDataDir, 'repos.json');
     this.repos = this._load();
+    this.display = new Map();
+    this.displayJobs = new Map();
   }
 
   _load() {
@@ -104,6 +106,27 @@ class RepoManager {
     }));
   }
 
+  // Tab names are saved data. An unavailable disk must not delay every tab at boot.
+  listSaved() {
+    return this.repos.map(r => ({ ...r, ...(this.display.get(r.path)?.value || {}) }));
+  }
+
+  async describe(repoPath) {
+    if (!this.repos.some(r => r.path === repoPath)) throw new Error('Unknown saved repository');
+    const cached = this.display.get(repoPath);
+    if (cached && Date.now() - cached.at < 2000) return cached.value;
+    if (this.displayJobs.has(repoPath)) return this.displayJobs.get(repoPath);
+    const job = require('./repo-display').describe(repoPath).then(value => {
+      if (this.repos.some(r => r.path === repoPath)) {
+        this.display.delete(repoPath); this.display.set(repoPath, { at: Date.now(), value });
+        while (this.display.size > 48) this.display.delete(this.display.keys().next().value);
+      }
+      return value;
+    }).finally(() => this.displayJobs.delete(repoPath));
+    this.displayJobs.set(repoPath, job);
+    return job;
+  }
+
   /** Reorder the saved list to match `orderedPaths` (drag & drop of tabs). */
   reorder(orderedPaths) {
     const byPath = new Map(this.repos.map((r) => [r.path, r]));
@@ -128,6 +151,7 @@ class RepoManager {
   }
 
   remove(repoPath) {
+    this.display.delete(repoPath);
     const before = this.repos.length;
     this.repos = this.repos.filter((r) => r.path !== repoPath);
     if (this.repos.length !== before) this._save();

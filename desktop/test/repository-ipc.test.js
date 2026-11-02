@@ -1,0 +1,45 @@
+'use strict';
+const assert = require('assert/strict'), fs = require('fs'), path = require('path'), os = require('os');
+const git = require('../src/main/git-service'), agents = require('../src/main/agent-setup');
+const ipc = require('../src/main/ipc');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'repository-ipc-'));
+const repo = path.join(root, 'repo'), alias = path.join(root, 'alias'); fs.mkdirSync(repo);
+fs.symlinkSync(repo, alias, process.platform === 'win32' ? 'junction' : 'dir');
+const handlers = new Map(), tick = () => new Promise(resolve => setImmediate(resolve));
+const manager = { repos: [{path:repo},{path:alias}], listSaved() { return this.repos; }, describe() { return { exists:true }; } };
+const original = { commit:git.commit, status:agents.statusAllAsync, realpath:fs.promises.realpath };
+let checks=0;
+const check = ok => { assert(ok); checks++; };
+(async () => {
+ let completeEngine; const engineReady = new Promise(resolve => { completeEngine=resolve; });
+ agents.statusAllAsync = async () => [];
+ ipc.registerIpc({handle:(name,fn)=>handlers.set(name,fn)}, {repoManager:manager,engineReady,isTrustedSender:e=>e.trusted});
+ check(ipc.mutationsInFlight()===1); check(ipc.reserveMutationShutdown()===null);
+ const call=(name,payload={})=>handlers.get(name)({trusted:true},payload);
+ let statusDone=false; const status=call('agents:status').then(r=>{statusDone=true;return r;});
+ check((await call('repos:list')).ok); await tick(); check(!statusDone);
+ completeEngine(); check((await status).ok); check(ipc.mutationsInFlight()===0);
+ let finishFirst, calls=0;
+ git.commit=async ()=>{calls++; if(calls===1)await new Promise(resolve=>{finishFirst=resolve;});return {ok:true};};
+ const first=call('git:commit',{repo,message:'fixture'});
+ for(let i=0;i<100&&!finishFirst;i++)await tick(); check(!!finishFirst);
+ const second=call('git:commit',{repo:alias,message:'fixture'});
+ for(let i=0;i<10;i++)await tick(); check(calls===1);
+ finishFirst(); check((await first).ok); check((await second).ok && calls===2);
+ check(!(await handlers.get('git:commit')({trusted:false},{repo,message:'fixture'})).ok);
+ let releasePath, started=false;
+ fs.promises.realpath=async value=>{if(value===repo&&!started){started=true;await new Promise(resolve=>{releasePath=resolve;});}return original.realpath(value);};
+ const stale=call('repo:describe',{repo}); while(!started)await tick(); manager.repos=[]; releasePath();
+ check((await stale).errorCode==='UNKNOWN_REPOSITORY');
+ check((await call('repo:describe',{repo})).errorCode==='UNKNOWN_REPOSITORY');
+ ipc.registerIpc({handle:(name,fn)=>handlers.set(name,fn)}, {repoManager:manager,
+   engineReady:Promise.reject(Error('fixture preparation failure')),isTrustedSender:e=>e.trusted});
+ check(!(await call('agents:status')).ok);
+ check((await call('repos:list')).ok);
+ check(ipc.mutationsInFlight()===0);
+ console.log('REPOSITORY IPC: '+checks+' checks passed');
+})().catch(error=>{console.error(error.message);process.exitCode=1;}).finally(()=>{
+ git.commit=original.commit; agents.statusAllAsync=original.status; fs.promises.realpath=original.realpath;
+ if(path.dirname(root)!==path.resolve(os.tmpdir())||!path.basename(root).startsWith('repository-ipc-'))throw Error('Fixture boundary');
+ fs.rmSync(root,{recursive:true});
+});

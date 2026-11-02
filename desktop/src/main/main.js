@@ -651,7 +651,11 @@ app.whenReady().then(() => {
   const profiles = require('./profile-manager').createManager({ members: accountAuth, settings: appSettings,
     nativeImage: require('electron').nativeImage, config: LockService.getConfig,
     offline: () => require('./engine').coordinationMode.isOffline() });
-  registerIpc(ipcMain, { repoManager, isTrustedSender: isTrustedIpcSender, gitlabMembers, profiles, accountAuth,
+  // Updating the installed agent engine must not block first-window creation.
+  // Agent IPC waits for this worker, and the updater counts it as pending work.
+  const engineReady = require('./startup-engine').prepare();
+  engineReady.catch(() => console.warn('[agents] engine preparation failed'));
+  registerIpc(ipcMain, { repoManager, engineReady, isTrustedSender: isTrustedIpcSender, gitlabMembers, profiles, accountAuth,
     pickCloneParent: async name => {
       const ru = appSettings.get().language === 'ru';
       const res = await dialog.showOpenDialog(win, {
@@ -667,15 +671,6 @@ app.whenReady().then(() => {
       if (repo === activeRepo) pollActiveRepo();
     },
   });
-
-  // Claude Code runs the engine from ~/.claude/gitconnector-engine, not from this app.
-  // That copy used to be written exactly once - at Enable - so every update afterwards
-  // shipped fixes to a directory nothing read, and the hooks kept running whatever was
-  // current on the day the user first clicked the button.
-  try {
-    const r = require('./claude-setup').refreshEngine();
-    if (r && r.refreshed) console.log(`[claude] engine refreshed ${r.from} -> ${r.to}`);
-  } catch { /* never let this stop the app starting */ }
 
   // No renderer-provided window ID, method name or arbitrary Electron invocation.
   handleTrusted('app:windowState', () => ({ ok: true, data: windowControls.state(win) }));

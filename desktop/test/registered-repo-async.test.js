@@ -34,10 +34,10 @@ const tick = () => new Promise(resolve=>setImmediate(resolve));
  };
  const pending=security.registeredRepoAsync(manager,repo).then(value=>{settled=true;return value;});
  await tick();
- check(delayed&&!settled,'an earlier slow project yields while its filesystem lookup is pending');
+ check(!delayed&&settled,'an exact saved project does not inspect an earlier slow disk');
  let uiTick=false;await new Promise(resolve=>setImmediate(()=>{uiTick=true;resolve();}));
- check(uiTick&&!settled,'the main event loop remains available during the slow lookup');
- releaseAccess();
+ check(uiTick&&settled,'the main event loop and selected project remain available');
+ if (releaseAccess) releaseAccess();
  check(await pending===repo,'completion retains the correctly saved project');
  fs.promises.access=original.access;
 
@@ -52,7 +52,7 @@ const tick = () => new Promise(resolve=>setImmediate(resolve));
  removed.repos=[];releasePath();
  check(await removedRequest===null,'a repository removed during alias I/O cannot authorize the request');
  fs.promises.realpath=original.asyncRealpath;
- check(await security.registeredRepoAsync(manager,alias)===repo,'duplicate saved aliases still share the first canonical mutation gate');
+ check(await security.registeredRepoAsync(manager,alias)===alias,'exact saved aliases retain their saved spelling; IPC serializes physical roots separately');
  console.log('ALL PASS: registered repository async '+checks+' checks');
 })().catch(error=>{failed=true;console.error(String(error.message).split(cache).join('[cache]'));process.exitCode=1;}).finally(()=>{
  fs.existsSync=original.exists;fs.realpathSync=original.realpath;

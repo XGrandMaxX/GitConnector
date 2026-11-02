@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const allTests = [
+  'repository-switch', 'repository-ipc', 'repository-read-errors', 'repository-display', 'startup-engine',
   'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan', 'push-performance', 'workflow-performance',
   'registry-publication', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'registered-repo-async', 'lfs-progress', 'coordination-snapshot-cache', 'coordination-worker-deadline', 'coordination-early-publication',
   'live-preview', 'live-preview-ipc', 'locked-preview',

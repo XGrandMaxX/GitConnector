@@ -44,6 +44,11 @@ function registeredRepo(repoManager, value) {
   if (!value || typeof value !== 'string') return null;
   let wanted;
   try { wanted = pathKey(value); } catch { return null; }
+  const direct = repoEntries(repoManager).find(entry => {
+    try { return typeof entry?.path === 'string' && pathKey(entry.path) === wanted; }
+    catch { return false; }
+  });
+  if (direct) return path.resolve(direct.path);
   for (const entry of repoEntries(repoManager)) {
     if (!entry || typeof entry.path !== 'string') continue;
     try {
@@ -68,6 +73,11 @@ async function registeredRepoAsync(repoManager, value) {
     try { return typeof entry?.path === 'string' && pathKey(entry.path) === pathKey(candidate); }
     catch { return false; }
   });
+  const direct = entries.find(entry => {
+    try { return typeof entry.path === 'string' && pathKey(entry.path) === wanted; }
+    catch { return false; }
+  });
+  if (direct) return stillSaved(direct.path) ? path.resolve(direct.path) : null;
   for (const entry of entries) {
     if (typeof entry.path !== 'string') continue;
     try {

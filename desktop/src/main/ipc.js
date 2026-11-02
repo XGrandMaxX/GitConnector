@@ -143,7 +143,11 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, onAuthenticationVerified = () => {} }) {
+function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, onAuthenticationVerified = () => {} }) {
+  const gateRepo = Symbol('validated physical repository');
+  const ready = engineReady ? Promise.resolve(engineReady).finally(() => { inFlight--; }) : Promise.resolve();
+  if (engineReady) inFlight++;
+  ready.catch(() => {});
   accountAuthentication = accountAuth || null;
   require('./repo-clone').registerCloneIpc(ipcMain, { repoManager, isTrustedSender,
     chooseParent: pickCloneParent || (async () => null),
@@ -160,12 +164,18 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
       let observed = null;
       try {
         if (!isTrustedSender(evt)) throw new Error('IPC request rejected: untrusted renderer');
+        if (/^(?:agents|claude|hooks):/.test(channel)) await ready;
         if (/^(?:repo|git|hidden|hooks|lock|team|profile|account):/.test(channel) ||
             (payload && Object.prototype.hasOwnProperty.call(payload, 'repo'))) {
           const saved = await registeredRepoAsync(repoManager, payload && payload.repo);
-          if (!saved) throw new Error('IPC request rejected: repository is not saved in GitConnector');
+          if (!saved) throw Object.assign(new Error('IPC request rejected: repository is not saved in GitConnector'), { code: 'UNKNOWN_REPOSITORY' });
           // Aliases of a saved repository share its cache keys and mutation gate.
-          payload = { ...payload, repo: saved };
+          const physical = await require('fs').promises.realpath(saved).catch(() => saved);
+          if (await registeredRepoAsync(repoManager, saved) !== saved) throw Object.assign(
+            new Error('IPC request rejected: repository is not saved in GitConnector'), { code: 'UNKNOWN_REPOSITORY' });
+          // The fast saved-path lookup never walks unrelated projects. Resolve only
+          // this project for writer serialization, including duplicate junction tabs.
+          payload = { ...payload, repo: saved, [gateRepo]: physical };
         }
         validateGitPayload(channel, payload);
         observed = operationObserver.start(channel, payload, evt.sender);
@@ -179,6 +189,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
         return { ok: true, data, durationMs: Date.now() - started, ...(observed ? {steps:observed.steps} : {}) };
       } catch (err) {
         const failure = { ok: false, error: err && err.message ? err.message : String(err) };
+        if (err?.code === 'UNKNOWN_REPOSITORY') failure.errorCode = err.code;
         if (err && err.code === 'HIDDEN_METADATA_UNAVAILABLE') failure.errorCode = err.code;
         Object.assign(failure, localReadFailure(err) || {});
         failure.durationMs = Date.now() - started;
@@ -243,7 +254,7 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
       if (shutdownReservation) {
         return Promise.reject(new Error('the application is restarting for an update'));
       }
-      const repo = repoGateKey(payload && payload.repo);
+      const repo = repoGateKey(payload && (payload[gateRepo] || payload.repo));
       // Count accepted queued writes too: quit/update must not slip into the gap
       // between a completed writer and the next already-accepted operation.
       inFlight++;
@@ -313,7 +324,8 @@ function registerIpc(ipcMain, { repoManager, isTrustedSender = () => false, gitl
   });
 
   // ---- repositories ------------------------------------------------------
-  handle('repos:list', () => repoManager.list());
+  handle('repos:list', () => repoManager.listSaved ? repoManager.listSaved() : repoManager.list());
+  handle('repo:describe', ({ repo }) => repoManager.describe(repo));
   handle('repos:readFork', () => repoManager.readForkRepos());
   handle('repos:importFork', () => repoManager.importFromFork());
   handle('repos:add', ({ path, name }) => repoManager.add(path, name));

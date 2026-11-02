@@ -846,6 +846,7 @@ async function main() {
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
     'live-preview', 'live-preview-ipc', 'locked-preview',
     'registry-publication', 'registry-batch', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'coordination-snapshot-cache', 'coordination-git-runtime', 'git-launch-diagnostic',
+    'repository-switch', 'repository-ipc', 'repository-read-errors', 'repository-display', 'startup-engine',
     'coordination-worker-deadline', 'coordination-early-publication', 'registered-repo-async',
     'lfs-progress', 'atomic-file-replace',
     'git-bulk-stage', 'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan',

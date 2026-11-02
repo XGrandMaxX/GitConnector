@@ -128,6 +128,7 @@ window.addEventListener('pagehide', () => {
 });
 
 // ---- IPC helpers ---------------------------------------------------------
+const readDiagnostics = new Map();
 async function invoke(channel, payload) {
   const tracked = window.changeTools.action(channel);
   const name = channel === 'git:inspectLargePush' ? t('operation.inspectLfs') : channel === 'git:prepareLargePush' ? t('operation.prepareLfs') :
@@ -189,6 +190,12 @@ async function invoke(channel, payload) {
     } else if (!localReadTimeout) logEvent(failed ? 'err' : 'info', fullLine);
   }
   if (!r || !r.ok) {
+    const disposableRead = /^(?:repo:(?:overview|localOverview|describe)|git:(?:branches|tags|stashList)|hidden:list)$/.test(channel);
+    if (disposableRead && (payload?.repo ? payload.repo !== state.repo : !state.repo)) {
+      throw Object.assign(new Error('Obsolete repository read cancelled'), {
+        code: 'GIT_MODEL_READ_TRANSIENT', transient: true, aborted: true,
+      });
+    }
     if (r?.stopped) {
       toast(t('operation.stopped', {command:name}), 'warn');
       const error = new Error(t('operation.stopped', {command:name}));
@@ -208,10 +215,17 @@ async function invoke(channel, payload) {
         toast(message, 'warn', { logMessage: message + diagnostic }, { messageKey: 'coord.localReadTimeout' });
       } else if (modelFailure) {
         const detail = String(r.error || r.stderr || message);
-        const entry = termWrite(detail, 'err');
-        toast(message, 'err', {messageKey:'git.modelReadFailed', logMessage:detail,
-          actions:[{label:t('operation.openConsole'), labelKey:'operation.openConsole',
-            run:() => {openOperationDiagnostic(entry,detail); return KEEP_TOAST_OPEN;}}]}, {critical:true});
+        const key = channel + '\0' + String(payload?.repo || '');
+        const previous = readDiagnostics.get(key);
+        const repeated = previous?.detail === detail && Date.now() - previous.at < 30000;
+        if (!repeated) {
+          readDiagnostics.delete(key); readDiagnostics.set(key, { detail, at: Date.now() });
+          while (readDiagnostics.size > 64) readDiagnostics.delete(readDiagnostics.keys().next().value);
+          const entry = termWrite(detail, 'err');
+          toast(message, 'err', {messageKey:'git.modelReadFailed', logMessage:detail,
+            actions:[{label:t('operation.openConsole'), labelKey:'operation.openConsole',
+              run:() => {openOperationDiagnostic(entry,detail); return KEEP_TOAST_OPEN;}}]}, {critical:true});
+        }
       } else toast(message, 'err', null, {critical:true});
     }
     const err = new Error(message);
@@ -221,6 +235,7 @@ async function invoke(channel, payload) {
     err.timedOut = !!(r && r.timedOut);
     throw err;
   }
+  readDiagnostics.delete(channel + '\0' + String(payload?.repo || ''));
   return r.data;
 }
 const INDEX_LOCK_ERROR_RE = /index\.lock[^\r\n]*\bFile exists\b/i;
@@ -1435,9 +1450,9 @@ function renderTabs() {
   ul.innerHTML = '';
   for (const r of state.repos) {
     const li = document.createElement('li');
-    li.className = (r.path === state.repo && state.view !== 'radar' ? 'active' : '') + (r.exists ? '' : ' missing');
+    li.className = (r.path === state.repo && state.view !== 'radar' ? 'active' : '') + (r.exists === false ? ' missing' : '');
     li.title =
-      r.path + (r.exists ? '' : '  (missing)') + (r.host ? `\norigin: ${r.host}` : '\nno remote') + '\n(drag to reorder)';
+      r.path + (r.exists === false ? '  (missing)' : '') + (r.host ? `\norigin: ${r.host}` : '') + '\n(drag to reorder)';
     li.innerHTML = `${hostIcon(r.host)}<span class="rn">${esc(r.name)}</span><span class="x" title="Remove">✕</span>`;
     li.querySelector('.rn').onclick = () => selectRepo(r);
     li.querySelector('.x').onclick = (e) => {
@@ -1502,6 +1517,8 @@ async function reorderTabs(from, to) {
   await loadRepos();
 }
 function resetToEmpty() {
+  switchSeq++;
+  overviewFreshness++;
   closeLockedFile();
   for (const container of progressiveDiffRenders.keys()) cancelProgressiveDiff(container);
   cancelSymbolNavigation();
@@ -1597,13 +1614,14 @@ function repositoryAccessDenied(overview = state.overview) {
 }
 
 async function selectRepo(r) {
-  if (!(await mayLeaveFileEditor('', r.path))) return;
+  const seq = ++switchSeq;
+  if (!(await mayLeaveFileEditor('', r.path)) || seq !== switchSeq) return;
   closeLockedFile();
   cancelSymbolNavigation();
   // Last click wins. Clicking a second tab while the first is still loading used to
   // interleave two loads, and the slower one would overwrite the newer one's data -
   // which looked like "the tab did not respond".
-  const seq = ++switchSeq;
+  overviewFreshness++;
   clearFilePreview();
   state.repo = r.path;
   repositoryAuthentication.reconcile();
@@ -1635,6 +1653,12 @@ async function selectRepo(r) {
   $('empty').classList.add('hidden');
   $('repo-title').textContent = r.name;
   renderTabs(); // paint the active tab immediately, before any git work
+  invoke('repo:describe', { repo: r.path }).then(display => {
+    if (seq !== switchSeq) return;
+    const entry = state.repos.find(item => item.path === r.path);
+    if (entry) Object.assign(entry, display);
+    renderTabs();
+  }).catch(() => {});
 
   // If this repo has been open before, show its last known state at once - no spinner,
   // no wait. The refresh below then quietly brings it up to date.
@@ -1658,7 +1682,8 @@ async function selectRepo(r) {
     // (~560 ms on a busy repo), and nothing in the file list depends on it. So the list
     // paints as soon as it is ready and the sidebar fills in behind it.
     const refsBeforeRefresh = lastRefsSig;
-    await refreshActive();
+    await refreshActive({ waitForResult: true });
+    if (seq !== switchSeq) return;
     // A changed signature already scheduled the sidebar inside refreshActive. When the
     // cached signature is still current, refresh extras once here; never launch both copies.
     if (lastRefsSig === refsBeforeRefresh) renderSidebarBranches().catch(() => {});
@@ -1682,15 +1707,14 @@ async function selectRepo(r) {
  * poller still refreshes with claim enabled, so a new file is locked within one poll.
  */
 /**
- * One refresh at a time.
+ * One refresh per repository at a time; another tab never waits for this tab.
  *
  * The poll fires every 8 s whatever else is happening, and on a large repository a refresh
  * can outlast that. Two of them interleaving is how the older answer ends up painted over
  * the newer one - and how the work doubles just when the machine is already behind.
  */
 let refreshBusy = false;
-let refreshQueued = null;
-let refreshQueuedWaiters = [];
+const refreshJobs = new Map();
 let refreshPaintRepo = null;
 let lastChangesPaint = '';
 let lastCoordPaint = '';
@@ -1745,6 +1769,8 @@ function mergeRefreshRequests(a, b) {
 }
 
 async function refreshActive(opts = {}) {
+  const repo = state.repo;
+  if (!repo) return;
   const request = {
     localOnly: !!opts.localOnly || !!opts.statusOnly,
     statusOnly: !!opts.statusOnly,
@@ -1759,27 +1785,29 @@ async function refreshActive(opts = {}) {
   //
   // Now a request that arrives during a refresh is remembered and runs once at the end, so
   // the screen always converges on the latest state without the work piling up.
-  if (refreshBusy) {
-    refreshQueued = mergeRefreshRequests(refreshQueued, request);
+  const existing = refreshJobs.get(repo);
+  if (existing) {
+    existing.queued = mergeRefreshRequests(existing.queued, request);
     if (!opts.waitForResult) return undefined;
     // Stage/Unstage needs the status produced by the follow-up refresh before it can say
     // how many paths really moved. Join that one coalesced pass instead of starting a
     // competing `git status` or trusting stale rows.
-    return new Promise((resolve, reject) => refreshQueuedWaiters.push({ resolve, reject }));
+    return new Promise((resolve, reject) => existing.waiters.push({ resolve, reject }));
   }
+  const job = { queued: null, waiters: [] };
+  refreshJobs.set(repo, job);
   refreshBusy = true;
   try {
     return await refreshActiveInner(request);
   } finally {
-    refreshBusy = false;
-    if (refreshQueued) {
-      const queued = refreshQueued;
-      refreshQueued = null;
-      const waiters = refreshQueuedWaiters;
-      refreshQueuedWaiters = [];
+    refreshJobs.delete(repo);
+    refreshBusy = refreshJobs.has(state.repo);
+    if (job.queued) {
+      const queued = job.queued;
+      const waiters = job.waiters;
       // Ordinary poll/watch callers remain fire-and-forget. Truth-sensitive mutations may
       // attach waiters, all of which observe this same newest snapshot.
-      refreshActive(queued).then(
+      (repo === state.repo ? refreshActive(queued) : Promise.resolve()).then(
         (value) => { for (const waiter of waiters) waiter.resolve(value); },
         (err) => { for (const waiter of waiters) waiter.reject(err); },
       );
@@ -2089,6 +2117,7 @@ function toggleTerminal(show) {
 // ---- Sidebar branches ----------------------------------------------------
 async function renderSidebarBranches() {
   const forRepo = state.repo;
+  if (!forRepo) return;
   const freshness = overviewFreshness;
   const b = await invoke('git:branches', { repo: forRepo });
   if (forRepo !== state.repo || freshness !== overviewFreshness) return;
@@ -2165,6 +2194,7 @@ function renderSidebarBranchesFrom(b) {
 /** Tags and stashes - their own git reads, so kept off the synchronous branch draw. */
 async function renderSidebarExtras() {
   const forRepo = state.repo;
+  if (!forRepo) return;
   const [tags, stashes, hiddenList] = await Promise.all([
     invoke('git:tags', { repo: forRepo }),
     invoke('git:stashList', { repo: forRepo }),
