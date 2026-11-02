@@ -1,6 +1,10 @@
 'use strict';
 const fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const desktop=path.resolve(__dirname,'..'),resources=path.join(path.resolve(process.argv[2]||''),'resources');
+// Nineteen sequential native suites can exceed fifteen minutes on a busy Windows
+// machine. This aggregate watchdog is separate from each hook/Git/worker deadline;
+// keep every assertion and the production operation deadlines unchanged.
+const CORE_QUALIFICATION_TIMEOUT_MS=30*60*1000;
 async function main(){try{
  if(!process.argv[2]||!fs.statSync(path.join(resources,'app.asar')).isFile())throw Error('Packaged app required');
  const installed=path.join(resources,'scripts'),stage=path.join(desktop,'build/stage/scripts');
@@ -11,8 +15,9 @@ async function main(){try{
  const env={...process.env,GC_TEST_COORDINATION_ENGINE:installed};
  for(const key of Object.keys(env))if(/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key))delete env[key];
  require('../src/main/git-runtime').activateBundledGit({packaged:true,resourcesPath:resources,env});
- const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','hook-preflight-recovery','hook-publication-recovery','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e','registry-publication','registry-batch','registry-integrity','registry-recovery-safety','registry-write-failure','registry-blob-cache','registry-append-protocol','coordination-snapshot-cache','coordination-early-publication'],{cwd:desktop,env,windowsHide:true,timeout:900000,encoding:'utf8',maxBuffer:32000});
+ const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','hook-preflight-recovery','hook-publication-recovery','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e','registry-publication','registry-batch','registry-integrity','registry-recovery-safety','registry-write-failure','registry-blob-cache','registry-append-protocol','coordination-snapshot-cache','coordination-early-publication'],{cwd:desktop,env,windowsHide:true,timeout:CORE_QUALIFICATION_TIMEOUT_MS,encoding:'utf8',maxBuffer:32000});
  console.log((result.stdout||'').slice(-16000));
+ if(result.error)console.error('Packaged coordination runner: '+String(result.error.code||'PROCESS_ERROR').replace(/[^A-Z_]/g,''));
  if(result.status!==0||!/19\/19 passed/.test(result.stdout)||!/registry recovery safety 52 checks/.test(result.stdout)||!/registry write failure 64 checks/.test(result.stdout)||!/registry blob cache 12 checks/.test(result.stdout)||!/registry append protocol 16 checks/.test(result.stdout)||!/registry integrity 25 checks/.test(result.stdout)||!/coordination snapshot cache 17 checks/.test(result.stdout)||!/early coordination publication 15 checks/.test(result.stdout)||!/PASS registry-batch/.test(result.stdout)||!/REGISTRY PUBLICATION: 31 checks passed/.test(result.stdout)||!/hook publication recovery \d+ checks/.test(result.stdout)||!/coordination end-to-end 47 checks/.test(result.stdout)||!/hook preflight recovery 30 checks/.test(result.stdout)||!/coordination delivery \d+ checks/.test(result.stdout)||!/participant identity peers \d+ checks/.test(result.stdout)){
   const {safeLocation}=require('../../tools/repository-privacy.cjs');
   console.error((result.stderr||'No child diagnostic').slice(-8000).split(/\r?\n/).slice(-24).map(safeLocation).join('\n'));
