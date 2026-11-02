@@ -13,7 +13,11 @@ const local = mode.createMode(path.join(home, '.gitconnector-desktop'));
 let passed = 0;
 function check(condition, message) { assert(condition, message); passed++; }
 function run(args, input, overrides = {}) {
-  return cp.spawnSync('git', args, { cwd: repo, input, encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 65536,
+  // Commits execute the real content-integrity and coordination subprocesses.
+  // A 5s fixture watchdog killed healthy Windows hooks before their verdict.
+  // Keep the short setup-command watchdog and every protection assertion.
+  const timeout = args[0] === 'commit' ? 30000 : 5000;
+  return cp.spawnSync('git', args, { cwd: repo, input, encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 65536,
     env: { ...process.env, USERPROFILE: home, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, 'empty'), ...overrides } });
 }
 function git(args, input, overrides) {

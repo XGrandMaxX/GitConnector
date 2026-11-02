@@ -148,7 +148,9 @@ process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
     let headlessVerified = false;
     const manager = createAuthentication({ runGit: runner, config: async () => ({ remote: 'origin' }), isOffline: () => false,
       sync: async () => {
-        const r = await runner(temporary, ['credential','fill'], { readOnly: true, interactive: false, timeoutMs: 5000, maxBuffer: 8192, input: 'url='+url+'\n\n' });
+        // The synthetic refresh deliberately waits 4.5s. Include native Windows
+        // process startup instead of racing a 5s fixture cap against that delay.
+        const r = await runner(temporary, ['credential','fill'], { readOnly: true, interactive: false, timeoutMs: 10000, maxBuffer: 8192, input: 'url='+url+'\n\n' });
         headlessVerified = r.ok && r.stdout.includes('password='+secret);
         return { synchronized: headlessVerified };
       } });
