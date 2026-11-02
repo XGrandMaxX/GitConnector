@@ -120,9 +120,13 @@ const originals = {
     check('queued operation stops promptly and retains its structured result',queuedStop.data.ok &&
       !stopped.ok && stopped.stopped && stopped.errorCode==='OPERATION_STOPPED');
     const currentStop=await handlers.get('git:stopOperation')(ownerEvent,{repo:'D:/repo',operationId:501});
-    check('safe stop leaves the running mutation/updater gate held',currentStop.data.mode==='safe-boundary' && mutationsInFlight()===1);
+    // A stopped request may already own a queued reservation. It is retired after
+    // its predecessor settles; either count must still prevent updater shutdown.
+    check('safe stop leaves the running mutation/updater gate held',currentStop.data.mode==='safe-boundary' &&
+      mutationsInFlight()>=1 && !reserveMutationShutdown());
     releaseCommit();const completed=await runningCommit;await tick();
-    check('already-running commit reports success; stopped queued commit never runs',completed.ok && completed.data.ok && commitCalls===1);
+    check('already-running commit reports success; stopped queued commit never runs',completed.ok && completed.data.ok &&
+      commitCalls===1 && mutationsInFlight()===0);
     gitSvc.commit=originals.commit;
 
     // First-use setup belongs on the network lane, never as a hidden fetch in the read
