@@ -1,21 +1,32 @@
 # Releasing GitConnector Desktop
 
-Auto-update works like this: `ship.bat` builds an installer and uploads it plus a
-`latest.yml` manifest to a private GitLab package registry. Installed apps read that
-manifest, download the new installer, and install it on restart.
+This guide is for the publisher. Users download the Windows installer from the
+[latest release](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe).
+They do not create tokens or configure a package registry.
 
-You still build an artifact for every release — that never goes away. What goes away is
-zipping it, sending it to people, and them not knowing a new version exists.
+`ship.bat` builds and tests an installer, publishes it to the public GitLab package
+registry, and updates the channel manifest last. Public builds contain no registry
+credential. Installed apps verify the download and install it on restart.
 
 ---
 
-## One-time setup (~30 minutes, do this first)
+## Publisher setup
 
-### 1. Create the dist project
+### 1. Use the pinned public channel
 
-A **separate private project**, e.g. `gitconnector-dist`. It holds release artifacts
-only, never source. This separation is the point: the token that ships inside the app
-can read this project, and that must not be the project with your source code in it.
+The official release coordinator and updater are pinned to the public GitConnector
+project and its generic package:
+
+```
+https://gitlab.com/api/v4/projects/84578514/packages/generic/gitconnector/latest/
+```
+
+Anonymous access must work for the probe, manifests, installer and blockmap. A login
+page or denied read aborts publication. The first release may have no channel manifest
+yet, but its upload probe must still be anonymously readable.
+
+Fork publishers must deliberately review the source/feed pins and provenance checks
+before configuring their own channel. Changing a URL alone is insufficient.
 
 ### 2. Duplicate uploads — usually nothing to do
 
@@ -37,39 +48,31 @@ to get wrong:
   counted as duplicated assets" — so the versioned installers and blockmaps are never
   touched by it.
 
-### 3. Create two tokens
+### 3. Keep the publisher credential outside the build
 
-Two, never one:
+Provide `GITLAB_DIST_TOKEN` through the publisher's local environment or secret store,
+with only the project access required for registry publication and release management.
+Source Git authentication must also permit the canonical branch and annotated tags.
+Never paste credentials into files, command arguments, CI output or screenshots.
 
-| Token | Where | Scope | Why |
-|---|---|---|---|
-| Project Access Token | dist project | `api` | Uploads releases. Lives only in your environment. |
-| Deploy Token | dist project | `read_package_registry` **only** | Baked into the app so it can download updates. |
+The coordinator removes publisher and legacy read credentials from dependency-install,
+build and test child environments. The staged public updater configuration contains
+only `publicUpdates: true`; its requests use no authorization header.
 
-The deploy token ships inside the binary and **can be extracted** — treat it as public
-the day you ship it. That is acceptable because `read_package_registry` cannot clone
-source. Do not widen it to `read_api` to fix some future inconvenience; that would hand
-away the thing you are selling.
+`GITLAB_DIST_READ_TOKEN` is not needed to publish a public build.
 
-### 4. Fill in the feed URL
+### 4. Migrate older private-channel installations separately
 
-Get the dist project's numeric ID (project page → ⋮ → Copy project ID) and put it in
-`desktop/package.json` → `build.publish.url`:
+Older installers used a read-only deploy token for a separate private distribution
+project. Do not upload those token-bearing binaries to the public channel.
+After verifying a new credential-free public installer, mirror those exact bytes and
+matching integrity/provenance metadata to the legacy channel. Preserve its rollback
+inventory, verify readback using an existing client's read-only access, and publish
+the legacy channel feed last. The new installation then reads public updates.
 
-```
-https://gitlab.com/api/v4/projects/12345678/packages/generic/gitconnector/latest/
-```
-
-`ship.bat` refuses to run while it still says `PROJECT_ID`.
-
-### 5. Set the environment variables
-
-```
-setx GITLAB_DIST_TOKEN       glpat-xxxxxxxxxxxx
-setx GITLAB_DIST_READ_TOKEN  gldt-xxxxxxxxxxxx
-```
-
-Open a new terminal afterwards (`setx` affects new sessions only).
+Keep legacy read access limited to `read_package_registry`; never widen it to source
+or API access. Retiring that access requires a deliberate migration decision so
+existing installations can still receive the transition build.
 
 ---
 
@@ -81,8 +84,8 @@ ship.bat 0.12.0
 
 What it does, aborting on any failure:
 
-1. Preflight — clean tree on the freshly fetched canonical `origin/master`, pinned dist
-   feed, write token, **gldt- read-only deploy token**, and a matching release-notes section.
+1. Preflight — clean tree on the freshly fetched canonical `origin/master`, pinned public
+   feed, publisher credential, anonymous reads, and a matching release-notes section.
    `npm ci` runs with both release credentials removed from the child environment.
 2. Writes the version into every manifest at once.
 3. Regenerates third-party notices, commits the exact source snapshot, and records its SHA
@@ -100,13 +103,13 @@ What it does, aborting on any failure:
    still match the frozen SHA and pushes that exact `master` commit without force.
 10. Reads the previous `versions.json` and a complete registry listing. Any incomplete read
     aborts rather than replacing rollback history with a partial list. Before migrating
-    legacy entries without integrity metadata, archives the original inventory as
-    `versions-before-<version>.json` and verifies its bytes through the client token.
+    legacy entries without integrity metadata, archives and verifies the original
+    inventory as `versions-before-<version>.json`.
 11. Uploads the `.exe` and optional `.blockmap`, then downloads the installer through the
-    app's read token and compares its full byte count and SHA-512.
+    anonymous client path and compares its full byte count and SHA-512.
 12. Creates and pushes the immutable **annotated** source tag only after artifact readback.
 13. Re-downloads and SHA-512 checks every retained rollback artifact, publishes
-    `versions.json`, then reads the complete ordered list back through the client token.
+    `versions.json`, then reads the complete ordered list back anonymously.
 14. Freezes the channel manifest in memory, uploads `beta.yml` and then `latest.yml`
     **last**, then reads each back byte-for-byte.
 15. Trims only the pinned generic package. Every installer in the verified final manifest
