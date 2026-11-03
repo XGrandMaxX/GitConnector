@@ -1012,10 +1012,13 @@ function main() {
   git(tmp, ['init', '-q', errRepo]);
   git(errRepo, ['config', 'user.email', 'err@t']);
   git(errRepo, ['config', 'user.name', 'err']);
-  write(path.join(errRepo, '.gitattributes'), '*.cs diff=alwaysfail\n');
+  write(path.join(errRepo, '.gitattributes'), '*.cs filter=alwaysfail\n');
   write(path.join(errRepo, 'Error.cs'), 'class Error {}\n');
   git(errRepo, ['add', '-A']); git(errRepo, ['commit', '-qm', 'seed']);
-  git(errRepo, ['config', 'diff.alwaysfail.command', 'false']);
+  // A required clean-filter failure affects both single-file and internal batched
+  // diffs. Batch checks deliberately disable optional external diff drivers.
+  git(errRepo, ['config', 'filter.alwaysfail.clean', 'false']);
+  git(errRepo, ['config', 'filter.alwaysfail.required', 'true']);
   write(path.join(errRepo, 'Error.cs'), 'class Error { int changed; }\n');
   const errCfg = { ...require('./config').defaults(errRepo), owner: 'err#1', remote: 'origin', integrationBranch: 'main', autoPromote: false };
   const failedHunks = locks.fileHunks(errRepo, errCfg, 'Error.cs');
