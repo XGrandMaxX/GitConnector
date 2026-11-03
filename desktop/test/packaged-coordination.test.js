@@ -13,7 +13,7 @@ async function main(){try{
  const files=fs.readdirSync(stage).filter(name=>name.endsWith('.js'));
  for(const name of files)if(sha(path.join(stage,name))!==sha(path.join(installed,name)))throw Error('Packaged coordination script differs from verified staging');
  if(sha(path.join(stage,'hooks/pre-commit'))!==sha(path.join(installed,'hooks/pre-commit')))throw Error('Packaged native commit guard differs from staging');
- const env={...process.env,GC_TEST_COORDINATION_ENGINE:installed};
+ const env={...process.env,GC_TEST_COORDINATION_ENGINE:installed,GC_TEST_FAIL_FAST:'1'};
  for(const key of Object.keys(env))if(/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key))delete env[key];
  require('../src/main/git-runtime').activateBundledGit({packaged:true,resourcesPath:resources,env});
  const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','desktop-coordination','hook-preflight-recovery','hook-publication-recovery','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e','registry-publication','registry-batch','registry-integrity','registry-recovery-safety','registry-write-failure','registry-blob-cache','registry-append-protocol','coordination-snapshot-cache','coordination-early-publication'],{cwd:desktop,env,windowsHide:true,timeout:CORE_QUALIFICATION_TIMEOUT_MS,encoding:'utf8',maxBuffer:32000});

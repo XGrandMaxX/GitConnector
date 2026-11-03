@@ -86,7 +86,13 @@ async function run(name) {
   let passed = 0;
   const failed = [];
   for (const name of tests) {
-    if (await run(name)) passed++; else failed.push(name);
+    if (await run(name)) passed++;
+    else {
+      failed.push(name);
+      // Release batches still require their full original pass count. Surface a
+      // failed prerequisite promptly instead of delaying its diagnostic output.
+      if (env.GC_TEST_FAIL_FAST === '1') break;
+    }
   }
   console.log(`DESKTOP SUITE: ${passed}/${tests.length} passed${failed.length ? '; failed: ' + failed.join(', ') : ''}`);
   if (failed.length) process.exitCode = 1;

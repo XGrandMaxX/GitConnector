@@ -146,8 +146,13 @@ try {
   store.push = originalPush;
   const incumbent = JSON.stringify({ ...JSON.parse(content), owner: 'DemoPeer#2' });
   reader.write([{ path: rel, content: incumbent }], 'Demo competing claim');
-  check(reader.push(6000).ok && JSON.parse(git(remote, ['show', 'refs/heads/claude-connector:' + rel])).owner === 'DemoPeer#2',
-    'server confirms the peer competing claim before lease recovery');
+  // Seed an acknowledged competitor before testing recovery. This is native
+  // integration setup, not the bounded hook publication exercised above.
+  const competing = reader.push(INTEGRATION_TIMEOUT_MS);
+  const peerOnServer = JSON.parse(git(remote, ['show', 'refs/heads/claude-connector:' + rel])).owner === 'DemoPeer#2';
+  const competingReason = String(competing.reason || (competing.ok ? 'accepted' : 'unconfirmed')).replace(/[^a-z-]/g, '');
+  check(competing.ok && peerOnServer,
+    'server confirms the peer competing claim before lease recovery (result=' + competingReason + ', serverPeer=' + peerOnServer + ')');
   store.write([{ path: rel, content: JSON.stringify({ ...JSON.parse(content), updatedAt: new Date().toISOString() }) }], 'Demo pending claim');
   const lost = publishClaims({ cfg, store }, [rel], { deadline: performance.now() + INTEGRATION_TIMEOUT_MS });
   check(!lost.ok && lost.reason === 'claim-conflict', 'lease recovery reports a real competing owner instead of claiming successful protection');
