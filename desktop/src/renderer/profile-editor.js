@@ -183,6 +183,11 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
     }
     motion();
   }
+  function accountId(owner, self) {
+    current();
+    if (self) return account()?.user?.id || null;
+    return teamProfiles.find(profile => profile.installationId && profile.installationId === P.actor(owner))?.user?.id || null;
+  }
   async function refreshTeam() {
     const s = current(), now = Date.now();
     if (!s.repo || s.offline || now - teamAt < 60000) return;
@@ -252,6 +257,6 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
       el.outerHTML = `<span class="avatar" data-av="${esc(el.dataset.av)}">${esc([...original][0])}</span>`;
     }
   }
-  return { bind, open, save, load, nameHTML, decorate, modeChanged, preview, refreshTeam, repaint: paint,
+  return { bind, open, save, load, nameHTML, decorate, accountId, modeChanged, preview, refreshTeam, repaint: paint,
     avatar: (author, email) => { current(); const p = authors.get(String(email || '').trim().toLowerCase()); return p ? avatarHTML(p.name, p.style, String(email).trim().toLowerCase()) : ''; } };
 };

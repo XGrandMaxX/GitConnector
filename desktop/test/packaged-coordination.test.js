@@ -1,10 +1,11 @@
 'use strict';
 const fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const desktop=path.resolve(__dirname,'..'),resources=path.join(path.resolve(process.argv[2]||''),'resources');
-// Nineteen sequential native suites can exceed fifteen minutes on a busy Windows
+// Sequential native suites can exceed fifteen minutes on a busy Windows
 // machine. This aggregate watchdog is separate from each hook/Git/worker deadline;
 // keep every assertion and the production operation deadlines unchanged.
 const CORE_QUALIFICATION_TIMEOUT_MS=30*60*1000;
+const SAFETY_QUALIFICATION_TIMEOUT_MS=30*60*1000;
 async function main(){try{
  if(!process.argv[2]||!fs.statSync(path.join(resources,'app.asar')).isFile())throw Error('Packaged app required');
  const installed=path.join(resources,'scripts'),stage=path.join(desktop,'build/stage/scripts');
@@ -15,10 +16,10 @@ async function main(){try{
  const env={...process.env,GC_TEST_COORDINATION_ENGINE:installed};
  for(const key of Object.keys(env))if(/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key))delete env[key];
  require('../src/main/git-runtime').activateBundledGit({packaged:true,resourcesPath:resources,env});
- const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','hook-preflight-recovery','hook-publication-recovery','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e','registry-publication','registry-batch','registry-integrity','registry-recovery-safety','registry-write-failure','registry-blob-cache','registry-append-protocol','coordination-snapshot-cache','coordination-early-publication'],{cwd:desktop,env,windowsHide:true,timeout:CORE_QUALIFICATION_TIMEOUT_MS,encoding:'utf8',maxBuffer:32000});
+ const result=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'automatic-coordination','desktop-coordination','hook-preflight-recovery','hook-publication-recovery','coordination-e2e','coordination-delivery','coordination-hook-safety','coordination-publish-state','coordination-sync-status','participant-identity','participant-identity-e2e','registry-publication','registry-batch','registry-integrity','registry-recovery-safety','registry-write-failure','registry-blob-cache','registry-append-protocol','coordination-snapshot-cache','coordination-early-publication'],{cwd:desktop,env,windowsHide:true,timeout:CORE_QUALIFICATION_TIMEOUT_MS,encoding:'utf8',maxBuffer:32000});
  console.log((result.stdout||'').slice(-16000));
  if(result.error)console.error('Packaged coordination runner: '+String(result.error.code||'PROCESS_ERROR').replace(/[^A-Z_]/g,''));
- if(result.status!==0||!/19\/19 passed/.test(result.stdout)||!/registry recovery safety 52 checks/.test(result.stdout)||!/registry write failure 64 checks/.test(result.stdout)||!/registry blob cache 12 checks/.test(result.stdout)||!/registry append protocol 16 checks/.test(result.stdout)||!/registry integrity 25 checks/.test(result.stdout)||!/coordination snapshot cache 17 checks/.test(result.stdout)||!/early coordination publication 15 checks/.test(result.stdout)||!/PASS registry-batch/.test(result.stdout)||!/REGISTRY PUBLICATION: 31 checks passed/.test(result.stdout)||!/hook publication recovery \d+ checks/.test(result.stdout)||!/coordination end-to-end 47 checks/.test(result.stdout)||!/hook preflight recovery 38 checks/.test(result.stdout)||!/coordination delivery \d+ checks/.test(result.stdout)||!/participant identity peers \d+ checks/.test(result.stdout)){
+ if(result.status!==0||!/20\/20 passed/.test(result.stdout)||!/desktop coordination bridge 34 checks/.test(result.stdout)||!/registry recovery safety 52 checks/.test(result.stdout)||!/registry write failure 64 checks/.test(result.stdout)||!/registry blob cache 12 checks/.test(result.stdout)||!/registry append protocol 16 checks/.test(result.stdout)||!/registry integrity 25 checks/.test(result.stdout)||!/coordination snapshot cache 17 checks/.test(result.stdout)||!/early coordination publication 15 checks/.test(result.stdout)||!/PASS registry-batch/.test(result.stdout)||!/REGISTRY PUBLICATION: 31 checks passed/.test(result.stdout)||!/hook publication recovery \d+ checks/.test(result.stdout)||!/coordination end-to-end 47 checks/.test(result.stdout)||!/hook preflight recovery 38 checks/.test(result.stdout)||!/coordination delivery \d+ checks/.test(result.stdout)||!/participant identity peers \d+ checks/.test(result.stdout)){
   const {safeLocation}=require('../../tools/repository-privacy.cjs');
   console.error((result.stderr||'No child diagnostic').slice(-8000).split(/\r?\n/).slice(-24).map(safeLocation).join('\n'));
   throw Error('Packaged coordination test failed');
@@ -29,7 +30,7 @@ async function main(){try{
  const scratch=path.resolve(desktop,'../.cache');fs.mkdirSync(scratch,{recursive:true});
  const extracted=fs.mkdtempSync(path.join(scratch,'membership-asar-'));
  try{
-  for(const file of ['gitlab-members.js','safe-quit.js','discard-undo.js','ipc-security.js','conflict-markers.js','hidden.js','atomic-file-replace.js','git-auth.js']){
+  for(const file of ['gitlab-members.js','safe-quit.js','discard-undo.js','ipc-security.js','conflict-markers.js','hidden.js','atomic-file-replace.js','git-auth.js','automatic-coordination.js','background-coordination.js','coordination-authentication.js','lock-core.js','lock-worker.js','lock-service.js']){
    const bytes=await asar.extractFile(path.join(resources,'app.asar'),path.join('src','main',file));
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src/main',file)))throw Error('Packaged membership/safety module differs from staging');
    fs.writeFileSync(path.join(extracted,file),bytes);
@@ -39,14 +40,15 @@ async function main(){try{
    if(crypto.createHash('sha256').update(bytes).digest('hex')!==sha(path.join(desktop,'build/stage/src',relative)))throw Error('Packaged profile module differs from staging');
    const target=path.join(extracted,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes);
   }
-  fs.writeFileSync(path.join(extracted,'engine.js'),'module.exports={auth:require('+JSON.stringify(path.join(installed,'auth-status.js'))+')};\n');
-  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted,GC_TEST_PROFILE_ROOT:extracted,GC_TEST_ACCOUNT_ROOT:path.join(extracted,'main'),GC_TEST_GIT_AUTH_MODULE:path.join(extracted,'git-auth.js')};
-  // Fourteen sequential suites include native crash/Undo failpoints and >100 MiB
+  const engineModules={connector:'connector',config:'config',gitstore:'gitstore',locks:'locks',queue:'queue',presence:'presence',deferred:'deferred',util:'util',auth:'auth-status',delivery:'delivery',transfer:'transfer',coordinationMode:'coordination-mode'};
+  fs.writeFileSync(path.join(extracted,'engine.js'),'module.exports={base:'+JSON.stringify(installed)+','+Object.entries(engineModules).map(([name,file])=>name+':require('+JSON.stringify(path.join(installed,file+'.js'))+')').join(',')+'};\n');
+  const safetyEnv={...env,GC_TEST_MEMBERS_MODULE:path.join(extracted,'gitlab-members.js'),GC_TEST_SAFETY_MAIN_DIR:extracted,GC_TEST_PROFILE_ROOT:extracted,GC_TEST_ACCOUNT_ROOT:path.join(extracted,'main'),GC_TEST_GIT_AUTH_MODULE:path.join(extracted,'git-auth.js'),GC_TEST_COORDINATION_MAIN_DIR:extracted};
+  // Sequential suites include native crash/Undo failpoints and >100 MiB
   // recovery. Allow a loaded Windows host to finish them; individual Git/process
   // deadlines and every assertion stay unchanged.
-  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization','account-auth','git-auth','conflict-markers','hidden-policy','discard-undo','offline-hook','atomic-file-replace','discard-concurrency','registered-repo-async'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:900000,encoding:'utf8',maxBuffer:32000});
+  const proof=cp.spawnSync(process.execPath,[path.join(__dirname,'run-suite.js'),'gitlab-members','safe-quit','participant-removal','crash-file-safety','profile-customization','account-auth','git-auth','conflict-markers','hidden-policy','discard-undo','offline-hook','atomic-file-replace','discard-concurrency','registered-repo-async','scoped-git-auth','background-coordination','background-coordination-e2e','coordination-authentication'],{cwd:desktop,env:safetyEnv,windowsHide:true,timeout:SAFETY_QUALIFICATION_TIMEOUT_MS,encoding:'utf8',maxBuffer:32000});
   console.log((proof.stdout||'').slice(-12000));
-  if(proof.status!==0||!/14\/14 passed/.test(proof.stdout)||!/registered repository async 14 checks/.test(proof.stdout)||!/GitLab authentication 70 checks/.test(proof.stdout)||!/ACCOUNT AUTH: 38 passed, 0 failed/.test(proof.stdout)||!/conflict marker safety 30 checks/.test(proof.stdout)||!/hidden policy 45 checks/.test(proof.stdout)||!/OFFLINE HOOK: 12 passed/.test(proof.stdout)||!/atomic file replacement 17 checks/.test(proof.stdout)||!/discard concurrency 57 checks/.test(proof.stdout)){
+  if(proof.status!==0||!/18\/18 passed/.test(proof.stdout)||!/scoped Git authentication 62 checks/.test(proof.stdout)||!/background coordination 43 checks/.test(proof.stdout)||!/background coordination peers 15 checks/.test(proof.stdout)||!/PASS coordination-authentication/.test(proof.stdout)||!/registered repository async 14 checks/.test(proof.stdout)||!/GitLab authentication 72 checks/.test(proof.stdout)||!/ACCOUNT AUTH: 38 passed, 0 failed/.test(proof.stdout)||!/conflict marker safety 30 checks/.test(proof.stdout)||!/hidden policy 45 checks/.test(proof.stdout)||!/OFFLINE HOOK: 12 passed/.test(proof.stdout)||!/atomic file replacement 17 checks/.test(proof.stdout)||!/discard concurrency 57 checks/.test(proof.stdout)){
    const {safeLocation}=require('../../tools/repository-privacy.cjs');
    console.error((proof.stderr||'No child diagnostic').slice(-8000).split(/\r?\n/).slice(-40).map(line=>safeLocation(line)).join('\n'));
    throw Error('Packaged membership/profile/crash/account/content safety qualification failed');
@@ -55,6 +57,7 @@ async function main(){try{
   console.log('PACKAGED MEMBERSHIP SAFETY: encrypted credentials, double confirmation, local peers and crash recovery passed');
   console.log('PACKAGED PROFILE: image bounds, authenticated roles, publication readback and cache safety passed');
   console.log('PACKAGED ACCOUNT: browser PKCE/device flow, provider roles, callback bounds, cancellation and refresh safety passed');
+  console.log('PACKAGED SESSION: scoped OAuth, independent verification, fair background claims and authenticated local agent bridge passed');
  }finally{
   if(path.dirname(extracted)!==scratch||fs.lstatSync(extracted).isSymbolicLink())throw Error('Unsafe packaged fixture cleanup');
   fs.rmSync(extracted,{recursive:true,force:true,maxRetries:8,retryDelay:200});

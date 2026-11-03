@@ -205,6 +205,14 @@ async function main() {
     'Please make sure you have the correct access rights and the repository exists.' });
   check('a timeout/offline result does not become revoked', repoAccess.get(repo).state === 'granted',
     JSON.stringify(repoAccess.get(repo)));
+  repoAccess.noteGit(repo, { ok: false, stderr: 'fatal: Authentication failed' });
+  check('expired credentials request sign-in without claiming repository access was revoked',
+    repoAccess.get(repo).state === 'auth-required');
+  repoAccess.noteGit(repo, { ok: false, stderr: 'Connection timed out' });
+  check('a network retry cannot turn authentication failure into granted access',
+    repoAccess.get(repo).state === 'auth-required');
+  repoAccess.noteGit(repo, { ok: true });
+  check('only a successful remote exchange clears authentication-required', repoAccess.get(repo).state === 'granted');
   repoAccess.noteGit(repo, { ok: false, stderr:
     'remote: The project you were looking for could not be found or you do not have permission to view it.' });
   check('an explicit repository denial is remembered', repoAccess.get(repo).state === 'denied');
@@ -262,14 +270,26 @@ async function main() {
     }
     const afterDenied = LockService.summary(repo);
     const tipAfter = new Store(repo, eng.config.loadConfig(repo)).localTip();
-    check('an explicit local denial is surfaced without unlocking local work',
-      deniedSync.access.state === 'denied' &&
+    check('an explicit credential failure is surfaced without unlocking local work',
+      deniedSync.access.state === 'auth-required' && deniedSync.syncIssue === 'authentication-required' &&
       deniedSync.freed.length === 0 &&
       deniedSync.retired.owners.length === 0 &&
       afterDenied.mine.some((l) => l.path === 'src/b.js'),
       JSON.stringify({ deniedSync, mine: afterDenied.mine.map((l) => l.path) }));
     check('an explicit local denial does not write a registry tombstone commit',
       tipAfter === tipBefore, JSON.stringify({ tipBefore, tipAfter }));
+    try {
+      Store.prototype.fetch = function () {
+        this.lastFetchResult = { ok: false, accessDenied: true,
+          detail: 'fatal: The requested URL returned error: 403' };
+        return false;
+      };
+      const permissionSync = LockService.sync(repo);
+      check('a real repository permission refusal stays denied without releasing claims',
+        permissionSync.access.state === 'denied' && permissionSync.syncIssue === 'access-denied' &&
+        permissionSync.freed.length === 0 && permissionSync.retired.owners.length === 0 &&
+        new Store(repo, eng.config.loadConfig(repo)).localTip() === tipBefore);
+    } finally { Store.prototype.fetch = originalFetch; }
   }
 
   // A split fetch can reach the repository through the integration ref while failing to
@@ -1393,7 +1413,8 @@ async function main() {
   check('every routed op exists on the proxy the app calls', proxyMissing.length === 0, JSON.stringify(proxyMissing));
   const unrouted = Object.keys(proxy).filter((op) => !LANE_OF[op]);
   check('every proxy op is routed to a lane', unrouted.length === 0, JSON.stringify(unrouted));
-  check('no op is routed to an unknown lane', routed.every((op) => LANE_OF[op] === 'read' || LANE_OF[op] === 'net'));
+  check('no op is routed to an unknown lane', routed.every((op) =>
+    LANE_OF[op] === 'read' || LANE_OF[op] === 'net' || (op === 'verifyRegistry' && LANE_OF[op] === 'proof')));
 
   // ---- index.lock contention + auto-claim convergence --------------------
   console.log('\n[contention]');
@@ -2925,7 +2946,8 @@ async function main() {
       JSON.stringify({ fetches, result: networkStore.lastFetchResult }));
     check('...and the failure is preserved for the access-loss UI',
       networkStore.lastFetchResult.accessDenied === true &&
-      networkStore.lastFetchResult.reason === 'access-denied' &&
+      networkStore.lastFetchResult.reason === 'authentication-required' &&
+      networkStore.lastFetchResult.authenticationRequired === true &&
       fetchAccessDenied(networkStore.lastFetchResult.detail) &&
       fetchAccessDenied('remote: The project you were looking for could not be found or you do not have permission') &&
       !fetchAccessDenied("fatal: cannot lock ref 'refs/remotes/origin/main': Permission denied") &&
@@ -2939,6 +2961,16 @@ async function main() {
         'Please make sure you have the correct access rights and the repository exists.') &&
       !fetchMissingRemoteRef(networkStore.lastFetchResult.detail),
       JSON.stringify(networkStore.lastFetchResult));
+    fetches = 0;
+    networkStore._runFetch = () => {
+      fetches++;
+      return { ok: false, stderr: 'fatal: The requested URL returned error: 403' };
+    };
+    check('fetch separates a real 403 from missing credentials and does not retry it',
+      networkStore.fetch(20000) === false && fetches === 1 &&
+      networkStore.lastFetchResult.reason === 'access-denied' &&
+      networkStore.lastFetchResult.accessDenied === true &&
+      networkStore.lastFetchResult.authenticationRequired === false);
 
     const fallback = [
       { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },

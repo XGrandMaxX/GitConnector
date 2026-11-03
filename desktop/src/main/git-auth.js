@@ -147,7 +147,9 @@ function createRecoveryNotices({ recover, show, retry, isOffline }) {
     }).catch(() => { if (!isOffline()) retry(repo); }).finally(() => jobs.delete(repo));
     jobs.set(repo, job); return job;
   };
-  notify.pending = () => jobs.size > 0;
+  // A slow renewal belongs to its repository. It must not suspend unrelated
+  // repositories' polling or automatic claims after the user changes tabs.
+  notify.pending = repo => repo === undefined ? jobs.size > 0 : jobs.has(repo);
   return notify;
 }
 

@@ -110,6 +110,7 @@ function applyAutoStart(enabled) {
 }
 let repoManager = null;
 let activeRepo = null;
+let desktopCoordinationBridge = null;
 let pollTimer = null;
 let unwatch = null;
 let previewPublishTimer = null;
@@ -374,7 +375,7 @@ const coordinationRecovery = require('./coordination-recovery').createRecovery({
 function netReady(repo) {
   // Do not start another short-lived helper against the same saved OAuth session
   // while its longer, quiet renewal is still in progress.
-  if (authenticationNotices.pending()) return false;
+  if (authenticationNotices.pending(repo)) return false;
   const h = netHealth.get(repo);
   return !h || performance.now() >= h.nextAt;
 }
@@ -464,6 +465,72 @@ const automaticCoordination = require('./automatic-coordination').createAutomati
   onError: (repo, error) => noteCoordinationError(repo, error),
 });
 
+// A tab is a view, not permission to stop protecting another open project.
+// One background job services saved tabs fairly; filesystem saves request claims,
+// while idle heartbeats avoid repeatedly scanning every work tree.
+const backgroundAcquisitions = new Map();
+const backgroundCoordination = require('./background-coordination').createBackgroundCoordination({
+  watch: watchRepo,
+  isOffline: () => require('./engine').coordinationMode.isOffline(),
+  canRun: () => !polling,
+  onChange: (repo, paths) => require('./file-recency').invalidate(repo, paths),
+  onError: (repo, error) => noteCoordinationError(repo, error),
+  run: async (repo, { scan, revision, isCurrent }) => {
+    const current = () => isCurrent() && repoManager?.repos.some(entry => entry.path === repo);
+    if (!current() || !netReady(repo)) return false;
+    let acquisitionComplete = true;
+    let acquisitionRejected = false;
+    let scannedRevision = revision;
+    const ensure = async () => {
+      if (!current()) return;
+      if (!await LockService.isInitialized(repo)) {
+        if (!current()) return;
+        await LockService.init(repo, { owner: 'participant#' + require('crypto').randomBytes(16).toString('hex') });
+      }
+      if (!current()) return;
+      const profile = appSettings.get();
+      await LockService.setProfile(repo, { displayName: profile.username, installId: profile.installId });
+    };
+    if (scan) {
+      let continuation = backgroundAcquisitions.get(repo);
+      if (!continuation) {
+        continuation = { revision }; backgroundAcquisitions.set(repo, continuation);
+        while (backgroundAcquisitions.size > 48) backgroundAcquisitions.delete(backgroundAcquisitions.keys().next().value);
+      }
+      scannedRevision = continuation.revision;
+      acquisitionComplete = await require('./automatic-coordination').coordinateChanges(repo, {
+        continuation, maxBatches: 1,
+        current,
+        ensure,
+        status: async target => ({ ...await gitSvc.status(target), unpublished: await LockService.unpublishedPaths(target) }),
+        lockMap: target => LockService.lockMap(target),
+        claim: (target, paths) => LockService.autoClaimChanges(target, paths),
+        onResult: (target, result) => {
+          if (result?.ok !== true) {
+            acquisitionRejected = true;
+            noteNetResult(target, { hasRemote: true, synchronized: false }); notePushRefused(target, result);
+          }
+        },
+      });
+      if (acquisitionComplete || acquisitionRejected) backgroundAcquisitions.delete(repo);
+    } else await ensure();
+    if (!current() || !netReady(repo)) return false;
+    const result = await LockService.sync(repo, 15000);
+    if (!current()) return false;
+    noteNetResult(repo, result);
+    notePushRefused(repo, result);
+    if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo });
+    return acquisitionComplete && result?.synchronized === true ? { scannedRevision } : false;
+  },
+});
+
+function reconcileBackgroundProjects() {
+  const repos = (repoManager?.listSaved() || []).map(entry => entry.path);
+  for (const repo of backgroundAcquisitions.keys()) if (repo === activeRepo || !repos.includes(repo)) backgroundAcquisitions.delete(repo);
+  backgroundCoordination.setRepos(repos);
+  backgroundCoordination.setActive(activeRepo);
+}
+
 function publishWorkingPreview(repo, summary) {
   if (!summary?.owner || require('./engine').coordinationMode.isOffline()) return;
   const wip = require('./live-preview');
@@ -501,6 +568,7 @@ function watchActiveRepo() {
   previewPublishTimer = null;
   if (unwatch) { unwatch(); unwatch = null; }
   automaticCoordination.setRepo(activeRepo);
+  reconcileBackgroundProjects();
   if (!activeRepo) return;
   unwatch = watchRepo(activeRepo, (repo,paths) => {
     automaticCoordination.request(repo);
@@ -636,9 +704,10 @@ app.whenReady().then(() => {
   const accountVault = membership.createVault(app.getPath('userData'), require('electron').safeStorage);
   const accountOffline = () => require('./engine').coordinationMode.isOffline();
   const accountTokens = accountModule.createTokens({ vault: accountVault, offline: accountOffline });
+  const accountConfig = repo => require('./engine').config.loadLocalConfig(repo);
   const gitlabMembers = membership.createManager({
     vault: accountVault,
-    remote: membership.createRemoteResolver({ getConfig: LockService.getConfig, runGit: gitSvc.runGit }),
+    remote: membership.createRemoteResolver({ getConfig: accountConfig, runGit: gitSvc.runGit }),
     snapshot: (...args) => LockService.participantSnapshot(...args),
     retire: (...args) => LockService.retireParticipant(...args),
     offline: () => require('./engine').coordinationMode.isOffline(),
@@ -646,8 +715,31 @@ app.whenReady().then(() => {
     oauthToken: () => accountTokens.token('gitlab'),
   });
   const accountAuth = accountModule.createManager({ members: gitlabMembers, vault: accountVault, tokens: accountTokens,
-    remote: accountModule.createRemote({ getConfig: LockService.getConfig, runGit: gitSvc.runGit }),
+    remote: accountModule.createRemote({ getConfig: accountConfig, runGit: gitSvc.runGit }),
     offline: accountOffline, openExternal: url => shell.openExternal(url) });
+  require('./lock-service').configureAuthentication(require('./coordination-authentication').createProvider({
+    remote: membership.createRemoteResolver({ getConfig: accountConfig, runGit: gitSvc.runGit }),
+    oauthSession: () => { const value = accountVault.get(); return !!value.oauth && value.credentialSource !== true; },
+    token: () => accountTokens.token('gitlab'),
+    withAccount: (repo, work) => accountAuth.withAccount(repo, work),
+    isOffline: accountOffline,
+  }));
+  desktopCoordinationBridge = require(path.join(require('./engine').base, 'desktop-coordination')).createBridge({
+    registered: repo => !!registeredRepo(repoManager, repo),
+    offline: accountOffline,
+    verify: (repo, timeout) => require('./operation-deadline').run('coord:verifyRegistry',
+      () => LockService.verifyRegistry(repo, timeout), timeout),
+    publish: (repo, timeout) => require('./operation-deadline').run('coord:publishRegistry', async () => {
+      const result = await LockService.pushNow(repo);
+      if (result?.pushed?.ok !== true || accountOffline()) return { ok: false };
+      const proof = await LockService.verifyRegistry(repo, Math.min(6000, timeout));
+      return { ...proof, published: proof.ok === true };
+    }, timeout),
+  });
+  desktopCoordinationBridge.start().catch(() => {
+    desktopCoordinationBridge?.close().catch(() => {});
+    desktopCoordinationBridge = null;
+  });
   const profiles = require('./profile-manager').createManager({ members: accountAuth, settings: appSettings,
     nativeImage: require('electron').nativeImage, config: LockService.getConfig,
     offline: () => require('./engine').coordinationMode.isOffline() });
@@ -752,12 +844,16 @@ app.whenReady().then(() => {
       profiles.clear();
       require('./ipc').cancelAuthentication();
       automaticCoordination.pause();
+      backgroundCoordination.pause();
+      backgroundAcquisitions.clear();
       waitingOnSomething = false;
       knownOthers.clear();
       netHealth.clear();
       coordinationRecovery.reset();
       pollAgain = false;
       if (!appSettings.get().offlineMode) {
+        reconcileBackgroundProjects();
+        backgroundCoordination.resume();
         // Catch up local edits immediately, including when a prior network poll is
         // still settling. A hidden window has no renderer refresh to wake this job.
         automaticCoordination.request(activeRepo);
@@ -872,10 +968,14 @@ app.whenReady().then(() => {
   // and an antivirus scanning a fresh 75 MB binary) is what makes the first few seconds
   // feel like the app has hung.
   const startPolling = () => {
+    reconcileBackgroundProjects();
     (async function loop() {
+      reconcileBackgroundProjects();
       const secs = Math.max(3, Math.min(120, appSettings.get().pollSeconds || 3));
       const started = Date.now();
-      await pollActiveRepo();
+      // A timer tick is not another explicit refresh request. Otherwise a slow
+      // foreground pass keeps pollAgain permanently set and starves saved tabs.
+      if (!polling) await pollActiveRepo();
       // Check far more often while somebody is actually waiting on the answer.
       //
       // Eight seconds is right for "has anything changed lately". It is badly wrong for
@@ -992,6 +1092,10 @@ function shutdown() {
   require('./live-preview').setOffline(true);
   if (unwatch) { try { unwatch(); } catch { /* ignore */ } unwatch = null; }
   automaticCoordination.dispose();
+  backgroundCoordination.dispose();
+  backgroundAcquisitions.clear();
+  desktopCoordinationBridge?.close().catch(() => {});
+  desktopCoordinationBridge = null;
   coordinationRecovery.dispose();
   try { updater.stop(); } catch { /* ignore */ }
   try { disposeLockWorkers(); } catch { /* ignore */ }

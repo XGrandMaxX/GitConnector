@@ -43,6 +43,9 @@ function fixture() {
     if (endpoint === `/projects/${state.projectId}/members/all/${state.actor.id}`) return {
       status: 200, data: { id: state.actor.id, access_level: state.actorRole },
     };
+    if (endpoint.startsWith(`/projects/${state.projectId}/members/all?`)) return {
+      status: 200, data: state.effectiveMembers || [{ ...state.actor, access_level: state.actorRole }, state.target],
+    };
     if (endpoint.startsWith(`/projects/${state.projectId}/members?`)) return {
       status: 200, data: state.memberList || [state.actor, state.target],
     };
@@ -96,6 +99,26 @@ const base = path.resolve(__dirname, '../../.cache');
 fs.mkdirSync(base, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
 (async () => {
+  await test('project roster includes effective members for non-owners without granting removal authority', async () => {
+    const f = fixture(); f.state.personalOwner = 99; f.state.actorRole = 30;
+    f.state.effectiveMembers = [{ id: 99, username: 'project-owner', access_level: 50 }, f.state.target];
+    const result = await f.manager.state(REPO);
+    assert.equal(result.connected, true); assert.equal(result.canManage, false);
+    assert.equal(result.projectMembers.length, 2); assert.equal(result.members.length, 0);
+    assert.equal(result.rosterUnavailable, false); assert(result.rosterCheckedAt);
+    assert(!JSON.stringify(result).includes(TOKEN)); assert(!JSON.stringify(result).includes(RAW));
+    await denied(() => f.manager.prepare(REPO, OWNER, f.state.target.id), 'OWNER_REQUIRED');
+  });
+  await test('restricted roster stays unknown while valid account and authority remain separate', async () => {
+    const f = fixture(); f.state.onApi = async (_method, endpoint) => {
+      if (endpoint.includes('/members/all?')) throw new Error('GITLAB_PERMISSION');
+    };
+    const result = await f.manager.state(REPO);
+    assert.equal(result.connected, true); assert.equal(result.rosterUnavailable, true);
+    assert.deepEqual(result.projectMembers, []); assert.equal(result.rosterCheckedAt, null);
+    f.state.onApi = async (_method, endpoint) => { if (endpoint.includes('/members/all?')) throw new Error('GITLAB_AUTH'); };
+    await denied(() => f.manager.state(REPO), 'AUTH');
+  });
   await test('existing Git sign-in is reused only through the explicit account action', async () => {
     const f = fixture(); f.state.vault.token = '';
     assert.equal((await f.manager.state(REPO)).connected, false);
@@ -400,7 +423,7 @@ const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
       id: 1000 + index, username: 'demo-' + index, access_level: 30,
     }));
     await denied(() => f.manager.state(REPO), 'LIMIT');
-    assert.equal(f.state.calls.filter(call => call.endpoint.includes('per_page=')).length, 20);
+    assert.equal(f.state.calls.filter(call => call.endpoint.startsWith('/projects/101/members?')).length, 20);
     assert.equal(deletes(f.state).length, 0);
   });
   await test('malformed authenticated IDs or mismatched project paths fail before membership actions', async () => {

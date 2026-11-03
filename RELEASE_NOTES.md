@@ -26,6 +26,32 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.7
+
+<!-- short
+- Coordinate files across open projects.
+- Reuse confirmed GitLab sign-in for team locks.
+- Restore AI checks and clarify participant activity.
+-->
+<!-- short-ru
+- Координация работает во всех открытых проектах.
+- Подтверждённый вход GitLab используется для замков.
+- Проверки ИИ восстанавливаются, активность коллег показана понятнее.
+-->
+<!-- ru
+- ⚡ **Координация фоновых проектов.** Новые и изменённые файлы продолжают получать замки после переключения вкладки. Большие захваты выполняются порциями, чтобы остальные проекты тоже обновлялись.
+- **Стабильный вход координации.** Подтверждённый аккаунт GitLab используется для проверки и отправки замков. Истёкший вход Git больше не выдаётся за потерю прав и не скрывает сохранённые ветки и замки; непроверенные данные отмечаются предупреждением.
+- ⚡ **Независимые проверки ИИ.** Работающее приложение может подтвердить свежие замки и публикацию правок для ИИ-хуков без передачи им токена. Короткая проверка реестра не ждёт тяжёлую синхронизацию и не запускает очистку замков.
+- **Понятный список участников.** Участники проекта GitLab видны и без подтверждённой сессии GitConnector. Отсутствие свежей координации отображается как неизвестная активность, а не как отсутствие работы или офлайн-режим.
+- **Сохранность работы.** Чужие замки, ограничения строк, офлайн-режим и проверки свежести остаются обязательными. Ошибка соединения не превращается в разрешение на запись и не удаляет рабочие файлы.
+-->
+
+- ⚡ **Background project coordination.** New and modified files keep acquiring locks after switching tabs. Large acquisitions yield between batches so other projects can refresh too.
+- **Reliable coordination sign-in.** A confirmed GitLab account authenticates lock verification and publication. Expired Git sign-in no longer impersonates revoked permissions or hides saved branches and locks; unverified data carries a warning.
+- ⚡ **Independent AI checks.** The running app can verify fresh team locks and publication for AI hooks without giving them a token. The small registry check does not wait for heavy synchronization or run lock cleanup.
+- **Clear participant status.** GitLab project members remain visible without a confirmed GitConnector session. Missing coordination data appears as unknown activity rather than no work or Offline mode.
+- **Work preservation.** Foreign ownership, line limits, Offline mode and freshness checks remain enforced. Connection failures never become write permission or delete working files.
+
 ## 0.42.6
 
 <!-- short

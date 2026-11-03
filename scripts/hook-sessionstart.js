@@ -43,7 +43,10 @@ function main() {
   let granted = [];
   let fresh = false;
   try {
-    const fetched = store.fetch(cfg.hookNetTimeoutMs);
+    let fetched = store.fetch(cfg.hookNetTimeoutMs);
+    if (!require('./coordination-safety').freshness(store).registry) {
+      fetched = require('./desktop-coordination').verify(ctx, Math.min(8000, Math.max(1000, cfg.hookNetTimeoutMs || 4000))) || fetched;
+    }
     store.reconcile();
     const safety = require('./coordination-safety').freshness(store);
     fresh = safety.registry;
@@ -54,7 +57,10 @@ function main() {
     }
     const beat = presence.touch(store, cfg, undefined, { verified: fetched });
     if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
-    store.push(cfg.hookNetTimeoutMs);
+    const pushed = store.push(cfg.hookNetTimeoutMs);
+    if (!pushed?.ok && (require('./auth-status').needsSignIn(pushed?.detail) || pushed?.reason === 'timeout')) {
+      require('./desktop-coordination').publish(ctx, Math.min(8000, Math.max(1000, cfg.hookNetTimeoutMs || 4000)));
+    }
   } catch {
     /* best effort */
   }

@@ -257,6 +257,15 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
       }
       if (!transient) break; // Never retry denied credentials, permissions or malformed data.
     }
+    // The desktop may have renewed OAuth while Git's separate credential helper
+    // is stale. Ask it for a new server proof, never for a cached "free" answer.
+    if (!verified && ['sign-in', 'access-denied', 'network', 'network-timeout'].includes(ctx._refreshFailure)) {
+      const available = Math.floor(deadline - now() - PREFLIGHT_LOCAL_RESERVE_MS);
+      if (available >= 750) {
+        verified = require('./desktop-coordination').verify(ctx, Math.min(8000, available));
+        if (verified) ctx._refreshFailure = null;
+      }
+    }
     // Still consume a concurrently fetched ref for precise foreign-lock denials, but a
     // failed request never becomes permission merely because a cached own claim exists.
     try { ctx.store.reconcile(); }

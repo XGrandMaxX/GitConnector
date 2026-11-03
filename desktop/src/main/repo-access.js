@@ -5,8 +5,8 @@
  *
  * Kept in the Electron main process: the coordination engine runs in workers, while both
  * the background poller and repo:overview live here. An unknown/network failure never
- * overwrites a previous verdict; only a successful remote operation clears an explicit
- * access denial.
+ * overwrites a previous verdict. Missing/expired credentials are separate from an
+ * explicit repository denial; only a successful remote operation proves access.
  */
 const states = new Map();
 const lastProbeAt = new Map();
@@ -21,14 +21,22 @@ function isDeniedDetail(detail) {
   }
 }
 
+function isAuthenticationRequiredDetail(detail) {
+  try {
+    return require('./engine').auth.needsSignIn(String(detail || ''));
+  } catch {
+    return false;
+  }
+}
+
 function note(repo, result) {
   if (!repo || !result || !result.access) return get(repo);
   const access = typeof result.access === 'string' ? { state: result.access } : result.access;
-  if (access.state !== 'granted' && access.state !== 'denied') return get(repo);
+  if (!['granted', 'denied', 'auth-required'].includes(access.state)) return get(repo);
   const next = {
     state: access.state,
     checkedAt: access.checkedAt || new Date().toISOString(),
-    detail: access.state === 'denied' ? String(access.detail || '').slice(0, 500) : '',
+    detail: access.state !== 'granted' ? String(access.detail || '').slice(0, 500) : '',
   };
   states.set(repo, next);
   return next;
@@ -44,6 +52,7 @@ function noteGit(repo, result) {
   if (!result) return get(repo);
   if (result.ok) return grant(repo);
   const detail = String(result.stderr || result.detail || result.error || '');
+  if (isAuthenticationRequiredDetail(detail)) return note(repo, { access: { state: 'auth-required', detail } });
   if (!isDeniedDetail(detail)) return get(repo);
   return note(repo, { access: { state: 'denied', detail } });
 }
@@ -69,6 +78,6 @@ function get(repo) {
 }
 
 module.exports = {
-  note, noteGit, grant, clear, get, isDeniedDetail,
+  note, noteGit, grant, clear, get, isDeniedDetail, isAuthenticationRequiredDetail,
   shouldProbe, PROBE_EVERY_MS,
 };

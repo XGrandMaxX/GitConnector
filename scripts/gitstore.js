@@ -22,6 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { runGit, gitOut, runGitBuffer } = require('./util');
 const registryPush = require('./registry-push');
+const { needsSignIn } = require('./auth-status');
 
 // Fallback reuse window, used only when the registry ref is packed and the cheap
 // mtime check below is unavailable. Long enough to cover one burst of reads.
@@ -94,7 +95,7 @@ function fetchRefLockFailure(detail) {
   return /incorrect old value provided|cannot lock ref|failed to lock/i.test(String(detail || ''));
 }
 
-/** Authentication/authorisation failures are surfaced separately from ordinary outages. */
+/** Legacy blocking flag for authentication/authorisation failures, not membership proof. */
 function fetchAccessDenied(detail) {
   const text = String(detail || '');
   // SSH appends the generic "Could not read from remote repository / correct access
@@ -552,12 +553,13 @@ class GitStore {
         integrationFetched: false,
         reason: 'no-remote',
         accessDenied: false,
+        authenticationRequired: false,
         detail: '',
       };
       return false;
     }
     this.lastFetchResult = { ok: false, accessProven: false, registryFetched: false, registryVerified: false,
-      integrationFetched: false, reason: 'pending', accessDenied: false, detail: '' };
+      integrationFetched: false, reason: 'pending', accessDenied: false, authenticationRequired: false, detail: '' };
     const t = timeoutMs != null ? timeoutMs : this.netTimeoutMs;
     const sync = `+${this.branch}:${this.remoteRef}`;
     // AI preflight only needs current claims, never a potentially huge game history.
@@ -578,6 +580,10 @@ class GitStore {
     const finish = (accessProven, reason) => {
       const detail = tried.map((r) => r.stderr || '').filter(Boolean).join('\n');
       const accessDenied = !accessProven && fetchAccessDenied(detail);
+      // Missing/expired credentials do not prove that repository membership was
+      // revoked. Keep the legacy accessDenied flag for fail-closed hook callers,
+      // but give desktop clients an honest, recoverable authentication state.
+      const authenticationRequired = !accessProven && needsSignIn(detail);
       this.lastFetchResult = {
         // `ok` remains the broad, backwards-compatible reachability verdict. Callers that
         // mutate coordination state use the two explicit fields below.
@@ -588,8 +594,9 @@ class GitStore {
         registryTip,
         registryMissing,
         integrationFetched,
-        reason: accessDenied ? 'access-denied' : reason,
+        reason: authenticationRequired ? 'authentication-required' : accessDenied ? 'access-denied' : reason,
         accessDenied,
+        authenticationRequired,
         detail,
       };
       return accessProven;

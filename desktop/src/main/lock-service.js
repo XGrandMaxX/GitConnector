@@ -3,11 +3,12 @@
 /**
  * LockService - ASYNC proxy to the coordination engine running in worker threads.
  *
- * TWO workers, and the split is the whole point:
+ * Independent workers keep reads and small verification requests responsive:
  *
  *   'read' - local-only operations (lockMap, summary, config). Never touches the
  *            network, so it always answers in milliseconds.
  *   'net'  - anything that may fetch or push (sync, claim, release, queue, hand-off).
+ *   'proof' - only a bounded registry verification for a waiting local agent.
  *
  * With a single worker, a background sync could hold it for the full fetch+push
  * timeout, and every UI read queued behind it. That is what made staging feel
@@ -26,14 +27,17 @@ const repoAccess = require('./repo-access');
 const operationDeadline = require('./operation-deadline');
 const { CODE: LOCAL_READ_TIMEOUT, localReadFailure } = require('./coordination-read-error');
 
-const LANES = { read: null, net: null };
+const LANES = { read: null, net: null, proof: null };
 const stopReasons = new WeakMap();
 const pending = new Map();
 const syncRequests = new Map();
 let mutationGeneration = 0;
 let seq = 0;
+let authenticationProvider = null;
+let authenticationRevision = 0;
 const READ_TIMEOUT_MS = 30000;
 const NET_TIMEOUT_MS = 120000;
+const PROOF_TIMEOUT_MS = 10000;
 
 function finishPending(id, fn) {
   const p = pending.get(id);
@@ -93,18 +97,19 @@ function call(lane, op, ...args) {
   }
   // A later Sync must still publish a write requested since the running pass
   // started. Ordinary UI reads do not invalidate an otherwise shareable pass.
-  if ((lane === 'net' && op !== 'sync') ||
+  if ((lane === 'net' && !['sync', 'verifyRegistry'].includes(op)) ||
       ['release', 'enqueue', 'dequeue', 'handoff', 'undoReceive', 'setConfig', 'setProfile'].includes(op)) {
     mutationGeneration++;
   }
   const w = ensureWorker(lane);
   return new Promise((resolve, reject) => {
     const id = ++seq;
-    const timeoutMs = lane === 'net' ? NET_TIMEOUT_MS : READ_TIMEOUT_MS;
+    const timeoutMs = lane === 'net' ? NET_TIMEOUT_MS : lane === 'proof' ? PROOF_TIMEOUT_MS : READ_TIMEOUT_MS;
     // Waiting in this lane consumes the same worker budget as execution. Leave
     // the existing watchdog margin for reporting/termination instead of giving
     // an old queued request a fresh 110/20 seconds immediately before its timer.
-    const deadlineAt = Math.min(operationDeadline.deadlineAt(), Date.now() + (lane === 'net' ? 110000 : 20000));
+    const deadlineAt = Math.min(operationDeadline.deadlineAt(), Date.now() +
+      (lane === 'net' ? 110000 : lane === 'proof' ? 8000 : 20000));
     const timer = setTimeout(() => {
       const failure = lane === 'read' ? localReadFailure({ code: LOCAL_READ_TIMEOUT, timeoutMs }) : null;
       const error = new Error(failure?.error || `${op} timed out after ${timeoutMs} ms`);
@@ -121,14 +126,35 @@ function call(lane, op, ...args) {
     pending.set(id, request);
     const dispatch = () => {
       if (pending.get(id) !== request) return;
-      request.dispatched = true;
-      try {
-        w.postMessage({ id, op, args, deadlineAt });
-      } catch (err) {
-        finishPending(id, (p) => p.reject(err));
-        if (LANES[lane] === w) LANES[lane] = null;
-        try { w.terminate(); } catch { /* already stopped */ }
-      }
+      const send = authentication => {
+        if (pending.get(id) !== request) return;
+        if (require('./engine').coordinationMode.isOffline()) {
+          finishPending(id, p => p.resolve(require('./coordination-offline').result(op, args)));
+          return;
+        }
+        if (Date.now() >= deadlineAt) {
+          finishPending(id, p => p.reject(new Error('GIT_AUTH_DEADLINE_EXPIRED')));
+          return;
+        }
+        request.dispatched = true;
+        try {
+          w.postMessage({ id, op, args, deadlineAt, ...(authentication ? { authentication } : {}) });
+        } catch (err) {
+          finishPending(id, (p) => p.reject(err));
+          if (LANES[lane] === w) LANES[lane] = null;
+          try { w.terminate(); } catch { /* already stopped */ }
+        }
+      };
+      if (!['net', 'proof'].includes(lane) || !authenticationProvider) { send(null); return; }
+      const provider = authenticationProvider, revision = authenticationRevision;
+      // Main-process only: never renderer arguments, never the local read lane.
+      // Credential preparation consumes the original enqueue-based deadline.
+      Promise.resolve().then(() => provider(args[0], { deadlineAt })).then(authentication => {
+        if (revision !== authenticationRevision) {
+          finishPending(id, p => p.reject(new Error('GIT_AUTH_CHANGED'))); return;
+        }
+        send(authentication);
+      }).catch(() => finishPending(id, p => p.reject(new Error('GIT_AUTH_UNAVAILABLE'))));
     };
     // Collapse a burst before dispatch. Once sent, a fresh Sync must run again:
     // an external AI hook can have saved claims without using this service.
@@ -139,6 +165,13 @@ function call(lane, op, ...args) {
 
 const read = (op, ...args) => call('read', op, ...args);
 const net = (op, ...args) => call('net', op, ...args);
+const proof = (op, ...args) => call('proof', op, ...args);
+
+function configureAuthentication(provider) {
+  if (provider !== null && typeof provider !== 'function') throw new Error('Invalid coordination authentication provider.');
+  authenticationProvider = provider;
+  authenticationRevision++;
+}
 
 function sync(repo, timeout) {
   try { operationDeadline.check(); } catch (error) { return Promise.reject(error); }
@@ -240,6 +273,9 @@ const LockService = {
   // An ordinary network outage returns "unknown" and deliberately leaves the last proven
   // state alone; only an explicit denial or a successful remote operation changes it.
   sync,
+  // Ref-based snapshots detect registry movement independently; a proof must not
+  // queue behind a local summary solely to invalidate its cache.
+  verifyRegistry: (repo, timeout) => proof('verifyRegistry', repo, timeout),
   rulesSet: (repo, text) => net('rulesSet', repo, text),
   // A machine-local file write: it must not queue behind an in-flight fetch or push,
   // which is what made saving Settings sit there for seconds at a time.
@@ -270,6 +306,7 @@ const LANE_OF = {
   handoffSend: 'net', handoffPreview: 'net', receive: 'net',
   init: 'net', claim: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
   forceReleaseOwner: 'net', participantSnapshot: 'net', retireParticipant: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
+  verifyRegistry: 'proof',
   // Shared with the team: it publishes and pushes.
   setIntegrationBranch: 'net',
   announceRemoteMove: 'net', clearRemoteMove: 'net',
@@ -297,4 +334,4 @@ function dispose() {
   }
 }
 
-module.exports = { LockService, LANE_OF, dispose };
+module.exports = { LockService, LANE_OF, dispose, configureAuthentication };

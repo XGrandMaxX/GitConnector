@@ -28,7 +28,7 @@ function fixture(lane, outerDeadline = null) {
     require:name => {if (!(name in dependencies)) throw Error('Unexpected controlled dependency'); return dependencies[name];},
     setTimeout:(fn,ms) => {const timer = {fn,ms,at:clock+ms,unref(){}}; timers.push(timer); return timer;},
     clearTimeout:timer => {if (timer) timer.done = true;}, Date:Clock, process:{platform:process.platform}}, {filename:'actual-lock-service.js'});
-  const operation = lane === 'net' ? 'pushNow' : 'summary';
+  const operation = lane === 'net' ? 'pushNow' : lane === 'proof' ? 'verifyRegistry' : 'summary';
   function request() {
     return mod.exports.LockService[operation]('D:/Projects/DemoGame').then(value => ({ok:true,value}),error => ({ok:false,error}));
   }
@@ -49,8 +49,9 @@ function fixture(lane, outerDeadline = null) {
     now:value => {clock=value;},dispose:() => mod.exports.dispose()};
 }
 (async () => {
-  for (const lane of ['net','read']) {
-    const workLimit = lane === 'net' ? 110000 : 20000, watchdog = lane === 'net' ? 120000 : 30000;
+  for (const lane of ['net','read','proof']) {
+    const workLimit = lane === 'net' ? 110000 : lane === 'proof' ? 8000 : 20000;
+    const watchdog = lane === 'net' ? 120000 : lane === 'proof' ? 10000 : 30000;
     let f = fixture(lane);
     const first = f.request(), second = f.request(), worker = f.workers[0];
     check(worker.messages.every(message => message.deadlineAt === workLimit), lane + ' requests receive an enqueue-based worker deadline');
@@ -86,5 +87,5 @@ function fixture(lane, outerDeadline = null) {
     check(!(await f.request()).ok && f.workers.length === 0, lane + ' an already expired IPC request never creates or queues a worker');
     f.dispose();
   }
-  console.log('ALL PASS: coordination worker deadlines ' + checks + ' checks; original 20/110 worker and 30/120 watchdog limits');
+  console.log('ALL PASS: coordination worker deadlines ' + checks + ' checks; 8s independent proof budget, original read/net limits');
 })().catch(error => {console.error(error.message); process.exitCode = 1;});

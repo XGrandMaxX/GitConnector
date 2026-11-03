@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const scopedGitAuth = require('./scoped-git-auth');
 
 /**
  * Run git with the given args. Returns {code, stdout, stderr, ok}.
@@ -134,7 +135,28 @@ function throwTimedOut(args, out, timeoutMs) {
  * of an incomplete tree: persistent failures must still fail closed.
  */
 function spawnGit(args, options, timeoutMs) {
-  let result = spawnSync(gitExecution.command, ['-c', 'protocol.ext.allow=never', ...args], options);
+  const scoped = scopedGitAuth.prepare(args, options, remote => {
+    const resolve = push => {
+      const argv = ['remote', 'get-url', ...(push ? ['--push'] : []), '--all', remote];
+      const result = spawnSync(gitExecution.command, ['-c', 'protocol.ext.allow=never', ...argv], {
+        ...options, input: undefined, encoding: 'utf8', maxBuffer: 8192, timeout: processTimeout(argv, 5000),
+      });
+      const rows = result.status === 0 && !result.error ? String(result.stdout || '').trim().split(/\r?\n/).filter(Boolean) : [];
+      return rows.length === 1 ? rows[0] : null;
+    };
+    return { fetch: resolve(false), push: resolve(true) };
+  });
+  // Target verification also spends the enclosing worker's budget. Never give
+  // the authenticated process the time already consumed by those local reads.
+  if (scoped.redact) timeoutMs = processTimeout(args, timeoutMs);
+  let result = spawnSync(gitExecution.command, ['-c', 'protocol.ext.allow=never', ...scoped.args], {
+    ...scoped.options, timeout: timeoutMs > 0 ? timeoutMs : undefined,
+  });
+  if (scoped.redact) {
+    result.stdout = scoped.redact(result.stdout);
+    result.stderr = scoped.redact(result.stderr);
+    if (result.error && typeof result.error.message === 'string') result.error.message = scoped.redact(result.error.message);
+  }
   const immutableTree = args.length === 4 && args[0] === 'ls-tree' && args[1] === '-r' &&
     args[2] === '-z' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args[3]);
   if (result.error?.code === 'ETIMEDOUT' && immutableTree && gitExecution.treeReadRetryTimeoutMs > 0) {
@@ -414,6 +436,7 @@ module.exports = {
   NO_PROMPT,
   configureGitExecution,
   withGitDeadline,
+  withScopedGitAuthentication: scopedGitAuth.withAuthentication,
   runGit,
   runGitBuffer,
   gitOut,

@@ -24,7 +24,7 @@ function run(reads, { push = { ok: true, skipped: true }, remote = true, retryRe
   const fn = vm.runInNewContext('({' + method + '}).sync', {
     ctx: () => ({ cfg, store }), isInitialized: () => true, invalidateConfig() {}, loadConfig: () => cfg,
     nowIso: () => new Date().toISOString(), core,
-    eng: { presence: { touch() { counts.presence++; return null; } } },
+    eng: { auth: require('../../scripts/auth-status'), presence: { touch() { counts.presence++; return null; } } },
     engine: { runGc() { counts.gc++; return { freed: [], granted: [] }; }, refreshDeferred() {} },
   });
   return { result: fn('fixture', 4000), calls, counts };
@@ -49,6 +49,18 @@ check(firstPublication.result.synchronized && firstPublication.result.access.sta
   'a real early publication retains its access proof when final publication is unchanged');
 const denied = run([{ ...failed, accessDenied: true }]);
 check(!denied.result.synchronized && denied.calls.length === 1 && denied.counts.presence === 0, 'access denial neither retries nor writes presence');
+check(denied.result.access.state === 'denied', 'repository permission loss remains denied');
+for (const detail of ['Authentication failed', 'HTTP Basic: Access denied', 'fatal: could not read Username']) {
+  const auth = run([{ ...failed, accessDenied: true, authenticationRequired: true, detail }]);
+  check(!auth.result.synchronized && auth.calls.length === 1 && auth.counts.presence === 0 &&
+    auth.result.access.state === 'auth-required' && auth.result.syncIssue === 'authentication-required',
+    'missing credentials neither impersonate lost membership nor retry or mutate registry');
+}
+const credentialOnly = run([{ ...failed, accessDenied: false, authenticationRequired: true,
+  detail: 'Cannot prompt because terminal prompts have been disabled' }]);
+check(credentialOnly.result.access.state === 'auth-required' && credentialOnly.calls.length === 1 &&
+  credentialOnly.counts.presence === 0 && credentialOnly.counts.pushes === 0,
+  'authentication-required alone stops registry mutation without a second failed fetch');
 check(run([failed], { retryRead: fresh }).result.synchronized, 'a successful push lease retry counts its actual fresh registry');
 check(run([failed], { remote: false, push: { ok: false, reason: 'no-remote' } }).result.synchronized, 'local-only repositories remain usable');
 const { GitStore } = require('../../scripts/gitstore');

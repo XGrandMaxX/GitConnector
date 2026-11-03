@@ -1931,6 +1931,33 @@ const core = {
     return { migrated, aliases: [...aliases].slice(-128) };
   },
 
+  /** Fresh registry proof for a local agent: no work-tree scan or destructive GC. */
+  verifyRegistry(repo, timeout = 6000) {
+    if (!isInitialized(repo)) return { ok: false, registryVerified: false };
+    // A proof must not initialize/migrate/merge the full registry or read shared
+    // UI settings. Agents reconcile their pinned snapshot after this answer.
+    const cfg = eng.config.loadLocalConfig(repo);
+    const store = new GitStore(repo, cfg);
+    const hasRemote = store.hasRemote();
+    if (!hasRemote) return { ok: false, registryVerified: false };
+    store.fetch(timeout, { hasRemote: true, registryOnly: true, verifyUnchanged: true });
+    const result = store.lastFetchResult || {};
+    let registryVerified = result.registryFetched === true || result.registryVerified === true || result.registryMissing === true;
+    const registryTip = result.registryTip || (registryVerified ? store.remoteTip() : null);
+    if (registryVerified) {
+      // Another local fetch can advance the tracking ref during verification.
+      registryVerified = store.remoteTip() === registryTip;
+    }
+    return {
+      ok: registryVerified,
+      registryVerified,
+      registryMissing: result.registryMissing === true,
+      registryTip: registryVerified ? registryTip : null,
+      remote: cfg.remote,
+      syncBranch: cfg.syncBranch,
+    };
+  },
+
   /** Fetch -> publish pending claims -> cleanup -> publish cleanup. timeout bounds network. */
   sync(repo, timeout = 0) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
@@ -1955,7 +1982,7 @@ const core = {
       : !!fetched;
     // Combined fetch may spend its ceiling downloading integration history. Retry only
     // the tiny registry; a slow/missing work branch must not hide current team locks.
-    if (hasRemote && !registryVerified && !fetchResult?.accessDenied) {
+    if (hasRemote && !registryVerified && !fetchResult?.accessDenied && !fetchResult?.authenticationRequired) {
       store.fetch(timeout, { hasRemote: true, registryOnly: true });
       const retry = store.lastFetchResult;
       registryFetched = registryFetched || retry?.registryFetched === true;
@@ -1963,9 +1990,11 @@ const core = {
       accessProven = accessProven || retry?.accessProven === true;
       fetchResult = retry || fetchResult;
     }
-    // Only explicit server/auth failures mean revoked access. DNS, timeout and an offline
-    // laptop remain unknown and keep the last proven UI verdict.
-    if (!accessProven && fetchResult && fetchResult.accessDenied) {
+    // An explicit credential error needs authentication, not a revoked-membership
+    // verdict. DNS, timeout and an offline laptop keep the last proven UI verdict.
+    if (!accessProven && fetchResult && (fetchResult.accessDenied || fetchResult.authenticationRequired)) {
+      const authenticationRequired = fetchResult.authenticationRequired === true ||
+        eng.auth.needsSignIn(fetchResult.detail);
       // Do not rewrite our own shared records while we cannot publish the rewrite. If the
       // denial is temporary (credential rotation, classifier ambiguity), a later reconcile
       // must not upload destructive tombstones for still-live work. Other clients retire
@@ -1977,13 +2006,13 @@ const core = {
         fetched: false,
         synchronized: false,
         registryVerified: false,
-        syncIssue: 'access-denied',
+        syncIssue: authenticationRequired ? 'authentication-required' : 'access-denied',
         freed: retired.released,
         granted: [],
-        pushed: { ok: false, skipped: true, reason: 'access-denied' },
+        pushed: { ok: false, skipped: true, reason: authenticationRequired ? 'authentication-required' : 'access-denied' },
         retired,
         access: {
-          state: 'denied',
+          state: authenticationRequired ? 'auth-required' : 'denied',
           checkedAt: nowIso(),
           detail: String(fetchResult.detail || '').slice(0, 500),
         },

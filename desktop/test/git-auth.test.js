@@ -82,7 +82,10 @@ async function backend() {
     recover: () => { restores++; return new Promise(resolve => { finish = resolve; }); } });
   const job = notice('repo', authFailure); notice('repo', authFailure); await Promise.resolve();
   check(restores === 1 && show === 0 && notice.pending(), 'a burst of auth errors waits for one recovery before showing any modal');
+  check(notice.pending('repo') && !notice.pending('other-repo'),
+    'renewing one project does not pause polling and automatic claims in a different project');
   finish({ ok: true }); await job; check(show === 0 && retries === 0 && !notice.pending(), 'successful silent renewal suppresses the browser-login notice and releases the poll gate');
+  check(!notice.pending('repo'), 'verified recovery releases its project-specific poll gate');
   for (const code of ['AUTH_BUSY', 'AUTH_TIMEOUT', 'AUTH_SYNC_UNVERIFIED', 'AUTH_CANCELLED', 'AUTH_CHANGED']) {
     const gate = createRecoveryNotices({ isOffline: () => false, recover: async () => ({ ok: false, errorCode: code }),
       show: () => show++, retry: () => retries++ });

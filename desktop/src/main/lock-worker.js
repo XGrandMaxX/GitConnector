@@ -17,8 +17,13 @@ const { localReadFailure } = require('./coordination-read-error');
 // A timed-out immutable ls-tree may retry once, but both attempts share that same
 // request deadline. No network command or write is replayed by this policy.
 const isReadLane = !!workerData && workerData.lane === 'read';
+const isProofLane = !!workerData && workerData.lane === 'proof';
 if (isReadLane) {
   eng.util.configureGitExecution({ defaultTimeoutMs: 5000, treeReadRetryTimeoutMs: 10000, throwOnTimeout: true });
+} else if (isProofLane) {
+  // A queued full Sync may take minutes. The proof worker never performs GC or
+  // acquisitions and cannot give any local command more than its 8s total budget.
+  eng.util.configureGitExecution({ defaultTimeoutMs: 5000, treeReadRetryTimeoutMs: 0, throwOnTimeout: true });
 }
 const { core } = require('./lock-core');
 
@@ -57,12 +62,24 @@ parentPort.on('message', (msg) => {
     if (isReadLane && !READ_LANE_OPS.has(op)) {
       throw new Error(`operation ${op} is not allowed on the local read lane`);
     }
+    if (isProofLane && op !== 'verifyRegistry') {
+      throw new Error(`operation ${op} is not allowed on the registry proof lane`);
+    }
     const fn = core[op];
     if (typeof fn !== 'function') throw new Error(`unknown op: ${op}`);
     const callArgs = isReadLane ? localReadArgs(op, args) : args;
     const remaining = Number.isFinite(msg.deadlineAt) ? msg.deadlineAt - Date.now() : 300000;
     if (remaining <= 0) throw new Error(`${op} operation deadline expired before dispatch`);
-    const data = eng.util.withGitDeadline(Math.min(isReadLane ? 20000 : 110000, remaining), () => fn(...callArgs));
+    const execute = () => fn(...callArgs);
+    const data = eng.util.withGitDeadline(Math.min(isReadLane ? 20000 : isProofLane ? 8000 : 110000, remaining), () => {
+      if (isReadLane || !msg.authentication) return execute();
+      // A proof must not load shared settings/ensure the registry before its
+      // first network request. That full context may scan thousands of records.
+      const cfg = op === 'verifyRegistry' ? eng.config.loadLocalConfig(args[0]) : core.getConfig(args[0]);
+      const remote = cfg?.remote || 'origin';
+      if ((!cfg && op !== 'init') || msg.authentication.remote && msg.authentication.remote !== remote) throw new Error('GIT_AUTH_CHANGED');
+      return eng.util.withScopedGitAuthentication({ ...msg.authentication, root: args[0], remote }, execute);
+    });
     parentPort.postMessage({ id, ok: true, data });
   } catch (err) {
     const failure = localReadFailure(err, isReadLane);

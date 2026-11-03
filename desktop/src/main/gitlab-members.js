@@ -225,6 +225,27 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
       guard(); projectPath(await remote(repo));
       if (!vault.get().token && vault.get().credentialSource !== true) return { connected: false };
       const c = await context(repo); const members = [];
+      // Effective project membership is a read-only roster, independent of the
+      // smaller direct-member list which the owner may remove. No nickname proves
+      // that a GitConnector installation belongs to one of these accounts.
+      const projectMembers = [];
+      let rosterUnavailable = false;
+      try {
+        for (let page = 1; page <= 20; page++) {
+          const result = (await call('GET', `/projects/${c.project.id}/members/all?per_page=100&page=${page}`, c.token)).data;
+          if (!Array.isArray(result)) fail('RESPONSE');
+          for (const m of result) if (id(m.id) && level(m.access_level) && /^[\w.-]{1,255}$/.test(m.username || '')) {
+            projectMembers.push({ id: m.id, username: m.username, accessLevel: m.access_level });
+          }
+          if (result.length < 100) break;
+          if (page === 20) fail('LIMIT');
+        }
+      } catch (error) {
+        // A restricted members endpoint does not disconnect a valid account.
+        // Authentication, cancellation and authority changes still fail closed.
+        if (!/^GITLAB_(?:PERMISSION|NETWORK|TIMEOUT|HTTP|RESPONSE|RESPONSE_LIMIT|LIMIT)$/.test(error?.message || '')) throw error;
+        rosterUnavailable = true; projectMembers.length = 0;
+      }
       if (c.owner) {
         for (let page = 1; page <= 20; page++) {
           const result = (await call('GET', `/projects/${c.project.id}/members?per_page=100&page=${page}`, c.token)).data;
@@ -241,6 +262,8 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
         .filter(([, linked]) => byId.has(linked.id)).map(([owner, linked]) => [owner, byId.get(linked.id)]));
       return { connected: true, user: c.user, project: c.project, canManage: c.owner, isOwner: c.owner,
         accessLevel: c.accessLevel, ownerId: c.ownerId, members,
+        projectMembers: [...new Map(projectMembers.map(member => [member.id, member])).values()],
+        rosterUnavailable, rosterCheckedAt: rosterUnavailable ? null : new Date(now()).toISOString(),
         links, cleanupPending: !!v.pending[String(c.project.id)] };
     },
     async link(repo, owner, userId) {

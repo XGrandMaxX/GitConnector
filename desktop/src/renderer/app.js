@@ -1613,6 +1613,10 @@ function repositoryAccessDenied(overview = state.overview) {
   return appCfg.offlineMode !== true && !!(overview && overview.repositoryAccess && overview.repositoryAccess.state === 'denied');
 }
 
+function repositoryAuthenticationRequired(overview = state.overview) {
+  return appCfg.offlineMode !== true && overview?.repositoryAccess?.state === 'auth-required';
+}
+
 async function selectRepo(r) {
   const seq = ++switchSeq;
   if (!(await mayLeaveFileEditor('', r.path)) || seq !== switchSeq) return;
@@ -1984,7 +1988,10 @@ function renderStatus(ov) {
   $('sb-branch').innerHTML = b.branch ? BRANCH_SVG + '<span>' + esc(b.branch) + '</span>' : '';
   $('sb-branch').title = b.upstream ? `tracking ${b.upstream}` : 'no upstream set';
 
-  if (appCfg.offlineMode === true) {
+  if (repositoryAuthenticationRequired(ov)) {
+    $('sb-sync').textContent = '⚠ ' + t('access.authenticationRequired');
+    $('sb-sync').title = t('access.authenticationRequiredDetail');
+  } else if (appCfg.offlineMode === true) {
     $('sb-sync').textContent = '';
   } else if (!c.initialized) {
     $('sb-sync').textContent = '';
@@ -8956,6 +8963,8 @@ async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   const offline = appCfg.offlineMode === true;
   const denied = offline || repositoryAccessDenied();
+  $('coord-connection').classList.toggle('hidden', denied || !repositoryAuthenticationRequired());
+  $('coord-connection-retry').onclick = () => coordSyncNow();
   teamMembers.refresh(state.repo, denied);
   $('integration-select').disabled = denied;
   $('policy-select').disabled = true;
@@ -9002,6 +9011,8 @@ async function renderCoord() {
   const waitersBy = c.waitersByPath || {};
   const queued = new Set((c.queue || []).map((q) => q.path));
   const pendingPublication = [...(c.mine || []), ...(c.published || [])].some(rec => rec.publicationPending);
+  $('coord-connection').classList.toggle('hidden', !repositoryAuthenticationRequired());
+  $('coord-connection-text').textContent = repositoryAuthenticationRequired() ? t('access.authenticationRequiredDetail') : '';
   $('coord-publication').classList.toggle('hidden', !pendingPublication);
   $('coord-publication-retry').onclick = () => coordSyncNow();
   const incoming = [...new Map((c.incomingPublished || []).map(rec => [rec.path, rec])).values()];
@@ -9848,8 +9859,15 @@ function renderRoster(members, others) {
     if (!o.paths.has(l.path)) { o.paths.add(l.path); o.count++; }
     if (l.stale) o.stale = true;
   }
-  if (!byOwner.size) { ul.innerHTML = '<li class="who">' + esc(t('coord.noOneYet')) + '</li>'; return; }
+  const represented = new Set();
+  if (!byOwner.size) {
+    teamMembers.renderUnconfirmed(ul, represented);
+    if (!ul.children.length) ul.innerHTML = '<li class="who">' + esc(t('coord.noOneYet')) + '</li>';
+    return;
+  }
   for (const [owner, o] of byOwner) {
+    const accountId = teamMembers.accountId(owner, o.self) || profileEditor.accountId(owner, o.self);
+    if (accountId) represented.add(accountId);
     const li = document.createElement('li');
     // Last seen is the useful signal here: it is what tells you whether waiting for
     // this person is reasonable or whether you should force-unlock.
@@ -9886,6 +9904,7 @@ function renderRoster(members, others) {
     li.appendChild(btn);
     ul.appendChild(li);
   }
+  teamMembers.renderUnconfirmed(ul, represented);
 }
 /**
  * Hand-off dialog. Anyone already queued for this file is pinned to the top of the

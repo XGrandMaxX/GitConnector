@@ -59,12 +59,16 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       current = { ...data, repo };
       $('team-status').textContent = data.connected
         ? t(data.canManage ? 'team.ownerConnected' : 'team.connected', { user: data.user.username }) : t('team.notConnected');
+      if (data.connected && data.rosterUnavailable) $('team-status').textContent += ' · ' + t('team.rosterUnavailable');
       if (data.connected) $('team-status').textContent += ' · ' + t('profile.role.' + (data.isOwner ? 'owner' : ({40:'maintainer',30:'developer',20:'reporter',15:'planner',10:'guest'}[data.accessLevel] || 'member')));
       $('team-connect').textContent = t(data.connected ? 'team.disconnect' : 'team.connect');
       $('team-retry').classList.toggle('hidden', !data.cleanupPending);
     } catch (e) {
       if (generation !== version) return;
-      current = { repo }; $('team-status').textContent = error(e);
+      // Preserve the last verified roster as historical data on a transient
+      // failure, but never preserve an actionable permission from that cache.
+      current = { ...current, repo, stale: true, canManage: false };
+      $('team-status').textContent = error(e) + (current.rosterCheckedAt ? ' · ' + t('team.rosterCached') : '');
       $('team-connect').textContent = t('team.connect'); $('team-retry').classList.add('hidden');
     } finally {
       loading = null; settle();
@@ -116,6 +120,25 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     kick.onclick = () => { pick(owner, profile); $('team-retire').classList.toggle('hidden', count > 0); };
     li.appendChild(kick);
   }
+  function accountId(owner, self) {
+    if (!current?.connected) return null;
+    return (self ? current.user : current.links?.[owner])?.id || null;
+  }
+  function renderUnconfirmed(ul, represented) {
+    if (!current?.connected) return;
+    for (const member of current.projectMembers || []) {
+      if (represented.has(member.id)) continue;
+      const li = document.createElement('li'); li.className = 'roster-unconfirmed';
+      const text = document.createElement('span'); text.className = 'lp';
+      const name = document.createElement('span'); name.className = 'lock-name'; name.textContent = '@' + member.username;
+      if (member.id === current.ownerId) name.textContent += ' (' + t('profile.owner') + ')';
+      const status = document.createElement('span'); status.className = 'seen away'; status.textContent = t('team.coordinationUnknown');
+      text.append(name, status); li.appendChild(text);
+      const hint = document.createElement('span'); hint.className = 'who';
+      hint.textContent = t(current.stale ? 'team.rosterCached' : 'team.memberOnly'); li.appendChild(hint);
+      ul.appendChild(li);
+    }
+  }
   function bind(getScope) {
     getCurrentScope = getScope;
     authentication.bind();
@@ -151,5 +174,5 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       catch (e) { toast(error(e), 'warn'); }
     };
   }
-  return { bind, refresh, decorate, verify: () => verify(getCurrentScope()), account: () => current, reconcile: authentication.reconcile };
+  return { bind, refresh, decorate, accountId, renderUnconfirmed, verify: () => verify(getCurrentScope()), account: () => current, reconcile: authentication.reconcile };
 };

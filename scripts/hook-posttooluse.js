@@ -60,6 +60,13 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
       pushed = { ok: false, reason: ['push', 'fetch', 'ls-remote'].includes(error.command) ? 'timeout' : 'local-timeout' };
     }
     if (pushed.ok) return pushed;
+    if (require('./auth-status').needsSignIn(pushed.detail) || pushed.reason === 'timeout') {
+      const available = remaining();
+      if (available >= 750 && !isOffline()) {
+        const recovered = require('./desktop-coordination').publish({ cfg, store }, available, claimGuards);
+        if (recovered.ok || recovered.reason === 'claim-conflict') return recovered;
+      }
+    }
     // Store.push already handles lease races. Credentials, policy and competing
     // ownership must never be retried as if they were a slow connection.
     const transient = ['timeout', 'local-timeout'].includes(pushed.reason) ||
