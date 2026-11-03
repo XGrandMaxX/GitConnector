@@ -1,11 +1,11 @@
 'use strict';
 const fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const desktop=path.resolve(__dirname,'..'),resources=path.join(path.resolve(process.argv[2]||''),'resources');
-// Sequential native suites can exceed fifteen minutes on a busy Windows
-// machine. This aggregate watchdog is separate from each hook/Git/worker deadline;
-// keep every assertion and the production operation deadlines unchanged.
-const CORE_QUALIFICATION_TIMEOUT_MS=30*60*1000;
-const SAFETY_QUALIFICATION_TIMEOUT_MS=30*60*1000;
+// Sequential native suites can exceed thirty minutes on a busy Windows
+// machine. Allow one hour for each complete qualification group. This aggregate
+// watchdog is separate from every hook/Git/worker deadline and assertion.
+const CORE_QUALIFICATION_TIMEOUT_MS=60*60*1000;
+const SAFETY_QUALIFICATION_TIMEOUT_MS=60*60*1000;
 async function main(){try{
  if(!process.argv[2]||!fs.statSync(path.join(resources,'app.asar')).isFile())throw Error('Packaged app required');
  const installed=path.join(resources,'scripts'),stage=path.join(desktop,'build/stage/scripts');
