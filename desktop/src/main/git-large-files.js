@@ -73,20 +73,48 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
     rememberInventory(key,blobs,small);
     return blobs;
   }
+  function advertisedRefs(raw) {
+    const advertised=raw.split('\n').filter(Boolean).map(x=>x.split(/\s+/));
+    if (advertised.length > 4096 || advertised.some(x=>!oidPattern.test(x[0]) || !/^refs\/(heads|tags)\//.test(x[1]))) throw new Error('Remote reference inspection exceeds its safe budget');
+    return advertised;
+  }
+  async function knownPublished(repo, advertised) {
+    const candidates=[...new Set(advertised.map(x=>x[0]))];
+    const present=candidates.length ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype)'],{input:candidates.join('\n')+'\n',env:{GIT_NO_LAZY_FETCH:'1'}}) : '';
+    const rows=present?present.split('\n'):[];
+    if(rows.length!==candidates.length||rows.some((row,i)=>!row.startsWith(candidates[i]+' ')||!/(?: missing| commit| tag| blob| tree)$/.test(row)))throw Error('LFS_INSPECTION_FAILED');
+    return rows.filter(x=>/ (?:commit|tag)$/.test(x)).map(x=>x.split(' ')[0]);
+  }
   async function remoteSnapshot(repo, remoteName) {
     const remote = String(remoteName || 'origin');
     if (!remote || /^-|[\x00-\x20]/.test(remote)) throw new Error('Invalid push remote');
     const urls=(await git(repo,['remote','get-url','--push','--all',remote])).split('\n');
     if (urls.length !== 1) throw new Error('Large-file preparation requires one push destination');
-    const raw = await git(repo,['ls-remote','--heads','--tags','--',urls[0]],{interactive:true});
-    const advertised=raw.split('\n').filter(Boolean).map(x=>x.split(/\s+/));
-    if (advertised.length > 4096 || advertised.some(x=>!oidPattern.test(x[0]) || !/^refs\/(heads|tags)\//.test(x[1]))) throw new Error('Remote reference inspection exceeds its safe budget');
-    const candidates=[...new Set(advertised.map(x=>x[0]))];
-    const present=candidates.length ? await git(repo,['cat-file','--batch-check=%(objectname) %(objecttype)'],{input:candidates.join('\n')+'\n'}) : '';
-    const rows=present?present.split('\n'):[];
-    if(rows.length!==candidates.length||rows.some((row,i)=>!row.startsWith(candidates[i]+' ')||!/(?: missing| commit| tag| blob| tree)$/.test(row)))throw Error('LFS_INSPECTION_FAILED');
-    const excluded=present.split('\n').filter(x=>/ (?:commit|tag)$/.test(x)).map(x=>x.split(' ')[0]);
-    return {advertised,excluded,remote,url:urls[0]};
+    const advertised=advertisedRefs(await git(repo,['ls-remote','--heads','--tags','--',urls[0]],{interactive:true}));
+    return {advertised,excluded:await knownPublished(repo,advertised),remote,url:urls[0]};
+  }
+  async function unchangedDestination(repo, fresh, advertised, branch) {
+    const target=advertised.find(row=>row[1]==='refs/heads/'+branch)?.[0] || null;
+    if(target!==fresh.target || await git(repo,['remote','get-url','--push','--all',fresh.remote])!==fresh.url)throw Error('LFS_PLAN_CHANGED');
+  }
+  async function checkPublishedDuringPreparation(repo, bare, fresh, next, advertised) {
+    const protectedIds=new Set(fresh.excluded);
+    const added=advertised.filter(row=>!protectedIds.has(row[0]));
+    if(!added.length)return;
+    const known=await knownPublished(repo,added);
+    if(known.length!==new Set(added.map(row=>row[0])).size)throw Error('LFS_FETCH_FIRST');
+    // A moving unrelated ref is safe only when none of its newly published
+    // history contains an original commit replaced by the prepared migration.
+    // Compare immutable OID sets in two bounded walks, never one process per file.
+    const rewritten=await git(bare,['rev-list','--stdin'],{input:fresh.head+'\n^'+next+'\n',env:{GIT_NO_LAZY_FETCH:'1'}});
+    const published=await git(repo,['rev-list','--stdin'],{input:known.join('\n')+'\n'+fresh.excluded.map(oid=>'^'+oid).join('\n')+'\n',env:{GIT_NO_LAZY_FETCH:'1'}});
+    const ids=value=>{
+      const rows=value.split('\n').filter(Boolean);
+      if(value.length>16*1024*1024 || rows.some(oid=>!oidPattern.test(oid)))throw Error('LFS_TOO_MANY_REFS');
+      return rows;
+    };
+    const replaced=new Set(ids(rewritten));
+    if(ids(published).some(oid=>replaced.has(oid)))throw Error('LFS_PUBLISHED_HISTORY_CHANGED');
   }
   async function refs(repo, opts) {
     for (const name of [opts.branch, opts.remoteBranch]) await git(repo, ['check-ref-format','refs/heads/'+name]);
@@ -206,8 +234,13 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
       if (fresh.target && (!fresh.excluded.includes(fresh.target) || !(await runGit(repo,['merge-base','--is-ancestor',fresh.target,fresh.head])).ok)) throw new Error('LFS_FETCH_FIRST');
       // Refuse unknown published history: importing it would risk rewriting a commit
       // someone else already has. A normal Fetch supplies the missing objects.
-      const remoteKnown=await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true});
-      if (remoteKnown.split('\n').filter(Boolean).some(x=>!fresh.excluded.includes(x.split(/\s+/)[0]))) throw new Error('LFS_FETCH_FIRST');
+      const remoteKnown=advertisedRefs(await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true}));
+      await unchangedDestination(repo,fresh,remoteKnown,opts.remoteBranch);
+      const published=await knownPublished(repo,remoteKnown);
+      if(published.length!==new Set(remoteKnown.map(row=>row[0])).size)throw Error('LFS_FETCH_FIRST');
+      // Keep old exclusions after ref deletions, and protect newly advertised known
+      // history too. Coordination snapshots can advance between the two reads.
+      fresh.excluded=[...new Set([...plan.excluded,...fresh.excluded,...published])];
       await noCustomEndpoint(repo,fresh.remote);
       await git(repo,['lfs','version']);
       if (await git(repo,['status','--porcelain=v1','-z','--untracked-files=no'])) throw new Error('LFS_CLEAN_REQUIRED');
@@ -269,9 +302,9 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
       const newIndex=path.join(temporary,'next-index');
       await git(repo,['read-tree',next],{env:{GIT_INDEX_FILE:newIndex,GIT_OPTIONAL_LOCKS:'0'}});
       const data=await fsp.readFile(newIndex);
-      const lastRemote=await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true});
-      const signature=text=>text.split('\n').filter(Boolean).sort().join('\n');
-      if(signature(lastRemote)!==signature(remoteKnown))throw new Error('LFS_PLAN_CHANGED');
+      const lastRemote=advertisedRefs(await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true}));
+      await unchangedDestination(repo,fresh,lastRemote,opts.remoteBranch);
+      await checkPublishedDuringPreparation(repo,bare,fresh,next,lastRemote);
       if (await git(repo,['rev-parse','HEAD'])!==fresh.head || digest(await fsp.readFile(index))!==digest(originalIndex) ||
           await git(repo,['status','--porcelain=v1','-z','--untracked-files=no'])) throw new Error('LFS_PLAN_CHANGED');
       for(const a of attributes) {

@@ -32,17 +32,20 @@ why you would restart now", not "this mentions performance".
 - Coordinate files across open projects.
 - Reuse confirmed GitLab sign-in for team locks.
 - Restore AI checks and clarify participant activity.
+- Prepare LFS alongside coordination updates.
 -->
 <!-- short-ru
 - Координация работает во всех открытых проектах.
 - Подтверждённый вход GitLab используется для замков.
 - Проверки ИИ восстанавливаются, активность коллег показана понятнее.
+- Подготовка LFS совместима с обновлением замков.
 -->
 <!-- ru
 - ⚡ **Координация фоновых проектов.** Новые и изменённые файлы продолжают получать замки после переключения вкладки. Большие захваты выполняются порциями, чтобы остальные проекты тоже обновлялись.
 - **Стабильный вход координации.** Подтверждённый аккаунт GitLab используется для проверки и отправки замков. Истёкший вход Git больше не выдаётся за потерю прав и не скрывает сохранённые ветки и замки; непроверенные данные отмечаются предупреждением.
 - ⚡ **Независимые проверки ИИ.** Работающее приложение может подтвердить свежие замки и публикацию правок для ИИ-хуков без передачи им токена. Короткая проверка реестра не ждёт тяжёлую синхронизацию и не запускает очистку замков.
 - **Понятный список участников.** Участники проекта GitLab видны и без подтверждённой сессии GitConnector. Отсутствие свежей координации отображается как неизвестная активность, а не как отсутствие работы или офлайн-режим.
+- **Подготовка крупных файлов.** Проверка LFS учитывает независимые изменения служебных веток во время подготовки. Уже опубликованные коммиты остаются защищены от переписывания.
 - **Сохранность работы.** Чужие замки, ограничения строк, офлайн-режим и проверки свежести остаются обязательными. Ошибка соединения не превращается в разрешение на запись и не удаляет рабочие файлы.
 -->
 
@@ -50,6 +53,7 @@ why you would restart now", not "this mentions performance".
 - **Reliable coordination sign-in.** A confirmed GitLab account authenticates lock verification and publication. Expired Git sign-in no longer impersonates revoked permissions or hides saved branches and locks; unverified data carries a warning.
 - ⚡ **Independent AI checks.** The running app can verify fresh team locks and publication for AI hooks without giving them a token. The small registry check does not wait for heavy synchronization or run lock cleanup.
 - **Clear participant status.** GitLab project members remain visible without a confirmed GitConnector session. Missing coordination data appears as unknown activity rather than no work or Offline mode.
+- **Large-file preparation.** LFS checks account for independent service-branch updates during preparation. Published commits remain protected from rewriting.
 - **Work preservation.** Foreign ownership, line limits, Offline mode and freshness checks remain enforced. Connection failures never become write permission or delete working files.
 
 ## 0.42.6

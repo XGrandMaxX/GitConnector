@@ -17,7 +17,86 @@ function runGit(cwd,args,opts={}){return new Promise(resolve=>{
   if(opts.inputFile)fs.createReadStream(opts.inputFile).pipe(child.stdin);
   else child.stdin.end(opts.input);
 });}
-async function git(cwd,args){const r=await runGit(cwd,args);assert(r.ok,r.stderr);return r.stdout.trim();}
+async function git(cwd,args,options){const r=await runGit(cwd,args,options);assert(r.ok,r.stderr);return r.stdout.trim();}
+async function publishedRefRaces() {
+  const scenarios=['known-unrelated','published-ref-deleted','unknown-start','unknown-late','published-branch','published-tag','target-changed','url-changed'];
+  for(const scenario of scenarios) {
+    const directory=path.join(temp,'ref-race-'+scenario),source=path.join(directory,'source'),server=path.join(directory,'server.git');
+    fs.mkdirSync(source,{recursive:true});
+    await git(source,['init','-b','main']);await git(source,['config','user.name','DemoUser']);await git(source,['config','user.email','demo@example.invalid']);
+    fs.writeFileSync(path.join(source,'README.md'),'Published baseline '+scenario+'\n');await git(source,['add','.']);await git(source,['commit','-m','Published fixture baseline']);
+    const base=await git(source,['rev-parse','HEAD']);
+    await git(directory,['init','--bare',server]);await git(source,['remote','add','origin',server]);await git(source,['push','-u','origin','main']);
+    await git(server,['config','user.name','DemoUser']);await git(server,['config','user.email','demo@example.invalid']);
+    fs.writeFileSync(path.join(source,'small.txt'),'Small unpublished ancestor\n');await git(source,['add','.']);await git(source,['commit','-m','Small fixture ancestor']);
+    const small=await git(source,['rev-parse','HEAD']),asset=Buffer.alloc(4000,7);
+    fs.writeFileSync(path.join(source,'asset.bin'),asset);await git(source,['add','.']);await git(source,['commit','-m','Unpublished large fixture']);
+    const earlier=await git(source,['rev-parse','HEAD']);
+    if(scenario==='published-ref-deleted') {
+      await git(source,['push','origin',earlier+':refs/heads/previously-published']);
+      fs.writeFileSync(path.join(source,'later.bin'),Buffer.alloc(4001,9));await git(source,['add','.']);await git(source,['commit','-m','Later unpublished large fixture']);
+    }
+    const head=await git(source,['rev-parse','HEAD']),tree=await git(source,['hash-object','-t','tree','--stdin','-w'],{input:''});
+    const metadata=[];for(let i=0;i<3;i++)metadata.push(await git(source,['commit-tree',tree,'-m','Unrelated fixture snapshot '+scenario+' '+i]));
+    await git(source,['push','origin',metadata[0]+':refs/heads/claude-connector']);
+    const originalIndex=fs.readFileSync(path.join(source,'.git','index'));
+    let probes=0,bulkProofWalks=0,unknown=null,alternate=null;
+    const runner=async(cwd,args,options)=>{
+      if(args[0]==='rev-list'&&args[1]==='--stdin') {
+        bulkProofWalks++;assert(options?.env?.GIT_NO_LAZY_FETCH==='1','Published-history proof must not lazily fetch objects');
+      }
+      if(cwd===source&&args[0]==='ls-remote') {
+        probes++;
+        if(scenario==='published-ref-deleted'&&probes===2)await git(source,['push','origin',':refs/heads/previously-published']);
+        if(scenario==='known-unrelated'&&probes===3)await git(source,['push','--force-with-lease=refs/heads/claude-connector:'+metadata[0],'origin',metadata[1]+':refs/heads/claude-connector']);
+        if(scenario==='known-unrelated'&&probes===4) {
+          await git(source,['push','--force-with-lease=refs/heads/claude-connector:'+metadata[1],'origin',metadata[2]+':refs/heads/claude-connector']);
+          await git(source,['push','origin',small+':refs/heads/shared-small']);
+        }
+        if((scenario==='unknown-start'&&probes===3)||(scenario==='unknown-late'&&probes===4)) {
+          unknown=await git(server,['commit-tree',base+'^{tree}','-m','Unknown server fixture '+scenario]);
+          await git(server,['update-ref','refs/heads/unseen-history',unknown]);
+        }
+        if(scenario==='published-branch'&&probes===4)await git(source,['push','origin',head+':refs/heads/shared-work']);
+        if(scenario==='published-tag'&&probes===4) {
+          await git(source,['tag','-a','published-during-preparation','-m','Published fixture tag',head]);
+          await git(source,['push','origin','refs/tags/published-during-preparation']);
+        }
+        if(scenario==='target-changed'&&probes===4)await git(source,['push','origin',head+':refs/heads/main']);
+        if(scenario==='url-changed'&&probes===4) {
+          alternate=path.join(directory,'alternate-server.git');await git(directory,['init','--bare',alternate]);
+          await git(source,['remote','set-url','--push','origin',alternate]);
+        }
+      }
+      return runGit(cwd,args,options);
+    };
+    const conversion=createLargeFiles({runGit:runner,limit:3000}),sender={},options={remote:'origin',branch:'main',remoteBranch:'main'};
+    const inspected=await conversion.inspect(source,options,sender);
+    check(inspected.ok&&inspected.count===1,scenario+': outgoing fixture is inspected');
+    const result=await conversion.prepare(source,inspected.token,sender);
+    if(scenario==='known-unrelated') {
+      check(result.ok,scenario+': unrelated known history does not block preparation '+JSON.stringify({code:result.code}));
+      check(probes===4&&bulkProofWalks===2,scenario+': late publication is proved with two bulk history walks');
+      check(await git(server,['rev-parse','refs/heads/claude-connector'])===metadata[2]&&await git(server,['rev-parse','refs/heads/shared-small'])===small,
+        scenario+': advancing orphan snapshots and unchanged ancestors stay published');
+      check(await git(source,['rev-parse',result.backupRef])===head&&await git(server,['rev-parse','refs/heads/main'])===base,
+        scenario+': original source and published destination are preserved');
+    } else if(scenario==='published-ref-deleted') {
+      check(result.ok,scenario+': conservative exclusions still allow unpublished work '+JSON.stringify({code:result.code}));
+      check((await runGit(source,['merge-base','--is-ancestor',earlier,'HEAD'])).ok,
+        scenario+': deleted remote ref never makes previously published history rewriteable');
+    } else {
+      const expected=scenario.startsWith('unknown')?'LFS_FETCH_FIRST':scenario.startsWith('published')?'LFS_PUBLISHED_HISTORY_CHANGED':'LFS_PLAN_CHANGED';
+      check(!result.ok&&result.code===expected,scenario+': concurrent unsafe history is refused '+JSON.stringify({code:result.code}));
+      check(await git(source,['rev-parse','HEAD'])===head&&fs.readFileSync(path.join(source,'.git','index')).equals(originalIndex)&&!fs.existsSync(path.join(source,'.gitattributes')),
+        scenario+': refusal preserves source branch, index and attributes');
+      if(unknown)check(!(await runGit(source,['cat-file','-e',unknown+'^{commit}'],{env:{GIT_NO_LAZY_FETCH:'1'}})).ok,
+        scenario+': unseen server history is not silently fetched or rewritten');
+      if(alternate)check(await git(source,['remote','get-url','--push','origin'])===alternate,scenario+': external destination change is preserved');
+    }
+    check(fs.readFileSync(path.join(source,'asset.bin')).equals(asset),scenario+': asset bytes remain unchanged');
+  }
+}
 async function main(){
   check(diagnostics.category('remote: pre-receive hook declined')==='rejected','generic hook is not branch protection');
   check(diagnostics.category('remote: file exceeds 100 MiB limit\npre-receive hook declined')==='large');
@@ -119,6 +198,7 @@ async function main(){
   check(await git(repo,['rev-parse','HEAD'])===rollbackHead,'branch safely rolled back');
   check(await git(repo,['status','--porcelain'])==='','original index and attribute files retained');
   check(fs.readFileSync(path.join(repo,'rollback.asset')).equals(Buffer.alloc(4000,5)),'failure did not touch asset bytes');
+  await publishedRefRaces();
   console.log(`ALL PASS: large files and Push diagnostics (${checks} checks)`);
 }
 main().catch(e=>{console.error('LFS fixture failed after '+checks+' checks: '+e.message.slice(0,2000));process.exitCode=1;}).finally(()=>{
