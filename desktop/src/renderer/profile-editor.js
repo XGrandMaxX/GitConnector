@@ -169,7 +169,7 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   }
   function decorate(li, owner, self) {
     const p = self ? teamProfiles.find(x => x.user.id === account()?.user?.id) || { style: P.sanitize(scope().style, account()?.isOwner === true), name: scope().username || '' }
-      : teamProfiles.find(x => x.installationId && x.installationId === P.actor(owner) && (!x.isOwner || x.user.id !== account()?.user?.id));
+      : actorProfile(owner);
     if (!p) return;
     const name = li.querySelector('.lock-name'); if (!name) return;
     name.style.color = P.contrast(p.style.color, bg()); name.classList.toggle('profile-pulse', p.style.pulse);
@@ -186,7 +186,14 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
   function accountId(owner, self) {
     current();
     if (self) return account()?.user?.id || null;
-    return teamProfiles.find(profile => profile.installationId && profile.installationId === P.actor(owner))?.user?.id || null;
+    return actorProfile(owner)?.user?.id || null;
+  }
+  function actorProfile(owner) {
+    const actor = P.actor(owner), data = account();
+    if (!actor || data?.ambiguousIdentities?.includes(actor)) return null;
+    const linked = data?.identities?.[actor];
+    const candidates = teamProfiles.filter(profile => linked ? profile.user?.id === linked.id : profile.installationId === actor);
+    return new Set(candidates.map(profile => profile.user?.id)).size === 1 ? candidates[0] : null;
   }
   async function refreshTeam() {
     const s = current(), now = Date.now();

@@ -13,8 +13,9 @@ class Element {
 const elements = new Map();
 const $ = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
 const source = fs.readFileSync(path.join(__dirname, '../src/renderer/team-members.js'), 'utf8');
-const window = { createAccountDialog: () => ({ reconcile() {}, bind() {} }) };
-vm.runInNewContext(source, { window, document: { getElementById: $, createElement: tag => new Element(tag) }, Set, Date, Promise });
+const window = { ProfileStyle: require('../src/renderer/profile-style'), createAccountDialog: () => ({ reconcile() {}, bind() {} }) };
+let clock = Date.now(); class Clock extends Date { static now() { return clock; } }
+vm.runInNewContext(source, { window, document: { getElementById: $, createElement: tag => new Element(tag) }, Set, Date: Clock, Promise });
 let scope = { repo: 'A', offline: false }, error = null, calls = 0;
 const state = { connected: true, canManage: true, ownerId: 11, user: { id: 11, username: 'demo-owner' },
   members: [{ id: 22, username: 'demo-peer' }], projectMembers: [{ id: 11, username: 'demo-owner' }, { id: 22, username: 'demo-peer' }],
@@ -36,6 +37,20 @@ const check = value => { assert(value); checks++; };
   state.rosterUnavailable = false;
   const deduped = new Element('ul'); team.renderUnconfirmed(deduped, new Set([team.accountId('', true), team.accountId('peer#22222222', false)]));
   check(deduped.children.length === 0);
+  state.links = {}; state.identities = {}; await team.refresh('A',false,true);
+  const refreshBefore = calls;
+  for (let i=0;i<10;i++) team.observeOwners([{owner:'CustomNickname#22222222'}]);
+  await new Promise(resolve => setImmediate(resolve));
+  check(calls === refreshBefore + 1);
+  state.identities = {'22222222':{id:22,username:'demo-peer'}}; clock += 6000;
+  team.observeOwners([{owner:'CustomNickname#22222222'}]); await new Promise(resolve => setImmediate(resolve));
+  check(team.accountId('CustomNickname#22222222',false) === 22);
+  state.links = {}; state.identities = {'22222222':{id:22,username:'demo-peer'}};
+  await team.refresh('A',false,true);
+  check(team.accountId('ChangedNickname#22222222',false) === 22);
+  const automatic = new Element('ul'); team.renderUnconfirmed(automatic,new Set([11,team.accountId('ChangedNickname#22222222',false)]));
+  check(automatic.children.length === 0);
+  check(team.accountId('demo-peer#33333333',false) === null);
   error = new Error('GITLAB_NETWORK'); await team.refresh('A', false, true);
   check(team.account().stale === true && team.account().canManage === false);
   const stale = new Element('ul'); team.renderUnconfirmed(stale, new Set([11]));

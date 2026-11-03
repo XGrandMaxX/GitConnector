@@ -18,7 +18,7 @@ async function test(name, run) {
   try { await run(); passed++; console.log('  ✓ ' + name); }
   catch (error) { failed++; console.error('  ✗ ' + name + ' [' + (/^GITLAB_[A-Z_]+$/.test(error.message) ? error.message : error.code || error.name) + ']'); }
 }
-function fixture() {
+function fixture(identities) {
   const state = {
     time: 1000000, offline: false, remote: 'https://gitlab.com/demo-team/demo-project',
     location: 'demo-team/demo-project', actor: { id: 11, username: 'public-owner' },
@@ -66,7 +66,7 @@ function fixture() {
     };
     throw new Error('Unrecognized injected endpoint');
   };
-  const manager = createManager({ vault, api, remote: async () => state.remote, offline: () => state.offline,
+  const manager = createManager({ vault, api, identities, remote: async () => state.remote, offline: () => state.offline,
     credential: async () => { state.events.push('credential'); if (state.onCredential) await state.onCredential(); return state.credential || TOKEN; },
     now: () => state.time,
     snapshot: async (repo, owner, emptyOnly) => {
@@ -99,6 +99,34 @@ const base = path.resolve(__dirname, '../../.cache');
 fs.mkdirSync(base, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
 (async () => {
+  await test('verified identity lookup is independent of manual links and grants no management rights', async () => {
+    const f = fixture({ resolve: async (_repo, c, roster) => {
+      assert.equal(c.user.id, 11); assert(!('token' in c)); assert(roster.some(user => user.id === 22));
+      return { identities: { abcdef12: { id: 22, username: 'public-teammate' } }, ambiguous: [] };
+    }, clear() {}, announce: async () => true });
+    f.state.personalOwner = 99; f.state.actorRole = 30;
+    const result = await f.manager.state(REPO);
+    assert.equal(result.identities.abcdef12.id, 22); assert.deepEqual(result.links, {}); assert(!result.canManage);
+    await denied(() => f.manager.prepare(REPO, OWNER, 22), 'OWNER_REQUIRED');
+  });
+  await test('slow identity registration cannot hold an authenticated Sync or agent proof', async () => {
+    let release, entered = false;
+    const waiting = new Promise(resolve => { release = resolve; });
+    const f = fixture({ announce: async () => { entered = true; await waiting; }, clear() {}, resolve: async () => ({identities:{},ambiguous:[]}) });
+    let timer;
+    try {
+      const value = await Promise.race([f.manager.withAccount(REPO, async () => 'verified'),
+        new Promise(resolve => { timer = setTimeout(() => resolve('held-by-identity'), 1000); })]);
+      assert.equal(value, 'verified'); assert(entered);
+    } finally { clearTimeout(timer); release(); }
+  });
+  await test('identity API restrictions preserve account state while cancellation invalidates the request', async () => {
+    let rejected = 'GITLAB_PERMISSION';
+    const f = fixture({ resolve: async () => { throw Error(rejected); }, clear() {}, announce: async () => true });
+    const result = await f.manager.state(REPO);
+    assert(result.connected && result.identityUnavailable); assert.deepEqual(result.identities, {});
+    rejected = 'GITLAB_CHANGED'; await denied(() => f.manager.state(REPO), 'CHANGED');
+  });
   await test('project roster includes effective members for non-owners without granting removal authority', async () => {
     const f = fixture(); f.state.personalOwner = 99; f.state.actorRole = 30;
     f.state.effectiveMembers = [{ id: 99, username: 'project-owner', access_level: 50 }, f.state.target];

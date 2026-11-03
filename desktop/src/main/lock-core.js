@@ -855,7 +855,9 @@ const core = {
     // One batch of git answers for the whole change set. Minting a claim costs about
     // ten git processes on its own; at 130 modified files that was over a thousand,
     // all of it behind the busy spinner after a discard or a branch switch.
-    const pre = locks.gcPrecomp(repo, cfg, changedPaths);
+    const pre = locks.gcPrecomp(repo, cfg, changedPaths, {
+      regionPaths: changedPaths.filter(rel => locks.lockModeFor(rel, cfg) === 'lite'),
+    });
     const changes = [];
     const claimed = [];
     // Paths we will never claim. Reported back so the caller can stop offering them:
@@ -893,7 +895,7 @@ const core = {
       // Rider registered nothing at all and only Claude's edits were visible to the team.
       // Now the app publishes the same line ranges the Claude hook does.
       if (locks.lockModeFor(rel, cfg) === 'lite') {
-        let hunks = locks.fileHunks(repo, cfg, rel);
+        let hunks = locks.fileHunks(repo, cfg, rel, pre);
         const mine = locks.ownRegionRecord(store, rel, cfg.owner);
         // A diff-driver/filter failure says nothing about whether the edit vanished.
         // Preserve an existing claim; for a new known-local change use whole-file range.

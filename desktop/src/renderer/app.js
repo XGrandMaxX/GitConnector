@@ -9838,6 +9838,7 @@ const profileEditor = window.createProfileEditor({ invoke, t, toast, confirm: co
   changed: () => { const c = state.overview?.coordination; if (state.view === 'coord' && c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]); },
 });
 function renderRoster(members, others) {
+  teamMembers.observeOwners(members);
   const ul = $('roster');
   ul.innerHTML = '';
   const byOwner = new Map();

@@ -26,6 +26,25 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.8
+
+<!-- short
+- Link custom nicknames to confirmed GitLab accounts automatically.
+- Speed up Sync and automatic line locks with batched Git checks.
+-->
+<!-- short-ru
+- Изменённые ники автоматически связываются с подтверждёнными аккаунтами GitLab.
+- Ускорены Sync и автоматические строковые замки за счёт пакетных проверок Git.
+-->
+<!-- ru
+- **Один участник при смене ника.** Подтверждённый аккаунт GitLab автоматически связывается с идентификатором установки, независимо от публикации оформления. Изменённый ник и GitLab-логин показываются вместе, без дополнительной неподтверждённой строки.
+- ⚡ **Пакетная проверка строковых замков.** Sync и автоматический захват проверяют группы файлов вместо запуска Git отдельно для каждого файла. Координаты строк привязаны к одному исходному коммиту; ошибки и неполные ответы сохраняют защиту.
+- **Проверяемая связь аккаунтов.** Привязка использует серверного автора и текущий состав проекта, а не совпадение имён. Автоматически отправляется только небольшой идентификатор установки. Содержимое файлов и оформление не публикуются; неоднозначные связи не выбираются автоматически.
+-->
+- **One participant after a nickname change.** A confirmed GitLab account is linked automatically to its installation, independently of appearance publication. The custom nickname and GitLab login appear together without an extra unconfirmed roster row.
+- ⚡ **Batched line-lock checks.** Sync and automatic acquisition inspect groups of files instead of starting Git for each file. Line coordinates stay bound to one baseline commit; failed and incomplete checks preserve protection.
+- **Verifiable account association.** Bindings use the server-authenticated author and current project membership, never matching names. Automatic publication contains only a small installation identifier. File contents and appearance remain private until explicitly shared; ambiguous bindings are not selected automatically.
+
 ## 0.42.7
 
 <!-- short

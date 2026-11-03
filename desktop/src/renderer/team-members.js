@@ -3,6 +3,7 @@
 // Host accounts come from GitLab, never from a peer's nickname or email.
 window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged = () => {} }) => {
   let current = null, loading = null, updated = 0, version = 0, selected = null;
+  let identityKey = '', identityAttempts = 0, identityAt = 0;
   const prompted = new Set();
   const authentication = window.createAccountDialog({ invoke, t, scope: () => getCurrentScope() });
   async function verify(scope, automatic = false) {
@@ -48,8 +49,8 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
   }
   async function refresh(repo, offline, force = false) {
     authentication.reconcile();
-    if (!repo || offline) { version++; current = null; updated = 0; close(); $('team-status').textContent = t('offline.label'); return; }
-    if (current?.repo !== repo) { version++; current = { repo }; updated = 0; }
+    if (!repo || offline) { version++; current = null; updated = 0; identityKey = ''; close(); $('team-status').textContent = t('offline.label'); return; }
+    if (current?.repo !== repo) { version++; current = { repo }; updated = 0; identityKey = ''; }
     if (loading) { if (force) { await loading; if (getCurrentScope().repo === repo && !getCurrentScope().offline) return refresh(repo, offline, true); } return; }
     if (!force && Date.now() - updated < 60000) return;
     let settle; loading = new Promise(resolve => { settle = resolve; }); const generation = version;
@@ -60,6 +61,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       $('team-status').textContent = data.connected
         ? t(data.canManage ? 'team.ownerConnected' : 'team.connected', { user: data.user.username }) : t('team.notConnected');
       if (data.connected && data.rosterUnavailable) $('team-status').textContent += ' · ' + t('team.rosterUnavailable');
+      if (data.connected && data.identityUnavailable) $('team-status').textContent += ' · ' + t('team.identityUnavailable');
       if (data.connected) $('team-status').textContent += ' · ' + t('profile.role.' + (data.isOwner ? 'owner' : ({40:'maintainer',30:'developer',20:'reporter',15:'planner',10:'guest'}[data.accessLevel] || 'member')));
       $('team-connect').textContent = t(data.connected ? 'team.disconnect' : 'team.connect');
       $('team-retry').classList.toggle('hidden', !data.cleanupPending);
@@ -82,7 +84,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     for (const m of current.members || []) {
       const option = document.createElement('option'); option.value = String(m.id); option.textContent = '@' + m.username; select.appendChild(option);
     }
-    const linked = current.links?.[owner]; if (linked) select.value = String(linked.id);
+    const linked = linkedAccount(owner, false); if (linked) select.value = String(linked.id);
     show('target');
   }
   async function removal(emptyOnly) {
@@ -105,10 +107,13 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
   }
   function decorate(li, owner, profile, self, count) {
     if (!current?.connected) return;
-    const linked = self ? current.user : current.links?.[owner];
+    const linked = linkedAccount(owner, self);
     if (linked) {
       const label = document.createElement('span'); label.className = 'gitlab-login'; label.textContent = ' (' + linked.username + ')';
-      label.title = t(self ? 'team.verifiedSelf' : 'team.ownerLinked'); li.querySelector('.lock-name')?.appendChild(label);
+      const actor = window.ProfileStyle.actor(owner);
+      const manual = Object.entries(current.links || {}).some(([name, user]) => user.id === linked.id &&
+        (name === owner || actor && window.ProfileStyle.actor(name) === actor));
+      label.title = t(self ? 'team.verifiedSelf' : manual ? 'team.ownerLinked' : 'team.accountLinked'); li.querySelector('.lock-name')?.appendChild(label);
       if (self && current.isOwner || linked.id === current.ownerId) {
         const badge = document.createElement('span'); badge.className = 'profile-owner-label';
         badge.textContent = ' (' + t('profile.owner') + ')'; li.querySelector('.lock-name')?.appendChild(badge);
@@ -122,7 +127,17 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
   }
   function accountId(owner, self) {
     if (!current?.connected) return null;
-    return (self ? current.user : current.links?.[owner])?.id || null;
+    return linkedAccount(owner, self)?.id || null;
+  }
+  function linkedAccount(owner, self) {
+    if (!current?.connected) return null;
+    if (self) return current.user;
+    const actor = window.ProfileStyle.actor(owner);
+    const manual = Object.entries(current.links || {}).filter(([name]) => name === owner || actor && window.ProfileStyle.actor(name) === actor).map(([, user]) => user);
+    const ids = new Set(manual.map(user => user.id));
+    if (ids.size > 1) return null;
+    if (ids.size === 1) return manual[0];
+    return actor && current.identities?.[actor] || null;
   }
   function renderUnconfirmed(ul, represented) {
     if (!current?.connected) return;
@@ -138,6 +153,19 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       hint.textContent = t(current.stale ? 'team.rosterCached' : 'team.memberOnly'); li.appendChild(hint);
       ul.appendChild(li);
     }
+  }
+  function observeOwners(members) {
+    const scope = getCurrentScope();
+    if (!current?.connected || scope.offline || scope.repo !== current.repo) return;
+    const unknown = [...new Set((members || []).filter(member => !member.self && !linkedAccount(member.owner, false))
+      .map(member => window.ProfileStyle.actor(member.owner)).filter(Boolean))].sort();
+    const key = scope.repo + ':' + unknown.join(',');
+    if (key !== identityKey) { identityKey = key; identityAttempts = 0; identityAt = 0; }
+    if (!unknown.length || loading || identityAttempts >= 2 || Date.now() - identityAt < 5000) return;
+    identityAttempts++; identityAt = Date.now();
+    Promise.resolve().then(() => {
+      if (getCurrentScope().repo === scope.repo && !getCurrentScope().offline) return refresh(scope.repo, false, true);
+    }).catch(() => {});
   }
   function bind(getScope) {
     getCurrentScope = getScope;
@@ -174,5 +202,5 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       catch (e) { toast(error(e), 'warn'); }
     };
   }
-  return { bind, refresh, decorate, accountId, renderUnconfirmed, verify: () => verify(getCurrentScope()), account: () => current, reconcile: authentication.reconcile };
+  return { bind, refresh, decorate, accountId, renderUnconfirmed, observeOwners, verify: () => verify(getCurrentScope()), account: () => current, reconcile: authentication.reconcile };
 };

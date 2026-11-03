@@ -469,6 +469,7 @@ const automaticCoordination = require('./automatic-coordination').createAutomati
 // One background job services saved tabs fairly; filesystem saves request claims,
 // while idle heartbeats avoid repeatedly scanning every work tree.
 const backgroundAcquisitions = new Map();
+let announceAccountIdentity = () => {};
 const backgroundCoordination = require('./background-coordination').createBackgroundCoordination({
   watch: watchRepo,
   isOffline: () => require('./engine').coordinationMode.isOffline(),
@@ -519,6 +520,7 @@ const backgroundCoordination = require('./background-coordination').createBackgr
     if (!current()) return false;
     noteNetResult(repo, result);
     notePushRefused(repo, result);
+    Promise.resolve().then(() => announceAccountIdentity(repo)).catch(() => {});
     if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo });
     return acquisitionComplete && result?.synchronized === true ? { scannedRevision } : false;
   },
@@ -705,7 +707,9 @@ app.whenReady().then(() => {
   const accountOffline = () => require('./engine').coordinationMode.isOffline();
   const accountTokens = accountModule.createTokens({ vault: accountVault, offline: accountOffline });
   const accountConfig = repo => require('./engine').config.loadLocalConfig(repo);
+  const gitlabIdentities = require('./gitlab-identity').createDirectory({ config: accountConfig, offline: accountOffline });
   const gitlabMembers = membership.createManager({
+    identities: gitlabIdentities,
     vault: accountVault,
     remote: membership.createRemoteResolver({ getConfig: accountConfig, runGit: gitSvc.runGit }),
     snapshot: (...args) => LockService.participantSnapshot(...args),
@@ -717,6 +721,25 @@ app.whenReady().then(() => {
   const accountAuth = accountModule.createManager({ members: gitlabMembers, vault: accountVault, tokens: accountTokens,
     remote: accountModule.createRemote({ getConfig: accountConfig, runGit: gitSvc.runGit }),
     offline: accountOffline, openExternal: url => shell.openExternal(url) });
+  const identityPasses = new Map();
+  announceAccountIdentity = repo => {
+    if (accountOffline()) return;
+    const stored = accountVault.get();
+    if (!stored.token && !stored.oauth && stored.credentialSource !== true) return;
+    const key = accountAuth.revision() + ':' + (accountConfig(repo)?.owner || '');
+    const old = identityPasses.get(repo);
+    if (old?.key === key && (old.running || Date.now() < old.nextAt)) return;
+    if ([...identityPasses.values()].filter(value => value.running).length >= 2) return;
+    const entry = { key, running: true, nextAt: Date.now() + 60000 };
+    identityPasses.set(repo, entry);
+    while (identityPasses.size > 48) identityPasses.delete(identityPasses.keys().next().value);
+    // Existing confirmed accounts register after an update even when no profile
+    // or coordination view is opened. Never hold the Sync result for API writes.
+    Promise.resolve().then(() => accountAuth.withAccount(repo, c => c.provider === 'gitlab'
+      ? gitlabIdentities.announce(repo, c) : false)).then(ok => {
+      entry.nextAt = Date.now() + (ok ? 86400000 : 60000);
+    }).catch(() => {}).finally(() => { entry.running = false; });
+  };
   require('./lock-service').configureAuthentication(require('./coordination-authentication').createProvider({
     remote: membership.createRemoteResolver({ getConfig: accountConfig, runGit: gitSvc.runGit }),
     oauthSession: () => { const value = accountVault.get(); return !!value.oauth && value.credentialSource !== true; },

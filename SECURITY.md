@@ -50,8 +50,14 @@ OS encryption does not protect against malware running as the same local user.
 
 Coordination owner keys and nicknames do not authorize repository administration.
 The API verifies the current account, exact project and actual GitLab Owner role.
-Peer-supplied GitLab identity is not trusted. Only the local account is verified through
-`/user`; another profile's login is an explicit owner-confirmed local association.
+The local account is verified through `/user`. Peer bindings use the numeric author
+of a GitLab project snippet and current project membership, never a nickname or an
+account ID asserted in the snippet body. Confirmation automatically registers a small,
+project-private installation binding, independently of optional appearance sharing.
+It contains only a schema version and opaque installation ID, with no files, email
+addresses, styling or credentials. A renamed nickname keeps the same binding;
+conflicting account claims remain unlinked. Explicit local owner mappings remain
+available as a fallback. None of these display associations grants administration.
 Management resolves the configured coordination remote, not an assumed `origin`.
 Fetch and push must point to the same single GitLab project; mirror/multi-URL and
 divergent push configurations fail closed. Confirmation and recovery also pin a

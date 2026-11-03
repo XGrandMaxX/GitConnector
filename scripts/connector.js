@@ -712,7 +712,8 @@ function runGc(root, cfg, store) {
     // every ref in the repository in a mixed workload.
     const evalPaths = [...new Set(mine.map((r) => r.path))];
     pre = locks.gcPrecomp(root, cfg, evalPaths, {
-      intTip, remoteFingerprint, working: whAll,
+      intTip, headTip, remoteFingerprint, working: whAll,
+      regionPaths: mine.filter(rec => rec.mode === 'lite').map(rec => rec.path),
     });
   }
   if (foreignPublished.length && intTip) {
@@ -731,7 +732,7 @@ function runGc(root, cfg, store) {
     }
     if (rec.mode === 'lite') {
       // Line-level claim: regions = current hunks vs base; empty -> reverted/merged -> release.
-      const hunks = locks.fileHunks(root, cfg, rec.path);
+      const hunks = locks.fileHunks(root, cfg, rec.path, pre);
       const spath = locks.regionStorePath(rec.path, rec.owner);
       if (hunks === null) continue; // a failed diff is not proof that the edit vanished
       if (!hunks.length) {

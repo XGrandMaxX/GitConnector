@@ -11,7 +11,7 @@ const allTests = [
   'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan', 'push-performance', 'workflow-performance',
   'registry-publication', 'registry-verification', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'registered-repo-async', 'lfs-progress', 'coordination-snapshot-cache', 'coordination-worker-deadline', 'coordination-early-publication',
   'live-preview', 'live-preview-ipc', 'locked-preview',
-  'repo-clone', 'profile-customization', 'account-auth', 'desktop-coordination', 'hook-preflight-recovery', 'hook-publication-recovery', 'hook-marker-enforcement', 'conflict-markers', 'hidden-policy', 'atomic-file-replace', 'discard-concurrency',
+  'repo-clone', 'profile-customization', 'gitlab-identity', 'coordination-region-batch', 'account-auth', 'desktop-coordination', 'hook-preflight-recovery', 'hook-publication-recovery', 'hook-marker-enforcement', 'conflict-markers', 'hidden-policy', 'atomic-file-replace', 'discard-concurrency',
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
   'large-files', 'lfs-state', 'git-lfs-runtime', 'git-auth', 'scoped-git-auth', 'coordination-authentication', 'automatic-coordination', 'background-coordination', 'background-coordination-e2e', 'coordination-recovery', 'coordination-e2e', 'coordination-delivery', 'coordination-hook-safety', 'coordination-sync-status', 'coordination-local-read', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-engine-snapshot', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',

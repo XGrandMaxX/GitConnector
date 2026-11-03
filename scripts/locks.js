@@ -105,7 +105,7 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
   // (ref, path) pair. cat-file answers one line per input line in order, so lines map
   // back to paths by index; anything that is not an object id (missing file, missing
   // ref) reads as null, same as blobAtRev.
-  const blobCache = new Map();
+  const blobCache = new Map(), blobFailures = new Set();
   const blobAt = (ref, relPath) => {
     let m = blobCache.get(ref);
     if (!m) {
@@ -116,10 +116,14 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
           input: paths.map((p) => `${ref}:${p}`).join('\n') + '\n',
         });
         const lines = r.ok ? r.stdout.split('\n') : [];
+        if (lines[lines.length - 1] === '') lines.pop();
+        let complete = r.ok && lines.length === paths.length;
         for (let i = 0; i < paths.length; i++) {
           const ln = (lines[i] || '').trim();
+          if (!/^[0-9a-f]{40,64}$/.test(ln) && ln !== `${ref}:${paths[i]} missing`) complete = false;
           m.set(paths[i], /^[0-9a-f]{40,64}$/.test(ln) ? ln : null);
         }
+        if (!complete) blobFailures.add(ref);
       }
       blobCache.set(ref, m);
     }
@@ -131,6 +135,48 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
 
   let _branch = null;
   let _intTip = opts.intTip;
+  let _baselineSha = intExists ? opts.intTip : opts.headTip;
+  let _hunks = null;
+  const baselineSha = () => {
+    if (_baselineSha === undefined) _baselineSha = gitOutTip(root, baselineRev);
+    return _baselineSha;
+  };
+  const hunksFor = relPath => {
+    const sha = baselineSha();
+    if (!sha) return working.get(relPath) != null
+      ? taggedRegions([{ ...WHOLE_RANGE }], { ref: baselineRev, sha: null, blob: null }) : null;
+    const baseline = { ref: baselineRev, sha, blob: blobAt(sha, relPath) };
+    if (blobFailures.has(sha)) return null;
+    if (baseline.blob === null) {
+      if (working.get(relPath) != null) return taggedRegions([{ ...WHOLE_RANGE }], baseline);
+      // A failed clean filter/hash is not proof that a new file disappeared.
+      const path = require('path'), absolute = path.resolve(root, relPath), relative = path.relative(path.resolve(root), absolute);
+      if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null;
+      try { require('fs').lstatSync(absolute); return null; }
+      catch (error) { return error.code === 'ENOENT' ? taggedRegions([], baseline) : null; }
+    }
+    if (!_hunks) {
+      _hunks = new Map();
+      const selected = [...new Set(opts.regionPaths || paths)];
+      for (let start = 0; start < selected.length;) {
+        const chunk = []; let size = 0;
+        while (start < selected.length && chunk.length < 64) {
+          const next = selected[start];
+          if (chunk.length && size + next.length > 6000) break;
+          chunk.push(next); size += next.length + 4; start++;
+        }
+        // Pin the same immutable base for every chunk. A failed or incomplete
+        // diff is unknown for that whole chunk, never permission to release it.
+        const result = runGit(['diff', '--raw', '-z', '--patch', '--no-abbrev',
+          '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--unified=0',
+          sha, '--', ...chunk], { cwd: root, env: { GIT_LITERAL_PATHSPECS: '1' }, maxBuffer: 16 * 1024 * 1024 });
+        const parsed = result.ok ? parseHunkBatch(result.stdout, new Set(chunk)) : null;
+        for (const file of chunk) _hunks.set(file, parsed ? parsed.get(file) || [] : null);
+      }
+    }
+    const ranges = _hunks.get(relPath);
+    return ranges ? taggedRegions(ranges.map(range => ({ ...range })), baseline) : null;
+  };
   return {
     intRef,
     intExists,
@@ -142,6 +188,7 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
     working,
     remoteRefs,
     blobAt,
+    hunksFor,
     get localRefs() { return localRefsFn(); },
     get stashRefs() { return stashRefsFn(); },
     get diff() { return diffFn(); },
@@ -150,6 +197,34 @@ function gcPrecomp(root, cfg, paths, opts = {}) {
       return _branch;
     },
   };
+}
+
+// --raw -z supplies exact paths (including quotes/spaces) in the same diffcore
+// order as the patch sections. Never derive a path from a quoted patch heading.
+function parseHunkBatch(text, allowed) {
+  if (!text) return new Map();
+  const split = text.indexOf('\0\0');
+  if (split < 0) return null;
+  const raw = text.slice(0, split).split('\0');
+  const patches = text.slice(split + 2).split(/^diff --git /m);
+  if (raw.length % 2 || patches[0] !== '' || patches.length - 1 !== raw.length / 2) return null;
+  const result = new Map();
+  for (let i = 0; i < raw.length; i += 2) {
+    const header = /^:\d{6} \d{6} [a-f0-9]{40,64} [a-f0-9]{40,64} ([MADT])$/.exec(raw[i]);
+    const file = raw[i + 1];
+    if (!header || !allowed.has(file) || result.has(file)) return null;
+    const ranges = [];
+    for (const line of patches[i / 2 + 1].split('\n')) {
+      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (!match) continue;
+      const start = Number(match[1]), count = match[2] == null ? 1 : Number(match[2]);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || ranges.length >= 10000) return null;
+      ranges.push({ s: start, e: count ? start + count - 1 : start });
+    }
+    // Binary/type/mode-only changes have no text hunks but remain real work.
+    result.set(file, ranges.length ? ranges : [{ ...WHOLE_RANGE }]);
+  }
+  return result;
 }
 
 function gitOutTip(root, ref) {
@@ -283,7 +358,8 @@ function anyOverlap(range, ranges) {
  * everyone diffs against the same base, these ranges are directly comparable across
  * machines and overlap == a real git merge conflict.
  */
-function fileHunks(root, cfg, relPath) {
+function fileHunks(root, cfg, relPath, pre = null) {
+  if (pre && typeof pre.hunksFor === 'function') return pre.hunksFor(relPath);
   const baseline = regionBaseline(root, cfg, relPath);
   const base = baseline.ref;
   const baseBlob = blobAtRev(root, base, relPath);

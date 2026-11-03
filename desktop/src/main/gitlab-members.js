@@ -102,7 +102,7 @@ function createVault(directory, safeStorage) {
   };
 }
 
-function createManager({ vault, remote, snapshot, retire, offline, credential, oauthToken, api = request, now = Date.now }) {
+function createManager({ vault, remote, snapshot, retire, offline, credential, oauthToken, identities, api = request, now = Date.now }) {
   const challenges = new Map();
   let authRevision = 0;
   const guard = () => { if (offline()) { challenges.clear(); fail('OFFLINE'); } };
@@ -169,6 +169,13 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
   async function sameRemote(repo, c) {
     if (projectPath(await remote(repo)) !== c.location || c.authRevision !== authRevision) fail('CHANGED');
   }
+  function identityContext(repo, c) {
+    return { user: c.user, project: c.project, location: c.location, authRevision: c.authRevision,
+      call: async (method, endpoint, body, raw) => {
+        if (method !== 'GET') await sameRemote(repo, c);
+        return call(method, endpoint, c.token, body, raw);
+      } };
+  }
   async function sameAuthority(repo, previous) {
     const fresh = await ownerContext(repo);
     if (fresh.user.id !== previous.user.id || fresh.project.id !== previous.project.id ||
@@ -190,14 +197,17 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
   function publicPlan(c, target) { return { project: c.project, user: target, publicReadRemains: c.project.visibility === 'public' }; }
   return {
     revision: () => authRevision,
-    invalidate() { authRevision++; challenges.clear(); },
+    invalidate() { authRevision++; challenges.clear(); identities?.clear(); },
     async withAccount(repo, work) {
       const c = await context(repo); await sameRemote(repo, c);
       const result = await work({ ...c, call: async (method, endpoint, body, raw) => {
         if (method !== 'GET') await sameRemote(repo, c);
         return call(method, endpoint, c.token, body, raw);
       } });
-      guard(); await sameRemote(repo, c); return result;
+      guard(); await sameRemote(repo, c);
+      // Registration is metadata-only and never delays a waiting AI proof or Sync.
+      if (identities) identities.announce(repo, identityContext(repo, c)).catch(() => {});
+      return result;
     },
     async reuse(repo) {
       guard();
@@ -209,7 +219,7 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
       if (authRevision !== revision || projectPath(await remote(repo)) !== location) fail('CHANGED');
       if (typeof token !== 'string' || token.length < 8 || token.length > 2048 || /\s|[^\x21-\x7e]/.test(token)) fail('CREDENTIAL');
       const c = await context(repo, token); await sameRemote(repo, c);
-      vault.set({ ...vault.get(), token: '', oauth: null, credentialSource: true }); authRevision++; challenges.clear();
+      vault.set({ ...vault.get(), token: '', oauth: null, credentialSource: true }); authRevision++; challenges.clear(); identities?.clear();
       return { connected: true, user: c.user };
     },
     async connect(repo, token, oauth = null, beforeSave = () => true) {
@@ -217,10 +227,10 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
       const c = await context(repo, token); await sameRemote(repo, c);
       guard(); await sameRemote(repo, c);
       if (!beforeSave()) fail('CHANGED');
-      vault.set({ ...vault.get(), token, oauth, credentialSource: false }); authRevision++; challenges.clear();
+      vault.set({ ...vault.get(), token, oauth, credentialSource: false }); authRevision++; challenges.clear(); identities?.clear();
       return { connected: true, user: c.user };
     },
-    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', oauth: null, credentialSource: false, links: {} }); authRevision++; challenges.clear(); return { connected: false }; },
+    disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', oauth: null, credentialSource: false, links: {} }); authRevision++; challenges.clear(); identities?.clear(); return { connected: false }; },
     async state(repo) {
       guard(); projectPath(await remote(repo));
       if (!vault.get().token && vault.get().credentialSource !== true) return { connected: false };
@@ -255,6 +265,14 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
           if (page === 20) fail('LIMIT');
         }
       }
+      let automatic = { identities: {}, ambiguous: [] }, identityUnavailable = false;
+      if (identities) {
+        try { automatic = await identities.resolve(repo, identityContext(repo, c), [...projectMembers, ...members]); }
+        catch (error) {
+          if (!/^GITLAB_(?:PERMISSION|NETWORK|TIMEOUT|HTTP|RESPONSE|RESPONSE_LIMIT|LIMIT|IDENTITY)$/.test(error?.message || '')) throw error;
+          identityUnavailable = true;
+        }
+      }
       await sameRemote(repo, c);
       const v = vault.get();
       const byId = new Map(members.map(m => [m.id, m]));
@@ -264,7 +282,8 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
         accessLevel: c.accessLevel, ownerId: c.ownerId, members,
         projectMembers: [...new Map(projectMembers.map(member => [member.id, member])).values()],
         rosterUnavailable, rosterCheckedAt: rosterUnavailable ? null : new Date(now()).toISOString(),
-        links, cleanupPending: !!v.pending[String(c.project.id)] };
+        links, identities: automatic.identities, ambiguousIdentities: automatic.ambiguous,
+        identityUnavailable, cleanupPending: !!v.pending[String(c.project.id)] };
     },
     async link(repo, owner, userId) {
       const c = await ownerContext(repo); const target = await direct(c, userId);

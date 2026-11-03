@@ -14,12 +14,12 @@ const drive = String.raw`(async () => {
     $('locks-mine-search').value = 'not-a-fixture-path'; $('locks-mine-search').oninput();
     result.emptyFiltered = $('locks-mine').textContent.includes(t('team.noResults')) && $('locks-mine-more').classList.contains('hidden');
     fillLockCol('locks-mine', rows, 'empty'); result.querySurvivesPoll = $('locks-mine-search').value === 'not-a-fixture-path';
-    let owner = true, connected = true, confirmations = 0; const calls = [];
+    let owner = true, connected = true, confirmations = 0, identities = {}, links = {}; const calls = [];
     const scope = {repo: 'D:/Projects/DemoGame', offline: false};
     const manager = window.createTeamMembers({ t, changed() {}, toast() {}, confirm: async () => { confirmations++; return true; },
       invoke: async (channel, p) => {
         calls.push(channel);
-        if (channel === 'account:state') return {connected, canManage:owner, user:{id:1,username:'verified-self'}, members:[{id:2,username:'real-peer'}], links:{}};
+        if (channel === 'account:state') return {connected, canManage:owner, user:{id:1,username:'verified-self'}, members:[{id:2,username:'real-peer'}], projectMembers:[{id:1,username:'verified-self'},{id:2,username:'real-peer'}], identities, links};
         if (channel === 'account:describe') return {provider:'gitlab',project:'demo/team',configured:{gitlab:true,github:true}};
         if (channel === 'team:gitlabConnect') return {connected:true};
         if (channel === 'team:gitlabPrepare') return {challenge:'first',project:{label:'demo/team'},user:{username:'real-peer'}};
@@ -36,6 +36,18 @@ const drive = String.raw`(async () => {
     const self = document.createElement('li'); self.innerHTML = '<span class="lock-name">My nickname</span>';
     manager.decorate(self, 'DemoSelf#11111111', 'My nickname', true, 0);
     result.verifiedLogin = self.textContent.includes('(verified-self)') && !self.querySelector('.team-kick');
+    identities = {'22222222':{id:2,username:'real-peer'}};
+    await manager.refresh(scope.repo, false, true);
+    const renamed = document.createElement('li'); renamed.innerHTML = '<span class="lock-name">Renamed display</span>';
+    manager.decorate(renamed,'RenamedDisplay#22222222','Renamed display',false,0);
+    result.automaticAccount = renamed.textContent.includes('(real-peer)') && manager.accountId('RenamedDisplay#22222222',false) === 2;
+    const roster = document.createElement('ul'); manager.renderUnconfirmed(roster,new Set([1,manager.accountId('RenamedDisplay#22222222',false)]));
+    result.noDuplicateAccountRow = roster.children.length === 0;
+    result.noNicknameGuess = manager.accountId('RenamedDisplay#33333333',false) === null;
+    identities = {}; links = {'OldDisplay#22222222':{id:2,username:'real-peer'}};
+    await manager.refresh(scope.repo,false,true);
+    result.manualLinkSurvivesRename = manager.accountId('RenamedDisplay#22222222',false) === 2;
+    links = {}; await manager.refresh(scope.repo,false,true);
     peer.querySelector('.team-kick').onclick();
     result.noGuessedSelection = $('team-user').value === '' && $('team-user').options[1].textContent === '@real-peer';
     $('team-user').value = '2'; await $('team-remove').onclick();
