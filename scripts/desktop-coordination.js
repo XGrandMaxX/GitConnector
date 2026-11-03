@@ -189,10 +189,16 @@ module.exports = { createBridge, request, clientRequest, verify, publish };
 if (require.main === module && process.argv[2] === '--client') {
   (async () => {
     try {
-      const buffer = Buffer.alloc(MAX_BYTES + 1); let count = 0;
-      while (count < buffer.length) { const read = fs.readSync(0, buffer, count, buffer.length - count, 0); if (!read) break; count += read; }
-      if (count > MAX_BYTES) throw Error('Oversized input');
-      const result = await request(JSON.parse(buffer.subarray(0, count).toString('utf8')));
+      const chunks = []; let count = 0;
+      // Stdin is a non-seekable pipe, and a JSON document may span several
+      // writes. Node's stream handles short reads/EAGAIN; parse only after EOF.
+      for await (const part of process.stdin) {
+        const chunk = Buffer.isBuffer(part) ? part : Buffer.from(part);
+        count += chunk.length;
+        if (count > MAX_BYTES) throw Error('Oversized input');
+        chunks.push(chunk);
+      }
+      const result = await request(JSON.parse(Buffer.concat(chunks, count).toString('utf8')));
       process.stdout.write(JSON.stringify(result));
     } catch { process.stdout.write(JSON.stringify(failure('unavailable'))); }
   })();

@@ -42,6 +42,32 @@ async function isolatedServer(options = {}) {
   await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); });
   return { worker, directory: options.directory || path.join(temporary, 'child-state') };
 }
+async function fragmentedClient(remote, padding = '') {
+  const shim = path.join(temporary, 'posix-stdin.cjs');
+  fs.writeFileSync(shim, "const fs=require('fs'),read=fs.readSync;fs.readSync=function(fd,buffer,offset,length,position){if(fd===0&&position!==null&&position!==undefined){const error=new Error('non-seekable stdin');error.code='ESPIPE';throw error;}return read.call(this,fd,buffer,offset,length,position);};\n");
+  const input = JSON.stringify({ repo, command: 'verify', timeout: 1500, directory: remote.directory, padding });
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+  return new Promise(resolve => {
+    const began = Date.now(); let output = '', stderrBytes = 0, errorCode = null;
+    const child = require('child_process').spawn(process.execPath, ['--require', shim, require.resolve(path.join(engine, 'desktop-coordination')), '--client'], {
+      env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const timer = setTimeout(() => child.kill(), 2000);
+    child.stdout.on('data', chunk => { if (output.length + chunk.length <= 2048) output += chunk; else child.kill(); });
+    child.stderr.on('data', chunk => { stderrBytes += chunk.length; });
+    child.on('error', error => { errorCode = error.code || 'PROCESS_ERROR'; });
+    child.stdin.on('error', () => {});
+    child.once('close', (status, signal) => {
+      clearTimeout(timer); let value;
+      try { value = JSON.parse(output); } catch {}
+      resolve({ value, diagnostic: { status, signal, errorCode, reason: value?.reason || null, stderrBytes, elapsedMs: Date.now() - began } });
+    });
+    const middle = Math.floor(input.length / 2);
+    child.stdin.write(input.slice(0, middle));
+    setTimeout(() => { if (!child.stdin.destroyed) child.stdin.end(input.slice(middle)); }, 100);
+  });
+}
 (async () => {
   const mode = require(path.join(engine, 'coordination-mode')), priorOffline = mode.isOffline;
   try {
@@ -99,6 +125,12 @@ async function isolatedServer(options = {}) {
       _lsTree: () => new Map([['locks/demo.json', { sha: 'c'.repeat(40) }]]),
       _readBlobJsonBatch: () => new Map([['c'.repeat(40), { owner: 'Demo#11111111', status: 'active' }]]) };
     const ctx = { root: repo, cfg, store };
+    const fragmented = await fragmentedClient(remote);
+    check(fragmented.value?.ok === true && fragmented.value.registryTip === tip,
+      'actual CLI consumes fragmented non-seekable stdin through EOF ' + JSON.stringify(fragmented.diagnostic));
+    const oversizedInput = await fragmentedClient(remote, 'x'.repeat(9000));
+    check(oversizedInput.value?.ok === false,
+      'CLI refuses a valid JSON document exceeding its input byte limit ' + JSON.stringify(oversizedInput.diagnostic));
     check(api.verify(ctx, 2000, { directory: remote.directory }), 'synchronous hook child receives a real IPC proof while desktop server remains responsive');
     check(!Object.prototype.hasOwnProperty.call(store.lastFetchResult, 'secret'), 'desktop callback extras never cross the proof boundary');
     check(store.lastFetchResult.registryFetched === false && store.lastFetchResult.integrationFetched === false && store.lastFetchResult.registryVerified,
