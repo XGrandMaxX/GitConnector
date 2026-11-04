@@ -187,4 +187,14 @@ if (process.argv.includes('--nsis-guards') && process.platform === 'win32') {
 } else if (process.argv.includes('--nsis-guards')) {
   console.log('SKIP: native NSIS guard/process cases require Windows');
 }
+const {reportedChecks}=require('./packaged-coordination.test');
+for(const [pattern,minimum] of [[/REGISTRY PUBLICATION: (\d+) checks passed/,35],
+ [/scoped Git authentication (\d+) checks/,65],[/GitLab authentication (\d+) checks/,74]]) {
+  const label=pattern.source.startsWith('REGISTRY')?'REGISTRY PUBLICATION: ':pattern.source.startsWith('scoped')?'scoped Git authentication ':'GitLab authentication ';
+  const summary=n=>label+n+' checks'+(label.startsWith('REGISTRY')?' passed':'');
+  assert(!reportedChecks(summary(minimum-1),pattern,minimum),'reduced assertion coverage must fail qualification');
+  assert(reportedChecks(summary(minimum),pattern,minimum),'current assertion coverage must qualify');
+  assert(reportedChecks(summary(minimum+1),pattern,minimum),'adding passing assertions must not cause a false failure');
+  assert(!reportedChecks('',pattern,minimum),'missing assertion evidence must fail qualification');
+}
 console.log('ALL PASS: build compatibility, fuses, portable staging and cache override');
