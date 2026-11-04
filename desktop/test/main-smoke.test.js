@@ -543,8 +543,11 @@ Module._load = originalLoad;
     'preload forwarded a channel outside the capability list');
   check(await evaluate('navigator.permissions.query({name:"geolocation"}).then(result => result.state === "denied")'),
     'session permission check handler did not deny geolocation');
-  check(await evaluate('new Promise(resolve => navigator.geolocation.getCurrentPosition(() => resolve(false), error => resolve(error.code === 1), {timeout:1000}))'),
-    'session permission request handler did not deny geolocation');
+  // After native bulk/LFS work, Chromium's permission IPC can outlive a one-second
+  // observation window. Keep the verdict strict and retain its code on failure.
+  const locationPermission = await evaluate('new Promise(resolve => navigator.geolocation.getCurrentPosition(() => resolve({granted:true}), error => resolve({granted:false,code:error.code}), {timeout:10000}))');
+  check(locationPermission?.granted === false && locationPermission.code === 1,
+    'session permission request handler did not deny geolocation: ' + JSON.stringify(locationPermission));
   const preferences = window.webContents.getLastWebPreferences();
   check(preferences.sandbox === true && preferences.contextIsolation === true && preferences.nodeIntegration === false,
     'main window security settings are not active at runtime');
