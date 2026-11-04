@@ -681,7 +681,7 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
       'retry the normal guarded edit only after ownership is transferred and freshly verified. Never disable the hook or change the global policy. '+
       `If the user chooses wait, run Node with script ${JSON.stringify(path.join(__dirname, 'wait-for-file.js'))} and a separate argument ${JSON.stringify(rel)}, from this repository. `+
       'The deadline starts at the first blocked attempt and retries never extend it. On timeout skip the file for this task; do not release its owner.\n\n'+
-      'DO NOT: repeatedly retry this edit or check/status, edit around the lock, copy the file, or invent a workaround. ' +
+      'DO NOT: retry this edit in a loop or repeatedly run check/status, edit around the lock, copy the file, or invent a workaround. ' +
       'Only the explicit bounded wait action may poll. Continue other files or unlocked line ranges while awaiting the user decision. ' +
       'A ready result is only a hint: the normal edit hook must freshly verify ownership again.' +
       awayNote,
