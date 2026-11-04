@@ -343,6 +343,11 @@ function main(input = H.readInput()) {
   }
 
   if (!groups.size) H.passThrough();
+  const skipped = H.deferred.load(root).items.find(item => item.status === 'skipped' &&
+    item.sessionId && item.sessionId === input.session_id && groups.has(item.path));
+  if (skipped) H.decide('deny',
+    `git-connector: the 10-minute waiting budget has expired for "${skipped.path}". ` +
+    'SKIP this file for the current task and continue other work; do not restart the timer or retry through another tool.', input);
   ctx.store.ensureBranch({ allowFetch: false });
   // A locally free file may have been locked since the desktop's last poll.
   // Known locks still receive their precise denial if the network is down.
@@ -588,6 +593,7 @@ function joinQueue(ctx, input, rel, owner, opts) {
       note: 'blocked edit',
       mode: opts.mode,
       regions: opts.regions,
+      createdAt: opts.createdAt,
     });
     if (res.changes.length) {
       if (ctx._queueBatch) {
@@ -639,21 +645,26 @@ function fmtRanges(ranges) {
 
 /**
  * Deny a conflicting write and join the shared
- * queue, so the holder can see who is waiting and the file gets claimed for us the
- * moment it frees. The deny text is the real product here: it has to leave the model
- * with nothing useful to do except move on, or it will burn tokens retrying.
+ * queue for at most ten minutes. The denial asks the model to get an explicit
+ * user decision without turning a tool hook into a long-running polling process.
  */
 function decideBusy(ctx, input, rel, owner, why, scope, opts) {
   const { cfg, root } = ctx;
-  const q = joinQueue(ctx, input, rel, owner, opts);
+  let deferred;
+  try {
+    deferred = H.deferred.add(root, {
+      path: rel, waitingOn: owner, note: `blocked while ${why}`,
+      waitTimeoutMs: 600000, sessionId: input.session_id || null,
+    });
+  } catch { /* Local backlog is best effort; a busy file still receives deny. */ }
+  if (deferred?.status === 'skipped') H.decide('deny',
+    `git-connector: "${rel}" is still held by ${owner}. The 10-minute waiting budget has expired. `+
+    'SKIP this file for the current task, report it to the user and continue other work. Do not restart the timer, force-unlock, or retry through another tool.', input);
+  const q = joinQueue(ctx, input, rel, owner, { ...opts, createdAt: deferred?.createdAt });
   const seen = lastSeen(ctx, rel);
   const place = q ? `you are #${q.position} of ${q.total} for this file` : 'you are queued for this file';
   const behind = q && q.ahead.length ? ` (behind ${q.ahead.join(', ')})` : '';
   const active = seen ? ` ${owner} was last active ${seen.text}.` : '';
-
-  try {
-    H.deferred.add(root, { path: rel, waitingOn: owner, note: `blocked while ${why}` });
-  } catch { /* ignore */ }
 
   const awayNote = seen && seen.away
     ? `\n\nNOTE: ${owner} has not been active for ${seen.text} - their lock may be abandoned. Do not override on your own; mention it to the user, who can force-unlock or ask for a hand-off.`
@@ -662,13 +673,17 @@ function decideBusy(ctx, input, rel, owner, why, scope, opts) {
   H.decide(
     'deny',
     `git-connector: "${rel}" (${scope}) - ${why} (policy=defer).\n\n` +
-      `QUEUED: ${place}${behind}.${active} Your place is held automatically - you do NOT need to do anything to keep it.\n\n` +
-      'DO NOT: retry this edit, poll or re-run check/status in a loop, edit around the lock, copy the file, or invent a workaround. ' +
-      'Retrying does not move you up the queue and wastes tokens.\n\n' +
-      'DO: continue the task on OTHER files or OTHER line ranges - those are unaffected. If nothing else can proceed, STOP and tell ' +
-      `the user in one line: "${rel} is held by ${owner}; you're #${q ? q.position : 1} in line and it will be claimed for you automatically." ` +
-      `The user can ask ${owner} to hand it off, or explicitly manage the lock in Coordination.\n\n` +
-      'You will be told when it is yours - at the start of your next session, or simply by the edit being allowed.' +
+      `QUEUED: ${place}${behind}.${active} Your automatic reservation expires ten minutes after the first blocked attempt.\n\n` +
+      'ASK THE USER NOW, in their language, using the host question UI when available. Offer these two choices: '+
+      '1) Edit anyway (not recommended: concurrent edits can conflict). 2) Wait until the file is free (maximum 10 minutes). '+
+      'Do not choose the risky option yourself or treat silence as approval. '+
+      'If the user chooses edit anyway, have them explicitly confirm takeover of this exact file in GitConnector Coordination; '+
+      'retry the normal guarded edit only after ownership is transferred and freshly verified. Never disable the hook or change the global policy. '+
+      `If the user chooses wait, run Node with script ${JSON.stringify(path.join(__dirname, 'wait-for-file.js'))} and a separate argument ${JSON.stringify(rel)}, from this repository. `+
+      'The deadline starts at the first blocked attempt and retries never extend it. On timeout skip the file for this task; do not release its owner.\n\n'+
+      'DO NOT: repeatedly retry this edit or check/status, edit around the lock, copy the file, or invent a workaround. ' +
+      'Only the explicit bounded wait action may poll. Continue other files or unlocked line ranges while awaiting the user decision. ' +
+      'A ready result is only a hint: the normal edit hook must freshly verify ownership again.' +
       awayNote,
     input
   );

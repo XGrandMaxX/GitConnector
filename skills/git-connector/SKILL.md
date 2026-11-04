@@ -31,8 +31,12 @@ variable is set for you).
 4. **Act per file state:**
    - `free` / `stale` → **claim**: run `/git-connector:claim <paths...>` (add a short note).
    - `self` → already yours, proceed.
-   - `busy` → do **not** edit; it is queued. Tell the user which file is blocked, by whom,
-     and that you will resume it after it is freed/merged. Continue with unblocked work.
+   - `busy` → do **not** edit. Ask the user in their language: **edit anyway (not recommended)**
+     or **wait up to ten minutes**. The risky option requires their explicit takeover of this
+     file in GitConnector Coordination and a fresh normal guard check. For waiting, use the
+     `wait-for-file.js` command supplied by the hook with the exact path. Its deadline starts
+     at the first blocked attempt; retries cannot extend it. On timeout skip the file for
+     this task, keep the foreign lock, and continue unblocked work. Never silently override.
      Foreign Full Locks block the whole file; Lite claims block overlapping line ranges.
 5. **Do the work.** The PreToolUse hook is a safety net; claiming first just avoids surprises.
 6. **Finish.** Locks auto-release once your file matches the shared branch again (you reverted
@@ -62,7 +66,7 @@ produce the full new document, write it to a temp file, and run
 /git-connector:release <paths...> | --all
 /git-connector:status
 /git-connector:sync
-/git-connector:todo     [--recheck]
+/git-connector:todo     [--recheck] [--retry <path>]
 /git-connector:rules    [append <text>]
 /git-connector:config   [get [key] | set <key> <value>]
 ```
@@ -77,4 +81,5 @@ For a full rewrite of the rules, write the new document to a temp file and run t
   hard mutex. Do not claim that Offline mode protects edits from other participants.
 - Local hooks cover supported edit/apply_patch tools. Arbitrary shell writers, external editors,
   and Codex/ChatGPT sessions running in another browser/cloud environment are not intercepted.
-- Do not disable the plugin or override a lock without telling the user.
+- Never disable the guard or change the global policy to bypass a blocked file.
+  A risky edit requires the user's explicit takeover of that specific file and a fresh check.

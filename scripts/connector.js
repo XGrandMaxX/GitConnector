@@ -16,7 +16,7 @@
  *   check <paths...> [--json]    Report free/busy + recommended action per file
  *   sync                         Fetch, auto-release resolved locks, push
  *   gc                           Auto-release your resolved locks (no push)
- *   todo [--recheck] [--json]    Show/refresh the deferred queue
+ *   todo [--recheck] [--json] [--retry <path>]  Show/refresh deferred work; retry an expired task
  *   queue [paths...] [--json]    Join the shared line for busy files (no paths = show your place)
  *   unqueue <paths...>           Leave the line / decline a hand-off
  *   handoff <paths...> --to <o>  Give a lock you hold to a named teammate
@@ -495,9 +495,9 @@ function cmdCheck(argv) {
 
 function recommend(state, policy) {
   if (state !== 'busy') return 'proceed';
-  if (policy === 'defer') return 'DEFER: queue this file and work on it after it is freed/merged';
-  if (policy === 'overwrite') return 'OVERWRITE: proceed but you may clobber unpushed work';
-  return 'ASK: confirm with the user before editing';
+  return 'DEFER: ask the user: edit anyway (not recommended; explicit takeover in Coordination and a fresh guard check), '+
+    'or wait up to 10 minutes using the engine\'s wait-for-file.js with this path. '+
+    'On timeout skip the file for this task. Never bypass the guard or restart the timer automatically.';
 }
 
 function cmdStatus(argv) {
@@ -975,7 +975,16 @@ function cmdTodo(argv) {
   const root = getRoot();
   requireInit(root);
   const cfg = loadConfig(root);
-  const { opts } = parseArgs(argv, []);
+  const { opts, positionals } = parseArgs(argv, []);
+  if (opts.retry) {
+    if (!positionals.length) fail('todo --retry: provide skipped file paths for a new user task.');
+    const skipped = new Set(deferred.load(root).items.filter(item => item.status === 'skipped').map(item => item.path));
+    const paths = positionals.map(p => util.toRepoRel(root, p));
+    if (paths.some(p => !p || util.isOutsideRepo(p))) fail('todo --retry: invalid repository path.');
+    // Only clear expired local task state. This never releases a claim, changes
+    // policy, or grants permission: the next edit still runs the normal guard.
+    deferred.remove(root, paths.filter(p => skipped.has(p)));
+  }
   const store = withStore(cfg, root);
   if (opts.recheck) {
     store.fetch(cfg.hookNetTimeoutMs);

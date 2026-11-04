@@ -32,6 +32,15 @@ they do not intercept arbitrary shell commands, external editors or cloud-only s
 Lock synchronization exchanges metadata. Enable **working-copy previews** separately if you want to share eligible file contents.
 In public repositories, coordination metadata is public.
 
+When a supported AI edit hits a teammate's lock, the hook denies the write and instructs the AI to
+ask you: **edit anyway (not recommended)** or **wait up to ten minutes**. Editing anyway requires
+an explicit takeover of that file in **Coordination**, followed by another normal lock check.
+Waiting uses a separate bounded command; retries do not extend its deadline. After ten minutes
+the AI skips that file for the task without releasing the teammate's lock. The host AI displays
+the question; the hook does not supply a custom dialog to every host.
+For a later explicit task in the same AI session, `connector.js todo --retry <path>` clears
+only the expired local wait. The next edit must still pass the normal guard.
+
 Git transport sign-in and optional profile/account verification are separate.
 For profile verification, use **Settings → Profile → Confirm Git account → Continue in browser**.
 [Account sign-in details](docs/ACCOUNT-SIGN-IN.md) · [Security and limitations](SECURITY.md) · [Coordination diagram](docs/images/coordination-flow.svg)
@@ -97,3 +106,7 @@ Git и Git LFS уже входят в приложение. Для локаль�
 
 Участникам нужны доступ к одному remote, одинаковая общая ветка и включённая онлайн-координация.
 Замки передают метаданные; отправка предпросмотра содержимого включается отдельно.
+
+При занятом файле хук запрещает правку и просит ИИ предложить выбор: **всё равно редактировать
+(не рекомендуется)** через явный перехват файла в «Координации» или **ждать до 10 минут**.
+После тайм-аута ИИ пропускает файл; чужой замок не снимается. Вопрос показывает сам ИИ.

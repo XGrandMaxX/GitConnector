@@ -26,6 +26,25 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.10
+
+<!-- short
+- AI asks before continuing with a teammate's locked file.
+- Waiting stops after ten minutes without releasing the teammate's lock.
+-->
+<!-- short-ru
+- ИИ предлагает выбор при занятом файле вместо простого предупреждения.
+- Ожидание ограничено десятью минутами; чужой замок сохраняется.
+-->
+<!-- ru
+- **Выбор при занятом файле.** Хук запрещает конфликтующую правку и просит ИИ предложить два действия: всё равно редактировать (не рекомендуется) через явный перехват конкретного замка в «Координации» или ждать освобождения. После перехвата обычная проверка замков остаётся обязательной. Вопрос показывает сама ИИ в чате.
+- **Ожидание до десяти минут.** Повторные попытки не продлевают срок. После тайм-аута файл пропускается для текущей задачи, автоматическая очередь истекает, чужие замки и содержимое файлов сохраняются. Ожидание выполняется отдельной командой и использует проверку актуальности и восстановление доступа из обычного хука.
+- **Проверенный сценарий команды.** Две независимые копии обмениваются замками трёх новых файлов; хуки Claude/Codex отклоняют чужие правки. Проверены освобождение, явный перехват, истечение срока, отмена и повторная проверка перед записью. Тот же сценарий входит в обязательную проверку упакованного движка перед публикацией.
+-->
+- **A choice for busy files.** The hook denies conflicting edits and asks the AI to offer two actions: edit anyway (not recommended) through an explicit takeover of that specific lock in Coordination, or wait for release. Normal lock verification remains mandatory after takeover. The AI displays the question in its chat.
+- **A ten-minute waiting limit.** Retries cannot extend the deadline. On timeout the file is skipped for the current task and its automatic queue entry expires, preserving foreign locks and file contents. A separate wait command reuses the editor hook's freshness verification and access recovery.
+- **Verified team workflow.** Two independent checkouts exchange locks for three new files; real Claude/Codex hooks deny foreign edits. Release, explicit takeover, timeout, cancellation and verification before writing are covered. The same scenario is mandatory against the packaged engine before publication.
+
 ## 0.42.9
 
 <!-- short

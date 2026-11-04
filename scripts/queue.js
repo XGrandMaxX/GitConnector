@@ -108,6 +108,11 @@ function allRecords(store) {
 }
 
 function isExpired(rec, cfg) {
+  // Automatic AI deferrals have a fixed budget, never renewed by retries/heartbeats.
+  if (rec.origin === 'auto-defer') {
+    const started = Date.parse(rec.createdAt || 0);
+    if (!started || Date.now() >= started + 10 * 60 * 1000) return true;
+  }
   const ttl = (cfg && cfg.queueTtlHours) || rec.ttlHours || 24;
   const updated = Date.parse(rec.updatedAt || rec.createdAt || 0);
   if (!updated) return false;
@@ -262,7 +267,7 @@ function enqueue(root, cfg, store, relPath, opts = {}) {
     ...opts,
     mode,
     regions,
-    createdAt: live ? existing.createdAt : undefined,
+    createdAt: live ? existing.createdAt : opts.createdAt,
     attempts: live ? (existing.attempts || 1) + 1 : 1,
   });
   const changes = [{ path: queueStorePath(relPath, cfg.owner), content: JSON.stringify(rec, null, 2) + '\n' }];

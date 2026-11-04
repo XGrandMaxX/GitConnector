@@ -18,6 +18,12 @@ function deferredPath(root) {
 function load(root) {
   const data = readJson(deferredPath(root), { items: [] });
   if (!data.items) data.items = [];
+  for (const item of data.items) {
+    if (item.waitTimeoutMs && item.status === 'waiting' &&
+        Date.now() >= Date.parse(item.createdAt || 0) + item.waitTimeoutMs) {
+      item.status = 'skipped'; item.skipReason = 'wait-timeout';
+    }
+  }
   return data;
 }
 
@@ -28,31 +34,40 @@ function save(root, data) {
 /** Add or refresh a deferred entry for a path. */
 function add(root, entry) {
   const data = load(root);
+  // A skipped task must not reserve the file forever. Only a different host
+  // session starts a new budget; repeated attempts in the same session do not.
+  data.items = data.items.filter(i => !(i.path === entry.path && i.status === 'skipped' &&
+    entry.sessionId && i.sessionId && entry.sessionId !== i.sessionId));
   const existing = data.items.find((i) => i.path === entry.path && i.status !== 'done');
   if (existing) {
     existing.updatedAt = nowIso();
     existing.waitingOn = entry.waitingOn || existing.waitingOn;
     existing.count = (existing.count || 1) + 1;
     if (entry.note) existing.note = entry.note;
+    if (entry.waitTimeoutMs) existing.waitTimeoutMs = entry.waitTimeoutMs;
+    if (entry.sessionId) existing.sessionId = entry.sessionId;
   } else {
     data.items.push({
       path: entry.path,
       waitingOn: entry.waitingOn || null,
       note: entry.note || '',
       status: 'waiting',
+      ...(entry.sessionId ? {sessionId:entry.sessionId} : {}),
+      ...(entry.waitTimeoutMs ? {waitTimeoutMs:entry.waitTimeoutMs} : {}),
       count: 1,
       createdAt: nowIso(),
       updatedAt: nowIso(),
     });
   }
   save(root, data);
+  return data.items.find(i => i.path === entry.path && i.status !== 'done');
 }
 
 function markResolved(root, paths) {
   const data = load(root);
   const set = new Set(paths);
   for (const item of data.items) {
-    if (set.has(item.path) && item.status !== 'done') {
+    if (set.has(item.path) && !['done','skipped'].includes(item.status)) {
       item.status = 'ready';
       item.updatedAt = nowIso();
     }
@@ -81,7 +96,7 @@ function remove(root, paths) {
 }
 
 function pending(root) {
-  return load(root).items.filter((i) => i.status !== 'done');
+  return load(root).items.filter((i) => !['done','skipped'].includes(i.status));
 }
 
 module.exports = { deferredPath, load, save, add, markResolved, markWaiting, remove, pending };

@@ -28,7 +28,13 @@ async function main(){try{
   console.error((result.stderr||'No child diagnostic').slice(-8000).split(/\r?\n/).slice(-24).map(safeLocation).join('\n'));
   throw Error('Packaged coordination test failed');
  }
- console.log('PACKAGED COORDINATION: script integrity, real peer lock/release and AI deny/recovery passed');
+ const busy=cp.spawnSync(process.execPath,[path.join(__dirname,'coordination-busy-choice.test.js')],{cwd:desktop,env,windowsHide:true,timeout:10*60*1000,encoding:'utf8',maxBuffer:16000});
+ console.log((busy.stdout||'').slice(-4000));
+ if(busy.status!==0||!/REAL PEERS:/.test(busy.stdout)||!/WAIT BUDGET:/.test(busy.stdout)){
+  console.error((busy.stderr||'Busy-choice qualification did not complete').slice(-4000));
+  throw Error('Packaged busy-file choice and bounded wait test failed');
+ }
+ console.log('PACKAGED COORDINATION: script integrity, real peer lock/release, AI choice and ten-minute wait passed');
  console.log('PACKAGED REGISTRY: immutable publication, no lost peer claims, native index and bounded LFS fast path passed');
  const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib/package.json'))]}));
  const scratch=path.resolve(desktop,'../.cache');fs.mkdirSync(scratch,{recursive:true});

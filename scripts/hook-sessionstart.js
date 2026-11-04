@@ -78,8 +78,10 @@ function main() {
       'so teammates defer; and when the user asks in plain language ("что занято?", ' +
       '"заблокируй X", "добавь правило …", "что отложено?"), use the matching command. ' +
       'If an edit is blocked (policy=defer), you are put in a SHARED QUEUE for that file automatically ' +
-      'and it will be claimed for you the moment it frees - never poll, retry or work around it. ' +
-      'Tell the user which file is busy and by whom, and continue with other work.'
+      'for at most ten minutes from the first blocked attempt. Ask the user: edit anyway ' +
+      '(not recommended; requires explicit takeover of this file in Coordination), or wait for release ' +
+      '(maximum ten minutes, using the bounded wait command supplied by the denial). ' +
+      'Never bypass the guard or assume approval. On timeout skip the file for this task and continue other work.'
   );
 
   try {
