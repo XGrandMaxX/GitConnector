@@ -32,6 +32,8 @@ function gitEnvironment(overrides = {}) {
   // and Git helpers never need distribution credentials; keep normal SSH/GCM auth.
   for (const key of Object.keys(env)) {
     if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+    // Unlike GIT_TRACE_CURL, "0" still enables this presence-based Git switch.
+    if (/^GIT_CURL_VERBOSE$/i.test(key)) delete env[key];
     // Git's environment whitelist takes precedence over protocol.*.allow settings.
     if (/^GIT_ALLOW_PROTOCOL$/i.test(key)) {
       env[key] = String(env[key]).split(':').filter((item) => item.toLowerCase() !== 'ext').join(':');

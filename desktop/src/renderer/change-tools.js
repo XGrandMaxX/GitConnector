@@ -27,7 +27,11 @@
     const [family, name] = String(channel).split(':');
     return family === 'git' ? actions.has(name) : family === 'lock' ? locks.has(name) : family === 'hidden' ? ['hide', 'unhide', 'remove', 'ignore'].includes(name) : family === 'hooks' ? ['install', 'uninstall', 'optOut'].includes(name) : false;
   }
-  const api = { matches, duration, action };
+  function actionFailed(channel, response) {
+    const result = response?.ok ? response.data : response;
+    return !response?.ok || result?.ok === false || (channel === 'lock:sync' && result?.synchronized === false);
+  }
+  const api = { matches, duration, action, actionFailed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.changeTools = api;
 })(typeof window === 'undefined' ? globalThis : window);

@@ -407,8 +407,9 @@ function noteNetResult(repo, r) {
  * A coordination tool that has quietly stopped coordinating is worse than one that is
  * plainly off: everybody keeps trusting an empty screen. This is not hypothetical - after a
  * repository moved, the new project had the coordination branch protected, GitLab denies a
- * force push to a protected branch, and the registry is a rolling orphan commit that can
- * only be force-pushed. So every publish failed, in silence, for two days. Locks stopped
+ * force push to a protected branch, and the old registry used rewritten orphan commits.
+ * Modern append-v1 supports protected branches. Historical failures must still be visible:
+ * every publish once failed, in silence, for two days. Locks stopped
  * reaching anyone, a teammate who was working all along read as "active 3 days ago", and the
  * only clue was that nothing ever changed.
  *

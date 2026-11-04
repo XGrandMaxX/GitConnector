@@ -60,6 +60,8 @@ for (const failure of [
 }
 f = fixture(n => n === 1 ? { ok: false, reason: 'rejected', detail: 'Connection reset by peer' } : { ok: true });
 check(f.run().ok && f.calls.length === 2, 'connection reset is automatically retried');
+f = fixture(n => n === 1 ? { ok: false, reason: 'failed', detail: 'Connection reset by peer' } : { ok: true });
+check(f.run().ok && f.calls.length === 2, 'classified transport failure retains the bounded automatic recovery');
 f = fixture(() => { throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'push' }); });
 check(!f.run().ok && f.calls.length === 2, 'thrown network deadline is bounded and never reported successful');
 f = fixture(n => { if(n===1) throw Object.assign(new Error('fixture'), { code: 'GIT_PROCESS_TIMEOUT', command: 'cat-file' }); return {ok:true}; });

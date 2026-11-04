@@ -6,11 +6,13 @@ const os = require('os');
 const path = require('path');
 const cp = require('child_process');
 const nativeSpawn = cp.spawnSync;
-let rejectCount = 0, attempts = 0, moveLocalOnPush = null;
+let rejectCount = 0, attempts = 0, fetches = 0, moveLocalOnPush = null, transportFailure = '';
 const originalLfsEnvironment = process.env.GIT_LFS_SKIP_PUSH;
 cp.spawnSync = function (file, args, options) {
+  if (file === 'git' && args?.includes('fetch')) fetches++;
   if (file === 'git' && args?.includes('push')) {
     attempts++;
+    if (transportFailure) return {status:1,stdout:'',stderr:transportFailure};
     if (moveLocalOnPush) {
       const result = nativeSpawn('git', ['update-ref', 'refs/claude-connector/registry', moveLocalOnPush], { cwd: options.cwd, encoding: 'utf8', windowsHide: true });
       moveLocalOnPush = null;
@@ -151,6 +153,20 @@ try {
   check(!missing.ok && missing.reason === 'verification', 'an absent server claim cannot be reported as verified protection');
   const parented = a.store._commitTree(a.store._treeOf(laterTip), [laterTip], 'history fixture');
   check(!metadataOnly(a.store, parented), 'snapshots with ancestry retain ordinary LFS checks');
+
+  const pending = claim('Assets/NetworkPending.unity', 'DemoA#1');
+  a.store.write([pending], 'Synthetic pending publication');
+  const beforeAttempts = attempts, beforeFetches = fetches;
+  transportFailure = '00:00:00 http.c:1033 == Info: !!! WARNING !!!\nfatal: Could not resolve host: example.invalid';
+  const network = a.store.push(10000);
+  check(!network.ok && network.reason === 'failed' && /Could not resolve host/.test(network.detail),
+    'a native transport failure preserves its explanation without claiming a server rejection');
+  check(attempts === beforeAttempts + 1 && fetches === beforeFetches,
+    'a non-lease failure does not repeat useless registry fetches and pushes');
+  check(!serverRows().has(pending.path) && JSON.parse(a.store.read(pending.path)).status === 'active',
+    'failed publication remains pending locally and never pretends to reach the server');
+  transportFailure = '';
+  check(a.store.push(10000).ok && serverRows().has(pending.path), 'the next successful publication recovers pending work');
 
   const pointer = 'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a'.repeat(64) + '\nsize 123\n';
   a.store.write([{ path: 'rules/RULES.md', content: pointer }], 'pointer fixture');

@@ -40,6 +40,7 @@ function gitEnvironment(overrides) {
   // hand them to Git hooks/helpers when a CLI or worker inherited the build shell.
   for (const key of Object.keys(env)) {
     if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
+    if (/^GIT_CURL_VERBOSE$/i.test(key)) delete env[key];
     if (/^GIT_ALLOW_PROTOCOL$/i.test(key)) {
       env[key] = String(env[key]).split(':').filter((item) => item.toLowerCase() !== 'ext').join(':');
     }

@@ -150,6 +150,37 @@ async function run(check, window, executeRenderer) {
       } finally { await window.probe.setModelReadFailure(null);clear();applyLanguage(language); }
     })()`);
     for (const key of ['rejected','actionRejected','oneWarning','honest']) check('local coordination timeout notification: '+key,localRead[key],JSON.stringify(localRead));
+    const coordination = await executeRenderer(`(async()=>{
+      const stack=$('toast-stack'),clear=()=>[...stack.children].forEach(dismissToast);
+      const language=window.i18n.getLanguage(),previousRepo=state.repo;
+      const repo='D:/Projects/DemoGame',peer='D:/Projects/DemoPeer';
+      const originalNotice=repositoryAuthentication.notice;let releaseOld;
+      clear();applyLanguage('ru');state.repo=repo;
+      try {
+        const unrelated=toast('Unrelated fixture warning','warn'),before=new Set(eventLog);
+        const detail='00:00:00 http.c:1033 == Info: Authorization: Bearer fixture-secret\\nfatal: Could not resolve host: example.invalid';
+        await window.probe.emit('coord:pushRefused',{repo,syncPublishFailed:true,detail});
+        const notices=[...stack.children].filter(box=>box._coordinationRepo===repo);
+        const journal=eventLog.find(row=>row.message.includes('Could not resolve host'));
+        const singleDiagnostic=eventLog.filter(row=>!before.has(row)).length===1&&!!journal&&!journal.message.includes('fixture-secret')&&!journal.message.includes('http.c');
+        await window.probe.emit('coord:pushRefused',{repo:peer,syncPublishFailed:true});
+        await window.probe.emit('coord:pushRefused',{repo,recovered:true});
+        const recoveryScoped=!notices[0].isConnected&&unrelated.isConnected&&[...stack.children].some(box=>box._coordinationRepo===peer);
+        const recoveredGreen=[...stack.children].some(box=>box.classList.contains('ok')&&box.textContent.includes('снова доходят'));
+        await window.probe.setModelReadFailure({ok:true,data:{ok:true,synchronized:false,registryVerified:true,syncIssue:'publish-failed',pushed:{ok:false,detail:'fatal: synthetic publication failure'}}},'lock:sync');
+        await invoke('lock:sync',{repo});
+        const operation=eventLog.find(row=>row.message.includes('synthetic publication failure'));
+        clear();
+        repositoryAuthentication.notice=()=>new Promise(resolve=>{releaseOld=resolve;});
+        const pending=window.probe.emit('coord:pushRefused',{repo,authRequired:true});
+        while(!releaseOld)await new Promise(resolve=>setTimeout(resolve,0));
+        await window.probe.emit('coord:pushRefused',{repo,recovered:true});
+        releaseOld(false);await pending;
+        const obsoleteAuthSuppressed=![...stack.children].some(box=>box._coordinationRepo===repo);
+        return {singleDiagnostic,recoveryScoped,recoveredGreen,obsoleteAuthSuppressed,incompleteNotDone:!!operation&&operation.level==='warn'&&operation.message.includes('ошибка')&&!operation.message.includes('завершено')};
+      } finally {releaseOld?.(false);repositoryAuthentication.notice=originalNotice;await window.probe.setModelReadFailure(null,'lock:sync');state.repo=previousRepo;clear();applyLanguage(language);}
+    })()`);
+    for (const key of ['singleDiagnostic','recoveryScoped','recoveredGreen','incompleteNotDone','obsoleteAuthSuppressed']) check('coordination publication feedback: '+key,coordination[key],JSON.stringify(coordination));
     for (const [width, height] of [[1280, 800], [720, 700]]) {
       window.setSize(width, height);
       await new Promise(resolve => setTimeout(resolve, 100));

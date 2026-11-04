@@ -173,21 +173,23 @@ async function invoke(channel, payload) {
     const durationMs = performance.now() - started;
     if (result && typeof result === 'object') Object.assign(result, { durationMs, operationName: name,
       ...(Array.isArray(r.steps) ? {steps:r.steps.slice(-32)} : {}) });
-    const failed = !r || !r.ok || (result && result.ok === false);
+    const failed = window.changeTools.actionFailed(channel, r);
+    const incompleteSync = channel === 'lock:sync' && result?.synchronized === false;
     const steps = (r?.steps || []).filter(x => /^[a-z-]{1,24}$/.test(x.command) && Number.isFinite(x.durationMs) && x.durationMs >= 0);
     const line = `${new Date().toISOString()} · ${payload && payload.repo || ''}\n${name} · ${formatDuration(durationMs)} · ${t(failed ? 'operation.failed' : 'operation.done')}` +
       steps.map(x => `\n  Git ${x.command} · ${formatDuration(x.durationMs)}` +
         (Number.isFinite(x.outputWaitMs) && x.outputWaitMs >= 1000 ? ` · ${t('operation.outputWait')}: ${formatDuration(x.outputWaitMs)}` : '')).join('');
-    const rawDetail = failed ? window.pushDiagnostics.detail(result) : '';
+    const rawDetail = failed ? [incompleteSync ? t(result.syncIssue === 'publish-failed' ? 'coord.syncPublishFailed' : 'coord.syncUnverified') : '',
+      window.pushDiagnostics.detail(result)].filter(Boolean).join('\n') : '';
     const fullLine = line + (rawDetail ? '\n' + rawDetail : '');
-    const diagnosticEntry = termWrite(fullLine, localReadTimeout ? 'warn' : failed ? 'err' : 'ok');
+    const diagnosticEntry = termWrite(fullLine, localReadTimeout || incompleteSync ? 'warn' : failed ? 'err' : 'ok');
     if (failed && result && typeof result === 'object') result._diagnosticEntry = diagnosticEntry;
     // Local preflight failures use the translated warning below, not the unrelated
     // process-stop/timeout card (including when the caller is an explicit lock action).
     if (!localReadTimeout && result && (result.timedOut || /timed out|deadline expired/i.test(rawGitError(result)))) {
       result.timedOut = true;
       showOperationTimeout(result);
-    } else if (!localReadTimeout) logEvent(failed ? 'err' : 'info', fullLine);
+    } else if (!localReadTimeout) logEvent(incompleteSync ? 'warn' : failed ? 'err' : 'info', fullLine);
   }
   if (!r || !r.ok) {
     const disposableRead = /^(?:repo:(?:overview|localOverview|describe)|git:(?:branches|tags|stashList)|hidden:list)$/.test(channel);
@@ -11305,21 +11307,31 @@ function wire() {
     paintOperationTime();
   });
   window.addEventListener('beforeunload', () => removeStageProgress?.(), {once: true});
-  window.api.on('coord:pushRefused', async ({ repo, authRequired, protectedBranch, syncUnverified, syncPublishFailed, localReadTimeout, detail } = {}) => {
+  const coordinationNoticeVersions = new Map();
+  window.api.on('coord:pushRefused', async ({ repo, recovered, authRequired, protectedBranch, syncUnverified, syncPublishFailed, localReadTimeout, detail } = {}) => {
     if (appCfg.offlineMode === true) return;
+    const version = {};
+    coordinationNoticeVersions.delete(repo); coordinationNoticeVersions.set(repo, version);
+    while (coordinationNoticeVersions.size > 48) coordinationNoticeVersions.delete(coordinationNoticeVersions.keys().next().value);
+    const previous = typeof repo === 'string' ? [...$('toast-stack').children].filter(box => box._coordinationRepo === repo) : [];
+    previous.forEach(dismissToast);
+    if (recovered) {
+      if (previous.length && repo === state.repo) toast(t('coord.publishRecovered'), 'ok');
+      return;
+    }
     if (authRequired) {
       if (repo !== state.repo) return;
       const offered = await repositoryAuthentication.notice({ repo, authRequired: true });
-      if (repo !== state.repo || appCfg.offlineMode === true) return;
+      if (repo !== state.repo || appCfg.offlineMode === true || coordinationNoticeVersions.get(repo) !== version) return;
       const message = t(offered ? 'auth.required' : 'coord.authRequired');
-      toast(message, 'err', { label: t('auth.signIn'), run: () => repositoryAuthentication.open(repo) });
-      logEvent('err', message);
+      const box = toast(message, 'err', { label: t('auth.signIn'), run: () => repositoryAuthentication.open(repo) }, {scope:repo});
+      if (box) box._coordinationRepo = repo;
       return;
     }
     const msg = localReadTimeout ? t('coord.localReadTimeout') : syncUnverified ? t('coord.syncUnverified') : syncPublishFailed ? t('coord.syncPublishFailed') : authRequired ? t('coord.authRequired') : protectedBranch ? t('coord.pushProtected') : t('coord.pushRefused');
     const warning = localReadTimeout || syncUnverified || syncPublishFailed;
-    toast(msg, warning ? 'warn' : 'err');
-    logEvent(warning ? 'warn' : 'err', msg + (detail ? ' — ' + String(detail).split('\n')[0] : ''));
+    const box = toast(msg, warning ? 'warn' : 'err', {logMessage: msg + (detail ? '\n' + window.pushDiagnostics.summary(detail) : '')}, {scope:repo});
+    if (box) box._coordinationRepo = repo;
   });
   window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
     if (repo === state.repo) {if(localOnly){recency.invalidate(changedPaths);changeSizeMeter.invalidate(repo);}refreshActive({ localOnly: !!localOnly });}

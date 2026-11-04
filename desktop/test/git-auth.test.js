@@ -96,6 +96,15 @@ async function backend() {
     show: () => show++, retry: () => retries++ });
   await failed('repo', authFailure); check(show === 1, 'unrecoverable saved credentials still produce an honest sign-in notice');
   failed('repo', { pushed: { detail: '403 Forbidden' } }); check(show === 2, 'permissions refusal keeps its own notice and is never treated as credential renewal');
+  const announcements = []; let completeOld;
+  const racing = createRecoveryNotices({ isOffline: () => false, recover: () => new Promise(resolve => {completeOld=resolve;}),
+    show: (repo,result) => announcements.push(result), retry: () => announcements.push('retry') });
+  const old = racing('repo',authFailure); await Promise.resolve();
+  const recovered = {synchronized:true,pushed:{ok:true}};
+  racing('repo',recovered);
+  check(!racing.pending('repo') && announcements[0] === recovered, 'verified Sync releases the old authentication warning gate immediately');
+  completeOld({ok:false,errorCode:'AUTH_NOT_COMPLETED'}); await old;
+  check(announcements.length === 1, 'late failed credential renewal cannot resurrect a sign-in warning after verified recovery');
 }
 function dom() {
   const elements = new Map(); let active = null; const listeners = new Set();

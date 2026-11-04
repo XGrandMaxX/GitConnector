@@ -87,7 +87,8 @@ function prepare(args, options, resolveRemote) {
   env.GIT_CONFIG_COUNT = String(entries.length);
   env.GIT_ALLOW_PROTOCOL = 'https';
   env.GIT_TERMINAL_PROMPT = '0'; env.GCM_INTERACTIVE = 'never'; env.GCM_GUI_PROMPT = 'false';
-  env.GIT_TRACE = '0'; env.GIT_TRACE_CURL = '0'; env.GIT_CURL_VERBOSE = '0'; env.GCM_TRACE = '0'; env.GCM_TRACE_SECRETS = '0';
+  // Git tests GIT_CURL_VERBOSE for presence; the string "0" enables tracing too.
+  env.GIT_TRACE = '0'; env.GIT_TRACE_CURL = '0'; env.GCM_TRACE = '0'; env.GCM_TRACE_SECRETS = '0';
   const next = args.slice();
   // A URL operand avoids repository-controlled remote.<name>.vcs or uploadpack.
   next[index] = url;

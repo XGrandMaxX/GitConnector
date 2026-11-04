@@ -41,7 +41,7 @@ function createAuthentication({ runGit, config, sync, isOffline, onVerified = ()
       if (!helpers.ok || !String(helpers.stdout || '').trim()) return failure('AUTH_HELPER_UNAVAILABLE');
       const options = { readOnly: true, interactive: true, timeoutMs: interactive ? 180000 : 30000, maxBuffer: 65536, signal,
         env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: interactive ? 'true' : 'never', GCM_GUI_PROMPT: interactive ? 'true' : 'false', GCM_GITLAB_AUTHMODES: 'browser',
-          GCM_TRACE: '0', GCM_TRACE_SECRETS: '0', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: '0' } };
+          GCM_TRACE: '0', GCM_TRACE_SECRETS: '0', GIT_TRACE: '0', GIT_TRACE_CURL: '0' } };
       const credential = await runGit(repo, ['-c', 'credential.interactive=' + (interactive ? 'true' : 'false'), '-c', 'credential.guiPrompt=' + (interactive ? 'true' : 'false'),
         '-c', 'credential.gitLabAuthModes=browser', 'credential', 'fill'], { ...options, input: 'url=' + before.url + '\n\n' });
       if (stopped()) return stopResult();
@@ -135,21 +135,30 @@ function createRecoveryNotices({ recover, show, retry, isOffline }) {
   const jobs = new Map();
   const notify = (repo, result) => {
     if (isOffline()) return;
+    const accepted = (result?.synchronized === true && result?.pushed?.ok !== false) ||
+      (result?.pushed?.ok === true && !result.pushed.skipped && result?.synchronized !== false);
+    // A background Sync can recover while quiet credential renewal is still pending.
+    // Its eventual failure must not resurrect an obsolete sign-in warning.
+    if (accepted) {
+      if (jobs.has(repo)) jobs.get(repo).result = null;
+      show(repo, result); return;
+    }
     if (!needsSignIn(result?.access?.detail || result?.pushed?.detail || '')) { show(repo, result); return; }
-    if (jobs.has(repo)) return jobs.get(repo);
+    if (jobs.has(repo)) { const pending = jobs.get(repo); pending.result = result; return pending.promise; }
     if (jobs.size >= 48) { retry(repo); return; }
+    const record = {result, promise:null};
     const job = Promise.resolve().then(() => recover(repo)).then(outcome => {
-      if (isOffline() || outcome?.ok) return;
+      if (isOffline() || outcome?.ok || !record.result) return;
       if (['AUTH_BUSY', 'AUTH_TIMEOUT', 'AUTH_SYNC_UNVERIFIED', 'AUTH_CANCELLED', 'AUTH_CHANGED', 'AUTH_OFFLINE'].includes(outcome?.errorCode)) {
         retry(repo); return;
       }
-      show(repo, result);
-    }).catch(() => { if (!isOffline()) retry(repo); }).finally(() => jobs.delete(repo));
-    jobs.set(repo, job); return job;
+      show(repo, record.result);
+    }).catch(() => { if (!isOffline() && record.result) retry(repo); }).finally(() => jobs.delete(repo));
+    record.promise = job; jobs.set(repo, record); return job;
   };
   // A slow renewal belongs to its repository. It must not suspend unrelated
   // repositories' polling or automatic claims after the user changes tabs.
-  notify.pending = repo => repo === undefined ? jobs.size > 0 : jobs.has(repo);
+  notify.pending = repo => repo === undefined ? [...jobs.values()].some(job => job.result) : !!jobs.get(repo)?.result;
   return notify;
 }
 

@@ -70,7 +70,7 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
     // Store.push already handles lease races. Credentials, policy and competing
     // ownership must never be retried as if they were a slow connection.
     const transient = ['timeout', 'local-timeout'].includes(pushed.reason) ||
-      (['rejected', 'exhausted-retries'].includes(pushed.reason) &&
+      (['rejected', 'exhausted-retries', 'failed'].includes(pushed.reason) &&
         !require('./auth-status').needsSignIn(pushed.detail) &&
         !/access denied|forbidden|not allowed|protected branch|pre-receive hook declined/i.test(pushed.detail || '') &&
         /connection (?:reset|closed)|remote end hung up|TLS connection was non-properly terminated|timed? out|timeout/i.test(pushed.detail || ''));

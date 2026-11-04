@@ -31,7 +31,7 @@ function cloneTarget(value) {
 function runClone(parent, target, address, signal, progress, timeoutMs = 60 * 60 * 1000) {
   return new Promise(resolve => {
     const env = git.gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'true',
-      LC_ALL: 'C', LANG: 'C', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: '0', GCM_TRACE: '0', GCM_TRACE_SECRETS: '0' });
+      LC_ALL: 'C', LANG: 'C', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GCM_TRACE: '0', GCM_TRACE_SECRETS: '0' });
     for (const key of Object.keys(env)) {
       if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|TRACE.*|CURL_VERBOSE)$/i.test(key)) delete env[key];
     }

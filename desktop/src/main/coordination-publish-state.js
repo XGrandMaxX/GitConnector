@@ -1,6 +1,7 @@
 'use strict';
 const { localReadFailure } = require('./coordination-read-error');
 const { needsSignIn } = require('./git-auth');
+const { summary } = require('../renderer/push-diagnostics');
 
 function coordinationFailureResult(error) {
   // Stage/Pull deliberately cancel disposable local status reads. This is not a
@@ -23,6 +24,10 @@ function createCoordinationPushTracker(maxRepos = 48) {
         return { repo, localReadTimeout: true, detail: '' };
       }
       const p = result && result.pushed;
+      if ((result?.synchronized === true && p?.ok !== false) ||
+          (p?.ok === true && !p.skipped && result?.synchronized !== false)) {
+        return failures.delete(repo) ? {repo, recovered: true} : null;
+      }
       // Fetch denials used to become generic "unverified" warnings before reaching
       // the push-only sign-in check. Never send raw server output with this notice.
       const authDetail = result?.access?.detail || p?.detail || '';
@@ -44,19 +49,18 @@ function createCoordinationPushTracker(maxRepos = 48) {
         if (failures.get(repo) === 'publish') return null;
         failures.delete(repo); failures.set(repo, 'publish');
         while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
-        return { repo, syncPublishFailed: true, detail: '' };
+        return { repo, syncPublishFailed: true, detail: summary(p.detail) };
       }
-      if ((result?.synchronized === true) || (p && p.ok === true && !p.skipped && result?.synchronized !== false)) { failures.delete(repo); return null; }
-      if (!p || p.ok !== false || !['rejected', 'exhausted-retries'].includes(p.reason)) return null;
-      const detail = String(p.detail || '').slice(0, 400);
-      const authRequired = /cannot prompt|terminal prompts? (?:have been |are )?disabled|could not read username|authentication failed|http basic.*access denied/i.test(detail);
-      const protectedBranch = !authRequired && /protected branch|pre-receive hook declined/i.test(detail);
-      const kind = authRequired ? 'auth' : protectedBranch ? 'protected' : 'rejected';
+      if (!p || p.ok !== false || !['rejected', 'exhausted-retries', 'failed'].includes(p.reason)) return null;
+      const detail = summary(p.detail);
+      const protectedBranch = /protected branch|protected branches/i.test(detail);
+      const refused = protectedBranch || /pre-receive hook declined|\[remote rejected\]|not allowed|\b403\b|access denied|permission denied/i.test(detail);
+      const kind = refused ? protectedBranch ? 'protected' : 'rejected' : 'publish';
       if (failures.get(repo) === kind) return null;
       failures.delete(repo);
       failures.set(repo, kind);
       while (failures.size > maxRepos) failures.delete(failures.keys().next().value);
-      return { repo, authRequired, protectedBranch, detail };
+      return { repo, protectedBranch, ...(!refused ? {syncPublishFailed: true} : {}), detail };
     },
     get size() { return failures.size; },
   };

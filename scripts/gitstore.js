@@ -679,11 +679,9 @@ class GitStore {
   }
 
   /**
-   * Push the single rolling registry commit to the remote heads branch.
-   * Because the registry is a rewritten orphan commit (not fast-forwardable), we
-   * push with --force-with-lease against the remote sha we last saw - that keeps
-   * the same race safety as a fast-forward: if someone pushed in between, the lease
-   * fails, we fetch + union + retry, so no one's locks are lost.
+   * Publish the complete registry with an exact lease. append-v1 commits extend the
+   * verified remote parent and work with protected branches; legacy rolling snapshots
+   * use the same lease/union guard. A changed lease requires a fresh reconcile.
    */
   push(timeoutMs, attempts = 5, opts = {}) {
     // Options may be supplied as the second argument by ordinary callers; keep the numeric
@@ -737,7 +735,7 @@ class GitStore {
     let tip = this.localTip();
     if (!tip) return success({ reason: 'nothing-to-push' });
     let remoteExpected = this.remoteTip();
-    let contended = false;
+    let contended = false, lastDetail = '';
     if (tip === remoteExpected) return success({ reason: 'up-to-date', skipped: true }, tip);
     // A different worker or ordinary Fetch can advance the tracking ref after the
     // caller's reconciliation. Bind the outgoing union to the EXACT lease snapshot;
@@ -785,7 +783,8 @@ class GitStore {
         } catch { /* native server acceptance remains true if local bookkeeping fails */ }
         return success({ publishedTip: tip }, tip);
       }
-      if (r.timedOut) return { ok: false, reason: 'timeout' };
+      lastDetail = r.stderr || r.error?.message || '';
+      if (r.timedOut) return { ok: false, reason: 'timeout', detail: lastDetail };
       contended = registryPush.leaseConflict(r.stderr);
       // Credentials and branch policy do not improve by re-fetching the same
       // registry five times. Keep the actual refusal for the sign-in/policy UI.
@@ -794,6 +793,9 @@ class GitStore {
       else if (fetchAccessDenied(r.stderr) || /protected branch|pre-receive hook declined|not allowed.*force push|force push.*not allowed/i.test(r.stderr || '')) {
         return { ok: false, reason: 'rejected', detail: r.stderr };
       }
+      // Only a changed lease benefits from fetching/reconciling the same registry.
+      // DNS/TLS/local Git failures are not evidence that the server rejected a branch.
+      if (!forceDenied && !contended) return { ok: false, reason: 'failed', detail: lastDetail };
       // Lease failed or rejected: pull the other side in, union, and retry.
       this.fetch(t, { hasRemote: true, registryOnly: true });
       remoteExpected = this.remoteTip();
@@ -812,7 +814,7 @@ class GitStore {
       tip = merged.tip;
       if (!tip) return success({ reason: 'nothing-to-push' });
     }
-    return { ok: false, reason: 'exhausted-retries', contended };
+    return { ok: false, reason: 'exhausted-retries', contended, detail: lastDetail };
   }
 
   // ---- reconciliation ----------------------------------------------------

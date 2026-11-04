@@ -10,7 +10,7 @@ function createReader(runGit) {
       readOnly: true, interactive: true, timeoutMs: 10000, maxBuffer: 65536,
       input: 'url=https://gitlab.com/' + project + '\n\n',
       env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GCM_GUI_PROMPT: 'false',
-        GCM_TRACE: '0', GCM_TRACE_SECRETS: '0', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: '0' },
+        GCM_TRACE: '0', GCM_TRACE_SECRETS: '0', GIT_TRACE: '0', GIT_TRACE_CURL: '0' },
     });
     const output = result.stdout; result.stdout = ''; result.stderr = '';
     if (!result.ok) throw new Error('GITLAB_CREDENTIAL');

@@ -19,7 +19,7 @@ const entries = env => Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, 
 const get = (env, key) => entries(env).filter(x => x[0] === key).map(x => x[1]);
 
 function scopeChecks() {
-  const outside = { cwd: root, env: { GIT_TRACE_CURL: '1', GCM_TRACE_SECRETS: '1', GIT_CONFIG_PARAMETERS: 'untrusted',
+  const outside = { cwd: root, env: { GIT_TRACE_CURL: '1', GIT_CURL_VERBOSE: '0', GCM_TRACE_SECRETS: '1', GIT_CONFIG_PARAMETERS: 'untrusted',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '!untrusted', GIT_SSL_NO_VERIFY: '1' } };
   let hooks;
   auth.withAuthentication(record, () => {
@@ -36,6 +36,7 @@ function scopeChecks() {
         !get(env, 'http.extraHeader').some(x => x.includes(token)), 'header is scoped to exactly the verified project');
       check(!env.GIT_CONFIG_PARAMETERS && env.GIT_TRACE_CURL === '0' && env.GCM_TRACE_SECRETS === '0' && !env.GIT_SSL_NO_VERIFY &&
         get(env, 'http.' + url + '.sslVerify')[0] === 'true', 'inherited trace, injected config and insecure TLS settings are overridden');
+      check(!Object.keys(env).some(key => /^GIT_CURL_VERBOSE$/i.test(key)), 'presence-based curl tracing is removed even when its value is zero');
       hooks = get(env, 'core.hooksPath')[0];
       check(fs.statSync(hooks).isDirectory() && fs.readdirSync(hooks).length === 0, 'only a controlled empty directory is used for network hooks');
     }
