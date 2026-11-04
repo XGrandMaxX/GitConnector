@@ -26,6 +26,25 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.9
+
+<!-- short
+- Show the real coordination failure and clear obsolete warnings after recovery.
+- Stop redundant registry retries after network failures.
+-->
+<!-- short-ru
+- Понятные причины сбоев координации; устаревшие предупреждения исчезают после восстановления.
+- Убраны лишние повторные загрузки реестра при сетевых ошибках.
+-->
+<!-- ru
+- **Достоверный результат Sync.** Неподтверждённая отправка замков больше не помечается как завершённая синхронизация. Журнал сохраняет причину ошибки вместо заголовка отладки Git; сетевые сбои отличаются от отказа сервера и правил защищённой ветки.
+- **Восстановление без старых предупреждений.** После подтверждённой публикации убирается прежнее предупреждение этого проекта. Запоздалый ответ проверки входа не возвращает уже неактуальное сообщение. Замки и рабочие файлы при сбоях сохраняются.
+- ⚡ **Меньше лишних запросов.** Сетевые и локальные ошибки Git не запускают повторные загрузки и объединения неизменившегося реестра. Повтор при гонке отправителей и ограниченное автоматическое восстановление сохраняются. Обмен замками проверен между 0.42.7, 0.42.8 и этим исправлением.
+-->
+- **Accurate Sync results.** Unconfirmed lock publication is no longer reported as completed synchronization. Logs retain the failure reason instead of Git's debug header and distinguish network errors from server refusals and protected-branch policy.
+- **Recovery without obsolete warnings.** Confirmed publication dismisses the previous warning for that project. A late authentication check cannot resurrect an outdated sign-in notice. Failures preserve locks and working files.
+- ⚡ **Fewer redundant requests.** Network and local Git failures no longer repeatedly fetch and reconcile an unchanged registry. Lease-race retries and bounded automatic recovery remain enabled. Lock exchange was verified between 0.42.7, 0.42.8 and this fix.
+
 ## 0.42.8
 
 <!-- short
