@@ -139,6 +139,74 @@ function run(args) { return execFileSync('git', args, { cwd: tmp, encoding: 'utf
     check('existing Undo snapshots with legacy fingerprints remain restorable',
       (await safe.undo(tmp, legacy.undoToken)).ok === true);
 
+    const convertedRepo = path.join(testRoot, 'converted');
+    fs.mkdirSync(convertedRepo);
+    const convertedGit = args => execFileSync('git', args, { cwd: convertedRepo, encoding: 'utf8', windowsHide: true });
+    convertedGit(['init', '-q']);
+    convertedGit(['config', 'user.name', 'DemoUser']);
+    convertedGit(['config', 'user.email', 'demo@example.invalid']);
+    convertedGit(['config', 'core.autocrlf', 'true']);
+    for (const file of ['material[1].mat', 'material1.mat', 'staged.txt', 'untouched.txt']) {
+      fs.writeFileSync(path.join(convertedRepo, file), 'committed\nmaterial\n');
+    }
+    convertedGit(['add', '.']);
+    convertedGit(['commit', '-qm', 'Demo converted files']);
+    fs.writeFileSync(path.join(convertedRepo, 'staged.txt'), 'staged version\n');
+    convertedGit(['add', '--', 'staged.txt']);
+    fs.writeFileSync(path.join(convertedRepo, 'staged.txt'), 'unstaged version\n');
+    fs.writeFileSync(path.join(convertedRepo, 'untouched.txt'), 'parallel draft\n');
+    fs.writeFileSync(path.join(convertedRepo, 'material[1].mat'), 'discard this edit\n');
+    fs.writeFileSync(path.join(convertedRepo, 'material1.mat'), 'keep this edit\n');
+    const originalIndex = convertedGit(['ls-files', '--stage', '-z']);
+    const converted = await safe.discard(convertedRepo, ['material[1].mat', 'staged.txt'], git.discard);
+    check('Discard restores converted files and completes its recovery record', converted.ok === true);
+    check('Discard preserves every staged mode and object', convertedGit(['ls-files', '--stage', '-z']) === originalIndex);
+    const convertedStatus = await git.status(convertedRepo);
+    check('converted files leave Local Changes immediately after Discard',
+      !convertedStatus.unstaged.some(entry => ['material[1].mat', 'staged.txt'].includes(entry.path)));
+    check('Discard restores the staged version with CRLF conversion',
+      fs.readFileSync(path.join(convertedRepo, 'staged.txt'), 'utf8') === 'staged version\r\n');
+    check('literal path refresh preserves another modified file and unrelated work',
+      convertedStatus.unstaged.some(entry => entry.path === 'material1.mat') &&
+      fs.readFileSync(path.join(convertedRepo, 'untouched.txt'), 'utf8') === 'parallel draft\n');
+    check('Undo restores the exact pre-Discard converted edits', (await safe.undo(convertedRepo, converted.undoToken)).ok &&
+      fs.readFileSync(path.join(convertedRepo, 'staged.txt'), 'utf8') === 'unstaged version\n');
+
+    convertedGit(['update-index', '--assume-unchanged', '--', 'untouched.txt']);
+    convertedGit(['update-index', '--skip-worktree', '--', 'material1.mat']);
+    convertedGit(['update-index', '--split-index']);
+    const specialFlags = convertedGit(['ls-files', '-v', '-z']);
+    const splitDiscard = await safe.discard(convertedRepo, ['material[1].mat'], git.discard);
+    check('Discard refresh supports a split index', splitDiscard.ok &&
+      convertedGit(['ls-files', '--stage', '-z']) === originalIndex);
+    check('Discard refresh preserves assume-unchanged and skip-worktree flags',
+      convertedGit(['ls-files', '-v', '-z']) === specialFlags);
+
+    const originalCopy = fs.promises.copyFile;
+    let raced = false;
+    let externalStage;
+    try {
+      fs.promises.copyFile = async function (source, target, ...args) {
+        await originalCopy.call(this, source, target, ...args);
+        if (!raced && path.basename(target).startsWith('gitconnector-discard-index-')) {
+          raced = true;
+          fs.writeFileSync(path.join(convertedRepo, 'material[1].mat'), 'new concurrent save\n');
+          externalStage = require('child_process').spawnSync('git', ['add', '--', 'untouched.txt'], {
+            cwd: convertedRepo, windowsHide: true, encoding: 'utf8', timeout: 10000,
+            env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+          });
+        }
+      };
+      const concurrent = await safe.discard(convertedRepo, ['material[1].mat'], git.discard);
+      check('a save during metadata refresh is retained and reported', raced && !concurrent.ok &&
+        fs.readFileSync(path.join(convertedRepo, 'material[1].mat'), 'utf8') === 'new concurrent save\n');
+      check('metadata refresh excludes concurrent external index writers', externalStage.status !== 0 &&
+        /index.lock/.test(externalStage.stderr));
+      check('concurrent save cannot be staged by metadata refresh', convertedGit(['ls-files', '--stage', '-z']) === originalIndex);
+      check('metadata refresh leaves no temporary index or lock behind',
+        !fs.readdirSync(path.join(convertedRepo, '.git')).some(name => name === 'index.lock' || name.startsWith('gitconnector-discard-index-')));
+    } finally { fs.promises.copyFile = originalCopy; }
+
     console.log(`\nALL PASS: ${pass} passed`);
   } finally {
     fs.rmSync(testRoot, { recursive: true, force: true });

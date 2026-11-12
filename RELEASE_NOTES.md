@@ -26,6 +26,23 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.11
+
+<!-- short
+- Discard immediately clears restored files from Local Changes, including Windows line endings.
+- Existing staged work and recoverable Undo are preserved.
+-->
+<!-- short-ru
+- После Discard восстановленные файлы сразу исчезают из локальных изменений, включая файлы с Windows-переводами строк.
+- Сохраняются staged-правки и возможность вернуть отменённые изменения.
+-->
+<!-- ru
+- **Корректный результат Discard.** После безопасного восстановления файла обновляется статистика индекса Git. Преобразование LF/CRLF больше не оставляет восстановленные материалы и другие текстовые файлы в списке изменений при пустом diff.
+- **Сохранность работы.** Обновление метаданных выполняется под блокировкой индекса. Уже добавленные в индекс версии и посторонние правки сохраняются. Копия для Undo позволяет вернуть точные байты до отмены.
+-->
+- **Accurate Discard results.** Safe file restoration now refreshes Git's cached index statistics. LF/CRLF conversion no longer leaves restored materials and other text files in Local Changes with an empty diff.
+- **Preserved work.** Metadata refresh holds the index lock and retains existing staged versions and unrelated edits. Recoverable Undo restores the exact bytes from before Discard.
+
 ## 0.42.10
 
 <!-- short

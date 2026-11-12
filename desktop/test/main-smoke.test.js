@@ -347,6 +347,27 @@ Module._load = originalLoad;
   check(Object.values(offlineUi).every(Boolean), 'Offline renderer state is misleading: ' + JSON.stringify(offlineUi));
   const syncOffline = await invoke('lock:sync', { repo });
   check(syncOffline.ok && syncOffline.data.ok === false && syncOffline.data.errorCode === 'COORDINATION_OFFLINE', 'Offline sync reported false success');
+  git(['config', 'core.autocrlf', 'true']);
+  fs.writeFileSync(path.join(repo, 'converted-material.mat'), 'original\nmaterial\n');
+  git(['add', '--', 'converted-material.mat']);
+  git(['commit', '-qm', 'Converted Discard fixture']);
+  const discardIndex = git(['ls-files', '--stage', '-z']);
+  fs.writeFileSync(path.join(repo, 'converted-material.mat'), 'draft\nmaterial\n');
+  const convertedDiscard = await invoke('git:discard', { repo, files: ['converted-material.mat'] });
+  check(convertedDiscard.ok && convertedDiscard.data.ok && convertedDiscard.data.undoToken,
+    'Real IPC Discard must restore a CRLF-converted material with durable Undo');
+  const discardedStatus = await invoke('git:status', { repo });
+  check(discardedStatus.ok && !discardedStatus.data.unstaged.some(entry => entry.path === 'converted-material.mat'),
+    'Discarded converted material must immediately leave the real status model');
+  check(git(['ls-files', '--stage', '-z']) === discardIndex, 'Discard metadata refresh changed staged objects');
+  const convertedUndo = await invoke('git:undoDiscard', { repo, undoToken: convertedDiscard.data.undoToken });
+  check(convertedUndo.ok && convertedUndo.data.ok &&
+    fs.readFileSync(path.join(repo, 'converted-material.mat'), 'utf8') === 'draft\nmaterial\n',
+    'Real IPC Undo must restore the exact pre-Discard material');
+  git(['config', 'core.autocrlf', 'false']);
+  const cleanupDiscard = await invoke('git:discard', { repo, files: ['converted-material.mat'] });
+  check(cleanupDiscard.ok && cleanupDiscard.data.ok, 'Discard must also refresh metadata after returning to LF conversion');
+  console.log('main smoke: converted Discard, clean status, staged objects and exact Undo passed');
   fs.writeFileSync(path.join(repo, 'offline-proof.txt'), 'offline commit proof\n');
   const proofStage = await invoke('git:stage', { repo, files: ['offline-proof.txt'] });
   check(proofStage.ok && proofStage.data.staged === 1, 'Stage was blocked in Offline mode');

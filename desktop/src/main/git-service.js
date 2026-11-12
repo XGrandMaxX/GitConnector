@@ -2690,11 +2690,12 @@ async function unstage(repo, files, opts = {}) {
  * "Discarded".
  */
 async function discard(repo, files) {
-  return require('./discard-undo').executeDiscard(repo, files, async (prepared) => {
+  let tracked = [];
+  const result = await require('./discard-undo').executeDiscard(repo, files, async (prepared) => {
     const st = await status(repo);
     const selected = [...new Set(files.map(normalizeRepoRelative))];
     const untracked = selected.filter(file => st.untracked.includes(file));
-    const tracked = selected.filter(file => !st.untracked.includes(file));
+    tracked = selected.filter(file => !st.untracked.includes(file));
     if (tracked.length) {
       // Produce index bytes in a private directory, never over a live editor save.
       // The durable Undo guard atomically displaces and adopts each leaf afterwards.
@@ -2704,6 +2705,68 @@ async function discard(repo, files) {
       if (!result.ok) return result;
     }
     return { ok: true, untracked };
+  });
+  if (!result.ok || !tracked.length) return result;
+  const refreshed = await refreshDiscardIndex(repo, tracked);
+  return refreshed.ok ? result : refreshed;
+}
+
+async function refreshDiscardIndex(repo, files) {
+  const located = await resolveIndexLockPath(repo);
+  if (!located.ok) return located;
+  return withRepoWriteBarrier(repo, async () => {
+    const index = path.join(located.gitDir, 'index');
+    const scratch = path.join(located.gitDir, 'gitconnector-discard-index-' + crypto.randomUUID());
+    let lock;
+    let adopted = false;
+    try {
+      lock = await fsp.open(located.lockPath, 'wx');
+      await fsp.copyFile(index, scratch);
+      const opts = { env: { GIT_INDEX_FILE: scratch, GIT_LITERAL_PATHSPECS: '1',
+        GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0' }, maxBuffer: 16 * 1024 * 1024 };
+      const entries = await runGit(repo, ['ls-files', '--stage', '-z', '--', ...files], opts);
+      if (!entries.ok) return entries;
+      const flags = await runGit(repo, ['ls-files', '-v', '-z', '--', ...files], opts);
+      if (!flags.ok) return flags;
+      const ordinary = new Set(flags.stdout.split(NUL).filter(line => line.startsWith('H ')).map(line => line.slice(2)));
+      const current = await runGit(repo, ['diff-files', '--name-only', '--diff-filter=A', '-z', '--', ...files], opts);
+      if (!current.ok) return current;
+      const intentToAdd = new Set(current.stdout.split(NUL));
+      const records = entries.stdout.split(NUL).filter(line => {
+        const match = /^(100644|100755) [a-f0-9]{40,64} 0\t([\s\S]+)$/.exec(line);
+        return match && ordinary.has(match[2]) && !intentToAdd.has(match[2]);
+      });
+      if (!records.length) return { ok: true };
+      // Prefix checkout writes converted bytes into recovery storage. Git's old
+      // cached size can then differ (LF/CRLF, encodings or smudge filters), and
+      // --refresh alone refuses to hash a nonzero, size-mismatched entry. Reinsert
+      // the SAME mode/object/stage to invalidate only its stat cache, then refresh.
+      // The real index lock preserves every external Stage made before this point.
+      const reset = await runGit(repo, ['-c', 'core.ignorestat=false', 'update-index', '-z', '--index-info'], {
+        ...opts, input: records.join(NUL) + NUL,
+      });
+      if (!reset.ok) return reset;
+      const refreshed = await runGit(repo, ['update-index', '-q', '--refresh'], opts);
+      if (!refreshed.ok) return refreshed;
+      if ((await fsp.stat(scratch)).size > 64 * 1024 * 1024) throw new Error('Index metadata exceeds the refresh limit');
+      await lock.writeFile(await fsp.readFile(scratch));
+      await lock.sync();
+      await lock.close();
+      await fsp.rename(located.lockPath, index);
+      adopted = true;
+      return { ok: true };
+    } catch (error) {
+      return annotateIndexLockFailure(repo, { ok: false, code: 1,
+        stderr: error.code === 'EEXIST' ? `Unable to create '${located.lockPath}': File exists.` :
+          'Discard restored the files, but their index metadata could not be refreshed. ' + String(error.message || error) }, 1, 0);
+    } finally {
+      if (lock) {
+        await lock.close().catch(() => {});
+        if (!adopted) await fsp.unlink(located.lockPath).catch(() => {});
+      }
+      await fsp.unlink(scratch).catch(() => {});
+      await fsp.unlink(scratch + '.lock').catch(() => {});
+    }
   });
 }
 
