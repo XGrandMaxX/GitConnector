@@ -249,7 +249,7 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
         if (verified) break;
         const r = ctx.store.lastFetchResult || {};
         const auth = require('./auth-status').needsSignIn(r.detail);
-        ctx._refreshFailure = auth ? 'sign-in' : r.accessDenied ? 'access-denied' : 'network';
+        ctx._refreshFailure = auth ? 'sign-in' : r.accessDenied ? 'access-denied' : r.reason === 'local-ref-lock' ? 'local-ref-lock' : 'network';
         transient = !auth && !r.accessDenied && /timed? out|timeout|connection (?:reset|closed)|remote end hung up|TLS connection was non-properly terminated/i.test(r.detail || '');
       } catch (e) {
         transient = e.code === 'GIT_PROCESS_TIMEOUT' && ['fetch', 'ls-remote'].includes(e.command);
@@ -259,7 +259,7 @@ function refreshBeforeRefusing(ctx, now = Date.now) {
     }
     // The desktop may have renewed OAuth while Git's separate credential helper
     // is stale. Ask it for a new server proof, never for a cached "free" answer.
-    if (!verified && ['sign-in', 'access-denied', 'network', 'network-timeout'].includes(ctx._refreshFailure)) {
+    if (!verified && ['sign-in', 'access-denied', 'network', 'network-timeout', 'local-ref-lock'].includes(ctx._refreshFailure)) {
       const available = Math.floor(deadline - now() - PREFLIGHT_LOCAL_RESERVE_MS);
       if (available >= 750) {
         verified = require('./desktop-coordination').verify(ctx, Math.min(8000, available));
@@ -398,6 +398,7 @@ function main(input = H.readInput()) {
         (ctx._refreshFailure === 'sign-in' ? 'Git authentication needs renewal in GitConnector. ' :
           ctx._refreshFailure === 'access-denied' ? 'The server denied repository or coordination-branch access. ' :
           ctx._refreshFailure === 'local-timeout' ? 'A local Git check timed out under load. Report a persistent local timeout; do not request an app restart or browser login solely for this timeout. ' :
+          ctx._refreshFailure === 'local-ref-lock' ? 'A local Git registry reference is still locked by another process or could not be safely recovered. Automatic orphan recovery was attempted; this is not evidence of a teammate owning the file and does not require browser login. Retry after the current Git operation finishes; report a persistent reference lock instead of asking for repeated app restarts. ' :
           'The bounded coordination refresh did not complete, including automatic transient recovery when possible. ') +
         'A cached own claim is not proof of current team locks. Do not bypass this check with another write tool.', input);
     }

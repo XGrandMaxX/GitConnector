@@ -26,6 +26,25 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.14
+
+<!-- short
+- AI lock checks recover automatically from an orphaned Git registry reference lock.
+- Fresh server verification and teammate file protection remain required.
+-->
+<!-- short-ru
+- Автовосстановление проверки замков ИИ при зависшем служебном lock-файле Git.
+- Актуальные замки проверяются на сервере; защита чужих файлов сохраняется.
+-->
+<!-- ru
+- **Восстановление проверки замков.** Зависший служебный lock-файл ссылки реестра Git больше не требует постоянного перезапуска приложения. В Windows проверяются возраст и неизменность файла, отсутствие работающего владельца Git и возможность исключительного доступа. Подтверждённый зависший файл сохраняется в служебном карантине, затем замки заново запрашиваются с сервера.
+- **Защита работы команды.** Восстановление не снимает замки участников, не меняет рабочие файлы и не затрагивает индекс Git. Свежий или используемый lock-файл остаётся на месте. Без успешной проверки сервера запись по-прежнему запрещена.
+- ⚡ **Меньше лишнего ожидания.** При занятой служебной ссылке убраны повторные заведомо неуспешные запросы. Для этой ошибки показывается точная причина вместо предложения повторно войти в аккаунт.
+-->
+- **Recover lock verification.** An orphaned Git registry reference lock no longer requires repeated application restarts. On Windows, recovery verifies age, unchanged bytes, absence of a potential Git owner and exclusive file access. The confirmed orphan is quarantined before requesting fresh locks from the server.
+- **Preserve team protection.** Recovery never releases teammate claims, edits working files or touches the Git index. Fresh or in-use reference locks remain intact. Writes still require successful server verification.
+- ⚡ **Avoid redundant waits.** A blocked registry reference no longer triggers repeated doomed fetches. Its precise local cause replaces misleading sign-in advice.
+
 ## 0.42.13
 
 <!-- short

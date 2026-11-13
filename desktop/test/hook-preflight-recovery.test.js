@@ -26,6 +26,9 @@ f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,accessDenied:tr
 check(f.calls.length===1&&f.ctx._refreshFailure==='sign-in'&&!f.ctx._registryFresh,'authentication denial is precise and is never retried');
 f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,accessDenied:true,detail:'remote: You are not allowed to download code'};});f.run();
 check(f.calls.length===1&&f.ctx._refreshFailure==='access-denied','permissions are not misreported as sign-in expiry');
+f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,reason:'local-ref-lock',detail:'local Git reference lock'};});f.run();
+check(f.calls.length===1&&f.ctx._refreshFailure==='local-ref-lock'&&!f.ctx._registryFresh,
+ 'an unrecoverable local ref lock stays blocked with a precise diagnosis instead of sign-in or generic network advice');
 f=fixture(ctx=>{ctx.store.lastFetchResult={registryFetched:false,integrationFetched:true,accessProven:true};});f.run();
 check(!f.ctx._registryFresh&&f.calls.length===1,'integration access cannot substitute for fresh locks');
 f=fixture(ctx=>{ctx.store.lastFetchResult={registryMissing:true};});f.run();

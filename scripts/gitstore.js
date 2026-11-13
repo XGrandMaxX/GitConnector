@@ -23,6 +23,7 @@ const crypto = require('crypto');
 const { runGit, gitOut, runGitBuffer } = require('./util');
 const registryPush = require('./registry-push');
 const { needsSignIn } = require('./auth-status');
+const refLockRecovery = require('./ref-lock-recovery');
 
 // Fallback reuse window, used only when the registry ref is packed and the cheap
 // mtime check below is unavailable. Long enough to cover one burst of reads.
@@ -93,6 +94,13 @@ function fetchMissingRemoteRef(detail) {
 /** A local remote-tracking ref lost a race or is temporarily locked by another Git process. */
 function fetchRefLockFailure(detail) {
   return /incorrect old value provided|cannot lock ref|failed to lock/i.test(String(detail || ''));
+}
+
+// An OID compare-and-swap race is transient. A File-exists failure for this exact
+// registry destination can instead be an orphan left behind by a killed Git.
+function registryLockFileExists(detail, ref) {
+  const escaped = ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp("cannot lock ref ['\u2018]" + escaped + "['\u2019]:[^\\r\\n]*Unable to create[^\\r\\n]*File exists", 'i').test(String(detail || ''));
 }
 
 /** Legacy blocking flag for authentication/authorisation failures, not membership proof. */
@@ -567,9 +575,26 @@ class GitStore {
       ? `+${this.integrationBranch}:refs/remotes/${this.remote}/${this.integrationBranch}`
       : null;
     const tried = [];
+    let recoveryAttempted = false;
+    let localRefLocked = false;
     const attempt = (refspecs) => {
-      const r = this._runFetch([this.remote, ...refspecs], { cwd: this.root, timeoutMs: t });
+      let r = this._runFetch([this.remote, ...refspecs], { cwd: this.root, timeoutMs: t });
       tried.push(r);
+      if (!r.ok && registryLockFileExists(r.stderr, this.remoteRef)) {
+        localRefLocked = true;
+        if (!recoveryAttempted) {
+          recoveryAttempted = true;
+          const recovered = refLockRecovery.recoverRegistryRefLock(this.root, this.remoteRef, { runGit });
+          if (recovered.ok) {
+            // Never use the old lock's bytes as proof. Only a successful new fetch
+            // can grant access; normal reconciliation still enforces foreign claims.
+            r = this._runFetch([this.remote, ...refspecs], { cwd: this.root, timeoutMs: t });
+            tried.push(r);
+            localRefLocked = !r.ok && registryLockFileExists(r.stderr, this.remoteRef);
+          }
+        }
+      }
+      if (r.ok && refspecs.includes(sync)) localRefLocked = false;
       return r;
     };
     let registryFetched = false;
@@ -594,7 +619,7 @@ class GitStore {
         registryTip,
         registryMissing,
         integrationFetched,
-        reason: authenticationRequired ? 'authentication-required' : accessDenied ? 'access-denied' : reason,
+        reason: authenticationRequired ? 'authentication-required' : accessDenied ? 'access-denied' : localRefLocked ? 'local-ref-lock' : reason,
         accessDenied,
         authenticationRequired,
         detail,
@@ -629,7 +654,7 @@ class GitStore {
       // and spent TWO more fetches on work the first one had already done - a race
       // costing three round trips instead of one, on a poll that runs every eight
       // seconds. One retry first; only a real failure falls through.
-      if (!both.ok && fetchRefLockFailure(both.stderr)) {
+      if (!both.ok && fetchRefLockFailure(both.stderr) && !registryLockFileExists(both.stderr, this.remoteRef)) {
         both = attempt([sync, integ]);
       }
       if (both.ok) {
@@ -656,7 +681,7 @@ class GitStore {
       // writing it. Somebody else is the desktop app's Fetch button, or a Claude Code
       // hook in its own process - nothing an in-process lock can reach. Nothing is
       // damaged either way; the loser simply read a stale value. One more go.
-      if (!r.ok && fetchRefLockFailure(r.stderr)) {
+      if (!r.ok && fetchRefLockFailure(r.stderr) && !registryLockFileExists(r.stderr, this.remoteRef)) {
         r = attempt([refspec]);
       }
       if (r.ok) {
@@ -673,7 +698,7 @@ class GitStore {
       }
       return r.ok;
     };
-    one(sync, 'registry');
+    if (!localRefLocked) one(sync, 'registry');
     if (integ) one(integ, 'integration');
     return finish(any, any ? 'ok' : 'failed');
   }

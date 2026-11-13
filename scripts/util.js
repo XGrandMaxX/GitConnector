@@ -101,6 +101,11 @@ function withGitDeadline(timeoutMs, fn) {
   }
 }
 
+// Non-Git recovery helpers must share the caller's original command deadline too.
+function remainingGitTimeMs() {
+  return gitExecution.deadlineAt ? Math.max(0, gitExecution.deadlineAt - Date.now()) : Infinity;
+}
+
 function processTimeout(args, requested) {
   const explicit = Number(requested);
   let timeoutMs = Number.isFinite(explicit) && explicit > 0
@@ -437,6 +442,7 @@ module.exports = {
   NO_PROMPT,
   configureGitExecution,
   withGitDeadline,
+  remainingGitTimeMs,
   withScopedGitAuthentication: scopedGitAuth.withAuthentication,
   runGit,
   runGitBuffer,
