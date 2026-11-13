@@ -26,6 +26,25 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.13
+
+<!-- short
+- Connect projects to repositories with existing history: review files and choose local or server versions before setup.
+- More than 50 collisions require confirmation; backups and freshness checks protect local work.
+-->
+<!-- short-ru
+- Подключение к репозиторию с историей: сравнение файлов и выбор локальной или серверной версии.
+- При более чем 50 совпадениях требуется подтверждение. Резервные копии и повторная проверка защищают свежие правки.
+-->
+<!-- ru
+- **Понятные последствия подключения.** Файлы на сервере сравниваются с существующим проектом до настройки Git. Видно, что добавится, что совпадает и где версии различаются. История коммитов сохраняется; Commit и Push остаются отдельными действиями.
+- **Выбор версий.** Поиск, страницы по 50 файлов и просмотр двух версий помогают выбрать локальный или серверный вариант. Для более чем 50 различающихся файлов предлагается отдельное клонирование или подтверждённое продолжение вручную.
+- **Сохранность правок.** Перед применением повторно проверяются локальные файлы и серверная ветка. Заменяемые локальные версии сохраняются в резервной копии; небезопасные пути требуют отдельного клонирования.
+-->
+- **Review connection consequences.** Server files are compared with the existing project before Git setup. Additions, identical files and differing versions are listed. Complete commit history is preserved; Commit and Push remain separate actions.
+- **Choose file versions.** Search, 50-file pages and two-sided previews help select local or server content. More than 50 differing files offer separate cloning or explicitly confirmed manual continuation.
+- **Preserve local work.** Local files and the server branch are rechecked before application. Replaced local versions are backed up; unsafe paths require a separate clone.
+
 ## 0.42.12
 
 <!-- short

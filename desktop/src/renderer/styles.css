@@ -248,6 +248,24 @@ textarea { resize: none; }
 #clone-modal button { white-space: normal; }
 #clone-feedback { display: grid; gap: 10px; overflow-wrap: anywhere; }
 #clone-feedback.error #clone-status { color: var(--red); }
+#clone-modal.reviewing .modal { width: min(980px, 94vw); }
+#connect-review { display: grid; gap: 12px; min-width: 0; }
+#connect-review.hidden { display: none; }
+#connect-review h3, #connect-review h4 { margin: 0; }
+#connect-review input { width: 100%; }
+.connect-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.connect-toolbar > span:first-child { margin-right: auto; }
+.connect-warning { padding: 12px; background: var(--warn-bg); border: 1px solid var(--warn-bd); color: var(--text); border-radius: 8px; }
+.connect-warning .connect-toolbar { margin-top: 10px; }
+#connect-file-list { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.connect-file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); }
+.connect-file-row > button:first-child { text-align: left; overflow-wrap: anywhere; background: transparent; border: none; }
+.connect-file-row > button[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); color: var(--text); }
+.connect-versions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.connect-versions article { min-width: 0; }
+.connect-versions pre { max-height: 220px; overflow: auto; padding: 10px; background: var(--bg); border: 1px solid var(--line); color: var(--text); white-space: pre; font-size: calc(12px * var(--fs)); }
+#connect-additions-list { max-height: 150px; overflow: auto; overflow-wrap: anywhere; }
+@media (max-width: 650px) { .connect-versions { grid-template-columns: 1fr; } .connect-file-row { grid-template-columns: minmax(0, 1fr) auto; } .connect-file-row > button:first-child { grid-column: 1 / -1; } }
 #clone-progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .tab-radar { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 11px;
   border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text-dim); }

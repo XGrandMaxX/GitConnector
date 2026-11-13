@@ -1236,7 +1236,72 @@ async function loadRepos() {
   if (state.view === 'radar') renderTeamRadar();
 }
 
-const cloneUi = { busy: false, id: null, mode: 'clone', initializing: false };
+const cloneUi = { busy: false, id: null, mode: 'clone', initializing: false, review: null, previewSeq: 0 };
+function clearConnectReview() {
+  cloneUi.review = null; cloneUi.previewSeq++;
+  $('connect-review').classList.add('hidden'); $('clone-modal').classList.remove('reviewing');
+  $('connect-file-list').replaceChildren(); $('connect-additions-list').replaceChildren();
+  $('connect-file-preview').classList.add('hidden');
+  $('connect-preview-local').textContent = ''; $('connect-preview-remote').textContent = '';
+  $('clone-go').setAttribute('data-i18n', cloneUi.mode === 'connect' ? 'connect.go' : 'clone.go');
+  $('clone-go').textContent = t(cloneUi.mode === 'connect' ? 'connect.go' : 'clone.go');
+}
+async function previewConnectFile(row) {
+  if (!cloneUi.review || cloneUi.busy) return;
+  const seq = ++cloneUi.previewSeq;
+  $('connect-preview-name').textContent = row.name;
+  $('connect-preview-local').textContent = ''; $('connect-preview-remote').textContent = '';
+  $('connect-file-preview').classList.remove('hidden');
+  try {
+    const reply = await window.api.invoke('repos:connectFile', { id: cloneUi.id, token: cloneUi.review.token, index: row.index });
+    if (seq !== cloneUi.previewSeq || !cloneUi.review) return;
+    const result = reply?.ok && reply.data?.ok ? reply.data.data : null;
+    $('connect-preview-local').textContent = result ? result.localMissing ? t('connect.review.absent') :
+      result.localUnavailable ? t('connect.review.unavailable') : result.local : t('connect.review.unavailable');
+    $('connect-preview-remote').textContent = result && !result.remoteUnavailable ? result.remote : t('connect.review.unavailable');
+  } catch { if (seq === cloneUi.previewSeq) $('connect-preview-remote').textContent = t('connect.review.unavailable'); }
+}
+function renderConnectReview() {
+  const plan = cloneUi.review; if (!plan) return;
+  const conflicts = plan.files.filter(row => row.kind === 'conflict');
+  const allowed = conflicts.length <= 50 || plan.manualMany;
+  $('connect-review').classList.remove('hidden'); $('clone-modal').classList.add('reviewing');
+  $('connect-review-summary').textContent = t('connect.review.summary', plan);
+  const additions = plan.files.filter(row => row.kind === 'add');
+  $('connect-additions').classList.toggle('hidden', !additions.length);
+  $('connect-additions-summary').textContent = t('connect.review.additions', { count: additions.length });
+  $('connect-additions-list').replaceChildren();
+  for (const row of additions.slice(0, 50)) {
+    const li = document.createElement('li'), button = document.createElement('button');
+    button.type = 'button'; button.textContent = row.name; button.disabled = cloneUi.busy;
+    button.onclick = () => previewConnectFile(row); li.append(button); $('connect-additions-list').append(li);
+  }
+  if (additions.length > 50) { const li = document.createElement('li'); li.textContent = t('connect.review.more', { count: additions.length - 50 }); $('connect-additions-list').append(li); }
+  $('connect-many').classList.toggle('hidden', conflicts.length <= 50 || allowed);
+  $('connect-conflicts').classList.toggle('hidden', !allowed || !conflicts.length);
+  $('connect-selection-count').textContent = t('connect.review.selected', { chosen: plan.choices.size, total: conflicts.length });
+  const filtered = conflicts.filter(row => row.name.toLowerCase().includes((plan.filter || '').toLowerCase()));
+  const pages = Math.max(1, Math.ceil(filtered.length / 50)); plan.page = Math.min(plan.page, pages - 1);
+  $('connect-file-list').replaceChildren();
+  for (const row of filtered.slice(plan.page * 50, (plan.page + 1) * 50)) {
+    const entry = document.createElement('div'); entry.className = 'connect-file-row';
+    const name = document.createElement('button'); name.type = 'button'; name.textContent = row.name;
+    name.disabled = cloneUi.busy; name.onclick = () => previewConnectFile(row); entry.append(name);
+    for (const keep of ['local', 'remote']) {
+      const button = document.createElement('button'); button.type = 'button';
+      button.textContent = t(keep === 'local' ? 'connect.review.keepLocal' : 'connect.review.keepRemote');
+      button.setAttribute('aria-pressed', String(plan.choices.get(row.index) === keep)); button.disabled = cloneUi.busy;
+      button.onclick = () => { plan.choices.set(row.index, keep); renderConnectReview(); }; entry.append(button);
+    }
+    $('connect-file-list').append(entry);
+  }
+  $('connect-page').textContent = `${plan.page + 1} / ${pages}`;
+  $('connect-page-prev').disabled = cloneUi.busy || !plan.page;
+  $('connect-page-next').disabled = cloneUi.busy || plan.page + 1 >= pages;
+  for (const id of ['connect-all-local', 'connect-all-remote', 'connect-manual', 'connect-clone-instead', 'connect-search']) $(id).disabled = cloneUi.busy;
+  $('clone-go').setAttribute('data-i18n', 'connect.review.apply'); $('clone-go').textContent = t('connect.review.apply');
+  $('clone-go').disabled = cloneUi.busy || !allowed || plan.choices.size !== conflicts.length;
+}
 function setRepoAddMenu(open, focus = false) {
   const menu = $('repo-add-menu');
   menu.classList.toggle('hidden', !open);
@@ -1252,7 +1317,9 @@ function setRepoAddMenu(open, focus = false) {
 function openCloneDialog(mode = 'clone') {
   setRepoAddMenu(false);
   if (cloneUi.busy) return;
+  if (cloneUi.review) { $('clone-modal').classList.remove('hidden'); return; }
   cloneUi.mode = mode === 'connect' ? 'connect' : 'clone';
+  clearConnectReview();
   const connecting = cloneUi.mode === 'connect';
   for (const [id, key] of [
     ['clone-title', connecting ? 'repoAdd.connect' : 'repoAdd.clone'],
@@ -1280,6 +1347,7 @@ function cloneProgress(item = {}) {
     checkout:'clone.checkout', done:'clone.done'};
   if (cloneUi.mode === 'connect') Object.assign(phases, {
     choose: 'connect.choose', connect: 'connect.check', initialize: 'connect.initialize', done: 'connect.done',
+    compare: 'connect.compare', prepareFiles: 'connect.prepareFiles',
   });
   if (!Object.hasOwn(phases, item.phase)) return;
   if (item.phase === 'initialize') {
@@ -1301,26 +1369,43 @@ async function cancelCloneDialog() {
     finally { $('clone-cancel').disabled = false; }
     return;
   }
+  if (cloneUi.review) {
+    await window.api.invoke('repos:cancelConnect', { id: cloneUi.id }).catch(() => {});
+    clearConnectReview(); cloneUi.id = null; $('clone-url').disabled = false; $('clone-go').disabled = false;
+  }
   $('clone-modal').classList.add('hidden'); $('btn-add').focus();
 }
 async function startClone(event) {
   event.preventDefault();
   if (cloneUi.busy) return;
-  cloneUi.busy = true; cloneUi.id = crypto.randomUUID();
+  cloneUi.busy = true; if (!cloneUi.review) cloneUi.id = crypto.randomUUID();
+  if (cloneUi.review) renderConnectReview();
   $('clone-url').disabled = true; $('clone-go').disabled = true;
   $('clone-feedback').classList.remove('error');
   $('clone-status').textContent = t(cloneUi.mode === 'connect' ? 'connect.choose' : 'clone.choose'); $('clone-path').textContent = '';
   try {
     const connecting = cloneUi.mode === 'connect';
-    const reply = await window.api.invoke(connecting ? 'repos:connect' : 'repos:clone', {url:$('clone-url').value.trim(), id:cloneUi.id});
+    const applying = connecting && !!cloneUi.review;
+    const payload = applying ? { id: cloneUi.id, token: cloneUi.review.token, manualMany: cloneUi.review.manualMany,
+      choices: [...cloneUi.review.choices].map(([index, keep]) => ({ index, keep })) } : { url: $('clone-url').value.trim(), id: cloneUi.id };
+    const reply = await window.api.invoke(applying ? 'repos:connectApply' : connecting ? 'repos:connect' : 'repos:clone', payload);
     const result = reply?.ok ? reply.data : {ok:false, errorCode:'FAILED'};
+    if (result?.review && connecting) {
+      cloneUi.review = { ...result.review, choices: new Map(), page: 0, filter: '', manualMany: false };
+      $('connect-search').value = '';
+      $('clone-status').textContent = t('connect.review.title'); $('clone-path').textContent = result.path || '';
+      renderConnectReview(); return;
+    }
     if (result?.ok) {
+      clearConnectReview();
       $('clone-modal').classList.add('hidden');
       toast(t(connecting ? 'connect.done' : 'clone.done'), 'ok');
+      if (result.backupPath) toast(t('connect.review.backup', { path: result.backupPath }), 'ok');
       await loadRepos();
       const repo = state.repos.find(r => r.path === result.path);
       if (repo) await selectRepo(repo);
     } else {
+      if (applying) clearConnectReview();
       const errors = {URL:'clone.error.URL', BUSY:'clone.error.BUSY', OFFLINE:'clone.error.OFFLINE',
         CANCELLED:'clone.error.CANCELLED', TIMEOUT:'clone.error.TIMEOUT', ACCESS:'clone.error.ACCESS',
         FAILED:'clone.error.FAILED', FOLDER:'clone.error.FOLDER', EXISTS:'clone.error.EXISTS', REGISTER:'clone.error.REGISTER'};
@@ -1330,17 +1415,22 @@ async function startClone(event) {
         FOLDER:'connect.error.FOLDER', EXISTS:'connect.error.EXISTS', NESTED:'connect.error.NESTED',
         REGISTER:'connect.error.REGISTER', REMOTE_NOT_EMPTY:'connect.error.REMOTE_NOT_EMPTY',
       });
+      if (connecting) for (const code of ['PLAN_EXPIRED', 'PLAN_STALE', 'REMOTE_CHANGED', 'INVALID_SELECTION', 'MANY_CONFIRM', 'UNSAFE_PATH', 'TOO_MANY_FILES', 'REMOTE_BRANCH', 'ATOMIC_REPLACE_UNAVAILABLE']) errors[code] = 'connect.error.' + code;
       const code = Object.hasOwn(errors, result?.errorCode) ? result.errorCode : 'FAILED';
       $('clone-feedback').classList.toggle('error', code !== 'CANCELLED');
       $('clone-status').textContent = t(errors[code]) + (result?.partial ? ' ' + t(connecting ? 'connect.partial' : 'clone.partial') : '');
-      $('clone-path').textContent = result?.path || '';
+      $('clone-path').textContent = (result?.path || '') + (result?.backupPath ? '\n' + t('connect.review.backup', { path: result.backupPath }) : '');
     }
-  } catch { $('clone-feedback').classList.add('error'); $('clone-status').textContent = t(cloneUi.mode === 'connect' ? 'connect.error.FAILED' : 'clone.error.FAILED'); }
+  } catch {
+    if (cloneUi.review) { await window.api.invoke('repos:cancelConnect', { id: cloneUi.id }).catch(() => {}); clearConnectReview(); }
+    $('clone-feedback').classList.add('error'); $('clone-status').textContent = t(cloneUi.mode === 'connect' ? 'connect.error.FAILED' : 'clone.error.FAILED');
+  }
   finally {
-    cloneUi.busy = false; cloneUi.id = null; cloneUi.initializing = false;
-    $('clone-url').disabled = false; $('clone-go').disabled = false;
+    cloneUi.busy = false; if (!cloneUi.review) cloneUi.id = null; cloneUi.initializing = false;
+    $('clone-url').disabled = !!cloneUi.review; $('clone-go').disabled = false;
     $('clone-cancel').disabled = false; $('clone-close').disabled = false;
     $('clone-progress').classList.add('hidden');
+    if (cloneUi.review) renderConnectReview();
   }
 }
 
@@ -10845,6 +10935,15 @@ function wire() {
   $('repo-add-connect').onclick = () => openCloneDialog('connect');
   $('clone-form').onsubmit = startClone;
   $('clone-close').onclick = $('clone-cancel').onclick = cancelCloneDialog;
+  $('connect-manual').onclick = () => { if (cloneUi.review) { cloneUi.review.manualMany = true; renderConnectReview(); } };
+  $('connect-clone-instead').onclick = async () => { const url = $('clone-url').value; await cancelCloneDialog(); openCloneDialog('clone'); $('clone-url').value = url; };
+  $('connect-search').oninput = () => { if (cloneUi.review) { cloneUi.review.filter = $('connect-search').value; cloneUi.review.page = 0; renderConnectReview(); } };
+  for (const keep of ['local', 'remote']) $('connect-all-' + keep).onclick = () => {
+    if (cloneUi.review) { for (const row of cloneUi.review.files) if (row.kind === 'conflict') cloneUi.review.choices.set(row.index, keep); renderConnectReview(); }
+  };
+  for (const [id, delta] of [['connect-page-prev', -1], ['connect-page-next', 1]]) $(id).onclick = () => {
+    if (cloneUi.review) { cloneUi.review.page += delta; renderConnectReview(); }
+  };
   window.api.on('repos:cloneProgress', cloneProgress);
   window.api.on('repos:connectProgress', cloneProgress);
   document.addEventListener('pointerdown', event => {

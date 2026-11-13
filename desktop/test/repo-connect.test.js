@@ -38,10 +38,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     const offline = createConnectService({ repoManager: {}, chooseFolder: () => { throw Error('unexpected picker'); }, offline: () => true });
     check((await offline.start(owner, payload)).errorCode === 'OFFLINE', 'Offline starts no picker or network');
 
-    for (const response of [{ ok: true, stdout: 'refs/heads/main\n' }, { ok: false, errorCode: 'ACCESS' }]) {
+    for (const response of [{ ok: false, errorCode: 'ACCESS' }]) {
       const refused = createConnectService({ repoManager: {}, chooseFolder: async () => folder, run: async () => response });
       const result = await refused.start(owner, payload);
-      check(result.errorCode === (response.ok ? 'REMOTE_NOT_EMPTY' : 'ACCESS'), 'nonempty or inaccessible server refuses setup');
+      check(result.errorCode === 'ACCESS', 'inaccessible server refuses setup');
       check(!fs.existsSync(path.join(folder, '.git')) && fs.readFileSync(path.join(folder, 'existing.txt'), 'utf8') === 'existing project bytes\n', 'remote refusal leaves project bytes and metadata untouched');
     }
     fs.mkdirSync(path.join(folder, '.git'));
@@ -89,6 +89,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
       enter: () => { entered++; return () => left++; }, chooseFolder: async () => { picked++; return null; },
     });
     check(!(await channels.get('repos:connect')({ sender: owner }, payload)).ok && entered === 0, 'untrusted IPC cannot initialize directories');
+    check(!(await channels.get('repos:connectApply')({ sender: owner }, payload)).ok && entered === 0,
+      'untrusted IPC cannot approve file replacements');
+    check(!(await channels.get('repos:connectFile')({ sender: owner }, payload)).ok && entered === 0,
+      'untrusted IPC cannot read comparison contents');
     const cancelled = await channels.get('repos:connect')({ sender: owner, trusted: true }, { ...payload, path: folder, parent: folder });
     check(cancelled.data.errorCode === 'CANCELLED' && picked === 1 && entered === left, 'renderer paths are ignored and safe quit waits for setup');
 
@@ -128,8 +132,17 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     check(git(root, ['--git-dir=' + remote, 'rev-parse', 'refs/heads/main']) === git(folder, ['rev-parse', 'HEAD']), 'first manual commit and Push reach the selected server');
     const another = project('nonempty-server');
     const nonempty = createConnectService({ repoManager: manager, chooseFolder: async () => another });
-    check((await nonempty.start(owner, { ...payload, url: address })).errorCode === 'REMOTE_NOT_EMPTY' &&
-      !fs.existsSync(path.join(another, '.git')), 'real nonempty remote history is refused before local initialization');
+    const proposed = await nonempty.start(owner, { ...payload, url: address });
+    check(proposed.review?.additions === 1 && proposed.review.conflicts === 0 && !fs.existsSync(path.join(another, '.git')),
+      'nonempty history produces a real comparison before any local initialization');
+    check((await nonempty.apply(new EventEmitter(), { id: payload.id, token: proposed.review.token, choices: [] })).errorCode === 'PLAN_EXPIRED',
+      'another renderer cannot approve a pending project comparison');
+    const imported = await nonempty.apply(owner, { id: payload.id, token: proposed.review.token, choices: [] });
+    check(imported.ok && git(another, ['rev-parse', 'HEAD']) === git(root, ['--git-dir=' + remote, 'rev-parse', 'main']),
+      'approved connection preserves server history as the local baseline ' + JSON.stringify({ code: imported.errorCode, partial: imported.partial }));
+    check(fs.readFileSync(path.join(another, 'binary.bin')).equals(Buffer.from([0, 1, 2, 255])) &&
+      fs.readFileSync(path.join(another, 'existing.txt'), 'utf8') === 'existing project bytes\n',
+      'server-only files are imported without replacing existing identical files');
 
     const partialFolder = project('partial-setup');
     const partial = createConnectService({ repoManager: { add: () => { throw Error('must not register'); } },

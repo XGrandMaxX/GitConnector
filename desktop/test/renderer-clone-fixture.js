@@ -77,6 +77,31 @@ const drive = String.raw`(async () => {
     window.probe.finishClone({ok:true,path:'D:/Projects/Project'});await connectPending;
     out.connectSuccess=loaded===2 && opened==='D:/Projects/Project' && !cloneUi.initializing &&
       !$('clone-close').disabled && $('clone-modal').classList.contains('hidden');
+    $('repo-add-connect').click();$('clone-url').value='https://example.invalid/team/project';
+    const files=Array.from({length:51},(_,index)=>({index,name:'src/file-'+index+'.txt',kind:'conflict'}));
+    files.push({index:51,name:'README.md',kind:'add'});
+    window.probe.setCloneReply({ok:false,review:{token:'test-token',branch:'main',commit:'abc123',files,conflicts:51,additions:1,unchanged:0},path:'D:/Projects/Project'});
+    await startClone({preventDefault(){}});
+    out.review=!!cloneUi.review && !$('connect-review').classList.contains('hidden') && $('clone-url').disabled;
+    out.manyWarning=!$('connect-many').classList.contains('hidden') && $('clone-go').disabled;
+    out.addition=$('connect-additions-list').textContent.includes('README.md') && $('connect-review-summary').textContent.includes('51');
+    $('connect-manual').click();
+    out.boundedList=$('connect-file-list').children.length===50 && !$('connect-conflicts').classList.contains('hidden');
+    $('connect-page-next').click();out.paging=$('connect-file-list').children.length===1;
+    $('connect-all-local').click();out.complete=cloneUi.review.choices.size===51 && !$('clone-go').disabled;
+    $('connect-search').value='file-50.txt';$('connect-search').dispatchEvent(new Event('input'));
+    out.search=$('connect-file-list').children.length===1;
+    await previewConnectFile(files[50]);
+    out.sides=$('connect-preview-local').textContent==='local preview' && $('connect-preview-remote').textContent==='server preview';
+    for(const theme of ['dark','light','pink']){
+      document.documentElement.setAttribute('data-theme',theme);await wait();
+      const card=$('clone-modal').querySelector('.modal'),rect=card.getBoundingClientRect();
+      out['reviewLayout_'+theme]=rect.left>=0&&rect.right<=innerWidth&&card.scrollWidth<=card.clientWidth+1;
+    }
+    window.probe.setCloneReply({ok:true,path:'D:/Projects/Project'});await startClone({preventDefault(){}});
+    const approval=window.probe.clonePayloads().at(-1);
+    out.approval=approval.channel==='repos:connectApply'&&approval.manualMany===true&&approval.choices.length===51&&!Object.hasOwn(approval,'path');
+    out.reviewFreed=!cloneUi.review&&$('connect-preview-local').textContent===''&&$('connect-file-list').children.length===0;
     out.noErrors=(window.__errors||[]).length===0;
   } finally {
     loadRepos=original.loadRepos;selectRepo=original.selectRepo;toast=original.toast;state.repos=original.repos;

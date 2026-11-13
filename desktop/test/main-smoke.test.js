@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const assert = require('assert');
-const scratch = path.resolve(__dirname, '../../.cache');
+const scratch = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
 
 if (!process.versions.electron) {
   fs.mkdirSync(scratch, { recursive: true });
@@ -24,6 +24,7 @@ if (!process.versions.electron) {
     assert(fs.statSync(path.join(env.GC_MAIN_SMOKE_PACKAGE, 'resources', 'app.asar')).isFile());
   } else delete env.GC_MAIN_SMOKE_PACKAGE;
   env.GC_MAIN_SMOKE_PROFILE = process.argv.includes('--profile') ? '1' : '';
+  env.GC_MAIN_SMOKE_PROJECT_ONLY = process.argv.includes('--project-only') ? '1' : '';
   delete env.ELECTRON_RUN_AS_NODE;
   for (const key of Object.keys(env)) if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
   for (const dir of [env.USERPROFILE, env.APPDATA]) fs.mkdirSync(dir, { recursive: true });
@@ -224,6 +225,8 @@ Module._load = originalLoad;
     const picker = dialog.showOpenDialog;
     const fixture = require('./standalone-project-fixture').standaloneProjectFixture();
     const project = path.join(fixture.root, 'Existing project');
+    const reviewed = path.join(fixture.root, 'Reviewed project');
+    const localChoice = path.join(fixture.root, 'Local choice project');
     fs.mkdirSync(project);
     fs.writeFileSync(path.join(project, 'existing.txt'), 'existing project bytes\n');
     const remote = path.join(temporary, 'connect-empty.git');
@@ -247,10 +250,41 @@ Module._load = originalLoad;
       const repeated = await invoke('repos:connect', { id: 'connect-repeated', url: 'ssh://git@example.invalid/team/existing.git' });
       check(repeated.ok && repeated.data.errorCode === 'EXISTS', 'Existing Git metadata must be refused through real IPC');
       console.log('main smoke: real existing-project setup, native picker, content preservation and registration passed');
+      fs.mkdirSync(reviewed); fs.writeFileSync(path.join(reviewed, 'script.cs'), 'class LocalVersion {}\n');
+      fs.writeFileSync(path.join(reviewed, 'local-only.txt'), 'preserve local content\n');
+      process.env.GC_SMOKE_CLONE_REMOTE = path.join(temporary, 'clone-remote.git');
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [reviewed] });
+      const proposed = await invoke('repos:connect', { id: 'review-project', url: 'ssh://git@example.invalid/team/existing.git' });
+      check(proposed.ok && proposed.data.review.conflicts === 1 && !fs.existsSync(path.join(reviewed, '.git')),
+        'Nonempty server must return a comparison through the real preload before initialization');
+      const plan = proposed.data.review, row = plan.files.find(item => item.name === 'script.cs');
+      const preview = await invoke('repos:connectFile', { id: 'review-project', token: plan.token, index: row.index });
+      check(preview.ok && preview.data.data.local === 'class LocalVersion {}\n' && preview.data.data.remote === 'class Fixture {}\n',
+        'Real preview capability must show both exact versions');
+      check((await invoke('repos:connectApply', { id: 'review-project', token: 'wrong', choices: [] })).data.errorCode === 'PLAN_EXPIRED',
+        'Real approval IPC must refuse a forged comparison capability');
+      const approval = await invoke('repos:connectApply', { id: 'review-project', token: plan.token, choices: [{ index: row.index, keep: 'remote' }] });
+      check(approval.ok && approval.data.ok && fs.readFileSync(path.join(reviewed, 'script.cs'), 'utf8') === 'class Fixture {}\n',
+        'Packaged server choice must replace the selected file');
+      const backup = fs.readdirSync(approval.data.backupPath).find(name => name.endsWith('.local-backup'));
+      check(fs.readFileSync(path.join(approval.data.backupPath, backup), 'utf8') === 'class LocalVersion {}\n',
+        'Packaged native replacement must preserve the displaced local version');
+      check(fs.readFileSync(path.join(reviewed, 'local-only.txt'), 'utf8') === 'preserve local content\n',
+        'Packaged connection must preserve unrelated local files');
+      check((await invoke('repos:list')).data.some(entry => entry.path === reviewed), 'Reviewed connection must be registered');
+      fs.mkdirSync(localChoice); fs.writeFileSync(path.join(localChoice, 'script.cs'), 'class KeptLocalVersion {}\n');
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [localChoice] });
+      const localPlan = (await invoke('repos:connect', { id: 'review-local', url: 'ssh://git@example.invalid/team/existing.git' })).data.review;
+      const localResult = await invoke('repos:connectApply', { id: 'review-local', token: localPlan.token,
+        choices: localPlan.files.filter(item => item.kind === 'conflict').map(item => ({ index: item.index, keep: 'local' })) });
+      check(localResult.data.ok && fs.readFileSync(path.join(localChoice, 'script.cs'), 'utf8') === 'class KeptLocalVersion {}\n',
+        'Packaged local choice must leave the selected local file unchanged');
+      console.log('main smoke: nonempty history, two-sided preview, scoped approval, local/server choices and native backup passed');
     } finally {
       dialog.showOpenDialog = picker;
       for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
       await invoke('repos:remove', { path: project });
+      for (const folder of [reviewed, localChoice]) await invoke('repos:remove', { path: folder });
       fixture.cleanup();
     }
   }
@@ -263,6 +297,10 @@ Module._load = originalLoad;
     'real Git status must survive sender validation, preload serialization and sandbox');
   check(branches.ok && branches.data.local.some((entry) => entry.name === 'main' && entry.current),
     'real branches must be visible through IPC');
+  if (process.env.GC_MAIN_SMOKE_PROJECT_ONLY === '1') {
+    console.log(`main smoke: project-only ${passed} checks passed; ${process.env.GC_MAIN_SMOKE_PACKAGE ? 'packaged ASAR' : 'source'}; real main/preload startup ${firstPaintMs} ms`);
+    window.destroy(); app.exit(0); return;
+  }
   const initialSettings = (await invoke('app:getSettings', {})).data;
   check(initialSettings.offlineMode === false, 'Team synchronization must be enabled by default');
   check(initialSettings.recentFileIndicators===false&&initialSettings.language==='en'&&initialSettings.textScale===100,

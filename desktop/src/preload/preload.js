@@ -42,7 +42,7 @@ const INVOKE_CHANNELS = new Set([
   'lock:setIntegrationBranch', 'lock:summary', 'lock:sync', 'lock:undoReceive',
   'repo:forecast', 'repo:localOverview', 'repo:overview', 'repo:fileTimes', 'repo:changeSizes',
   'repos:add', 'repos:importFork', 'repos:list', 'repos:radar', 'repos:readFork',
-  'repos:remove', 'repos:reorder', 'repos:clone', 'repos:cancelClone', 'repos:connect', 'repos:cancelConnect',
+  'repos:remove', 'repos:reorder', 'repos:clone', 'repos:cancelClone', 'repos:connect', 'repos:cancelConnect', 'repos:connectApply', 'repos:connectFile',
   'update:builds', 'update:check', 'update:download', 'update:install',
   'update:installBuild', 'update:state',
 ]);

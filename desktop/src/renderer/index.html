@@ -617,6 +617,26 @@
                 <progress id="clone-progress" class="hidden" max="100" aria-label="Download progress" data-i18n-aria-label="clone.progress"></progress>
                 <div id="clone-path" class="set-hint"></div>
               </div>
+              <section id="connect-review" class="hidden" aria-labelledby="connect-review-title">
+                <h3 id="connect-review-title" data-i18n="connect.review.title">Review before connecting</h3>
+                <p id="connect-review-summary"></p>
+                <p class="set-hint" data-i18n="connect.review.consequences"></p>
+                <details id="connect-additions"><summary id="connect-additions-summary"></summary><ul id="connect-additions-list"></ul></details>
+                <div id="connect-many" class="connect-warning hidden">
+                  <p data-i18n="connect.review.many"></p>
+                  <div class="connect-toolbar"><button type="button" id="connect-clone-instead" data-i18n="repoAdd.clone">Clone from URL…</button><button type="button" id="connect-manual" data-i18n="connect.review.manual">Continue choosing manually</button></div>
+                </div>
+                <div id="connect-conflicts" class="hidden">
+                  <input id="connect-search" type="search" data-i18n-placeholder="connect.review.search" placeholder="Find a file…" />
+                  <div class="connect-toolbar"><span id="connect-selection-count"></span><button type="button" id="connect-all-local" data-i18n="connect.review.allLocal">Keep all local versions</button><button type="button" id="connect-all-remote" data-i18n="connect.review.allRemote">Use all server versions</button></div>
+                  <div id="connect-file-list"></div>
+                  <div class="connect-toolbar"><button type="button" id="connect-page-prev">←</button><span id="connect-page"></span><button type="button" id="connect-page-next">→</button></div>
+                </div>
+                <div id="connect-file-preview" class="hidden">
+                  <strong id="connect-preview-name"></strong>
+                  <div class="connect-versions"><article><h4 data-i18n="connect.review.local">Your local version</h4><pre id="connect-preview-local"></pre></article><article><h4 data-i18n="connect.review.remote">Server version</h4><pre id="connect-preview-remote"></pre></article></div>
+                </div>
+              </section>
             </div>
             <div class="modal-foot">
               <button id="clone-cancel" type="button" data-i18n="common.cancel">Cancel</button>
