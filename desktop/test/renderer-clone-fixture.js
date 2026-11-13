@@ -10,11 +10,23 @@ const drive = String.raw`(async () => {
     applyLanguage('ru');
     $('btn-add').click();
     out.menu = !$('repo-add-menu').classList.contains('hidden') && $('btn-add').getAttribute('aria-expanded') === 'true'
-      && $('repo-add-menu').querySelectorAll('button').length === 2;
+      && $('repo-add-menu').querySelectorAll('button').length === 3;
     const menuRect=$('repo-add-menu').getBoundingClientRect();
     out.menuFits=menuRect.left>=0 && menuRect.right<=innerWidth;
     $('repo-add-local').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
     out.keyboard = document.activeElement === $('repo-add-clone');
+    $('repo-add-clone').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+    out.thirdKeyboard = document.activeElement === $('repo-add-connect');
+    $('repo-add-connect').click();
+    out.connectDialog = cloneUi.mode === 'connect' && $('clone-title').textContent === t('repoAdd.connect') &&
+      $('clone-description').textContent === t('connect.description') && $('clone-go').textContent === t('connect.go');
+    for (const theme of ['dark','light','pink']) {
+      document.documentElement.setAttribute('data-theme',theme);await wait();
+      const card=$('clone-modal').querySelector('.modal'), rect=card.getBoundingClientRect();
+      out['connectLayout_'+theme] = rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+        card.scrollWidth <= card.clientWidth+1 && $('clone-go').getBoundingClientRect().right <= rect.right;
+    }
+    await cancelCloneDialog();
     $('repo-add-clone').click();
     out.dialog = !$('clone-modal').classList.contains('hidden') && $('repo-add-menu').classList.contains('hidden') && document.activeElement === $('clone-url');
     for (const theme of ['dark','light','pink']) {
@@ -47,6 +59,24 @@ const drive = String.raw`(async () => {
     await startClone({preventDefault(){}});
     out.success=loaded===1 && opened==='D:/Projects/Project' && $('clone-modal').classList.contains('hidden');
     out.payload=payload.url==='https://example.invalid/team/project' && !Object.hasOwn(payload,'path') && !Object.hasOwn(payload,'parent');
+    $('repo-add-connect').click();
+    $('clone-url').value='https://example.invalid/team/empty';
+    window.probe.setCloneReply({ok:false,errorCode:'REMOTE_NOT_EMPTY'});
+    await startClone({preventDefault(){}});
+    out.connectError=$('clone-status').textContent===t('connect.error.REMOTE_NOT_EMPTY') && !cloneUi.busy;
+    const connectPayload=window.probe.clonePayloads().at(-1);
+    out.connectChannel=connectPayload.channel==='repos:connect' && !Object.hasOwn(connectPayload,'path');
+    window.probe.setCloneReply(null);
+    const connectPending=startClone({preventDefault(){}});await wait();
+    const initPayload=window.probe.clonePayloads().at(-1);
+    await window.probe.emit('repos:connectProgress',{id:initPayload.id,phase:'initialize'});
+    const cancelCount=window.probe.cloneCancelled().length;
+    await cancelCloneDialog();
+    out.initializing=cloneUi.initializing && $('clone-cancel').disabled && $('clone-close').disabled &&
+      window.probe.cloneCancelled().length===cancelCount;
+    window.probe.finishClone({ok:true,path:'D:/Projects/Project'});await connectPending;
+    out.connectSuccess=loaded===2 && opened==='D:/Projects/Project' && !cloneUi.initializing &&
+      !$('clone-close').disabled && $('clone-modal').classList.contains('hidden');
     out.noErrors=(window.__errors||[]).length===0;
   } finally {
     loadRepos=original.loadRepos;selectRepo=original.selectRepo;toast=original.toast;state.repos=original.repos;

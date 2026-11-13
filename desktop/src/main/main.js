@@ -781,6 +781,15 @@ app.whenReady().then(() => {
       });
       return res.canceled ? null : res.filePaths[0];
     },
+    pickProjectFolder: async () => {
+      const ru = appSettings.get().language === 'ru';
+      const res = await dialog.showOpenDialog(win, {
+        title: ru ? 'Выберите проект без Git' : 'Choose a project without Git',
+        buttonLabel: ru ? 'Подключить эту папку' : 'Connect this folder',
+        properties: ['openDirectory'],
+      });
+      return res.canceled ? null : res.filePaths[0];
+    },
     onAuthenticationVerified: repo => {
       netHealth.delete(repo);
       coordinationRecovery.success(repo);

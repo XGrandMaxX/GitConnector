@@ -148,7 +148,7 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, onAuthenticationVerified = () => {} }) {
+function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, pickProjectFolder, onAuthenticationVerified = () => {} }) {
   const gateRepo = Symbol('validated physical repository');
   const previewCapability = Symbol('owned preview request');
   const previewReaders = new WeakMap();
@@ -156,14 +156,19 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
   if (engineReady) inFlight++;
   ready.catch(() => {});
   accountAuthentication = accountAuth || null;
-  require('./repo-clone').registerCloneIpc(ipcMain, { repoManager, isTrustedSender,
-    chooseParent: pickCloneParent || (async () => null),
+  const setupOptions = { repoManager, isTrustedSender,
     offline: () => appSettings.get().offlineMode === true,
     enter: () => {
       if (shutdownReservation) return null;
       inFlight++;
       return () => { inFlight--; };
     },
+  };
+  require('./repo-clone').registerCloneIpc(ipcMain, { ...setupOptions,
+    chooseParent: pickCloneParent || (async () => null),
+  });
+  require('./repo-connect').registerConnectIpc(ipcMain, { ...setupOptions,
+    chooseFolder: pickProjectFolder || (async () => null),
   });
   const handle = (channel, fn) => {
     ipcMain.handle(channel, async (evt, payload = {}) => {

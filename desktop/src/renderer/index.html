@@ -20,6 +20,7 @@
           <div id="repo-add-menu" class="hidden" role="menu" aria-label="Add repository" data-i18n-aria-label="repoAdd.title">
             <button id="repo-add-local" role="menuitem" data-i18n="repoAdd.local">Open existing folder</button>
             <button id="repo-add-clone" role="menuitem" data-i18n="repoAdd.clone">Clone from URL…</button>
+            <button id="repo-add-connect" role="menuitem" data-i18n="repoAdd.connect">Connect a project to Git…</button>
           </div>
         </div>
         <button id="btn-radar" class="tab-radar hidden" title="All projects that need attention" data-i18n-title="radar.tip" aria-label="Team Radar" data-i18n-aria-label="radar.title">
@@ -605,12 +606,12 @@
           <div class="modal-head"><span id="clone-title" data-i18n="repoAdd.clone">Clone from URL…</span><button id="clone-close" class="x" data-i18n-aria-label="common.cancel">✕</button></div>
           <form id="clone-form">
             <div class="modal-body">
-              <p class="modal-lede" data-i18n="clone.description">Paste a repository URL, then choose where to download it. A new project folder will be created inside.</p>
+              <p id="clone-description" class="modal-lede" data-i18n="clone.description">Paste a repository URL, then choose where to download it. A new project folder will be created inside.</p>
               <div class="set-row">
                 <label for="clone-url" data-i18n="ui.repoUrl">Repository URL</label>
                 <input id="clone-url" type="text" spellcheck="false" autocomplete="off" maxlength="4096" placeholder="https://gitlab.com/team/project" required />
               </div>
-              <div class="set-hint" data-i18n="clone.auth">GitLab, GitHub and other HTTPS/SSH repositories. Saved Git credentials are used; sign-in may open for a private project.</div>
+              <div id="clone-auth" class="set-hint" data-i18n="clone.auth">GitLab, GitHub and other HTTPS/SSH repositories. Saved Git credentials are used; sign-in may open for a private project.</div>
               <div id="clone-feedback" aria-live="polite">
                 <div id="clone-status"></div>
                 <progress id="clone-progress" class="hidden" max="100" aria-label="Download progress" data-i18n-aria-label="clone.progress"></progress>

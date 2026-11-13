@@ -26,6 +26,23 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.42.12
+
+<!-- short
+- Connect an existing project without Git to an empty GitHub or GitLab repository from the + menu.
+- Review your files, create the first commit and Push from GitConnector.
+-->
+<!-- short-ru
+- Новый пункт в меню «+» подключает проект без Git к пустому репозиторию GitHub или GitLab.
+- Проверьте файлы, создайте первый коммит и нажмите Push в GitConnector.
+-->
+<!-- ru
+- **Подключение существующего проекта.** В меню «+» появился третий пункт «Подключить проект к Git…». Укажите ссылку на пустой репозиторий GitHub или GitLab и выберите папку проекта. Приложение проверит доступ, создаст локальный Git с веткой main, настроит origin и откроет «Локальные изменения».
+- **Контроль первой публикации.** Существующие файлы сохраняются. Выберите нужные файлы, создайте первый коммит и нажмите Push. Папки с уже существующими данными Git и репозитории с коммитами на сервере получают понятное объяснение, чтобы выбрать подходящее действие.
+-->
+- **Connect an existing project.** The + menu now includes Connect a project to Git. Enter an empty GitHub or GitLab repository URL and choose the existing project folder. GitConnector verifies access, initializes Git on main, configures origin and opens Local Changes.
+- **Control the first publication.** Existing files are preserved. Review the files, create the first commit and Push. Folders containing Git metadata and remote repositories containing commits receive a clear explanation for choosing the appropriate workflow.
+
 ## 0.42.11
 
 <!-- short

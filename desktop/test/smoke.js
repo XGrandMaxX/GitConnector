@@ -336,9 +336,9 @@ contextBridge.exposeInMainWorld('api', {
     webFrame.setZoomFactor(zoom);return true;
   },
   invoke: (ch, payload) => {
-    if(ch==='repos:clone') { clonePayloads.push(payload);return cloneReply === null
+    if(ch==='repos:clone'||ch==='repos:connect') { clonePayloads.push({...payload,channel:ch});return cloneReply === null
       ? new Promise(resolve=>{cloneResolve=resolve;}) : Promise.resolve({ok:true,data:cloneReply}); }
-    if(ch==='repos:cancelClone') { cloneCancelled.push(payload);const resolve=cloneResolve;cloneResolve=null;
+    if(ch==='repos:cancelClone'||ch==='repos:cancelConnect') { cloneCancelled.push({...payload,channel:ch});const resolve=cloneResolve;cloneResolve=null;
       resolve?.({ok:true,data:{ok:false,errorCode:'CANCELLED',partial:true,path:'D:/Projects/Incomplete'}});return Promise.resolve({ok:true,data:{ok:true}}); }
     if(ch==='app:windowAction'){
       windowControlCalls.push(payload.action);

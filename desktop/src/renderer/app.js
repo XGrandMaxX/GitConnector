@@ -1236,7 +1236,7 @@ async function loadRepos() {
   if (state.view === 'radar') renderTeamRadar();
 }
 
-const cloneUi = { busy: false, id: null };
+const cloneUi = { busy: false, id: null, mode: 'clone', initializing: false };
 function setRepoAddMenu(open, focus = false) {
   const menu = $('repo-add-menu');
   menu.classList.toggle('hidden', !open);
@@ -1249,8 +1249,22 @@ function setRepoAddMenu(open, focus = false) {
   $('btn-add').setAttribute('aria-expanded', String(open));
   if (focus) $(open ? 'repo-add-local' : 'btn-add').focus();
 }
-function openCloneDialog() {
+function openCloneDialog(mode = 'clone') {
   setRepoAddMenu(false);
+  if (cloneUi.busy) return;
+  cloneUi.mode = mode === 'connect' ? 'connect' : 'clone';
+  const connecting = cloneUi.mode === 'connect';
+  for (const [id, key] of [
+    ['clone-title', connecting ? 'repoAdd.connect' : 'repoAdd.clone'],
+    ['clone-description', connecting ? 'connect.description' : 'clone.description'],
+    ['clone-auth', connecting ? 'connect.next' : 'clone.auth'],
+    ['clone-go', connecting ? 'connect.go' : 'clone.go'],
+  ]) {
+    $(id).setAttribute('data-i18n', key);
+    $(id).textContent = t(key);
+  }
+  $('clone-progress').setAttribute('data-i18n-aria-label', connecting ? 'connect.progress' : 'clone.progress');
+  $('clone-progress').setAttribute('aria-label', t(connecting ? 'connect.progress' : 'clone.progress'));
   $('clone-modal').classList.remove('hidden');
   if (!cloneUi.busy) {
     $('clone-feedback').classList.remove('error');
@@ -1264,7 +1278,15 @@ function cloneProgress(item = {}) {
   const phases = {choose:'clone.choose', connect:'clone.connect', count:'operation.phase.count',
     compress:'operation.phase.compress', receive:'operation.phase.receive', resolve:'operation.phase.resolve',
     checkout:'clone.checkout', done:'clone.done'};
+  if (cloneUi.mode === 'connect') Object.assign(phases, {
+    choose: 'connect.choose', connect: 'connect.check', initialize: 'connect.initialize', done: 'connect.done',
+  });
   if (!Object.hasOwn(phases, item.phase)) return;
+  if (item.phase === 'initialize') {
+    cloneUi.initializing = true;
+    $('clone-cancel').disabled = true;
+    $('clone-close').disabled = true;
+  }
   const percent = Number.isInteger(item.percent) && item.percent >= 0 && item.percent <= 100 ? item.percent : null;
   $('clone-status').textContent = t(phases[item.phase]) + (percent === null ? '' : ` · ${percent}%`);
   const bar = $('clone-progress'); bar.classList.toggle('hidden', item.phase === 'choose');
@@ -1272,9 +1294,10 @@ function cloneProgress(item = {}) {
   if (typeof item.path === 'string') $('clone-path').textContent = item.path;
 }
 async function cancelCloneDialog() {
+  if (cloneUi.initializing) return;
   if (cloneUi.busy) {
     $('clone-cancel').disabled = true;
-    try { await window.api.invoke('repos:cancelClone', {id:cloneUi.id}); }
+    try { await window.api.invoke(cloneUi.mode === 'connect' ? 'repos:cancelConnect' : 'repos:cancelClone', {id:cloneUi.id}); }
     finally { $('clone-cancel').disabled = false; }
     return;
   }
@@ -1286,13 +1309,14 @@ async function startClone(event) {
   cloneUi.busy = true; cloneUi.id = crypto.randomUUID();
   $('clone-url').disabled = true; $('clone-go').disabled = true;
   $('clone-feedback').classList.remove('error');
-  $('clone-status').textContent = t('clone.choose'); $('clone-path').textContent = '';
+  $('clone-status').textContent = t(cloneUi.mode === 'connect' ? 'connect.choose' : 'clone.choose'); $('clone-path').textContent = '';
   try {
-    const reply = await window.api.invoke('repos:clone', {url:$('clone-url').value.trim(), id:cloneUi.id});
+    const connecting = cloneUi.mode === 'connect';
+    const reply = await window.api.invoke(connecting ? 'repos:connect' : 'repos:clone', {url:$('clone-url').value.trim(), id:cloneUi.id});
     const result = reply?.ok ? reply.data : {ok:false, errorCode:'FAILED'};
     if (result?.ok) {
       $('clone-modal').classList.add('hidden');
-      toast(t('clone.done'), 'ok');
+      toast(t(connecting ? 'connect.done' : 'clone.done'), 'ok');
       await loadRepos();
       const repo = state.repos.find(r => r.path === result.path);
       if (repo) await selectRepo(repo);
@@ -1300,15 +1324,22 @@ async function startClone(event) {
       const errors = {URL:'clone.error.URL', BUSY:'clone.error.BUSY', OFFLINE:'clone.error.OFFLINE',
         CANCELLED:'clone.error.CANCELLED', TIMEOUT:'clone.error.TIMEOUT', ACCESS:'clone.error.ACCESS',
         FAILED:'clone.error.FAILED', FOLDER:'clone.error.FOLDER', EXISTS:'clone.error.EXISTS', REGISTER:'clone.error.REGISTER'};
+      if (connecting) Object.assign(errors, {
+        OFFLINE:'connect.error.OFFLINE', CANCELLED:'connect.error.CANCELLED',
+        BUSY:'connect.error.BUSY', TIMEOUT:'connect.error.TIMEOUT', FAILED:'connect.error.FAILED',
+        FOLDER:'connect.error.FOLDER', EXISTS:'connect.error.EXISTS', NESTED:'connect.error.NESTED',
+        REGISTER:'connect.error.REGISTER', REMOTE_NOT_EMPTY:'connect.error.REMOTE_NOT_EMPTY',
+      });
       const code = Object.hasOwn(errors, result?.errorCode) ? result.errorCode : 'FAILED';
       $('clone-feedback').classList.toggle('error', code !== 'CANCELLED');
-      $('clone-status').textContent = t(errors[code]) + (result?.partial ? ' ' + t('clone.partial') : '');
+      $('clone-status').textContent = t(errors[code]) + (result?.partial ? ' ' + t(connecting ? 'connect.partial' : 'clone.partial') : '');
       $('clone-path').textContent = result?.path || '';
     }
-  } catch { $('clone-feedback').classList.add('error'); $('clone-status').textContent = t('clone.error.FAILED'); }
+  } catch { $('clone-feedback').classList.add('error'); $('clone-status').textContent = t(cloneUi.mode === 'connect' ? 'connect.error.FAILED' : 'clone.error.FAILED'); }
   finally {
-    cloneUi.busy = false; cloneUi.id = null;
+    cloneUi.busy = false; cloneUi.id = null; cloneUi.initializing = false;
     $('clone-url').disabled = false; $('clone-go').disabled = false;
+    $('clone-cancel').disabled = false; $('clone-close').disabled = false;
     $('clone-progress').classList.add('hidden');
   }
 }
@@ -10811,9 +10842,11 @@ function wire() {
     }
   };
   $('repo-add-clone').onclick = openCloneDialog;
+  $('repo-add-connect').onclick = () => openCloneDialog('connect');
   $('clone-form').onsubmit = startClone;
   $('clone-close').onclick = $('clone-cancel').onclick = cancelCloneDialog;
   window.api.on('repos:cloneProgress', cloneProgress);
+  window.api.on('repos:connectProgress', cloneProgress);
   document.addEventListener('pointerdown', event => {
     if (!$('repo-add-actions').contains(event.target)) setRepoAddMenu(false);
   });
@@ -10822,8 +10855,11 @@ function wire() {
     if (event.key === 'Escape') { event.preventDefault(); setRepoAddMenu(false, true); }
     if (['ArrowDown','ArrowUp'].includes(event.key)) {
       event.preventDefault(); setRepoAddMenu(true);
-      const next = document.activeElement === $('repo-add-local') ? 'repo-add-clone' : 'repo-add-local';
-      $(next).focus();
+      const items = [...$('repo-add-menu').querySelectorAll('[role="menuitem"]')];
+      const index = items.indexOf(document.activeElement);
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const next = index < 0 ? (direction > 0 ? 0 : items.length - 1) : (index + direction + items.length) % items.length;
+      items[next].focus();
     }
   });
   $('clone-modal').addEventListener('keydown', event => {

@@ -27,15 +27,21 @@ function cloneTarget(value) {
   } catch { return null; }
 }
 
+// Keep ambient repository/config overrides out of native project setup.
+function repositoryEnvironment() {
+  const env = git.gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'true',
+    LC_ALL: 'C', LANG: 'C', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GCM_TRACE: '0', GCM_TRACE_SECRETS: '0' });
+  for (const key of Object.keys(env)) {
+    if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|TRACE.*|CURL_VERBOSE)$/i.test(key)) delete env[key];
+  }
+  env.GIT_ALLOW_PROTOCOL = 'https:ssh';
+  return env;
+}
+
 // Stream counters only. Neither credentials nor arbitrary Git stderr reach IPC/logs.
 function runClone(parent, target, address, signal, progress, timeoutMs = 60 * 60 * 1000) {
   return new Promise(resolve => {
-    const env = git.gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'true',
-      LC_ALL: 'C', LANG: 'C', GIT_TRACE: '0', GIT_TRACE_CURL: '0', GCM_TRACE: '0', GCM_TRACE_SECRETS: '0' });
-    for (const key of Object.keys(env)) {
-      if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|TRACE.*|CURL_VERBOSE)$/i.test(key)) delete env[key];
-    }
-    env.GIT_ALLOW_PROTOCOL = 'https:ssh';
+    const env = repositoryEnvironment();
     const args = ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always',
       'clone', '--progress', '--template=', '--', address, target];
     let control, settled = false, diagnostic = '', last = '', lastAt = 0;
@@ -132,4 +138,4 @@ function registerCloneIpc(ipcMain, { repoManager, isTrustedSender, chooseParent,
   });
 }
 
-module.exports = { cloneTarget, runClone, createCloneService, registerCloneIpc };
+module.exports = { cloneTarget, repositoryEnvironment, runClone, createCloneService, registerCloneIpc };

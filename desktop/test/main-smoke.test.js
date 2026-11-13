@@ -219,6 +219,41 @@ Module._load = originalLoad;
       for(const key of keys)if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];
     }
   }
+  {
+    const { dialog } = require('electron');
+    const picker = dialog.showOpenDialog;
+    const fixture = require('./standalone-project-fixture').standaloneProjectFixture();
+    const project = path.join(fixture.root, 'Existing project');
+    fs.mkdirSync(project);
+    fs.writeFileSync(path.join(project, 'existing.txt'), 'existing project bytes\n');
+    const remote = path.join(temporary, 'connect-empty.git');
+    git(['init', '--bare', '-q', '-b', 'main', remote]);
+    const keys = ['GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GC_SMOKE_CLONE_REMOTE'];
+    const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    try {
+      process.env.GIT_SSH_COMMAND = `"${process.env.GC_MAIN_SMOKE_NODE.replace(/\\/g, '/')}" "${path.join(temporary, 'clone-ssh.cjs').replace(/\\/g, '/')}"`;
+      process.env.GIT_SSH_VARIANT = 'ssh'; process.env.GC_SMOKE_CLONE_REMOTE = remote;
+      dialog.showOpenDialog = async (_window, options) => {
+        check(options.properties.includes('openDirectory') && !options.properties.includes('createDirectory'),
+          'Connect project must choose an existing folder through the native picker');
+        return { canceled: false, filePaths: [project] };
+      };
+      const connected = await invoke('repos:connect', { id: 'connect-existing', url: 'ssh://git@example.invalid/team/existing.git', path: repo });
+      check(connected.ok && connected.data.ok && connected.data.path === project,
+        'Sandboxed project connection must use the native-picked folder');
+      check(fs.readFileSync(path.join(project, 'existing.txt'), 'utf8') === 'existing project bytes\n' &&
+        fs.existsSync(path.join(project, '.git', 'HEAD')), 'Real project setup must preserve existing content and create Git metadata');
+      check((await invoke('repos:list')).data.some(entry => entry.path === project), 'Connected project must be registered through real IPC');
+      const repeated = await invoke('repos:connect', { id: 'connect-repeated', url: 'ssh://git@example.invalid/team/existing.git' });
+      check(repeated.ok && repeated.data.errorCode === 'EXISTS', 'Existing Git metadata must be refused through real IPC');
+      console.log('main smoke: real existing-project setup, native picker, content preservation and registration passed');
+    } finally {
+      dialog.showOpenDialog = picker;
+      for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+      await invoke('repos:remove', { path: project });
+      fixture.cleanup();
+    }
+  }
   const localStarted = performance.now();
   const [status, branches] = await Promise.all([
     invoke('git:statusAndBranch', { repo }), invoke('git:branches', { repo }),
