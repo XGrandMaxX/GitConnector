@@ -11,7 +11,14 @@ const manager = { repos: [{path:repo},{path:alias}], listSaved() { return this.r
 const original = { commit:git.commit, status:agents.statusAllAsync, realpath:fs.promises.realpath,
   statusAndBranch:git.statusAndBranch, markers:git.conflictMarkers, hidden:hidden.list };
 let checks=0;
-const check = ok => { assert(ok); checks++; };
+const check = ok => { assert(ok, 'Repository IPC assertion ' + (checks + 1)); checks++; };
+async function waitFor(condition, label) {
+ const deadline = Date.now() + 5000;
+ while (!condition()) {
+  if (Date.now() >= deadline) throw new Error(label);
+  await new Promise(resolve => setTimeout(resolve, 1));
+ }
+}
 (async () => {
  let completeEngine; const engineReady = new Promise(resolve => { completeEngine=resolve; });
  agents.statusAllAsync = async () => [];
@@ -24,9 +31,9 @@ const check = ok => { assert(ok); checks++; };
  let finishFirst, calls=0;
  git.commit=async ()=>{calls++; if(calls===1)await new Promise(resolve=>{finishFirst=resolve;});return {ok:true};};
  const first=call('git:commit',{repo,message:'fixture'});
- for(let i=0;i<100&&!finishFirst;i++)await tick(); check(!!finishFirst);
+ await waitFor(() => !!finishFirst, 'First commit did not reach the mutation gate'); check(!!finishFirst);
  const second=call('git:commit',{repo:alias,message:'fixture'});
- for(let i=0;i<10;i++)await tick(); check(calls===1);
+ await waitFor(() => ipc.mutationsInFlight() === 2 || calls > 1, 'Alias commit did not enter the mutation queue'); check(calls===1);
  finishFirst(); check((await first).ok); check((await second).ok && calls===2);
  check(!(await handlers.get('git:commit')({trusted:false},{repo,message:'fixture'})).ok);
  git.statusAndBranch=async()=>({branch:{branch:'main'},status:{staged:[],unstaged:[],untracked:[],conflicted:[]}});
@@ -42,7 +49,7 @@ const check = ok => { assert(ok); checks++; };
  check(unavailable.ok&&unavailable.data.status.markerScanFailed===true);
  let releasePath, started=false;
  fs.promises.realpath=async value=>{if(value===repo&&!started){started=true;await new Promise(resolve=>{releasePath=resolve;});}return original.realpath(value);};
- const stale=call('repo:describe',{repo}); while(!started)await tick(); manager.repos=[]; releasePath();
+ const stale=call('repo:describe',{repo}); await waitFor(() => started, 'Repository validation did not start'); manager.repos=[]; releasePath();
  check((await stale).errorCode==='UNKNOWN_REPOSITORY');
  check((await call('repo:describe',{repo})).errorCode==='UNKNOWN_REPOSITORY');
  ipc.registerIpc({handle:(name,fn)=>handlers.set(name,fn)}, {repoManager:manager,
