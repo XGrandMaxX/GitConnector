@@ -82,6 +82,25 @@ existing installations can still receive the transition build.
 ship.bat 0.12.0
 ```
 
+If a qualification check fails **before publication starts**, keep the same clean
+checkout and build output, then continue with:
+
+```
+cd desktop
+npm run ship -- 0.12.0 --resume
+```
+
+The coordinator rechecks privacy, publisher access, the source branch, and the exact
+installer, packaged files, tests and runtime. Only successful checks for those
+unchanged inputs are reused. Failed, timed-out or interrupted checks run again.
+Changed or missing inputs refuse resume. Source publication, the release lease,
+immutable tags and download verification remain mandatory. Each check reports its
+name, duration and whether a verified result was reused.
+
+Use a disposable SSD folder for `GC_TEST_CACHE_ROOT`, `TEMP` and `TMP` when running
+native Git fixtures. Build output can stay on a separate drive. Remove only the
+verified task-owned temporary folder after preserving release evidence.
+
 What it does, aborting on any failure:
 
 1. Preflight — clean tree on the freshly fetched canonical `origin/master`, pinned public

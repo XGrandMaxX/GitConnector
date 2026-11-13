@@ -596,6 +596,8 @@ async function archiveLegacyManifest({
 async function main() {
   const version = process.argv[2];
   if (!version) die('usage: npm run ship -- <version>    e.g. npm run ship -- 0.12.0');
+  const resuming = process.argv.includes('--resume');
+  const checkpoints = require('./release-checkpoints').createCheckpoints(ROOT, version);
 
   step(1, 'Preflight');
   // Authentication deliberately isolates Git hooks. Privacy must therefore be
@@ -616,7 +618,22 @@ async function main() {
     die('the working tree has uncommitted changes. Commit or stash every change first:\n  ' +
       dirty.split('\n').filter(Boolean).map(statusPath).join('\n  '));
   }
-  const baseline = assertReleaseBaseline();
+  const frozen = resuming ? checkpoints.restore() : null;
+  let baseline;
+  if (resuming) {
+    baseline = frozen.baseline;
+    if (!baseline || baseline.branch !== RELEASE_BRANCH || baseline.expectedOrigin !== RELEASE_SOURCE_ID ||
+        !/^[a-f0-9]{40}$/.test(baseline.commit || '') || !/^[a-f0-9]{40}$/.test(frozen.provenance?.commit || '') ||
+        capture('git', ['rev-parse', 'HEAD']) !== frozen.provenance.commit ||
+        capture('git', ['symbolic-ref', '--quiet', '--short', 'HEAD']) !== RELEASE_BRANCH) {
+      die('the frozen release source or branch changed; resume refused');
+    }
+    assertReleaseOrigin();
+    run('git', ['fetch', '--no-tags', 'origin', RELEASE_BRANCH], { cwd: ROOT });
+    if (capture('git', ['rev-parse', `refs/remotes/origin/${RELEASE_BRANCH}`]) !== baseline.commit) {
+      die('the source branch changed or publication already started; inspect the release before retrying');
+    }
+  } else baseline = assertReleaseBaseline();
   if (!fs.existsSync(NOTES)) die('RELEASE_NOTES.md is missing - write one, it feeds the update prompt.');
   const notes = fs.readFileSync(NOTES, 'utf8');
   if (!new RegExp(`^##\\s*${version.replace(/\./g, '\\.')}\\b`, 'm').test(notes)) {
@@ -627,14 +644,14 @@ async function main() {
   // Keep dependency lifecycle scripts outside the credential boundary. npm_execpath is
   // provided by `npm run ship`; invoking its JS entry point avoids Windows .cmd shells.
   const npmCli = String(process.env.npm_execpath || '');
-  if (!npmCli || !fs.existsSync(npmCli)) {
+  if (!resuming && (!npmCli || !fs.existsSync(npmCli))) {
     die('could not locate npm safely; invoke this command through `npm run ship -- <version>`');
   }
-  run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund'], {
+  if (!resuming) run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund'], {
     cwd: DESKTOP,
     env: sanitizedChildEnv(),
   });
-  console.log('  ok: dependencies installed without release credentials');
+  console.log(resuming ? '  ok: frozen installer and qualification inputs reverified' : '  ok: dependencies installed without release credentials');
 
   // Prove publisher access and anonymous downloads before spending time on a build.
   const probeUrl = (url.endsWith('/') ? url : url + '/') + 'ship-preflight.txt';
@@ -677,141 +694,158 @@ async function main() {
     console.log('  ok: clients can read the update feed without a token');
   }
 
-  step(2, 'Version');
-  {
-    const r = spawnSync('node', [path.join(DESKTOP, 'build', 'sync-version.js'), version],
-      { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
-    if (r.status === 3) {
-      // Not a failure: there is simply nothing newer to publish.
-      console.log('\n  Nothing was uploaded, and nothing needed to be.\n' +
-        '  To publish new work:  npm run bump  ->  add a "## <version>" section to\n' +
-        '  RELEASE_NOTES.md  ->  run this again.\n');
-      process.exit(0);
+  let provenance, isBeta, ymlPath, exeName, exePath, actual;
+  if (!resuming) {
+    step(2, 'Version');
+    {
+      const r = spawnSync('node', [path.join(DESKTOP, 'build', 'sync-version.js'), version],
+        { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
+      if (r.status === 3) {
+        // Not a failure: there is simply nothing newer to publish.
+        console.log('\n  Nothing was uploaded, and nothing needed to be.\n' +
+          '  To publish new work:  npm run bump  ->  add a "## <version>" section to\n' +
+          '  RELEASE_NOTES.md  ->  run this again.\n');
+        process.exit(0);
+      }
+      if (r.status !== 0) die('could not set the version.');
     }
-    if (r.status !== 0) die('could not set the version.');
+
+    step(3, 'Freeze the exact source snapshot');
+    // This tracked build input is regenerated from the installed dependency tree. Do it
+    // before the release commit; stage regenerates it again and the clean-tree gate before
+    // publish proves that both passes agreed.
+    run('node', ['build/third-party-notices.js']);
+    const expectedNotices = fs.readFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    provenance = prepareSourceProvenance(version, ROOT, RELEASE_COMMIT_PATHS, {
+      branch: baseline.branch,
+      origin: baseline.expectedOrigin,
+      baseline: baseline.commit,
+      expectedFiles: { 'desktop/THIRD-PARTY-NOTICES.txt': expectedNotices },
+    });
+
+    step(4, 'Generated icon + winCodeSign cache');
+    // assets/ is intentionally ignored, so a stale/missing icon cannot be detected by git
+    // status. Always regenerate it as part of the one canonical release path.
+    const assetsDir = path.join(DESKTOP, 'assets');
+    fs.rmSync(assetsDir, { recursive: true, force: true });
+    run('node', ['build/make-icon.js']);
+    assertGeneratedAssets(assetsDir);
+    run('node', ['build/fix-wincodesign.js']);
+
+    step(5, 'Staging + obfuscation');
+    run('node', [
+      'build/stage.js', '--obfuscate', '--tracked-only', `--source-commit=${provenance.commit}`,
+    ], {
+      env: sanitizedChildEnv(),
+    });
+
+    // A version carrying a prerelease tag (0.15.0-beta.1) is a beta.
+    isBeta = /-/.test(version);
+    const channel = isBeta ? 'beta' : 'latest';
+
+    step(6, 'Build installer');
+    fs.rmSync(OUT, { recursive: true, force: true });
+    run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
+
+    step(7, 'Verify the feed manifest against the artifact on disk');
+    // The build config pins publish.channel to "latest", so electron-builder always writes
+    // latest.yml - which is what we WANT baked into the installer, because the client's channel
+    // is chosen at runtime (autoUpdater.channel defaults to latest) and a beta install must
+    // auto-update to stable only. For a beta, the feed we publish is the SAME manifest under
+    // the beta name: rename latest.yml -> beta.yml so only the beta channel carries this build
+    // and the real latest.yml on the server (the last stable) is never touched. The manifest
+    // body has no channel field, so the rename is purely a filename.
+    ymlPath = path.join(OUT, `${channel}.yml`);
+    if (isBeta) {
+      const built = path.join(OUT, 'latest.yml');
+      if (!fs.existsSync(built)) die(`latest.yml was not produced for ${version}; cannot form the beta feed.`);
+      fs.renameSync(built, ymlPath);
+    }
+    if (!fs.existsSync(ymlPath)) die(`${channel}.yml was not produced. Expected it for version ${version}.`);
+    console.log(`  channel: ${isBeta ? 'beta' : 'stable'}`);
+    const yml = fs.readFileSync(ymlPath, 'utf8');
+    const expectedExeName = `GitConnector-Setup-${version}.exe`;
+    const feedMetadata = assertFeedBinding(yml, { version, file: expectedExeName, sha512: '' });
+    exeName = feedMetadata.file;
+    exePath = path.join(OUT, exeName);
+    if (!fs.existsSync(exePath)) die(`latest.yml points at ${exeName}, which is not in ${OUT}.`);
+    // electron-updater compares base64 sha512, not hex - compute it the same way.
+    actual = require('./release-checkpoints').fileHash(exePath, 'sha512', 'base64');
+    assertFeedBinding(yml, { version, file: exeName, sha512: actual });
+    console.log(`  ok: ${exeName}, sha512 verified`);
+
+    {
+      // Keep releaseNotes in English for older installed clients. Current clients also read
+      // the additive releaseNotesRu field and select it when the interface is Russian.
+      // electron-updater preserves unknown manifest fields on updateInfo, so this does not
+      // need a second feed or break clients that predate localization.
+      const { compactNotes } = require('./release-notes');
+      const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
+      const shortNotes = compactNotes(md, version, 'en');
+      const shortNotesRu = compactNotes(md, version, 'ru');
+      if (!shortNotes) die('RELEASE_NOTES.md has no usable English notes for "## ' + version + '".');
+      if (!shortNotesRu) die('RELEASE_NOTES.md has no usable Russian notes for "## ' + version + '".');
+      const yamlBlock = (key, value) =>
+        key + ': |\n' + value.split('\n').map((l) => '  ' + l).join('\n') + '\n';
+      fs.writeFileSync(ymlPath, yml.replace(/\s*$/, '') + '\n' +
+        yamlBlock('releaseNotes', shortNotes) + yamlBlock('releaseNotesRu', shortNotesRu));
+
+      // Read back what was written. The first version of this shipped the WHOLE
+      // RELEASE_NOTES.md, because two of the three references still named the outer
+      // variable - and nothing checked, so it went out.
+      const back = fs.readFileSync(ymlPath, 'utf8');
+      const readBlock = (key) => {
+        const lines = back.split(/\r?\n/);
+        const at = lines.indexOf(key + ': |');
+        if (at < 0) return '';
+        const value = [];
+        for (let i = at + 1; i < lines.length && /^ {2}/.test(lines[i]); i++) value.push(lines[i].slice(2));
+        return value.join('\n').trim();
+      };
+      const written = readBlock('releaseNotes');
+      const writtenRu = readBlock('releaseNotesRu');
+      if ((back.match(/^releaseNotes:/gm) || []).length !== 1) die('latest.yml ended up with more than one releaseNotes key.');
+      if ((back.match(/^releaseNotesRu:/gm) || []).length !== 1) die('latest.yml ended up with more than one releaseNotesRu key.');
+      if (written !== shortNotes) die('the notes written into latest.yml are not the ones that were built.');
+      if (writtenRu !== shortNotesRu) die('the Russian notes written into latest.yml are not the ones that were built.');
+      if (written.length > 300) die(`the notes in the feed are ${written.length} characters; the dialog shows 300.`);
+      if (writtenRu.length > 300) die(`the Russian notes in the feed are ${writtenRu.length} characters; the dialog shows 300.`);
+      console.log(`  English notes in the feed (${written.length} chars):`);
+      for (const l of shortNotes.split('\n')) console.log('    ' + l);
+      console.log(`  Russian notes in the feed (${writtenRu.length} chars):`);
+      for (const l of shortNotesRu.split('\n')) console.log('    ' + l);
+    }
+
+    checkpoints.save({ baseline, provenance, exeName, sha512: actual });
+  } else {
+    provenance = prepareSourceProvenance(version, ROOT, RELEASE_COMMIT_PATHS, {
+      branch: baseline.branch, origin: baseline.expectedOrigin, baseline: baseline.commit,
+      expectedFiles: { 'desktop/THIRD-PARTY-NOTICES.txt': fs.readFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), 'utf8') },
+    });
+    isBeta = /-/.test(version);
+    ymlPath = path.join(OUT, isBeta ? 'beta.yml' : 'latest.yml');
+    exeName = `GitConnector-Setup-${version}.exe`;
+    exePath = path.join(OUT, exeName);
+    actual = frozen.sha512;
+    assertFeedBinding(fs.readFileSync(ymlPath, 'utf8'), { version, file: exeName, sha512: actual });
+    assertGeneratedAssets(path.join(DESKTOP, 'assets'));
   }
-
-  step(3, 'Freeze the exact source snapshot');
-  // This tracked build input is regenerated from the installed dependency tree. Do it
-  // before the release commit; stage regenerates it again and the clean-tree gate before
-  // publish proves that both passes agreed.
-  run('node', ['build/third-party-notices.js']);
-  const expectedNotices = fs.readFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
-  const provenance = prepareSourceProvenance(version, ROOT, RELEASE_COMMIT_PATHS, {
-    branch: baseline.branch,
-    origin: baseline.expectedOrigin,
-    baseline: baseline.commit,
-    expectedFiles: { 'desktop/THIRD-PARTY-NOTICES.txt': expectedNotices },
-  });
-
-  step(4, 'Generated icon + winCodeSign cache');
-  // assets/ is intentionally ignored, so a stale/missing icon cannot be detected by git
-  // status. Always regenerate it as part of the one canonical release path.
-  const assetsDir = path.join(DESKTOP, 'assets');
-  fs.rmSync(assetsDir, { recursive: true, force: true });
-  run('node', ['build/make-icon.js']);
-  assertGeneratedAssets(assetsDir);
-  run('node', ['build/fix-wincodesign.js']);
-
-  step(5, 'Staging + obfuscation');
-  run('node', [
-    'build/stage.js', '--obfuscate', '--tracked-only', `--source-commit=${provenance.commit}`,
-  ], {
-    env: sanitizedChildEnv(),
-  });
-
-  // A version carrying a prerelease tag (0.15.0-beta.1) is a beta.
-  const isBeta = /-/.test(version);
-  const channel = isBeta ? 'beta' : 'latest';
-
-  step(6, 'Build installer');
-  fs.rmSync(OUT, { recursive: true, force: true });
-  run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
-
-  step(7, 'Verify the feed manifest against the artifact on disk');
-  // The build config pins publish.channel to "latest", so electron-builder always writes
-  // latest.yml - which is what we WANT baked into the installer, because the client's channel
-  // is chosen at runtime (autoUpdater.channel defaults to latest) and a beta install must
-  // auto-update to stable only. For a beta, the feed we publish is the SAME manifest under
-  // the beta name: rename latest.yml -> beta.yml so only the beta channel carries this build
-  // and the real latest.yml on the server (the last stable) is never touched. The manifest
-  // body has no channel field, so the rename is purely a filename.
-  const ymlPath = path.join(OUT, `${channel}.yml`);
-  if (isBeta) {
-    const built = path.join(OUT, 'latest.yml');
-    if (!fs.existsSync(built)) die(`latest.yml was not produced for ${version}; cannot form the beta feed.`);
-    fs.renameSync(built, ymlPath);
-  }
-  if (!fs.existsSync(ymlPath)) die(`${channel}.yml was not produced. Expected it for version ${version}.`);
-  console.log(`  channel: ${isBeta ? 'beta' : 'stable'}`);
-  const yml = fs.readFileSync(ymlPath, 'utf8');
-  const expectedExeName = `GitConnector-Setup-${version}.exe`;
-  const feedMetadata = assertFeedBinding(yml, { version, file: expectedExeName, sha512: '' });
-  const exeName = feedMetadata.file;
-  const exePath = path.join(OUT, exeName);
-  if (!fs.existsSync(exePath)) die(`latest.yml points at ${exeName}, which is not in ${OUT}.`);
-  // electron-updater compares base64 sha512, not hex - compute it the same way.
-  const actual = crypto.createHash('sha512').update(fs.readFileSync(exePath)).digest('base64');
-  assertFeedBinding(yml, { version, file: exeName, sha512: actual });
-  console.log(`  ok: ${exeName}, sha512 verified`);
-
-  {
-    // Keep releaseNotes in English for older installed clients. Current clients also read
-    // the additive releaseNotesRu field and select it when the interface is Russian.
-    // electron-updater preserves unknown manifest fields on updateInfo, so this does not
-    // need a second feed or break clients that predate localization.
-    const { compactNotes } = require('./release-notes');
-    const md = fs.readFileSync(path.join(DESKTOP, '..', 'RELEASE_NOTES.md'), 'utf8');
-    const shortNotes = compactNotes(md, version, 'en');
-    const shortNotesRu = compactNotes(md, version, 'ru');
-    if (!shortNotes) die('RELEASE_NOTES.md has no usable English notes for "## ' + version + '".');
-    if (!shortNotesRu) die('RELEASE_NOTES.md has no usable Russian notes for "## ' + version + '".');
-    const yamlBlock = (key, value) =>
-      key + ': |\n' + value.split('\n').map((l) => '  ' + l).join('\n') + '\n';
-    fs.writeFileSync(ymlPath, yml.replace(/\s*$/, '') + '\n' +
-      yamlBlock('releaseNotes', shortNotes) + yamlBlock('releaseNotesRu', shortNotesRu));
-
-    // Read back what was written. The first version of this shipped the WHOLE
-    // RELEASE_NOTES.md, because two of the three references still named the outer
-    // variable - and nothing checked, so it went out.
-    const back = fs.readFileSync(ymlPath, 'utf8');
-    const readBlock = (key) => {
-      const lines = back.split(/\r?\n/);
-      const at = lines.indexOf(key + ': |');
-      if (at < 0) return '';
-      const value = [];
-      for (let i = at + 1; i < lines.length && /^ {2}/.test(lines[i]); i++) value.push(lines[i].slice(2));
-      return value.join('\n').trim();
-    };
-    const written = readBlock('releaseNotes');
-    const writtenRu = readBlock('releaseNotesRu');
-    if ((back.match(/^releaseNotes:/gm) || []).length !== 1) die('latest.yml ended up with more than one releaseNotes key.');
-    if ((back.match(/^releaseNotesRu:/gm) || []).length !== 1) die('latest.yml ended up with more than one releaseNotesRu key.');
-    if (written !== shortNotes) die('the notes written into latest.yml are not the ones that were built.');
-    if (writtenRu !== shortNotesRu) die('the Russian notes written into latest.yml are not the ones that were built.');
-    if (written.length > 300) die(`the notes in the feed are ${written.length} characters; the dialog shows 300.`);
-    if (writtenRu.length > 300) die(`the Russian notes in the feed are ${writtenRu.length} characters; the dialog shows 300.`);
-    console.log(`  English notes in the feed (${written.length} chars):`);
-    for (const l of shortNotes.split('\n')) console.log('    ' + l);
-    console.log(`  Russian notes in the feed (${writtenRu.length} chars):`);
-    for (const l of shortNotesRu.split('\n')) console.log('    ' + l);
-  }
-
-  step(8, 'Smoke test the built app');
+  const qualify = (id, command, args, settings) => checkpoints.run(id, command, args, settings);
+  step(8, 'Smoke test the built app (completed checks survive an interrupted release)');
   // This replaces "install it and click around", and it replaces it because that step
   // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever
   // ran the manual check happened to have no local changes at that moment, so the list
   // was empty and there was nothing to see. The automated one always has changes to
   // show, always looks, and runs against build/stage - the obfuscated code that is
   // actually inside the installer, not the readable sources.
-  const usageSmoke = spawnSync(process.execPath, [
+  const usageSmoke = qualify('usage', process.execPath, [
     path.join(DESKTOP, 'test', 'usage-worker-smoke.js'),
     path.join(DESKTOP, 'build', 'stage', 'src', 'main'),
   ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
   if (usageSmoke.status !== 0) {
     die('the staged AI usage worker failed its smoke test. Nothing was uploaded.');
   }
-  const smoke = spawnSync(process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
+  const smoke = qualify('renderer', process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
     cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(),
   });
   if (smoke.status !== 0) {
@@ -821,22 +855,22 @@ async function main() {
 
   // The renderer smoke stubs Git. Exercise the packaged ASAR's real main/preload/IPC
   // and bulk index writes before changing the update feed, using an isolated repository.
-  const mainSmoke = spawnSync(process.execPath, [
+  const mainSmoke = qualify('main-ipc', process.execPath, [
     path.join(DESKTOP, 'test', 'main-smoke.test.js'), '--packaged-dir', path.join(OUT, 'win-unpacked'),
   ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
   if (mainSmoke.status !== 0) die('the packaged main/IPC/Git smoke test failed. Nothing was uploaded.');
   console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
-  const lfsSmoke = spawnSync(process.execPath, [
+  const lfsSmoke = qualify('lfs', process.execPath, [
     path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked'),
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
   if(lfsSmoke.status!==0)die('the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.');
-  const coordinationSmoke = spawnSync(process.execPath, [
+  const coordinationSmoke = qualify('coordination-safety', process.execPath, [
     path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked'),
   ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
   if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
-  const coordinationRecoverySmoke = spawnSync(process.execPath, [
+  const coordinationRecoverySmoke = qualify('source-regressions', process.execPath, [
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone', 'repo-connect',
-    'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'build-compatibility', 'runtime-boundaries',
+    'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'release-checkpoints', 'build-compatibility', 'runtime-boundaries',
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
     'live-preview', 'live-preview-ipc', 'locked-preview',
     'registry-publication', 'registry-batch', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'coordination-snapshot-cache', 'coordination-git-runtime', 'git-launch-diagnostic',
@@ -874,6 +908,7 @@ async function main() {
     if (answer[0] !== 'y') die('not confirmed. Nothing was uploaded.');
   }
 
+  checkpoints.verify();
   step(9, 'Acquire the cross-machine release lease');
   const lease = acquireReleaseLease(provenance);
   try {
