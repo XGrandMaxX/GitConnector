@@ -18,7 +18,7 @@ function standaloneProjectFixture() {
     if (path.dirname(root) !== base || fs.realpathSync(root) !== root || !path.basename(root).startsWith('connect-project-')) {
       throw new Error('Unexpected standalone fixture boundary');
     }
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   } };
 }
 

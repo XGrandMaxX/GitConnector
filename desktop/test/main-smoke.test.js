@@ -12,7 +12,9 @@ const scratch = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__di
 if (!process.versions.electron) {
   fs.mkdirSync(scratch, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(scratch, 'main-smoke-'));
+  const projectFixture = require('./standalone-project-fixture').standaloneProjectFixture();
   const env = { ...process.env, GC_MAIN_SMOKE_ROOT: temporary, GC_MAIN_SMOKE_NODE: process.execPath,
+    GC_MAIN_SMOKE_PROJECT_ROOT: projectFixture.root,
     USERPROFILE: path.join(temporary, 'home'), HOME: path.join(temporary, 'home'), APPDATA: path.join(temporary, 'app-data'),
     LOCALAPPDATA: path.join(temporary, 'app-data'), TEMP: temporary, TMP: temporary,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temporary, 'empty-gitconfig'),
@@ -45,6 +47,8 @@ if (!process.versions.electron) {
     assert(resolved.startsWith(scratch + path.sep));
     try { fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 }); }
     catch (error) { console.error(`main smoke: fixture retained after cleanup failure (${error.code})`); status = 1; }
+    try { projectFixture.cleanup(); }
+    catch (error) { console.error(`main smoke: project fixture retained after cleanup failure (${error.code})`); status = 1; }
   }
   process.exit(status);
 }
@@ -223,7 +227,9 @@ Module._load = originalLoad;
   {
     const { dialog } = require('electron');
     const picker = dialog.showOpenDialog;
-    const fixture = require('./standalone-project-fixture').standaloneProjectFixture();
+    // The parent removes this checkout after Electron and its watchers have exited.
+    const fixture = { root: process.env.GC_MAIN_SMOKE_PROJECT_ROOT };
+    assert(fixture.root && path.isAbsolute(fixture.root) && path.basename(fixture.root).startsWith('connect-project-'));
     const project = path.join(fixture.root, 'Existing project');
     const reviewed = path.join(fixture.root, 'Reviewed project');
     const localChoice = path.join(fixture.root, 'Local choice project');
@@ -285,7 +291,6 @@ Module._load = originalLoad;
       for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
       await invoke('repos:remove', { path: project });
       for (const folder of [reviewed, localChoice]) await invoke('repos:remove', { path: folder });
-      fixture.cleanup();
     }
   }
   const localStarted = performance.now();
