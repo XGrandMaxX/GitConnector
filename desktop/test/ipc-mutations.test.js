@@ -15,6 +15,12 @@ const {
 
 let PASS = 0, FAIL = 0;
 const failures = [];
+// Production deadlines are unref'ed. Keep this mocked async fixture alive until
+// every assertion completes, and fail if a blocked handler never settles.
+const watchdog = setTimeout(() => {
+  console.error('IPC mutation fixture did not complete');
+  process.exit(1);
+}, 15000);
 function check(name, condition, detail = '') {
   if (condition) { PASS++; console.log(`  ✓ ${name}`); }
   else { FAIL++; failures.push(`${name}${detail ? ` — ${detail}` : ''}`); console.log(`  ✗ ${name}${detail ? ` (${detail})` : ''}`); }
@@ -32,6 +38,13 @@ const accountAuth = Object.fromEntries(['describe','state','begin','poll','cance
 registerIpc(ipcMain, { repoManager, isTrustedSender: () => true, gitlabMembers, accountAuth });
 const invoke = (channel, payload) => handlers.get(channel)({}, payload);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+async function waitFor(condition, label) {
+  const deadline = Date.now() + 5000;
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(label);
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
 const repoA = process.platform === 'win32' ? 'D:/Team/Repo' : '/tmp/team/repo';
 const repoB = process.platform === 'win32' ? 'd:/team/repo' : '/tmp/team/repo';
 
@@ -110,7 +123,7 @@ const originals = {
     let releaseCommit, enteredCommit=false, commitCalls=0;
     gitSvc.commit=async()=>{commitCalls++;enteredCommit=true;await new Promise(resolve=>releaseCommit=resolve);return {ok:true};};
     const runningCommit=handlers.get('git:commit')(ownerEvent,{repo:'D:/repo',message:'fixture',operationId:501});
-    while(!enteredCommit)await tick();
+    await waitFor(() => enteredCommit, 'Commit handler did not start');
     const queuedCommit=handlers.get('git:commit')(ownerEvent,{repo:'D:/repo',message:'queued fixture',operationId:502});
     await tick();
     const foreignStop=await handlers.get('git:stopOperation')(foreignEvent,{repo:'D:/repo',operationId:501});
@@ -220,13 +233,13 @@ const originals = {
     let finishAutoClaim;
     LockService.autoClaimChanges = async () => new Promise(resolve => { finishAutoClaim = resolve; });
     const backgroundClaim = invoke('lock:autoClaim', { repo: repoA, changedPaths: ['live.asset'] });
-    await tick();
+    await waitFor(() => !!finishAutoClaim, 'Background claim handler did not start');
     let indexEntered = 0;
     gitSvc.stage = async () => { indexEntered++; return { ok: true }; };
     gitSvc.commit = async () => { indexEntered++; return { ok: true }; };
     const quickStage = invoke('git:stage', { repo: repoA, files: ['live.asset'] });
     const quickCommit = invoke('git:commit', { repo: repoA, message: 'fixture commit' });
-    await tick(); await tick();
+    await waitFor(() => indexEntered === 2, 'Index writes waited behind the background coordination lane');
     check('Stage and Commit do not queue behind background network auto-claims', indexEntered === 2);
     check('background registry writes still block unsafe updater shutdown', reserveMutationShutdown() === null);
     finishAutoClaim({ ok: true });
@@ -286,11 +299,11 @@ const originals = {
       return { ok: true, recovered: true };
     };
     const stageBeforeRecovery = invoke('git:stage', { repo: repoA, files: ['before-recovery.cs'] });
-    for (let i = 0; i < 10 && !releaseStageBeforeRecovery; i++) await tick();
+    await waitFor(() => !!releaseStageBeforeRecovery, 'Stage before recovery did not start');
     const queuedRecovery = invoke('git:recoverIndexLock', {
       repo: repoA, expectedToken: recoveryToken, lockPath: 'C:/ignored-again.lock',
     });
-    await tick();
+    await waitFor(() => mutationsInFlight() === 2 || recoveryEntered, 'Recovery did not enter the repository queue');
     check('index-lock recovery waits behind an active mutation in the same repository',
       !!releaseStageBeforeRecovery && recoveryEntered === false,
       JSON.stringify(recoveryOrder));
@@ -316,9 +329,9 @@ const originals = {
       return { ok: true, code: 0 };
     };
     const first = invoke('git:stage', { repo: repoA, files: ['one.cs'] });
-    await tick();
+    await waitFor(() => !!releaseFirst, 'First serialized Stage did not start');
     const second = invoke('git:stage', { repo: repoB, files: ['two.cs'] });
-    await tick();
+    await waitFor(() => mutationsInFlight() === 2 || entered > 1, 'Second Stage did not enter the repository queue');
     check('same-repository Stage calls are serialized before entering git', entered === 1 && maxActive === 1,
       JSON.stringify({ entered, maxActive }));
     releaseFirst();
@@ -337,11 +350,15 @@ const originals = {
         return {ok: true, code: 0};
       };
       const writer = invoke('git:stage', {repo: repoA, files: ['first.cs']});
-      await tick(); nextLimit = 35;
+      await waitFor(() => !!releaseDeadlineWriter, 'Deadline writer did not start'); nextLimit = 35;
       const expired = await invoke('git:stage', {repo: repoA, files: ['must-not-start.cs']});
       check('queued request returns a structured timeout without releasing the active writer',
         expired.ok === false && expired.timedOut && expired.errorCode === 'OPERATION_TIMEOUT' &&
-        expired.command === 'git:stage' && mutationsInFlight() === 1);
+        expired.command === 'git:stage' && deadlineEntries === 1 && mutationsInFlight() >= 1 &&
+        reserveMutationShutdown() === null,
+        JSON.stringify({ expired, inFlight: mutationsInFlight(), deadlineEntries }));
+      // The expired queue placeholder can remain counted until its blocked
+      // predecessor settles. It must never run or release the active writer.
       nextLimit = 1000;
       const afterExpiry = invoke('git:stage', {repo: repoA, files: ['after.cs']});
       releaseDeadlineWriter();
@@ -361,9 +378,9 @@ const originals = {
       return { ok: true, code: 0 };
     };
     const consoleCommand = invoke('git:run', { repo: repoA, argv: ['add', 'from-console.cs'] });
-    await tick();
+    await waitFor(() => !!releaseConsole, 'Mutating console command did not start');
     const stageBehindConsole = invoke('git:stage', { repo: repoA, files: ['button.cs'] });
-    await tick();
+    await waitFor(() => mutationsInFlight() === 2 || stageEnteredDuringConsole, 'Stage did not queue behind the console writer');
     check('free-form console Git cannot race the Stage button for index.lock',
       stageEnteredDuringConsole === false);
     releaseConsole();
@@ -382,9 +399,9 @@ const originals = {
       return { ok: true, code: 0 };
     };
     const consoleRead = invoke('git:run', { repo: repoA, argv: ['status', '--short'] });
-    await tick();
+    await waitFor(() => !!releaseRead, 'Read-only console command did not start');
     const stageBesideRead = invoke('git:stage', { repo: repoA, files: ['fast.cs'] });
-    await tick();
+    await waitFor(() => stageEnteredDuringRead, 'Stage waited behind a read-only console command');
     check('console status does not make Stage wait behind a read-only command', stageEnteredDuringRead === true);
     releaseRead();
     await Promise.all([consoleRead, stageBesideRead]);
@@ -397,9 +414,16 @@ const originals = {
     // A rejected result is data, not a thrown gate failure, but either form must release
     // inFlight and let the next mutation start.
     let sequence = 0;
-    gitSvc.stage = async () => (++sequence === 1 ? { ...fatal } : { ok: true, code: 0 });
+    let releaseError;
+    gitSvc.stage = async () => {
+      if (++sequence === 1) { await new Promise(resolve => { releaseError = resolve; }); return { ...fatal }; }
+      return { ok: true, code: 0 };
+    };
     const afterErrorA = invoke('git:stage', { repo: repoA, files: ['bad.cs'] });
+    await waitFor(() => !!releaseError, 'Failing mutation did not start');
     const afterErrorB = invoke('git:stage', { repo: repoA, files: ['good.cs'] });
+    await waitFor(() => mutationsInFlight() === 2 || sequence > 1, 'Follow-up mutation did not enter the repository queue');
+    releaseError();
     const afterError = await Promise.all([afterErrorA, afterErrorB]);
     check('a failed mutation does not wedge its repository queue',
       afterError[0].data.ok === false && afterError[1].data.ok === true && sequence === 2,
@@ -416,7 +440,7 @@ const originals = {
     const receiveInFlight = invoke('lock:receive', {
       repo: repoA, path: 'Assets/Handoff.asset', blob: 'a'.repeat(40),
     });
-    await tick();
+    await waitFor(() => !!releaseReceive, 'Working-tree receive handler did not start');
     check('a working-tree hand-off participates in the mutation count',
       mutationsInFlight() === 1 && receiveCalls === 1,
       JSON.stringify({ inFlight: mutationsInFlight(), receiveCalls }));
@@ -469,4 +493,4 @@ const originals = {
 })().catch((err) => {
   console.error(err && err.stack ? err.stack : err);
   process.exitCode = 1;
-});
+}).finally(() => { clearTimeout(watchdog); });
