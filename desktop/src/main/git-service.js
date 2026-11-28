@@ -22,11 +22,44 @@ const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
 });
 const bulkStage = require('./git-bulk-stage').createBulkStage({runGit, writeBarrier: withRepoWriteBarrier});
+const packStage = require('./git-pack-stage').createPackStage({runGit});
+// Only the desktop app owns a long-lived background lifecycle (and stops it on quit).
+const repoMaintenance = require('./repo-maintenance').createRepoMaintenance({
+  runGit,
+  enabled: !!process.versions.electron && process.env.GITCONNECTOR_BACKGROUND_MAINTENANCE !== '0',
+  processProbe: lockMtimeMs => activeGitProcess({}, lockMtimeMs),
+  isBusy: repo => repoWriteActive(repo),
+  keyOf: repo => repoReadKey(repo),
+  outside: work => operationDeadline.outside(work),
+});
 const pushPlan = require('./git-push-plan').createPushPlan({runGit});
 const conflictChecks = require('./conflict-markers').createConflictChecks({runGit});
 
-function gitEnvironment(overrides = {}) {
+/**
+ * Git for Windows cannot detach `git maintenance run --auto` (daemonize is unsupported),
+ * so a commit/fetch/pull silently waits for a repack/prune of the whole object store.
+ * When the app's deadline kills that tree, objects/maintenance.lock stays behind and
+ * every later automatic maintenance is skipped forever while loose objects pile up.
+ * App-launched Git therefore never starts it in the foreground; repo-maintenance runs
+ * the same native `maintenance run --auto` in the background instead.
+ */
+function withoutForegroundMaintenance(env) {
+  const raw = env.GIT_CONFIG_COUNT;
+  const count = raw == null || raw === '' ? 0 : Number(raw);
+  // A malformed count makes Git itself refuse to start; never reinterpret it.
+  if (!Number.isSafeInteger(count) || count < 0 || (raw != null && raw !== '' && String(count) !== String(raw))) return env;
+  for (let i = 0; i < count; i++) {
+    if (String(env['GIT_CONFIG_KEY_' + i] || '').toLowerCase() === 'maintenance.auto') return env;
+  }
+  env['GIT_CONFIG_KEY_' + count] = 'maintenance.auto';
+  env['GIT_CONFIG_VALUE_' + count] = 'false';
+  env.GIT_CONFIG_COUNT = String(count + 1);
+  return env;
+}
+
+function gitEnvironment(overrides = {}, { autoMaintenance = false } = {}) {
   const env = { ...process.env, ...overrides };
+  if (!autoMaintenance) withoutForegroundMaintenance(env);
   env.GITCONNECTOR_OFFLINE_MODE = require('./engine').coordinationMode.isOffline() ? '1' : '0';
   // A development launch may inherit the publisher's environment. Repository hooks
   // and Git helpers never need distribution credentials; keep normal SSH/GCM auth.
@@ -73,7 +106,12 @@ function isNetworkGit(args) {
     (args[0] === 'lfs' && ['push','pull','fetch'].includes(args[1])));
 }
 
-function commandTimeout(args, { timeoutMs, readOnly = false, interactive = false } = {}) {
+function commandTimeout(args, { timeoutMs, readOnly = false, interactive = false, background = false } = {}) {
+  // Background repository maintenance belongs to no IPC request. A first repack of a
+  // neglected repository may legitimately outlive the 15-minute request ceiling.
+  if (background && !operationDeadline.active() && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    return Math.floor(timeoutMs);
+  }
   return operationDeadline.budget(Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs :
     isNetworkGit(args) ? (interactive ? GIT_TIMEOUTS.interactiveNetwork : GIT_TIMEOUTS.network) :
       readOnly ? GIT_TIMEOUTS.localRead : GIT_TIMEOUTS.localWrite);
@@ -255,7 +293,8 @@ async function withRepoWriteBarrier(repo, work) {
 
 function runGit(repo, args, {
   timeoutMs, readOnly = false, interactive = false, env: envOverride = null,
-  input = null, inputFile = null, progressPhase = null, signal = null, maxBuffer = 128 * 1024 * 1024, rawOutput = false,
+  input = null, inputFile = null, inputStream = null, progressPhase = null, signal = null, maxBuffer = 128 * 1024 * 1024, rawOutput = false,
+  autoMaintenance = false, background = false, lowPriority = false,
 } = {}) {
   // GIT_OPTIONAL_LOCKS=0 stops a pure READ (status) from rewriting the index stat
   // cache. That write needs .git/index.lock, and while we hold it every mutator in
@@ -279,11 +318,11 @@ function runGit(repo, args, {
     : { ...process.env, ...noPrompt };
   // Callers may need their own variables - probing an unknown URL must set
   // GIT_TERMINAL_PROMPT=0, or git blocks on a credential prompt nobody can answer.
-  const env = gitEnvironment(envOverride ? { ...base, ...envOverride } : base);
+  const env = gitEnvironment(envOverride ? { ...base, ...envOverride } : base, { autoMaintenance });
   if (interactive && ['fetch','push','pull'].includes(args[0])) {
     env.LC_ALL = 'C'; env.LANG = 'C'; // stable machine progress, localized by the renderer
   }
-  const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive });
+  const deadline = commandTimeout(args, { timeoutMs, readOnly, interactive, background });
   signal = operationDeadline.signal(signal);
   // Do not start a disposable preview behind an index writer. This is intentionally an
   // aborted result rather than a wait: queued previews become stale while Stage/Pull runs,
@@ -340,6 +379,11 @@ function runGit(repo, args, {
       }
     );
     control = controlProcess(child, { timeoutMs: deadline, signal });
+    if (lowPriority && child.pid) {
+      // Windows children inherit BELOW_NORMAL, so repack/prune helpers stay behind the UI.
+      try { require('os').setPriority(child.pid, require('os').constants.priority.PRIORITY_BELOW_NORMAL); }
+      catch { /* priority is a courtesy, never a reason to fail maintenance */ }
+    }
     child.once('exit', () => {
       exitedAt = Date.now();
       operationDeadline.processStep(step, 'exited', {token});
@@ -350,9 +394,10 @@ function runGit(repo, args, {
     // Commands that read their work from stdin - cat-file --batch-check, update-index
     // --index-info - sit there forever if nobody closes it. execFile leaves the pipe open,
     // so the caller's input is written here and the stream ended.
-    if (inputFile != null && child.stdin) {
-      // Trusted backend-owned pack only. Stream binary input without retaining or logging it.
-      sourceStream = fs.createReadStream(inputFile);
+    if ((inputFile != null || inputStream != null) && child.stdin) {
+      // Trusted backend-owned pack/import stream only. Stream binary input without
+      // retaining or logging it.
+      sourceStream = inputFile != null ? fs.createReadStream(inputFile) : inputStream;
       sourceStream.on('error', () => {inputError = true; control.stop('abort');});
       child.stdin.on('error', () => sourceStream.destroy());
       sourceStream.pipe(child.stdin);
@@ -979,6 +1024,7 @@ async function status(repo) {
 }
 
 function statusOutput(repo, includeBranch) {
+  repoMaintenance.notice(repo); // O(1) after the first call; schedules one delayed check
   const key = repoReadKey(repo);
   let entry = pendingStatusReads.get(key);
   const kind = includeBranch ? 'branch' : 'files';
@@ -2599,7 +2645,18 @@ async function writeWorkingFile(repo, file, {
 async function runSelectedPathsMut(repo, args, files, opts = {}) {
   const selected = [...new Set(files.map(normalizeRepoRelative))];
   if (!selected.length) return { ok: true, code: 0, stdout: '', stderr: '' };
-  const policy = args[0] === 'add' ? await bulkWritePolicy.argsForStage(repo, selected.length) : [];
+  let packed = null;
+  if (args[0] === 'add') {
+    // Preparation reads the same files the final add will read; previews only compete
+    // with it for the disk and are refreshed after the mutation anyway.
+    packed = await withRepoWriteBarrier(repo, () =>
+      packStage(repo, selected, {...opts, signal: operationDeadline.signal(opts.signal)}));
+    if (packed && packed.failure) return packed.failure;
+    if (packed && packed.packed) repoMaintenance.schedule(repo);
+  }
+  // Batch fsync only matters for the loose objects the final add still has to create.
+  const uncovered = selected.length - (packed ? packed.covered : 0);
+  const policy = args[0] === 'add' ? await bulkWritePolicy.argsForStage(repo, uncovered) : [];
   const finalAdd = () => runGitMut(repo, [...policy, ...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
     ...opts,
     input: selected.join(NUL) + NUL,
@@ -2609,9 +2666,12 @@ async function runSelectedPathsMut(repo, args, files, opts = {}) {
       GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0',
     },
   });
-  if (args[0] === 'add') {
+  if (args[0] === 'add' && !packed) {
     const prepared = await bulkStage(repo, selected, {...opts, signal: operationDeadline.signal(opts.signal)}, finalAdd);
     if (prepared) return prepared;
+  }
+  if (packed) {
+    try { opts.onBulkProgress?.({phase: 'index', completed: selected.length, total: selected.length}); } catch {}
   }
   return finalAdd();
 }
@@ -2779,7 +2839,18 @@ async function commit(repo, message, { amend = false } = {}) {
   // commit. Quiet skips ONLY this successful summary, never hooks, signing or errors.
   const args = ['commit', '--quiet', '-m', message];
   if (amend) args.push('--amend');
-  return runGitMut(repo, args);
+  const result = await runGitMut(repo, args);
+  if (result && result.ok) repoMaintenance.schedule(repo);
+  return result;
+}
+
+/** Where native Git runs `maintenance run --auto`, schedule it in the background instead. */
+function maintainedAfter(work) {
+  return async function maintained(repo, ...rest) {
+    const result = await work(repo, ...rest);
+    if (result && result.ok) repoMaintenance.schedule(repo);
+    return result;
+  };
 }
 /**
  * Fetch. Named remote when one is given, every remote otherwise - the default stays
@@ -4238,8 +4309,10 @@ module.exports = {
   commit,
   conflictMarkers: conflictChecks.inspect,
   checkConflictRevision: conflictChecks.checkRevision,
-  fetch,
-  pull,
+  fetch: maintainedAfter(fetch),
+  pull: maintainedAfter(pull),
+  noticeRepository: repo => repoMaintenance.notice(repo),
+  stopBackgroundMaintenance: () => repoMaintenance.stop(),
   push,
   buildPushArgs,
   mergeRequestUrl,

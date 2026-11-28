@@ -104,6 +104,22 @@ async function main(){try{
  check(independent&&publicationResult.errorCode==='CONFLICT_MARKERS_PRESENT','Push checks independently of an older cancellable display scan and still rejects real markers');
  check(displayResult.deferred===true,'cancellation of the old display scan is not published as a scan failure');
  check((await racing.checkRevision(repo,bad)).errorCode==='CONFLICT_MARKERS_PRESENT','a cancelled display scan cannot erase a successfully verified marker result');
+ // Commit checks reuse HEAD's verified result and read only staged differences,
+ // while still returning exactly what a scan of the whole index would return.
+ const inc=path.join(temporary,'incremental');git(temporary,['init','-q','-b','main',inc]);
+ git(inc,['config','user.name','DemoUser']);git(inc,['config','user.email','demo@example.invalid']);git(inc,['config','core.autocrlf','false']);
+ for(let i=0;i<20;i++)put(inc,'src/F'+i+'.cs','class F'+i+' {}\n');
+ put(inc,'src/Old.cs',broken);git(inc,['add','.']);git(inc,['commit','-qm','Demo base with an old block']);
+ const calls=[];const spy=scanner.createConflictChecks({runGit:(target,args,opts)=>{calls.push(args);return gitSvc.runGit(target,args,opts);}});
+ put(inc,'src/New.cs','class New {}\n');git(inc,['add','src/New.cs']);
+ const unchangedBlock=await spy.checkIndex(inc);
+ check(unchangedBlock.errorCode==='CONFLICT_MARKERS_PRESENT'&&unchangedBlock.contentConflicts.length===1&&unchangedBlock.contentConflicts[0].path==='src/Old.cs','an unchanged staged file with committed markers still blocks, exactly like a whole-index scan');
+ calls.length=0;put(inc,'src/Old.cs','class Old {}\n');git(inc,['add','src/Old.cs']);
+ const resolvedIndex=await spy.checkIndex(inc);
+ check(resolvedIndex.ok&&!calls.some(args=>args[0]==='grep'&&args[args.length-1]==='--'),'a commit check with a known HEAD reads only the staged differences');
+ put(inc,'src/F3.cs',broken);git(inc,['add','src/F3.cs']);
+ const newBlock=await spy.checkIndex(inc);
+ check(newBlock.errorCode==='CONFLICT_MARKERS_PRESENT'&&newBlock.contentConflicts.length===1&&newBlock.contentConflicts[0].path==='src/F3.cs','a newly staged marker block is found by the incremental check');
  console.log('ALL PASS: conflict marker safety '+checks+' checks');
 }finally{if(path.dirname(temporary)!==cache||fs.lstatSync(temporary).isSymbolicLink())throw Error('Unsafe fixture cleanup');fs.rmSync(temporary,{recursive:true,force:true,maxRetries:8,retryDelay:250});}}
 main().catch(error=>{console.error(String(error.message).slice(0,400));process.exitCode=1;});

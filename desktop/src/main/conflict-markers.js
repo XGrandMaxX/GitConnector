@@ -80,8 +80,39 @@ function createConflictChecks({runGit}) {
       stderr:'Unresolved conflict markers remain in '+files.length+' file(s). Resolve the contents before committing or pushing.\n'+
         files.slice(0,16).map(row=>row.path+':'+row.line).join('\n')};
   }
+  // Exactly the result of `git grep --cached` over the whole index, without re-reading
+  // every unchanged blob on each commit: entries identical to HEAD (same path and blob)
+  // reuse HEAD's verified, cached result; only entries that differ are read from the index.
+  // Both scans read stage-0 regular files with the same pattern, binary rule and attributes.
+  async function indexFiles(repo) {
+    const head=await runGit(repo,['rev-parse','--verify','--quiet','HEAD'],{readOnly:true,maxBuffer:1024});
+    if(head.aborted||head.timedOut)throw Error('Conflict-marker scan did not complete');
+    const revision=String(head.stdout||'').trim();
+    if(!head.ok||!OID.test(revision)){
+      // `rev-parse --verify --quiet` exits 1 only for a missing ref (an unborn branch);
+      // runGit fills stderr with a generic diagnostic, so the exit code decides.
+      if(head.code===1&&!revision)return scan(repo,{index:true});
+      throw Error('No source snapshot');
+    }
+    const changed=await runGit(repo,['diff-index','--cached','--name-only','-z','--no-renames',revision,'--'],{readOnly:true,rawOutput:true,maxBuffer:16*1024*1024});
+    if(!changed.ok||changed.aborted||changed.timedOut||changed.tooLarge)throw Error('Conflict-marker scan did not complete');
+    const paths=[...new Set(String(changed.stdout||'').split('\0').filter(Boolean))];
+    // One process over the whole index beats hundreds of path-limited processes.
+    if(paths.length>256)return scan(repo,{index:true});
+    const known=await revisionFiles(repo,revision,{isolated:true}),different=new Set(paths);
+    const files=known.filter(row=>!different.has(row.path));
+    let batch=[],size=0;
+    for(const file of paths){
+      if(batch.length&&(size+file.length>10000||batch.length>=64)){
+        files.push(...await scan(repo,{index:true,paths:batch}));batch=[];size=0;
+      }
+      batch.push(file);size+=file.length;
+    }
+    if(batch.length)files.push(...await scan(repo,{index:true,paths:batch}));
+    return files;
+  }
   async function checkIndex(repo) {
-    try{const files=await scan(repo,{index:true});return files.length?failure(files):{ok:true};}
+    try{const files=await indexFiles(repo);return files.length?failure(files):{ok:true};}
     catch{return {ok:false,code:1,errorCode:'CONFLICT_CHECK_FAILED',stderr:'The staged snapshot could not be checked for conflict markers. Nothing was committed.'};}
   }
   async function checkRevision(repo,revision) {

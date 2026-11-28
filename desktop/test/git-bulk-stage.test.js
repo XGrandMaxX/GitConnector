@@ -47,7 +47,8 @@ const ok = stdout => ({ok: true, code: 0, stdout: stdout || '', stderr: ''});
         }
         if (args[0] === 'cat-file') return ok('a'.repeat(40));
         if (args.includes('pack-objects')) {
-          check('pack and pack index are hardened', args.includes('core.fsync=pack,pack-index') && args.includes('core.fsyncMethod=fsync'));
+          // "pack-index" is not a Git fsync component (Git warns and ignores it).
+          check('pack and pack index are hardened', args.includes('core.fsync=pack,pack-metadata') && args.includes('core.fsyncMethod=fsync'));
           check('packing never enumerates the original repository', options.env.GIT_ALTERNATE_OBJECT_DIRECTORIES === '');
           if (failAt === 'pack') return {ok: false, code: 1, stderr: 'pack failed'};
           packed = true; return ok();

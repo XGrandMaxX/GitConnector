@@ -34,8 +34,27 @@ const scopedGitAuth = require('./scoped-git-auth');
  */
 const NO_PROMPT = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
 
+/**
+ * Git for Windows runs `maintenance run --auto` in the FOREGROUND after fetch/commit
+ * (it cannot detach). A bounded coordination fetch that is killed mid-repack leaves
+ * objects/maintenance.lock behind and silently disables maintenance for good. The user's
+ * own Git commands and the desktop's background maintenance keep running it normally.
+ */
+function withoutForegroundMaintenance(env) {
+  const raw = env.GIT_CONFIG_COUNT;
+  const count = raw == null || raw === '' ? 0 : Number(raw);
+  if (!Number.isSafeInteger(count) || count < 0 || (raw != null && raw !== '' && String(count) !== String(raw))) return env;
+  for (let i = 0; i < count; i++) {
+    if (String(env['GIT_CONFIG_KEY_' + i] || '').toLowerCase() === 'maintenance.auto') return env;
+  }
+  env['GIT_CONFIG_KEY_' + count] = 'maintenance.auto';
+  env['GIT_CONFIG_VALUE_' + count] = 'false';
+  env.GIT_CONFIG_COUNT = String(count + 1);
+  return env;
+}
+
 function gitEnvironment(overrides) {
-  const env = { ...process.env, ...NO_PROMPT, ...(overrides || {}) };
+  const env = withoutForegroundMaintenance({ ...process.env, ...NO_PROMPT, ...(overrides || {}) });
   // Release publication secrets are unrelated to repository authentication. Never
   // hand them to Git hooks/helpers when a CLI or worker inherited the build shell.
   for (const key of Object.keys(env)) {
@@ -440,6 +459,7 @@ function touchStamp(stampFile) {
 
 module.exports = {
   NO_PROMPT,
+  gitEnvironment,
   configureGitExecution,
   withGitDeadline,
   remainingGitTimeMs,

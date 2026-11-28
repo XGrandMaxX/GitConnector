@@ -102,8 +102,12 @@ function settleLocalChange(work) {
   return storage.run({...scope,signal:controller.signal,deadlineAt:Date.now()+30000,
     deferStop:true},work).finally(()=>clearTimeout(timer));
 }
+// Background work scheduled from inside a request must not inherit its deadline,
+// cancellation or diagnostics: timers created inside storage.exit carry no scope.
+function outside(work) { return storage.exit(work); }
+function active() { return !!storage.getStore(); }
 function processStep(command, state, detail = {}) {
   try { storage.getStore()?.step?.({command, state, ...detail}); } catch { /* diagnostics cannot fail Git */ }
 }
-module.exports = { DEFAULT_OPERATION_MS, MAX_OPERATION_MS, limitFor, run, check, checkQueued, budget, signal, waitQueued, finishSafely, settleLocalChange, processStep,
+module.exports = { DEFAULT_OPERATION_MS, MAX_OPERATION_MS, limitFor, run, check, checkQueued, budget, signal, waitQueued, finishSafely, settleLocalChange, processStep, outside, active,
   deadlineAt: () => storage.getStore()?.deadlineAt || Date.now() + DEFAULT_OPERATION_MS };

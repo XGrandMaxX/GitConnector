@@ -26,6 +26,29 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.0
+
+<!-- short
+- Stage writes large selections as one compressed pack instead of thousands of loose files, about 20 times faster on a busy hard drive.
+- Git housekeeping no longer delays Commit, Fetch or Pull and recovers from an abandoned lock in the background.
+-->
+<!-- short-ru
+- Stage записывает большие наборы одним сжатым pack-файлом вместо тысяч отдельных файлов, на загруженном HDD примерно в 20 раз быстрее.
+- Обслуживание Git больше не задерживает Commit, Fetch и Pull и в фоне восстанавливается после брошенной блокировки.
+-->
+<!-- ru
+- ⚡ **Быстрый Stage больших наборов файлов.** Содержимое выбранных файлов записывается в репозиторий одним сжатым pack-файлом вместо отдельного файла на каждый объект. На загруженном жёстком диске с проверкой антивирусом добавление 108 файлов общим объёмом 66 МБ сократилось с 94 до 4 секунд. Индекс по-прежнему обновляет сам Git, поэтому результат совпадает с обычным `git add`, включая преобразование окончаний строк. Файлы с фильтрами (например, LFS), небольшие наборы и файлы, изменившиеся во время записи, проходят прежним путём.
+- ⚡ **Commit без ожидания обслуживания.** Git больше не запускает автоматическое обслуживание репозитория в конце Commit, Fetch и Pull, где оно могло занимать минуты и обрываться по тайм-ауту. Обслуживание выполняется в фоне с пониженным приоритетом, по одному репозиторию за раз и только когда приложение не записывает в этот репозиторий.
+- **Восстановление после брошенной блокировки.** Прерванное обслуживание могло оставить lock-файл, после которого Git молча переставал упаковывать объекты, и репозиторий накапливал сотни тысяч отдельных файлов. Такой lock-файл удаляется, только если он старше 10 минут, не менялся во время проверки и ни один процесс Git не может быть его владельцем. Временные pack-файлы завершившихся процессов старше часа тоже удаляются. Первое обслуживание запущенного репозитория на HDD может занять заметное время, но идёт в фоне.
+- ⚡ **Быстрая проверка маркеров конфликтов перед Commit.** Для файлов, не изменившихся относительно последнего коммита, используется уже проверенный результат; заново читаются только изменённые файлы. Найденные маркеры по-прежнему блокируют Commit, в том числе старые маркеры в неизменённых файлах.
+- **Надёжная запись pack-файлов.** Исправлен параметр синхронизации с диском при массовом добавлении. Из-за неверного имени Git пропускал его и не гарантировал сохранность метаданных pack-файлов при сбое питания.
+-->
+- ⚡ **Stage large selections quickly.** Selected file contents are written into the repository as one compressed pack instead of one file per object. On a busy hard drive with antivirus scanning, staging 108 files totalling 66 MB dropped from 94 to 4 seconds. Git itself still updates the index, so the result matches a plain `git add`, line-ending conversion included. Filtered files (such as LFS), small selections and files that change during the write take the previous path.
+- ⚡ **Commit without waiting for housekeeping.** Git no longer runs automatic repository maintenance at the end of Commit, Fetch and Pull, where it could take minutes and be cut off by a timeout. Maintenance runs in the background at low priority, one repository at a time, and only while the app is not writing to that repository.
+- **Recover from an abandoned maintenance lock.** Interrupted maintenance could leave a lock file that silently stopped Git from packing objects, letting a repository pile up hundreds of thousands of loose files. Such a lock is removed only when it is older than 10 minutes, unchanged during the check, and no Git process can own it. Temporary packs of exited processes older than an hour are removed as well. The first maintenance of a neglected repository on a hard drive can take a while, but it runs in the background.
+- ⚡ **Check conflict markers before Commit quickly.** Files unchanged since the last commit reuse their verified result; only changed files are read again. Markers still block Commit, including old markers in unchanged files.
+- **Write packs durably.** A disk synchronisation setting used during bulk staging is corrected. Git ignored its misspelled name and did not guarantee pack metadata survived a power loss.
+
 ## 0.42.14
 
 <!-- short

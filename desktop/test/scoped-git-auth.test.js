@@ -99,7 +99,10 @@ function actualRunnerChecks() {
   check(calls.slice(before).every(c => c.args.includes('get-url')), 'a changed target starts no authenticated network process');
   push = url;
   util.runGit(['ls-remote', 'origin'], { cwd: root });
-  check(!calls.at(-1).options.env.GIT_CONFIG_COUNT, 'subsequent ordinary Git retains its original credential configuration');
+  // Only the app-wide foreground-maintenance switch remains; no scoped credential entry leaks.
+  const ordinaryEnv = calls.at(-1).options.env;
+  const ordinaryConfig = Array.from({length: Number(ordinaryEnv.GIT_CONFIG_COUNT || 0)}, (_, i) => ordinaryEnv['GIT_CONFIG_KEY_' + i]);
+  check(ordinaryConfig.join() === 'maintenance.auto', 'subsequent ordinary Git retains its original credential configuration');
   fetch = url; clock = 0;
   util.withGitDeadline(100, () => util.withScopedGitAuthentication(record,
     () => util.runGit(['ls-remote', 'origin'], { cwd: root })));

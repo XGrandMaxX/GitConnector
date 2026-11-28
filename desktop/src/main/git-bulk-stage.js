@@ -108,7 +108,7 @@ function createBulkStage({runGit, writeBarrier, platform = process.platform} = {
         }
         if (ids.length) {
           await fs.mkdir(path.join(objects, 'pack'), {recursive: true});
-          const packed = await runGit(repo, ['-c', 'core.fsync=pack,pack-index', '-c', 'core.fsyncMethod=fsync',
+          const packed = await runGit(repo, ['-c', 'core.fsync=pack,pack-metadata', '-c', 'core.fsyncMethod=fsync',
             'pack-objects', '--quiet', '--window=0', '--depth=0', '--compression=1', '--threads=2',
             '--max-pack-size=256m', path.join(objects, 'pack', 'pack')], {
             ...workerOpts, env: packingEnv, input: ids.join('\n') + '\n',

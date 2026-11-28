@@ -1144,6 +1144,9 @@ function shutdown() {
   // app.exit() would miss the normal-exit path that created the orphan in the first place.
   // This targets only renderer PIDs from this app generation, never the NSIS child.
   forceRendererShutdown(BrowserWindow);
+  // A background repack must not keep the bundled git.exe busy into the next install.
+  // Git's repack/prune are crash-safe; the next session recovers the orphaned lock.
+  try { gitSvc.stopBackgroundMaintenance(); } catch { /* never block quitting */ }
   // ...and then leave, whatever the workers are doing.
   //
   // terminate() cannot interrupt a worker that is inside a SYNCHRONOUS call, and every git
