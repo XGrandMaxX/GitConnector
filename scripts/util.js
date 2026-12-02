@@ -338,11 +338,58 @@ function toRepoRel(root, p) {
   return rel;
 }
 
+/**
+ * Stat-keyed memo of working-tree blob hashes.
+ *
+ * Every coordination pass asks "did this claimed file move?" for every held claim, and
+ * answering it with hash-object READS THE WHOLE FILE. In a Unity project the claims are
+ * textures, audio, scenes and models: a pass every few seconds re-read hundreds of
+ * megabytes that had not changed, which on a spinning disk kept it busy permanently
+ * while the app sat idle. Git answers the same question for its index from stat data,
+ * and so does this: size, mtime, ctime and file id unchanged means the bytes are too.
+ *
+ * Racy entries are never trusted: a file modified within the timestamp-safety window of
+ * its hashing could change again without moving mtime, so it is re-hashed next time,
+ * exactly like Git's racy-clean rule. The repository's root .gitattributes is part of
+ * the key because clean filters (LFS) decide which bytes are hashed.
+ */
+const HASH_CACHE_LIMIT = 50000;
+const HASH_RACY_MS = 3000n;
+const hashCache = new Map();
+function hashStatKey(abs) {
+  let st;
+  try { st = fs.statSync(abs, { bigint: true }); } catch { return null; }
+  if (!st.isFile()) return null;
+  return { st, key: `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}:${st.dev}` };
+}
+function attributesKey(root) {
+  try { const st = fs.statSync(path.join(root, '.gitattributes'), { bigint: true }); return `${st.size}:${st.mtimeNs}`; }
+  catch { return '-'; }
+}
+function cachedHash(abs, statKey, attrs) {
+  const hit = hashCache.get(abs);
+  return hit && hit.key === statKey && hit.attrs === attrs ? hit.hash : null;
+}
+function rememberHash(abs, stat, attrs, hash) {
+  if (!stat || !hash) return;
+  const nowNs = BigInt(Date.now()) * 1000000n;
+  const newest = stat.st.mtimeNs > stat.st.ctimeNs ? stat.st.mtimeNs : stat.st.ctimeNs;
+  if (nowNs - newest < HASH_RACY_MS * 1000000n) { hashCache.delete(abs); return; }
+  hashCache.delete(abs);
+  hashCache.set(abs, { key: stat.key, attrs, hash });
+  while (hashCache.size > HASH_CACHE_LIMIT) hashCache.delete(hashCache.keys().next().value);
+}
+
 /** git hash-object for a working-tree file; null if the file is missing. */
 function workingBlobHash(root, relPath) {
   const abs = path.resolve(root, relPath);
   if (!fs.existsSync(abs)) return null;
-  return gitOut(['hash-object', abs], { cwd: root });
+  const stat = hashStatKey(abs), attrs = attributesKey(root);
+  const hit = stat && cachedHash(abs, stat.key, attrs);
+  if (hit) return hit;
+  const hash = gitOut(['hash-object', abs], { cwd: root });
+  rememberHash(abs, stat, attrs, hash);
+  return hash;
 }
 
 /**
@@ -371,22 +418,27 @@ function workingBlobHash(root, relPath) {
 function workingBlobHashBatch(root, relPaths) {
   const map = new Map();
   let pending = [];
+  const stats = new Map();
+  const attrs = attributesKey(root);
   for (const rel of relPaths) {
     const abs = path.resolve(root, rel);
-    let hashable = false;
-    try {
-      hashable = fs.statSync(abs).isFile(); // follows symlinks, like hash-object itself
-    } catch {
-      hashable = false; // absent, or unreadable - null either way
-    }
-    if (hashable) pending.push(rel);
-    else map.set(rel, null);
+    // Follows symlinks, like hash-object itself; absent or unreadable is null either way.
+    const stat = hashStatKey(abs);
+    if (!stat) { map.set(rel, null); continue; }
+    const hit = cachedHash(abs, stat.key, attrs);
+    if (hit) { map.set(rel, hit); continue; }
+    stats.set(rel, { abs, stat });
+    pending.push(rel);
   }
   while (pending.length) {
     const r = runGit(['hash-object', '--stdin-paths'], { cwd: root, input: pending.join('\n') + '\n' });
     const lines = (r.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
     const done = Math.min(lines.length, pending.length);
-    for (let i = 0; i < done; i++) map.set(pending[i], lines[i]);
+    for (let i = 0; i < done; i++) {
+      map.set(pending[i], lines[i]);
+      const seen = stats.get(pending[i]);
+      if (seen && /^[0-9a-f]{40,64}$/.test(lines[i])) rememberHash(seen.abs, seen.stat, attrs, lines[i]);
+    }
     if (r.ok && done === pending.length) break;
     // git stopped here. Record the offender as unhashable and resume after it.
     if (done < pending.length) map.set(pending[done], null);

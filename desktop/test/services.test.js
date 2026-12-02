@@ -3270,6 +3270,13 @@ async function main() {
       !ignored('Assets/Scripts/Player.cs') && !ignored('Assets/Library/Shim.cs') &&
       !ignored('Library2/keep.cs'),
       'a nested Library or a Library2 is content, not the Unity cache');
+    check('build output, IDE state and nested Unity caches are ignored',
+      ignored('Builds/Win/game.exe') && ignored('Build/x.dll') && ignored('.vs/state') &&
+      ignored('Game/Library/ArtifactDB') && ignored('Tools/obj/x.dll') && ignored('Assembly-CSharp.csproj'),
+      'these regenerate on every compile or player build');
+    check('content named like build output stays visible',
+      !ignored('Assets/Build/Level.unity') && !ignored('Assets/Art/Library/Rock.png') && !ignored('Tools/Build.cs'),
+      'only generated locations are noise');
 
     const w = P.join(tmp, 'watched');
     fs.mkdirSync(P.join(w, 'Assets'), { recursive: true });

@@ -1036,6 +1036,27 @@ function main() {
     errorGc.freed.length === 0 && attemptedWrites.length === 0,
     JSON.stringify({ errorGc, attemptedWrites }));
 
+  // ---- Working-tree hash memo never serves stale bytes --------------------
+  {
+    const util = require('./util');
+    const memoFile = path.join(errRepo, 'Memo.bin');
+    const truth = () => git(errRepo, ['hash-object', '--no-filters', 'Memo.bin']);
+    write(memoFile, 'aaaa\n');
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(memoFile, old, old);
+    const first = util.workingBlobHashBatch(errRepo, ['Memo.bin']).get('Memo.bin');
+    const again = util.workingBlobHashBatch(errRepo, ['Memo.bin']).get('Memo.bin');
+    check('hash memo returns the real blob id', first === truth() && again === first, `${first} ${again}`);
+    // Same size, mtime forced back to the cached value: only ctime/file id can tell.
+    fs.writeFileSync(memoFile, 'bbbb\n');
+    fs.utimesSync(memoFile, old, old);
+    const changed = util.workingBlobHashBatch(errRepo, ['Memo.bin']).get('Memo.bin');
+    check('hash memo notices same-size rewrite with restored mtime', changed === truth() && changed !== first, `${changed}`);
+    check('single-file hash agrees with the batch', util.workingBlobHash(errRepo, 'Memo.bin') === changed);
+    fs.rmSync(memoFile);
+    check('hash memo reports a deleted file as missing', util.workingBlobHashBatch(errRepo, ['Memo.bin']).get('Memo.bin') === null);
+  }
+
   // ---- Summary -----------------------------------------------------------
   console.log(`\n${FAIL === 0 ? 'ALL PASS' : 'FAILURES'}: ${PASS} passed, ${FAIL} failed`);
   if (FAIL) {

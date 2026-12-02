@@ -26,6 +26,27 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.1
+
+<!-- short
+- The app no longer keeps a hard drive busy while idle: unchanged locked files are not re-read on every sync, inactive projects sync every few minutes, and a minimized window polls rarely.
+-->
+<!-- short-ru
+- Приложение больше не нагружает жёсткий диск в простое: неизменённые заблокированные файлы не перечитываются при каждой синхронизации, неактивные проекты синхронизируются раз в несколько минут, свёрнутое окно опрашивает редко.
+-->
+<!-- ru
+- ⚡ **Тихий диск в простое.** Каждая синхронизация заново читала целиком каждый файл с автоматической блокировкой, чтобы понять, изменился ли он. В проектах Unity это текстуры, звук и сцены: сотни мегабайт каждые несколько секунд, и медленный HDD оставался загруженным, даже когда приложение было свёрнуто. Теперь файл перечитывается, только если изменились его размер, время изменения или идентификатор, как это делает сам Git для индекса. Файлы, изменённые в последние секунды, всегда перечитываются.
+- ⚡ **Неактивные проекты не мешают активному.** Сохранённые проекты, которые не открыты на экране, синхронизируются раз в 5 минут и полностью проверяются раз в 15 минут вместо 30 и 60 секунд. Сохранение файла в таком проекте по-прежнему сразу запускает его проверку.
+- **Редкий опрос в фоне.** Свёрнутое или спрятанное в трей окно опрашивает репозиторий раз в 2 минуты, окно за другими окнами — раз в 30 секунд. При возвращении в приложение данные обновляются сразу, а ожидание освобождения файла по-прежнему проверяется каждые 2 секунды.
+- **Меньше лишних обновлений от сборок.** Папки сборок (`Build`, `Builds`, `dist`), служебные папки IDE, вложенные `Library`, `Temp` и `obj`, а также перегенерируемые Unity файлы `.csproj` и `.sln` больше не запускают обновление списка изменений. Содержимое `Assets/` по-прежнему отслеживается полностью.
+- **Кэш неотслеживаемых файлов Git.** Фоновое обслуживание один раз за сеанс обновляет кэш индекса и включает untracked cache Git, поэтому последующие проверки состояния не обходят заново каждую папку проекта.
+-->
+- ⚡ **A quiet disk while idle.** Every sync read each automatically locked file in full to find out whether it had changed. In Unity projects those are textures, audio and scenes: hundreds of megabytes every few seconds, keeping a slow hard drive busy even with the app minimized. A file is now read again only when its size, modification time or file identity changes, the same rule Git uses for its index. Files changed within the last few seconds are always read again.
+- ⚡ **Inactive projects stay out of the way.** Saved projects that are not on screen sync every 5 minutes and run a full check every 15 minutes instead of every 30 and 60 seconds. Saving a file in such a project still starts its check right away.
+- **Poll rarely in the background.** A minimized window or one hidden in the tray polls every 2 minutes, a window behind others every 30 seconds. Returning to the app refreshes immediately, and waiting for a file to be released is still checked every 2 seconds.
+- **Fewer refreshes from builds.** Build folders (`Build`, `Builds`, `dist`), IDE state, nested `Library`, `Temp` and `obj` folders, and the `.csproj` and `.sln` files Unity regenerates no longer trigger a refresh of the change list. Everything under `Assets/` is still watched.
+- **Git untracked cache.** Background maintenance refreshes the index stat cache once per session and enables Git's untracked cache, so later status checks no longer walk every project folder again.
+
 ## 0.43.0
 
 <!-- short

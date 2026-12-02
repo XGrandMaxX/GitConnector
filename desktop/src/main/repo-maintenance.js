@@ -141,12 +141,24 @@ function createRepoMaintenance({
     if (lock.state === 'held') return {ok: true, skipped: 'locked'};
     const temporaryPacks = await removeDeadTemporaryPacks(objects);
     if (stopped) return {ok: false, aborted: true};
+    // Every status the app runs is read-only (GIT_OPTIONAL_LOCKS=0), so none of them ever
+    // saves what it learned: files whose timestamps moved are re-read and compared on each
+    // pass, and every directory is walked again for untracked files. In a Unity project
+    // that is tens of thousands of directories per status on a disk that may be slow.
+    // One status here, allowed to write the index, refreshes the stat cache and stores
+    // Git's untracked cache; the read-only passes then reuse both ("keep" is the default).
+    // The index lock is optional for status: if anybody holds it, Git just skips saving.
+    const refreshed = await runGit(repo, ['-c', 'core.untrackedCache=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
+      timeoutMs: 10 * 60 * 1000, signal: controller.signal, background: true,
+      lowPriority: true, maxBuffer: 64 * 1024 * 1024,
+    }).catch(() => null);
+    if (stopped) return {ok: false, aborted: true};
     const result = await runGit(repo, ['maintenance', 'run', '--auto', '--quiet'], {
       timeoutMs: RUN_TIMEOUT_MS, signal: controller.signal, background: true,
       autoMaintenance: true, lowPriority: true, maxBuffer: 1024 * 1024,
     });
     return {ok: !!(result && result.ok), code: result && result.code, aborted: !!(result && result.aborted),
-      timedOut: !!(result && result.timedOut), recoveredLock: lock.state === 'recovered', temporaryPacks,
+      timedOut: !!(result && result.timedOut), recoveredLock: lock.state === 'recovered', temporaryPacks, indexRefreshed: !!(refreshed && refreshed.ok),
       elapsedMs: Math.max(0, now() - started)};
   }
 

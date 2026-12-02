@@ -65,6 +65,7 @@ const old = file => {const at = new Date(Date.now() - 2 * 60 * 60 * 1000); fs.ut
     const scheduled = createRepoMaintenance({enabled: true, now: () => clock, setTimer, clearTimer, isBusy: () => busy,
       runGit: async (repo, args) => {
         if (args[0] === 'rev-parse') return {ok: true, stdout: objects};
+        if (args.includes('status')) return {ok: true, stdout: ''};
         runs.push(repo); await new Promise(resolve => {release = resolve;}); return {ok: true, code: 0};
       }, processProbe: async () => ({ok: true, active: false})});
     scheduled.notice('A'); scheduled.notice('A');

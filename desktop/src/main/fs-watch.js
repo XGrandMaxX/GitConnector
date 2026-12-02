@@ -25,11 +25,25 @@ const NOISE = new Set([
   'UserSettings', 'MemoryCaptures', 'Recordings', 'node_modules',
 ]);
 
+/**
+ * Generated output that also appears BELOW the top level (a Unity project inside a
+ * subfolder, a tool with its own obj/), plus build folders and IDE state. Content under
+ * Assets/ is never matched this way - an asset folder may legitimately be called "Build".
+ * Missing one of these only delays a refresh until the next scan; reacting to them made
+ * every compile or import trigger a full status walk and a coordination pass.
+ */
+const NESTED_NOISE = new Set(['.git', 'Library', 'Temp', 'Logs', 'obj', 'node_modules', '.vs', '.idea', '.gradle']);
+const TOP_NOISE = /^(?:builds?|build-.*|.*-build|dist|out|\.next|\.cache|\.vs|\.vscode|\.idea|\.gradle|\.utmp|artifacts)$/i;
+
 function ignored(rel) {
   if (!rel) return true;
   const norm = String(rel).replace(/\\/g, '/');
-  const top = norm.split('/', 1)[0];
-  if (NOISE.has(top)) return true;
+  const segments = norm.split('/');
+  const top = segments[0];
+  if (NOISE.has(top) || TOP_NOISE.test(top)) return true;
+  if (top.toLowerCase() !== 'assets' && segments.slice(1).some(part => NESTED_NOISE.has(part))) return true;
+  // Unity regenerates the solution and project files on every script reload.
+  if (segments.length === 1 && /\.(csproj|sln)$/i.test(top)) return true;
   // Editor scratch: lock files and temp saves that appear and vanish between two frames.
   if (/\.(tmp|TMP)$|~$|\.swp$/.test(norm)) return true;
   return false;

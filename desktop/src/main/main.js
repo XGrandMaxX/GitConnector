@@ -472,6 +472,11 @@ const automaticCoordination = require('./automatic-coordination').createAutomati
 const backgroundAcquisitions = new Map();
 let announceAccountIdentity = () => {};
 const backgroundCoordination = require('./background-coordination').createBackgroundCoordination({
+  // Saved projects that are not on screen. Each pass is a fetch plus a registry check, and
+  // each scan a full `git status` of a tree that, for Unity, holds tens of thousands of
+  // files; six of those every half minute kept a slow disk saturated while the app idled.
+  // A save in such a project still triggers its scan through the watcher.
+  intervalMs: 5 * 60 * 1000, scanIntervalMs: 15 * 60 * 1000, retryMs: 30 * 1000,
   watch: watchRepo,
   isOffline: () => require('./engine').coordinationMode.isOffline(),
   canRun: () => !polling,
@@ -1022,8 +1027,12 @@ app.whenReady().then(() => {
       // seconds shows up as an antivirus service burning CPU while you work in Unity.
       // Nobody is reading the window, so slow down; focus polls immediately anyway, and
       // anything actually being waited on keeps the fast cadence regardless.
+      // Hidden in the tray or minimized nobody can read the window at all, so it costs a
+      // slow pass; merely behind another window it may still be glanced at.
       const awake = !win || win.isDestroyed() || (win.isFocused() && !win.isMinimized());
-      const idleMs = awake ? Math.min(secs * 1000, 3000) : Math.max(secs * 1000, 15000);
+      const hidden = !!win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible());
+      const idleMs = awake ? Math.min(secs * 1000, 3000)
+        : Math.max(secs * 1000, hidden ? 120000 : 30000);
       const wait = waitingOnSomething
         ? Math.max(500, 2000 - (Date.now() - started))
         : Math.max(500, idleMs - (Date.now() - started));
