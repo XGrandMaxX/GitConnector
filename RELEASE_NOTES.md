@@ -26,7 +26,7 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
-## 0.43.1
+## 0.43.2
 
 <!-- short
 - The app no longer keeps a hard drive busy while idle: unchanged locked files are not re-read on every sync, inactive projects sync every few minutes, and a minimized window polls rarely.
