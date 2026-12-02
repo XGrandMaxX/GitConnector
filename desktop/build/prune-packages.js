@@ -157,7 +157,9 @@ async function api(method, path, token) {
   let wait = 2000;
   for (let attempt = 0; attempt < 6; attempt++) {
     const r = await once(method, path, token);
-    if (r.status !== 429) return r;
+    // 0 is a connection that dropped before any answer; 502-504 a proxy hiccup.
+    if (r.status !== 429 && r.status !== 0 && !(r.status >= 502 && r.status <= 504)) return r;
+    if (attempt === 5) return r;
     await sleep(r.retryAfter ? r.retryAfter * 1000 : wait);
     wait = Math.min(30000, wait * 2);
   }

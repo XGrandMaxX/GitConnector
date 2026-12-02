@@ -68,6 +68,27 @@ function readTokenProblem(token) {
   return null;
 }
 
+
+/**
+ * Retry a request that failed in transit (reset, hang-up, timeout, DNS). Every call
+ * wrapped here is idempotent: a GET, or a PUT of the same bytes to the same name.
+ * One dropped connection used to abort a release after its whole build and test run.
+ */
+const TRANSIENT = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|socket hang up|network|TLS/i;
+async function withNetworkRetry(label, fn, attempts = 5) {
+  let wait = 3000;
+  for (let attempt = 1; ; attempt++) {
+    try { return await fn(); }
+    catch (error) {
+      const text = String((error && (error.code || '')) + ' ' + (error && error.message || error));
+      if (attempt >= attempts || !TRANSIENT.test(text)) throw error;
+      console.log(`  network error during ${label} (${(error && error.code) || 'transient'}); retry ${attempt}/${attempts - 1} in ${wait / 1000}s`);
+      await new Promise(resolve => setTimeout(resolve, wait));
+      wait = Math.min(30000, wait * 2);
+    }
+  }
+}
+
 function put(urlStr, filePath, token) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
@@ -107,7 +128,7 @@ async function uploadAll({ baseUrl, token, files }) {
     const name = path.basename(file);
     const mb = (fs.statSync(file).size / 1024 / 1024).toFixed(1);
     process.stdout.write(`  uploading ${name} (${mb} MB) ... `);
-    const res = await put(base + encodeURIComponent(name), file, token);
+    const res = await withNetworkRetry('upload of ' + name, () => put(base + encodeURIComponent(name), file, token));
     if (res.status !== 200 && res.status !== 201) {
       process.stdout.write('FAILED\n');
       const kind = Object.keys(authHeader(token))[0];
@@ -273,6 +294,9 @@ async function rangeWorks(urlStr, token) {
 }
 
 module.exports = {
-  uploadAll, exists, rangeWorks, authHeader, putText, getText, getSha512,
-  tokenProblem, readTokenProblem,
+  uploadAll, exists, rangeWorks, authHeader,
+  putText: (...args) => withNetworkRetry('upload', () => putText(...args)),
+  getText: (...args) => withNetworkRetry('download', () => getText(...args)),
+  getSha512: (...args) => withNetworkRetry('download', () => getSha512(...args)),
+  withNetworkRetry, tokenProblem, readTokenProblem,
 };
