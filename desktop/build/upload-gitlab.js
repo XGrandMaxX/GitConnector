@@ -74,7 +74,7 @@ function readTokenProblem(token) {
  * wrapped here is idempotent: a GET, or a PUT of the same bytes to the same name.
  * One dropped connection used to abort a release after its whole build and test run.
  */
-const TRANSIENT = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|socket hang up|network|TLS/i;
+const TRANSIENT = /ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|socket hang up|network|TLS/i;
 async function withNetworkRetry(label, fn, attempts = 5) {
   let wait = 3000;
   for (let attempt = 1; ; attempt++) {

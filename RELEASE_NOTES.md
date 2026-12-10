@@ -26,7 +26,7 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
-## 0.43.3
+## 0.43.4
 
 <!-- short
 - Projects without a remote work again: the app no longer locks and releases every unchanged file in an endless loop, and a stale Git lock left after a crash no longer stops lock updates. Both kept the disk busy and made the project hang on loading.
