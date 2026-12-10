@@ -379,6 +379,7 @@ function runGit(repo, args, {
       }
     );
     control = controlProcess(child, { timeoutMs: deadline, signal });
+    if (interactive && !background) repoMaintenance.yieldFor(repo);
     if (lowPriority && child.pid) {
       // Windows children inherit BELOW_NORMAL, so repack/prune helpers stay behind the UI.
       try { require('os').setPriority(child.pid, require('os').constants.priority.PRIORITY_BELOW_NORMAL); }
@@ -774,6 +775,8 @@ function indexLockRetryDelay(delay, jitter) {
  * other git error is returned untouched.
  */
 async function runGitMut(repo, args, opts = {}) {
+  // The user is writing to this checkout: background maintenance gives the disk back.
+  repoMaintenance.yieldFor(repo);
   opts = { ...opts, signal: operationDeadline.signal(opts.signal) };
   return withRepoWriteBarrier(repo, async () => {
     // Tests may shorten only the backoff, never bypass the same real Git execution.
@@ -4312,6 +4315,9 @@ module.exports = {
   fetch: maintainedAfter(fetch),
   pull: maintainedAfter(pull),
   noticeRepository: repo => repoMaintenance.notice(repo),
+  // The coordination engine runs Git in worker threads, not through this module, so its
+  // network lane asks for the disk explicitly.
+  yieldMaintenance: repo => repoMaintenance.yieldFor(repo),
   stopBackgroundMaintenance: () => repoMaintenance.stop(),
   push,
   buildPushArgs,

@@ -11,6 +11,29 @@ const MIN_INTERVAL_MS = 10 * 60 * 1000;
 const BUSY_RETRY_MS = 30 * 1000;
 // A first repack/prune of a neglected repository on a slow disk can take a long time.
 const RUN_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+/**
+ * Past this, a background pass is the wrong tool.
+ *
+ * `maintenance run --auto` answers "more than gc.auto loose objects" with a whole-store
+ * `repack --cruft`, which must enumerate every loose object before it writes anything and
+ * keeps nothing if it is interrupted. Measured on this machine: 1.16M loose objects left
+ * by an earlier registry-churn defect, ten minutes elapsed, two seconds of CPU - pure
+ * disk, on the same spindle as every other project, for the whole session, every session,
+ * and never finished. One repository in that state used to own the single maintenance
+ * slot and starve the others too.
+ *
+ * So the background pass does the one step that is both bounded and resumable (drop loose
+ * copies of objects a pack already holds), once, and then reports the size instead of
+ * grinding. A store this far gone needs one deliberate cleanup, not an endless background
+ * one.
+ */
+const BACKGROUND_LOOSE_LIMIT = 120000;
+const PRUNE_TIMEOUT_MS = 30 * 60 * 1000;
+// Eight of the 256 fanout directories: enough to size a store, cheap enough to do often.
+const CENSUS_DIRS = ['00', '1f', '3e', '5d', '7c', '9b', 'ba', 'e9'];
+// The index/untracked cache warm-up is a cache, not a repair. Once per session is plenty;
+// on a Unity tree `status --untracked-files=all` is tens of thousands of directories.
+const REFRESH_EVERY_MS = 6 * 60 * 60 * 1000;
 // The process check is the real guard; the age only rules out a lock being created now.
 const STALE_LOCK_MS = 10 * 60 * 1000;
 const STALE_TEMP_PACK_MS = 60 * 60 * 1000;
@@ -41,7 +64,14 @@ function createRepoMaintenance({
   const repos = new Map();
   const waiting = [];
   const controller = new AbortController();
-  let running = null, stopped = false;
+  let running = null, stopped = false, runController = null;
+  const drive = value => {
+    const match = process.platform === 'win32' ? /^([a-z]):[\\/]/i.exec(String(value || '')) : null;
+    return match ? match[1].toUpperCase() + ':' : null;
+  };
+
+  const refreshedAt = new Map();
+  const overflowPruned = new Set();
 
   function entry(repo) {
     const key = keyOf(repo);
@@ -76,11 +106,13 @@ function createRepoMaintenance({
     try { busy = !!isBusy(item.repo); } catch { busy = true; }
     if (busy) { later(item, BUSY_RETRY_MS); pump(); return; }
     running = item;
+    runController = new AbortController();
     Promise.resolve().then(() => outside(() => runOnce(item.repo)))
       .then(result => { try { onResult(result); } catch { /* diagnostics only */ } }, () => {})
       .finally(() => {
         item.lastRun = now();
         running = null;
+        runController = null;
         if (item.again) { item.again = false; arm(item, WRITE_DELAY_MS); }
         pump();
       });
@@ -109,6 +141,28 @@ function createRepoMaintenance({
     return {state: 'recovered', ageMs: Math.max(0, now() - mtimeMs)};
   }
 
+  /**
+   * Size the loose object store without walking it.
+   *
+   * Object names are evenly distributed over the 256 fanout directories, so a handful of
+   * readdir calls sizes the whole store within a few percent. Walking all 256 of a store
+   * this large is itself minutes of the disk time this check exists to protect.
+   */
+  async function looseCensus(objects) {
+    let sampled = 0, counted = 0;
+    for (const name of CENSUS_DIRS) {
+      try {
+        counted += (await fsp.readdir(path.join(objects, name))).length;
+        sampled++;
+      } catch (error) {
+        // A fanout directory git has never created holds no objects: still a sample.
+        if (error && error.code === 'ENOENT') { sampled++; continue; }
+        return null;
+      }
+    }
+    return sampled ? Math.round((counted / sampled) * 256) : null;
+  }
+
   async function removeDeadTemporaryPacks(objects) {
     const directory = path.join(objects, 'pack');
     let names;
@@ -130,10 +184,17 @@ function createRepoMaintenance({
     return removed;
   }
 
+  /** Lifecycle stop OR a yield to the user; a yield lets a later pass start again. */
+  function runSignal() {
+    const own = runController ? runController.signal : null;
+    return own ? AbortSignal.any([controller.signal, own]) : controller.signal;
+  }
+
   async function runOnce(repo) {
     const started = now();
+    const signal = runSignal();
     const located = await runGit(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], {
-      timeoutMs: 60 * 1000, signal: controller.signal, background: true, maxBuffer: 64 * 1024,
+      timeoutMs: 60 * 1000, signal, background: true, maxBuffer: 64 * 1024,
     });
     const objects = located && located.ok ? String(located.stdout || '').trim() : '';
     if (!objects || !path.isAbsolute(objects)) return {ok: false, step: 'locate'};
@@ -141,6 +202,22 @@ function createRepoMaintenance({
     if (lock.state === 'held') return {ok: true, skipped: 'locked'};
     const temporaryPacks = await removeDeadTemporaryPacks(objects);
     if (stopped) return {ok: false, aborted: true};
+    const looseEstimate = await looseCensus(objects);
+    if (Number.isFinite(looseEstimate) && looseEstimate > BACKGROUND_LOOSE_LIMIT) {
+      const key = keyOf(repo);
+      if (overflowPruned.has(key)) return {ok: true, skipped: 'loose-overflow', looseEstimate, temporaryPacks,
+        elapsedMs: Math.max(0, now() - started)};
+      overflowPruned.add(key);
+      // Only loose objects a pack already holds, so nothing unique is removed and an
+      // interrupted run keeps every deletion it made. Not repeated in this session: if it
+      // did not bring the store under the limit, a repeat will not either.
+      const pruned = await runGit(repo, ['prune-packed', '--quiet'], {
+        timeoutMs: PRUNE_TIMEOUT_MS, signal, background: true, lowPriority: true, maxBuffer: 64 * 1024,
+      }).catch(() => null);
+      return {ok: true, skipped: 'loose-overflow', looseEstimate, temporaryPacks,
+        prunedPacked: !!(pruned && pruned.ok), looseAfter: await looseCensus(objects),
+        elapsedMs: Math.max(0, now() - started)};
+    }
     // Every status the app runs is read-only (GIT_OPTIONAL_LOCKS=0), so none of them ever
     // saves what it learned: files whose timestamps moved are re-read and compared on each
     // pass, and every directory is walked again for untracked files. In a Unity project
@@ -148,17 +225,21 @@ function createRepoMaintenance({
     // One status here, allowed to write the index, refreshes the stat cache and stores
     // Git's untracked cache; the read-only passes then reuse both ("keep" is the default).
     // The index lock is optional for status: if anybody holds it, Git just skips saving.
-    const refreshed = await runGit(repo, ['-c', 'core.untrackedCache=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
-      timeoutMs: 10 * 60 * 1000, signal: controller.signal, background: true,
+    const refreshKey = keyOf(repo);
+    const refreshDue = now() - (refreshedAt.get(refreshKey) || 0) >= REFRESH_EVERY_MS;
+    if (refreshDue) refreshedAt.set(refreshKey, now());
+    const refreshed = refreshDue ? await runGit(repo, ['-c', 'core.untrackedCache=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
+      timeoutMs: 10 * 60 * 1000, signal, background: true,
       lowPriority: true, maxBuffer: 64 * 1024 * 1024,
-    }).catch(() => null);
+    }).catch(() => null) : null;
     if (stopped) return {ok: false, aborted: true};
     const result = await runGit(repo, ['maintenance', 'run', '--auto', '--quiet'], {
-      timeoutMs: RUN_TIMEOUT_MS, signal: controller.signal, background: true,
+      timeoutMs: RUN_TIMEOUT_MS, signal, background: true,
       autoMaintenance: true, lowPriority: true, maxBuffer: 1024 * 1024,
     });
     return {ok: !!(result && result.ok), code: result && result.code, aborted: !!(result && result.aborted),
-      timedOut: !!(result && result.timedOut), recoveredLock: lock.state === 'recovered', temporaryPacks, indexRefreshed: !!(refreshed && refreshed.ok),
+      timedOut: !!(result && result.timedOut), recoveredLock: lock.state === 'recovered', temporaryPacks,
+      looseEstimate, indexRefreshed: !!(refreshed && refreshed.ok),
       elapsedMs: Math.max(0, now() - started)};
   }
 
@@ -178,6 +259,24 @@ function createRepoMaintenance({
       item.noticed = true;
       arm(item, WRITE_DELAY_MS);
     },
+    /**
+     * The user started something: give the disk back.
+     *
+     * Background maintenance has no deadline, so without this it keeps a slow spindle for
+     * as long as it likes while a Sync spends its whole 20-second-per-step network budget
+     * waiting for I/O and then reports a timeout. Killing the tree costs only work that
+     * was going to be thrown away anyway - a repack publishes nothing until it finishes,
+     * and `maintenance.lock` left behind is recovered by the next pass. Matched by volume,
+     * not by repository: one spindle is one queue, whatever is checked out on it.
+     */
+    yieldFor(repo) {
+      if (!running || !runController || stopped) return false;
+      const mine = drive(running.repo), theirs = drive(repo);
+      if (!(mine && theirs ? mine === theirs : keyOf(running.repo) === keyOf(repo))) return false;
+      running.again = true;
+      runController.abort();
+      return true;
+    },
     /** App shutdown: kill the running tree; a later session recovers its lock safely. */
     stop() {
       if (stopped) return;
@@ -194,4 +293,5 @@ function createRepoMaintenance({
   };
 }
 
-module.exports = {createRepoMaintenance, OPEN_DELAY_MS, WRITE_DELAY_MS, MIN_INTERVAL_MS, STALE_LOCK_MS, STALE_TEMP_PACK_MS, RUN_TIMEOUT_MS};
+module.exports = {createRepoMaintenance, OPEN_DELAY_MS, WRITE_DELAY_MS, MIN_INTERVAL_MS, STALE_LOCK_MS,
+  STALE_TEMP_PACK_MS, RUN_TIMEOUT_MS, BACKGROUND_LOOSE_LIMIT, REFRESH_EVERY_MS};

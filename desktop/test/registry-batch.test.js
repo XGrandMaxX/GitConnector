@@ -28,7 +28,7 @@ cp.spawnSync = (command, args, options) => {
   return result;
 };
 const engine = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
-const { GitStore } = require(path.join(engine, 'gitstore'));
+const { GitStore, PACK_FILE_LIMIT } = require(path.join(engine, 'gitstore'));
 const config = require(path.join(engine, 'config'));
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(__dirname, '../../.cache'));
 fs.mkdirSync(cache, { recursive: true });
@@ -287,26 +287,39 @@ try {
   assert.strictEqual(worktreeStore._canPackBlobs(), true);
   let packSeed = 0;
   const packs = () => fs.readdirSync(packDirectory).filter((name) => name.endsWith('.pack'));
-  while (packs().length < 32) {
+  while (packs().length < 4) {
     const body = `real pack fixture ${++packSeed}`;
     const result = originalSpawnSync('git', ['-c', 'fastimport.unpackLimit=0', 'fast-import', '--quiet', '--done'], {
       cwd: repo, windowsHide: true, encoding: 'utf8',
       input: `blob\nmark :1\ndata ${Buffer.byteLength(body)}\n${body}\nget-mark :1\ndone\n`,
     });
     assert.strictEqual(result.status, 0, result.stderr);
-    assert(packSeed < 40, 'fixture must create a new real pack each time');
+    assert(packSeed < 12, 'fixture must create a new real pack each time');
   }
   const packHashes = () => Object.fromEntries(fs.readdirSync(packDirectory).sort().map((name) =>
     [name, crypto.createHash('sha256').update(fs.readFileSync(path.join(packDirectory, name))).digest('hex')]));
   const existingPacks = packHashes();
-  assert.strictEqual(store._canPackBlobs(), false);
-  assert.strictEqual(worktreeStore._canPackBlobs(), false, 'worktree must honour the common 32-pack ceiling');
+  // Dozens of packs are normal and must keep using the pack path. Refusing it at a few
+  // dozen is what left two field stores writing one loose file per record indefinitely,
+  // until the object store was too big to maintain at all.
+  assert.strictEqual(store._canPackBlobs(), true, 'a few dozen packs must not disable packed writes');
+  assert.strictEqual(worktreeStore._canPackBlobs(), true, 'linked worktree reads the same common pack directory');
+  const readdir = fs.readdirSync;
+  // The ceiling itself is asserted against a reported count, not against thousands of
+  // real packs: the guard reads a directory listing, so that is the whole input.
+  fs.readdirSync = (directory, ...rest) => (path.resolve(directory) === packDirectory
+    ? Array.from({ length: PACK_FILE_LIMIT }, (_, i) => 'pack-fixture-' + i + '.pack')
+    : readdir(directory, ...rest));
   calls = [];
-  const fallbackIds = worktreeStore._writeBlobBatch(Array.from({ length: 64 }, (_, i) => ({ content: `at-pack-budget-${i}` })));
+  let fallbackIds;
+  try {
+    assert.strictEqual(store._canPackBlobs(), false, 'the ceiling still guards unbounded pack growth');
+    assert.strictEqual(worktreeStore._canPackBlobs(), false, 'worktree must honour the common pack ceiling');
+    fallbackIds = worktreeStore._writeBlobBatch(Array.from({ length: 64 }, (_, i) => ({ content: `at-pack-budget-${i}` })));
+  } finally { fs.readdirSync = readdir; }
   assert.strictEqual(fallbackIds.length, 64);
   assert(!calls.some((args) => args.includes('fast-import')), 'full pack budget must fall back to loose blobs');
   assert.deepStrictEqual(packHashes(), existingPacks, 'pack guard must never repack, remove or change existing objects');
-  const readdir = fs.readdirSync;
   fs.readdirSync = (directory, ...rest) => {
     if (path.resolve(directory) === packDirectory) throw Object.assign(new Error('fixture denied'), { code: 'EACCES' });
     return readdir(directory, ...rest);

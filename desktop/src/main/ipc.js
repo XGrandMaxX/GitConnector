@@ -960,7 +960,13 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
     return LockService.setProfile(repo, { displayName: profile.username, installId: profile.installId });
   });
   // Bounded: an unreachable remote must not wedge the coordination worker forever.
-  handleMut('lock:sync', async ({ repo }) => {
+  //
+  // Registry only: sync hashes blobs, commits a tree and moves refs/claude-connector/*.
+  // It never reads or writes .git/index, so it belongs on the coordination queue, not the
+  // one that serialises index writers. On the index queue it blocked BOTH ways: a Stage
+  // waited out a sync's whole network budget, and a sync queued behind a checkout spent
+  // that wait inside its own 20s-per-step ceiling and reported a timeout it never had.
+  handleCoordinationMut('lock:sync', async ({ repo }) => {
     if (require('./engine').coordinationMode.isOffline()) return LockService.sync(repo, 20000);
     // The Coordination panel promises that the first explicit Sync starts setup. Do that
     // on the network worker, then run the ordinary bounded sync.

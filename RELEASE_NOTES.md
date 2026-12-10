@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.5
+
+<!-- short
+- Sync no longer times out while background maintenance holds the disk: maintenance now yields the moment you act, stops grinding on an oversized object store, and Sync no longer waits behind staging or a branch switch. Large lock-registry writes stay packed instead of making thousands of loose files.
+-->
+<!-- short-ru
+- Синхронизация больше не падает по таймауту, пока диск занят фоновым обслуживанием: обслуживание уступает диск при первом же действии и перестаёт бесконечно перебирать разросшееся хранилище объектов, а синхронизация не ждёт в очереди за подготовкой и переключением ветки.
+-->
+<!-- ru
+- ⚡ **Фоновое обслуживание уступает диск.** Перепаковка всего хранилища могла занимать медленный диск часами: процессор при этом почти не нагружен, но любая операция рядом стоит в очереди к диску. Теперь такой проход прерывается при первом же действии пользователя, а также перед получением и отправкой данных: до завершения он ничего не публикует, поэтому прерывание не теряет результат. Повторная попытка — не раньше чем через 10 минут.
+- ⚡ **Обслуживание больше не перебирает разросшееся хранилище бесконечно.** На «слишком много несвязанных объектов» встроенное обслуживание отвечает перепаковкой всего хранилища, которая обязана перечислить каждый объект и не сохраняет ничего, если её прервать. В проекте, где таких объектов больше миллиона, проход не завершался никогда и занимал единственный слот обслуживания — остальные проекты не обслуживались вовсе. Теперь размер хранилища оценивается по выборке каталогов, и при переполнении выполняется только ограниченный и прерываемый шаг: удаление несвязанных копий объектов, которые уже лежат в пакете. Такое хранилище требует разовой осознанной чистки, а не бесконечного фона.
+- ⚡ **Синхронизация не стоит в очереди за записью в индекс.** Она меняет только реестр блокировок и никогда не читает и не пишет индекс Git. Раньше общая очередь мешала в обе стороны: подготовка файлов ждала весь сетевой бюджет синхронизации, а синхронизация тратила это ожидание внутри своего предела в 20 секунд на шаг и сообщала о таймауте, которого не было.
+- ⚡ **Крупная запись реестра снова упаковывается.** Порог отказа от упаковки был настолько низким, что в проектах с несколькими десятками пакетов каждая запись создавала отдельный файл на каждую запись реестра — именно там, где хранилище объектов и без того было слишком большим для обслуживания. Порог поднят, и такая запись снова укладывается в один пакет.
+- **Брошенные временные файлы индекса убираются.** Если процесс Git снимали по таймауту или при выходе между записью и переименованием, в `.git` оставался файл блокировки временного индекса, и его никто не удалял. Теперь он удаляется сразу, а накопившиеся ранее — при первой записи реестра.
+- **Разогрев кэша состояния выполняется раз в сессию.** Полный обход неотслеживаемых файлов — это десятки тысяч каталогов в большом проекте. Он нужен как кэш, а не как восстановление, и повторять его каждым фоновым проходом незачем.
+-->
+
+- ⚡ **Background maintenance gives the disk back.** A whole-store repack could hold a slow disk for hours: it uses almost no CPU, yet everything beside it queues for I/O. Such a pass is now interrupted by the first thing you do, and before a fetch or a push. It publishes nothing until it completes, so interrupting it loses no result, and it is not retried for at least ten minutes.
+- ⚡ **Maintenance no longer grinds on an oversized object store.** Built-in maintenance answers "too many loose objects" with a whole-store repack, which must enumerate every object and keeps nothing if it is interrupted. In a project holding over a million of them the pass never finished and owned the single maintenance slot, so no other project was maintained at all. The store is now sized from a sample of its fanout directories, and beyond that size only the bounded, resumable step runs: dropping loose copies of objects a pack already holds. A store that far gone needs one deliberate cleanup, not an endless background one.
+- ⚡ **Sync no longer queues behind an index writer.** It changes only the lock registry and never reads or writes the Git index. The shared queue blocked both ways: staging waited out a sync's whole network budget, and a sync spent that wait inside its own twenty-second-per-step ceiling and reported a timeout it never had.
+- ⚡ **A large registry write is packed again.** The ceiling that disabled packed writes was low enough that a project with a few dozen packs created one separate file per registry record instead — in exactly the repositories whose object store was already too big to maintain. The ceiling is raised, and such a write lands in one pack again.
+- **Leftover temporary index files are removed.** A Git process killed by a timeout or by quitting, between writing a temporary index and renaming it, left its lock file behind in `.git`, and nothing ever removed it. It is now removed immediately, and ones that accumulated earlier are swept on the first registry write.
+- **The status cache warm-up runs once per session.** A full untracked-file walk covers tens of thousands of directories in a large project. It is a cache rather than a repair, and there is no reason to repeat it on every background pass.
+
 ## 0.43.4
 
 <!-- short

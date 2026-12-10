@@ -179,6 +179,34 @@ const originals = {
     check('first queue action retains its historical explicit bootstrap',
       firstEnqueue.ok === true && coordinationCalls.map((item) => item[0]).join(',') === 'init,enqueue',
       JSON.stringify(coordinationCalls));
+    // Sync writes only the registry (refs/claude-connector/*), never .git/index, so it
+    // belongs on the coordination queue. On the index queue it blocked both ways: a Stage
+    // waited out a whole sync, and a sync queued behind a commit/checkout spent that wait
+    // inside its own 20s-per-network-step ceiling and reported a timeout it never had.
+    coordinationCalls.length = 0;
+    const gateEvent = { sender: { send: () => {} } };
+    let releaseHeld = null, heldEntered = false, laterCommitEntered = false;
+    gitSvc.commit = async () => {
+      if (heldEntered) { laterCommitEntered = true; return { ok: true }; }
+      heldEntered = true;
+      await new Promise((resolve) => { releaseHeld = resolve; });
+      return { ok: true };
+    };
+    const heldCommit = handlers.get('git:commit')(gateEvent, {repo: 'D:/repo', message: 'holds the index gate'});
+    await waitFor(() => heldEntered, 'Commit handler did not start');
+    const queuedBehind = handlers.get('git:commit')(gateEvent, {repo: 'D:/repo', message: 'queued behind it'});
+    const besideCommit = invoke('lock:sync', { repo: 'D:/repo' });
+    // Raced, not awaited: on the index queue this deadlocks, and a hung suite is a worse
+    // report than a failed assertion.
+    const syncBesideCommit = await Promise.race([besideCommit,
+      new Promise((resolve) => setTimeout(() => resolve({ ok: false, blocked: true }), 500))]);
+    check('Sync runs on the coordination queue, never behind an index writer',
+      syncBesideCommit.ok === true && coordinationCalls.some((item) => item[0] === 'sync') &&
+        laterCommitEntered === false,
+      JSON.stringify(coordinationCalls));
+    releaseHeld();
+    await besideCommit; await heldCommit; await queuedBehind; await tick();
+    gitSvc.commit = originals.commit;
     LockService.isInitialized = originals.lockIsInitialized;
     LockService.init = originals.lockInit;
     LockService.sync = originals.lockSync;

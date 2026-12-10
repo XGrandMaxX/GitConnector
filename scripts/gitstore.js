@@ -194,6 +194,9 @@ function serializePackedRefs(p) {
   return out.join('\n') + '\n';
 }
 
+// Beyond this a store needs real maintenance, and one more pack is no longer the lesser
+// evil; below it, a pack always beats a pile of loose objects.
+const PACK_FILE_LIMIT = 512;
 const COMMIT_IDENTITY = {
   GIT_AUTHOR_NAME: 'claude-connector',
   GIT_AUTHOR_EMAIL: 'connector@claude.invalid',
@@ -1317,8 +1320,37 @@ class GitStore {
       this._assertWrittenTree(tree, entries);
       return tree;
     } finally {
-      try { fs.unlinkSync(idx); } catch { /* ignore */ }
+      // git writes the new index into <file>.lock and renames it. A process killed by a
+      // deadline, a quit or a timeout between those two steps leaves the lock behind, and
+      // nothing ever removed it: found in the field as eight orphans up to 256 KB each,
+      // accumulating in .git for weeks.
+      for (const file of [idx, idx + '.lock']) {
+        try { fs.unlinkSync(file); } catch { /* ignore */ }
+      }
     }
+  }
+
+  /** Remove temporary indexes a killed process left behind. Bounded, and never ours. */
+  _sweepTempIndexes(maxAgeMs = 60 * 60 * 1000) {
+    if (this._sweptTempIndexes) return 0;
+    this._sweptTempIndexes = true;
+    if (this._gitDir === undefined) this._refFile();
+    if (!this._gitDir) return 0;
+    let removed = 0;
+    try {
+      const cutoff = Date.now() - maxAgeMs;
+      for (const name of fs.readdirSync(this._gitDir)) {
+        if (!/^cc-index-[A-Za-z0-9-]{1,64}(?:\.lock)?$/.test(name) || removed >= 256) continue;
+        const file = path.join(this._gitDir, name);
+        try {
+          const stat = fs.lstatSync(file);
+          if (!stat.isFile() || stat.mtimeMs > cutoff) continue;
+          fs.unlinkSync(file);
+          removed++;
+        } catch { /* in use by another writer: next time */ }
+      }
+    } catch { /* ignore */ }
+    return removed;
   }
 
   _tempIndexPath() {
@@ -1562,15 +1594,28 @@ class GitStore {
     return out;
   }
 
-  /** Avoid generating indefinitely many tiny packs during long-lived heartbeats. */
+  /**
+   * One pack, or hundreds of loose objects.
+   *
+   * This used to refuse the pack path above 32 packs, which sent a large batch to
+   * `hash-object -w` instead: one new loose file per record, 50+ ms each on Windows, in
+   * exactly the repositories whose object store was already too big to maintain. Field
+   * state when that was measured: two projects with roughly 1.2M and 2.2M loose objects,
+   * holding 71 and 32 packs - both permanently in the loose-object mode, each write
+   * making the next one slower. A pack is one file and Git reads many of them through a
+   * multi-pack index; loose objects are what made those stores unmaintainable. The
+   * ceiling stays only as a guard against unbounded growth where maintenance never runs.
+   */
   _canPackBlobs() {
     try {
-      // --git-path honours worktree/common directories and GIT_OBJECT_DIRECTORY.
-      // This is a live, read-only count: no maintenance or user Git config changes.
-      const result = runGit(['rev-parse', '--git-path', 'objects/pack'], { cwd: this.root });
-      if (!result.ok || !result.stdout) return false;
-      const directory = path.resolve(this.root, result.stdout);
-      return fs.readdirSync(directory).filter((name) => name.endsWith('.pack')).length < 32;
+      if (this._packDir === undefined) {
+        // --git-path honours worktree/common directories and GIT_OBJECT_DIRECTORY.
+        // Resolved once per store: this is asked on every sizeable registry write.
+        const result = runGit(['rev-parse', '--git-path', 'objects/pack'], { cwd: this.root });
+        this._packDir = result.ok && result.stdout ? path.resolve(this.root, result.stdout) : null;
+      }
+      if (!this._packDir) return false;
+      return fs.readdirSync(this._packDir).filter((name) => name.endsWith('.pack')).length < PACK_FILE_LIMIT;
     } catch { return false; }
   }
 
@@ -1648,6 +1693,7 @@ class GitStore {
     // A stale <ref>.lock makes every update-ref fail. Detect it before hashing and
     // committing a large batch, otherwise each background pass redoes all of that work.
     this._ensureLocalRefUnlocked();
+    this._sweepTempIndexes();
     for (let attempt = 0; attempt < 8; attempt++) {
       const tip = this.localTip(); // may be null on first ever write
       // Record-level guards close the gap between a GC decision and this write. They are
@@ -1896,4 +1942,4 @@ class GitStore {
   }
 }
 
-module.exports = { GitStore, fetchAccessDenied, fetchMissingRemoteRef };
+module.exports = { GitStore, fetchAccessDenied, fetchMissingRemoteRef, PACK_FILE_LIMIT };

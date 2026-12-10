@@ -101,6 +101,12 @@ function call(lane, op, ...args) {
       ['release', 'enqueue', 'dequeue', 'handoff', 'undoReceive', 'setConfig', 'setProfile'].includes(op)) {
     mutationGeneration++;
   }
+  // Fetch and push on a disk a background repack owns spend their whole network budget
+  // waiting for I/O and then report a timeout they never had. Maintenance publishes
+  // nothing until it completes, so interrupting it costs nothing that was kept.
+  if (lane === 'net' && typeof args[0] === 'string' && args[0]) {
+    try { require('./git-service').yieldMaintenance(args[0]); } catch { /* best effort */ }
+  }
   const w = ensureWorker(lane);
   return new Promise((resolve, reject) => {
     const id = ++seq;
