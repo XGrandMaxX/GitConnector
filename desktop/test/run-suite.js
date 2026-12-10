@@ -30,8 +30,32 @@ if (selected.some((name) => !allTests.includes(name))) throw new Error('Unknown 
 const windowsOnly = new Set(['discard-concurrency', 'discard-undo', 'crash-file-safety']);
 const platformSkipped = !selected.length && process.platform !== 'win32'
   ? allTests.filter(name => windowsOnly.has(name)) : [];
-const tests = selected.length ? [...new Set(selected)]
+const requested = selected.length ? [...new Set(selected)]
   : allTests.filter(name => !platformSkipped.includes(name));
+// Fast patch releases: GC_TEST_RELATED lists the files changed since the last release.
+// Only suites that load one of those modules (or were themselves edited) run, plus the
+// update path, which must never break: a broken updater cannot ship its own fix.
+const ALWAYS = new Set(['update-integrity', 'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'release-manifest']);
+function relatedTests(names, changed) {
+  const modules = [...new Set(changed.filter(file => /\.(?:c?js)$/.test(file) && /^(?:scripts|desktop\/src)\//.test(file))
+    .map(file => path.basename(file).replace(/\.c?js$/, '')))];
+  const pattern = modules.length ? new RegExp(`['"/\\\\](?:${modules.map(m => m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?:\\.c?js)?['"]`) : null;
+  return names.filter(name => {
+    if (ALWAYS.has(name) || changed.includes(`desktop/test/${name}.test.js`)) return true;
+    if (!pattern) return false;
+    try { return pattern.test(fs.readFileSync(path.join(__dirname, `${name}.test.js`), 'utf8')); } catch { return true; }
+  });
+}
+const relatedList = String(process.env.GC_TEST_RELATED || '').split(/\r?\n/).map(s => s.trim().replace(/\\/g, '/')).filter(Boolean);
+const tests = relatedList.length ? relatedTests(requested, relatedList) : requested;
+if (relatedList.length) console.log(`FAST SELECTION: ${tests.length}/${requested.length} suites related to ${relatedList.length} changed files`);
+// Timing benchmarks and native process/lock probes judge the machine itself; running
+// them beside other suites would measure the neighbours. They run alone, after the rest.
+const EXCLUSIVE = new Set(['workflow-performance', 'push-performance', 'backend-read-performance', 'commit-performance',
+  'hook-batch-performance', 'discard-concurrency', 'crash-file-safety', 'ref-lock-recovery', 'large-files', 'lfs-fast-path',
+  'index-lock-recovery', 'safe-quit']);
+const jobs = Math.max(1, Math.min(8, Math.floor(Number(process.env.GC_TEST_JOBS)) ||
+  Math.max(2, Math.min(6, require('os').cpus().length - 2))));
 if (platformSkipped.length) console.log('WINDOWS NATIVE SUITES (run in Windows release checks): ' + platformSkipped.join(', '));
 const desktop = path.resolve(__dirname, '..');
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(desktop, '..', '.cache'));
@@ -55,8 +79,13 @@ async function run(name) {
     let carry = '';
     let summary = '';
     let latest = '';
+    // Suites run side by side, so each gets its own temporary directory and home:
+    // nothing one suite leaves in TEMP or ~ can be seen by its neighbour.
+    const own = path.join(temporary, name), home = path.join(own, 'home');
+    fs.mkdirSync(home, { recursive: true });
     const child = spawn(process.execPath, [path.join(__dirname, `${name}.test.js`)], {
-      cwd: desktop, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home },
+      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     });
     const capture = (chunk) => {
       const text = chunk.toString();
@@ -86,14 +115,27 @@ async function run(name) {
 (async () => {
   let passed = 0;
   const failed = [];
-  for (const name of tests) {
-    if (await run(name)) passed++;
-    else {
-      failed.push(name);
-      // Release batches still require their full original pass count. Surface a
-      // failed prerequisite promptly instead of delaying its diagnostic output.
-      if (env.GC_TEST_FAIL_FAST === '1') break;
-    }
+  let stop = false;
+  const record = (name, ok) => {
+    if (ok) { passed++; return; }
+    failed.push(name);
+    // Release batches still require their full original pass count. Surface a
+    // failed prerequisite promptly instead of delaying its diagnostic output.
+    if (env.GC_TEST_FAIL_FAST === '1') stop = true;
+  };
+  // Longest suites first, so the pool does not end waiting on one slow straggler.
+  const SLOW = ['services', 'hook-publication-recovery', 'coordination-delivery', 'coordination-e2e', 'background-coordination-e2e', 'participant-identity-e2e',
+    'coordination-recovery', 'repo-clone', 'registry-write-failure', 'registry-recovery-safety'];
+  const rank = name => { const at = SLOW.indexOf(name); return at < 0 ? SLOW.length : at; };
+  const shared = tests.filter(name => !EXCLUSIVE.has(name));
+  const queue = [...shared].sort((a, b) => rank(a) - rank(b));
+  const worker = async () => {
+    while (queue.length && !stop) { const name = queue.shift(); record(name, await run(name)); }
+  };
+  await Promise.all(Array.from({ length: Math.min(jobs, Math.max(1, shared.length)) }, worker));
+  for (const name of tests.filter(name => EXCLUSIVE.has(name))) {
+    if (stop) break;
+    record(name, await run(name));
   }
   console.log(`DESKTOP SUITE: ${passed}/${tests.length} passed${failed.length ? '; failed: ' + failed.join(', ') : ''}`);
   if (failed.length) process.exitCode = 1;

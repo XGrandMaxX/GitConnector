@@ -55,20 +55,62 @@ function sanitizedChildEnv({ allowReadToken = false, source = process.env } = {}
 // On Windows those are .cmd shims, and current Node refuses to spawn a .cmd without a
 // shell (EINVAL, a fix for CVE-2024-27980) while spawning it WITH a shell is deprecated
 // for argument lists (DEP0190). Calling the tool's own JS entry point sidesteps both.
+// A dropped connection must not abort a release that has already spent an hour on its
+// checks. Plain fetch/push/ls-remote are idempotent, so they are retried with backoff.
+// Lease pushes (--force-with-lease) are not: a lost reply would make the retry look like
+// a competing release, so they keep failing fast.
+const GIT_RETRY_DELAYS_MS = [5000, 15000, 30000];
+function isRetryableGit(cmd, args) {
+  return cmd === 'git' && ['fetch', 'push', 'ls-remote'].includes(args[0]) &&
+    !args.some((arg) => String(arg).startsWith('--force-with-lease'));
+}
+// Only transport failures are retried; a rejected push (non-fast-forward, protected
+// branch) is a real answer and must abort at once.
+const NETWORK_FAILURE = /could not resolve host|unable to access|failed to connect|connection (?:timed out|reset|refused|was aborted)|timed out|rpc failed|early eof|remote end hung up|unexpected disconnect|ssl|tls|gnutls|schannel|econn|etimedout|returned error: 5\d\d|http\/2 stream/i;
+function isNetworkFailure(error) {
+  return NETWORK_FAILURE.test(String(error && (error.stderr || error.message) || ''));
+}
+function withGitRetry(cmd, args, action, delays = GIT_RETRY_DELAYS_MS) {
+  if (!isRetryableGit(cmd, args)) return action();
+  for (let attempt = 0; ; attempt++) {
+    try { return action(); }
+    catch (error) {
+      if (attempt >= delays.length || !isNetworkFailure(error)) throw error;
+      console.log(`  git ${args[0]} failed; retrying in ${delays[attempt] / 1000}s (${attempt + 1}/${delays.length})`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delays[attempt]);
+    }
+  }
+}
 function run(cmd, args, opts = {}) {
   // stdin is deliberately NOT inherited. A child that reads or closes our stdin (the
   // builder does) leaves it at EOF, and the smoke-test prompt then reads an empty line
   // and aborts the release the instant it is printed. Children still write straight to
   // our stdout/stderr, so their progress output is unchanged.
-  return execFileSync(cmd, args, {
-    cwd: DESKTOP,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: sanitizedChildEnv(),
-    ...opts,
+  if (!isRetryableGit(cmd, args)) {
+    return execFileSync(cmd, args, { cwd: DESKTOP, stdio: ['ignore', 'inherit', 'inherit'], env: sanitizedChildEnv(), ...opts });
+  }
+  // Network Git keeps stderr readable so a dropped connection can be told from a refusal.
+  return withGitRetry(cmd, args, () => {
+    try {
+      return execFileSync(cmd, args, {
+        cwd: DESKTOP, env: sanitizedChildEnv(), ...opts, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8',
+      });
+    } catch (error) {
+      if (error.stderr) process.stderr.write(error.stderr);
+      throw error;
+    }
   });
 }
 function capture(cmd, args, cwd = ROOT) {
-  return execFileSync(cmd, args, { cwd, encoding: 'utf8', env: sanitizedChildEnv() }).trim();
+  if (!isRetryableGit(cmd, args)) return execFileSync(cmd, args, { cwd, encoding: 'utf8', env: sanitizedChildEnv() }).trim();
+  return withGitRetry(cmd, args, () => {
+    try {
+      return execFileSync(cmd, args, { cwd, encoding: 'utf8', env: sanitizedChildEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    } catch (error) {
+      if (error.stderr) process.stderr.write(error.stderr);
+      throw error;
+    }
+  });
 }
 /** Absolute path to electron-builder's CLI, so we can run it with plain `node`. */
 function electronBuilderCli() {
@@ -110,6 +152,35 @@ function statusPath(line) {
   const p = line.trim().replace(/^[MADRCU?! ]{1,2}\s+/, '');
   const arrow = p.indexOf(' -> '); // renames: "old -> new"
   return (arrow >= 0 ? p.slice(arrow + 4) : p).replace(/^"|"$/g, '');
+}
+
+// Paths whose change always needs the full qualification: the release pipeline itself,
+// dependencies, the preload bridge, and the privacy/build tools.
+const FULL_QUALIFICATION_PATHS = /^(?:desktop\/build\/|desktop\/src\/preload\/|tools\/|(?:desktop\/)?package(?:-lock)?\.json$)/;
+
+/**
+ * Decide whether `--fast` may qualify this release by the files changed since the last
+ * release tag. Returns { fast: false, reason } whenever the full check is required.
+ */
+function fastQualificationPlan(version, root = ROOT, release = RELEASE_COMMIT_PATHS) {
+  let tag = '';
+  try {
+    tag = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*', '--exclude', `v${version}`, 'HEAD'], {
+      cwd: root, encoding: 'utf8', env: sanitizedChildEnv(), stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch { return { fast: false, reason: 'no earlier release tag' }; }
+  const minor = (v) => String(v).replace(/^v/, '').split(/[.-]/).slice(0, 2).join('.');
+  if (minor(tag) !== minor(version)) return { fast: false, reason: `${tag} -> ${version} is not a patch release` };
+  const releaseOnly = new Set(release);
+  const changed = capture('git', ['diff', '--name-only', '--no-renames', tag, 'HEAD'], root)
+    .split(/\r?\n/).filter(Boolean).filter((file) => !releaseOnly.has(file) && file !== 'RELEASE_NOTES.md');
+  const blocking = changed.filter((file) => FULL_QUALIFICATION_PATHS.test(file));
+  if (blocking.length) return { fast: false, reason: `pipeline/dependency files changed: ${blocking.slice(0, 3).join(', ')}` };
+  return {
+    fast: true, since: tag, changed,
+    coordination: changed.some((file) => file.startsWith('scripts/') || /coordinat|lock|registry|hook/i.test(file)),
+    lfs: changed.some((file) => /lfs|large-file/i.test(file)),
+  };
 }
 
 /** The last shipped version, from git tags - what clients will be diffing against. */
@@ -363,7 +434,10 @@ function prepareSourceProvenance(
   let tagged = '';
   try { tagged = capture('git', ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`], root); }
   catch { /* new tag */ }
-  if (tagged) throw new Error(`${tag} already exists locally; released version numbers are immutable`);
+  // A resumed release may already have created its own tag on the frozen commit.
+  if (tagged && tagged !== options.resumeCommit) {
+    throw new Error(`${tag} already exists locally; released version numbers are immutable`);
+  }
 
   const pending = capture('git', ['status', '--porcelain'], root);
   if (pending) {
@@ -457,10 +531,12 @@ function remoteTag(provenance, root = ROOT) {
 }
 
 /** Publish the exact frozen commit to the canonical integration branch, without a tag. */
-function publishSourceBranch(provenance, root = ROOT) {
+function publishSourceBranch(provenance, root = ROOT, options = {}) {
   assertFrozenSource(provenance, root);
   const remote = remoteTag(provenance, root);
-  if (remote.direct || remote.peeled) {
+  // remoteTag already refuses a tag on any other commit. On resume, the tag on this exact
+  // frozen commit is this release's own earlier step, not a rebuilt version number.
+  if ((remote.direct || remote.peeled) && !(options.resume && remote.peeled === provenance.commit)) {
     throw new Error(`${provenance.tag} is already published; version numbers cannot be rebuilt`);
   }
 
@@ -470,16 +546,28 @@ function publishSourceBranch(provenance, root = ROOT) {
 }
 
 /** Create the immutable annotated tag only after the installer bytes were read back. */
-function publishSourceTag(provenance, version, root = ROOT) {
+function publishSourceTag(provenance, version, root = ROOT, options = {}) {
   assertFrozenSource(provenance, root);
   const remote = remoteTag(provenance, root);
+  if (options.resume && remote.peeled === provenance.commit) {
+    console.log(`  source: ${provenance.tag} was already published on ${provenance.commit}`);
+    return provenance;
+  }
   if (remote.direct || remote.peeled) {
     throw new Error(`${provenance.tag} is already published; version numbers cannot be rebuilt`);
   }
   let created = false;
   try {
-    run('git', ['tag', '-a', provenance.tag, '-m', `GitConnector ${version}`, provenance.commit], { cwd: root });
-    created = true;
+    let local = '';
+    try { local = capture('git', ['rev-parse', '--verify', '--quiet', `${provenance.tag}^{commit}`], root); }
+    catch { /* not created yet */ }
+    if (local && !(options.resume && local === provenance.commit)) {
+      throw new Error(`${provenance.tag} already exists locally; released version numbers are immutable`);
+    }
+    if (!local) {
+      run('git', ['tag', '-a', provenance.tag, '-m', `GitConnector ${version}`, provenance.commit], { cwd: root });
+      created = true;
+    }
     run('git', ['push', 'origin', `refs/tags/${provenance.tag}`], { cwd: root });
   } catch (err) {
     if (created) {
@@ -492,9 +580,9 @@ function publishSourceTag(provenance, version, root = ROOT) {
 }
 
 /** Compatibility helper used by provenance tests. */
-function publishSourceProvenance(provenance, version, root = ROOT) {
-  publishSourceBranch(provenance, root);
-  return publishSourceTag(provenance, version, root);
+function publishSourceProvenance(provenance, version, root = ROOT, options = {}) {
+  publishSourceBranch(provenance, root, options);
+  return publishSourceTag(provenance, version, root, options);
 }
 
 /** Acquire a remote create-only lease so two release scripts cannot publish feeds at once. */
@@ -630,8 +718,11 @@ async function main() {
     }
     assertReleaseOrigin();
     run('git', ['fetch', '--no-tags', 'origin', RELEASE_BRANCH], { cwd: ROOT });
-    if (capture('git', ['rev-parse', `refs/remotes/origin/${RELEASE_BRANCH}`]) !== baseline.commit) {
-      die('the source branch changed or publication already started; inspect the release before retrying');
+    // The origin branch may still be at the baseline, or already at this release's own
+    // frozen commit when the interruption came after step 10. Anything else is foreign.
+    const originHead = capture('git', ['rev-parse', `refs/remotes/origin/${RELEASE_BRANCH}`]);
+    if (originHead !== baseline.commit && originHead !== frozen.provenance.commit) {
+      die('the source branch changed since this release was frozen; inspect the release before retrying');
     }
   } else baseline = assertReleaseBaseline();
   if (!fs.existsSync(NOTES)) die('RELEASE_NOTES.md is missing - write one, it feeds the update prompt.');
@@ -820,6 +911,7 @@ async function main() {
   } else {
     provenance = prepareSourceProvenance(version, ROOT, RELEASE_COMMIT_PATHS, {
       branch: baseline.branch, origin: baseline.expectedOrigin, baseline: baseline.commit,
+      resumeCommit: frozen.provenance.commit,
       expectedFiles: { 'desktop/THIRD-PARTY-NOTICES.txt': fs.readFileSync(path.join(DESKTOP, 'THIRD-PARTY-NOTICES.txt'), 'utf8') },
     });
     isBeta = /-/.test(version);
@@ -831,6 +923,14 @@ async function main() {
     assertGeneratedAssets(path.join(DESKTOP, 'assets'));
   }
   const qualify = (id, command, args, settings) => checkpoints.run(id, command, args, settings);
+  // --fast: a small patch runs the packaged smokes plus only the suites related to the
+  // files changed since the last release. Anything touching the pipeline runs in full.
+  let fast = null;
+  if (process.argv.includes('--fast')) {
+    fast = fastQualificationPlan(version);
+    if (!fast.fast) { console.log(`  --fast declined (${fast.reason}); running the full qualification`); fast = null; }
+    else console.log(`  fast qualification: ${fast.changed.length} file(s) changed since ${fast.since}`);
+  }
   step(8, 'Smoke test the built app (completed checks survive an interrupted release)');
   // This replaces "install it and click around", and it replaces it because that step
   // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever
@@ -860,15 +960,26 @@ async function main() {
   ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
   if (mainSmoke.status !== 0) die('the packaged main/IPC/Git smoke test failed. Nothing was uploaded.');
   console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
-  const lfsSmoke = qualify('lfs', process.execPath, [
-    path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked'),
-  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
-  if(lfsSmoke.status!==0)die('the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.');
-  const coordinationSmoke = qualify('coordination-safety', process.execPath, [
-    path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked'),
-  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
-  if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
-  const coordinationRecoverySmoke = qualify('source-regressions', process.execPath, [
+  if (!fast || fast.lfs) {
+    const lfsSmoke = qualify('lfs', process.execPath, [
+      path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked'),
+    ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
+    if(lfsSmoke.status!==0)die('the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.');
+  }
+  if (!fast || fast.coordination) {
+    const coordinationSmoke = qualify('coordination-safety', process.execPath, [
+      path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked'),
+    ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
+    if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
+  }
+  if (fast) {
+    const related = qualify('fast-regressions', process.execPath, [path.join(DESKTOP, 'test', 'run-suite.js')], {
+      cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000,
+      env: { ...sanitizedChildEnv(), GC_TEST_RELATED: fast.changed.join('\n') },
+    });
+    if (related.status !== 0) die('the tests related to the changed files failed. Nothing was uploaded.');
+  }
+  const coordinationRecoverySmoke = fast ? { status: 0 } : qualify('source-regressions', process.execPath, [
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone', 'repo-connect', 'repo-connect-review',
     'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'release-checkpoints', 'build-compatibility', 'runtime-boundaries',
     'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
@@ -913,12 +1024,12 @@ async function main() {
   const lease = acquireReleaseLease(provenance);
   try {
     step(10, 'Publish the frozen source branch');
-    publishSourceBranch(provenance);
-    fs.appendFileSync(ymlPath,
-      `sourceCommit: ${provenance.commit}\nsourceTag: ${provenance.tag}\n`);
+    publishSourceBranch(provenance, ROOT, { resume: resuming });
     // Capture the exact final bytes once. Publication below uses this immutable string,
     // never a build-output file that an editor or concurrent process can change later.
-    const frozenChannelFeed = fs.readFileSync(ymlPath, 'utf8');
+    // The file on disk stays exactly as qualified, so an interrupted release can resume.
+    const frozenChannelFeed = fs.readFileSync(ymlPath, 'utf8') +
+      `sourceCommit: ${provenance.commit}\nsourceTag: ${provenance.tag}\n`;
     assertFeedBinding(frozenChannelFeed, {
       version,
       file: exeName,
@@ -992,7 +1103,7 @@ async function main() {
     console.log(`  ok: ${rollbackCount} retained rollback artifact(s) re-hashed through the client path`);
 
     step(13, 'Publish the immutable source tag');
-    publishSourceTag(provenance, version);
+    publishSourceTag(provenance, version, ROOT, { resume: resuming });
     assertRemoteReleaseHead(provenance, lease);
 
     step(14, 'Publish and read back the complete verified build index');
@@ -1103,6 +1214,6 @@ module.exports = {
   assertVersionOnlyMetadata, assertReleaseLicense,
   prepareSourceProvenance, publishSourceBranch, publishSourceTag, publishSourceProvenance,
   acquireReleaseLease, assertReleaseLease, releaseReleaseLease, assertRemoteReleaseHead,
-  archiveLegacyManifest,
+  archiveLegacyManifest, isNetworkFailure, isRetryableGit, fastQualificationPlan,
   RELEASE_COMMIT_PATHS, RELEASE_BRANCH, RELEASE_SOURCE_ID, RELEASE_FEED, RELEASE_LEASE_REF,
 };

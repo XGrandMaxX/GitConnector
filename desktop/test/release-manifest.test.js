@@ -8,6 +8,7 @@ const {
 const { listBuilds } = require('../build/prune-packages');
 const {
   prepareSourceProvenance, publishSourceProvenance, acquireReleaseLease, releaseReleaseLease,
+  isNetworkFailure, isRetryableGit,
   assertVersionOnlyMetadata, assertReleaseOrigin, sourceIdentity, feedIdentity,
   assertFeedBinding, assertGeneratedAssets, sanitizedChildEnv, verifyRetainedArtifacts,
   assertReleaseLicense, archiveLegacyManifest,
@@ -353,6 +354,18 @@ async function main() {
   check('remote branch and tag both resolve to the frozen commit',
     git(repo, ['ls-remote', 'origin', 'refs/heads/main']).startsWith(frozen.commit) &&
     git(repo, ['ls-remote', 'origin', 'refs/tags/v1.2.3^{}']).startsWith(frozen.commit));
+
+  // An interrupted release resumes over its own already-published branch and tag,
+  // but a fresh build can never reuse the published version number.
+  await rejects('a published version cannot be published again', () =>
+    publishSourceProvenance(frozen, '1.2.3', repo));
+  publishSourceProvenance(frozen, '1.2.3', repo, { resume: true });
+  check('resume accepts its own published branch and tag unchanged',
+    git(repo, ['rev-list', '-n', '1', 'v1.2.3']) === frozen.commit);
+  check('only dropped connections are retried, never a refused push',
+    isNetworkFailure({ stderr: 'fatal: unable to access \'https://example.invalid/\': Recv failure: Connection was reset' }) &&
+    !isNetworkFailure({ stderr: ' ! [rejected] main -> main (non-fast-forward)' }) &&
+    isRetryableGit('git', ['push', 'origin', 'x']) && !isRetryableGit('git', ['push', '--force-with-lease=a:', 'origin', 'x']));
 
   const lease = acquireReleaseLease(frozen, repo);
   check('only the metadata-only lease skips duplicate GitLab CI',

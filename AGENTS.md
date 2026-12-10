@@ -36,3 +36,18 @@ tag, branch, CI log, and uploaded artifact as public information.
 - Keep terminal/tool output bounded; report counts, hashes and short filtered excerpts.
 - Prefer disposable build/test caches on D:. Remove only verified task-owned temporary
   directories after release builds. Preserve unrelated user files and changes.
+
+# Tests: add only what earns its place
+
+Every test runs on every release, so each one costs release time forever.
+
+- Add a check only for a real defect that could come back, or for a safety rule whose
+  break would lose data, leak data or ship a broken update. Not for code that cannot
+  realistically regress, and not to restate what an existing check already proves.
+- Prefer a few assertions in the existing test file for that area over a new file.
+  A new `*.test.js` file needs a reason no existing file covers.
+- Keep a check fast: reuse the suite's fixtures, avoid real network, sleeps and large
+  data. A check over 30 seconds needs a reason and must not run twice in one release.
+- When a check becomes redundant (a later one covers it, or the code is gone), delete it.
+- Small patch releases may use `npm run ship -- <version> --fast`, which runs only the
+  tests related to the changed files plus the update and packaged-app smoke checks.
