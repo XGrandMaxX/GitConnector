@@ -90,6 +90,13 @@ try {
   const committedPaths = core.unpublishedPaths(a);
   check(committedPaths.includes('Assets/Quick.asset'),'fast local commit remains discoverable without working-tree changes');
   check(core.autoClaimChanges(a,committedPaths).claimed.includes('Assets/Quick.asset'),'committed-but-unpushed new file is automatically protected');
+  // A project without a shared branch has nothing peers have yet to receive. Listing
+  // every tracked file made auto-claim and gc trade the same unchanged files forever.
+  const lonely = path.join(temporary, 'local-only'); fs.mkdirSync(lonely); git(lonely,['init','-q','-b','main']);
+  git(lonely,['config','user.name','DemoUser']); git(lonely,['config','user.email','demo@example.test']);
+  put(lonely,'Assets/Old.asset','version: committed\n'); git(lonely,['add','.']); git(lonely,['commit','-qm','Demo local history']);
+  core.init(lonely,{owner:'DemoLocal#11223344'});
+  check(core.unpublishedPaths(lonely).length===0,'a repository without a shared branch offers no unchanged files for automatic claims');
   put(a,'src/code.js','first\nchanged\nthird\nfourth\n'); core.autoClaimChanges(a,['src/code.js']); core.sync(b,15000);
   check(core.editGuard(b,'src/code.js',{s:2,e:2}).conflict,'active Lite claim blocks overlapping lines');
   const disjoint = core.editGuard(b,'src/code.js',{s:4,e:4});

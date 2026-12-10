@@ -29,14 +29,16 @@ why you would restart now", not "this mentions performance".
 ## 0.43.3
 
 <!-- short
-- A stale Git lock left in a project after a crash no longer makes the app rewrite its locks over and over in the background, which kept the disk busy.
+- Projects without a remote work again: the app no longer locks and releases every unchanged file in an endless loop, and a stale Git lock left after a crash no longer stops lock updates. Both kept the disk busy and made the project hang on loading.
 -->
 <!-- short-ru
-- Брошенный после сбоя файл блокировки Git больше не заставляет приложение раз за разом переписывать блокировки в фоне и нагружать диск.
+- Проекты без удалённого репозитория снова работают: приложение больше не блокирует и не освобождает все неизменённые файлы по кругу, а брошенный после сбоя файл блокировки Git больше не останавливает обновление блокировок. Оба сбоя нагружали диск, и проект зависал на загрузке.
 -->
 <!-- ru
+- ⚡ **Проект без удалённого репозитория больше не крутится по кругу.** В таком проекте список «ещё не отправленных» файлов состоял из всех файлов репозитория. Приложение блокировало их пачками по 32, а фоновая очистка тут же освобождала неизменённые, и так бесконечно: запись блокировок каждые несколько секунд, занятый диск и зависшая загрузка истории. Без общей ветки неотправленной работы нет, и автоматически блокируются только реально изменённые файлы.
 - ⚡ **Брошенная блокировка реестра больше не грузит диск.** Если Git аварийно завершился во время записи, в проекте оставался файл блокировки реестра. Автоматически он снимался только при получении данных с сервера, поэтому в проекте без удалённого репозитория каждая фоновая проверка заново упаковывала все блокировки, пыталась их записать и получала отказ. Теперь такой файл старше минуты, который не держит ни один процесс Git, убирается в карантин прямо при записи. Если снять его нельзя, запись отказывает сразу, без повторной работы, а новая попытка снять блокировку делается не чаще раза в 5 минут.
 -->
+- ⚡ **A project without a remote no longer spins in a loop.** There the list of "not yet published" files held every file in the repository. The app claimed them 32 at a time and background cleanup released the unchanged ones right away, forever: a lock write every few seconds, a busy disk and history that never finished loading. With no shared branch there is no unpublished work, so only files that actually changed are claimed automatically.
 - ⚡ **A stale registry lock no longer keeps the disk busy.** When Git crashed mid-write, a registry lock file stayed in the project. It was repaired only while fetching from the server, so in a project without a remote every background pass re-packed all locks, tried to write them and failed. Such a file, older than a minute and held by no Git process, is now quarantined right in the write path. When it cannot be removed, the write fails at once without redoing the work, and repair is retried at most every 5 minutes.
 
 ## 0.43.2

@@ -298,10 +298,14 @@ const core = {
     const head = eng.util.gitOut(['rev-parse', '--verify', 'HEAD'], { cwd: repo });
     if (!/^[a-f0-9]{40,64}$/.test(head || '')) return [];
     const shared = eng.util.gitOut(['rev-parse', '--verify', '--quiet', `${cfg.remote}/${cfg.integrationBranch}`], { cwd: repo });
+    // Without a shared branch nothing can be "not yet received by peers". Listing every
+    // tracked file here made auto-claim take thousands of unchanged files in batches of
+    // 32, and gc released each batch on its next pass, forever: a registry commit every
+    // few seconds that kept a slow disk saturated in a project without a remote.
+    if (!shared) return [];
     const key = repo + '|' + head + '|' + shared;
     if (unpublishedCache.has(key)) return unpublishedCache.get(key);
-    const result = eng.util.runGit(shared ? ['diff', '--name-only', '--no-renames', '-z', shared + '...' + head]
-      : ['ls-tree', '-r', '--name-only', '-z', head], { cwd: repo });
+    const result = eng.util.runGit(['diff', '--name-only', '--no-renames', '-z', shared + '...' + head], { cwd: repo });
     if (!result.ok) return [];
     const paths = result.stdout.split('\0').filter(Boolean);
     unpublishedCache.set(key, paths);
