@@ -24,6 +24,9 @@ const { runGit, gitOut, runGitBuffer } = require('./util');
 const registryPush = require('./registry-push');
 const { needsSignIn } = require('./auth-status');
 const refLockRecovery = require('./ref-lock-recovery');
+// root -> time of the last failed repair of a locked local registry ref.
+const localLockedAt = new Map();
+const LOCAL_LOCK_RETRY_MS = 5 * 60 * 1000;
 
 // Fallback reuse window, used only when the registry ref is packed and the cheap
 // mtime check below is unavailable. Long enough to cover one burst of reads.
@@ -518,6 +521,29 @@ class GitStore {
   /** Compare-and-swap the local registry ref. Kept separate for deterministic race tests. */
   _casLocal(commit, expected) {
     return runGit(['update-ref', this.localRef, commit, expected || ''], { cwd: this.root });
+  }
+
+  /**
+   * Throw at once while the local registry ref is held by a lock file that cannot be
+   * repaired. An orphan older than a minute with no Git process alive is quarantined
+   * (same checks as the fetch path). Repair attempts are throttled per repository.
+   */
+  _ensureLocalRefUnlocked() {
+    const ref = this._refFile();
+    let lock = null;
+    try { lock = ref ? fs.statSync(ref + '.lock') : null; } catch { lock = null; }
+    if (!lock) { localLockedAt.delete(this.root); return; }
+    // A young lock belongs to a concurrent writer; the CAS retries handle it.
+    if (Date.now() - lock.mtimeMs < refLockRecovery.MIN_AGE_MS) return;
+    const last = localLockedAt.get(this.root);
+    if (!last || Date.now() - last >= LOCAL_LOCK_RETRY_MS) {
+      const recovered = refLockRecovery.recoverRegistryRefLock(this.root, this.localRef, { runGit });
+      if (recovered && recovered.ok) { localLockedAt.delete(this.root); this._invalidate(); return; }
+      localLockedAt.set(this.root, Date.now());
+    }
+    const error = new Error('GitStore.write: the local registry ref is locked by another Git process');
+    error.code = 'REGISTRY_REF_LOCKED';
+    throw error;
   }
 
   remoteTip() {
@@ -1619,6 +1645,9 @@ class GitStore {
     const requested = Array.isArray(changes) ? changes.slice() : [];
     const detailed = !!(options && options.details);
     this._invalidate();
+    // A stale <ref>.lock makes every update-ref fail. Detect it before hashing and
+    // committing a large batch, otherwise each background pass redoes all of that work.
+    this._ensureLocalRefUnlocked();
     for (let attempt = 0; attempt < 8; attempt++) {
       const tip = this.localTip(); // may be null on first ever write
       // Record-level guards close the gap between a GC decision and this write. They are
@@ -1772,6 +1801,10 @@ class GitStore {
           this._reconciled = observed ? `${commit}|${observedRemote}` : null;
           const result = { sha: commit, applied: active.map((ch) => ch.path), skipped };
           return detailed ? result : commit;
+        }
+        if (registryLockFileExists(cas.stderr, this.localRef)) {
+          localLockedAt.delete(this.root);
+          this._ensureLocalRefUnlocked();
         }
         // Someone else moved the ref; retry on the new tip.
         this._invalidate();

@@ -82,6 +82,44 @@ try {
   check(store.fetch(2000, { hasRemote: true, registryOnly: true }) && repairs === 0, 'healthy fetches have no recovery overhead');
   recovery.recoverRegistryRefLock = active;
 
+  // The local registry ref of a repository without a remote: an orphaned lock is
+  // repaired from the write path, and an unrepairable one fails fast without
+  // re-hashing and re-committing on every background pass.
+  check(recovery.safeRef('refs/claude-connector/registry') && !recovery.safeRef('refs/claude-connector/other'),
+    'only the exact local registry ref joins the remote-tracking refs');
+  const localRoot = path.join(root, 'local-only'); fs.mkdirSync(localRoot); git(localRoot, ['init', '-q', '-b', 'main']);
+  const local = new GitStore(localRoot, { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main' });
+  local.ensureBranch({ allowFetch: false });
+  local.write([{ path: 'locks/a.json', content: '{"owner":"DemoUser#1"}' }], 'connector: fixture');
+  const localLock = path.join(localRoot, '.git', ...local.localRef.split('/')) + '.lock';
+  const age = date => { const d = new Date(Date.now() - date); fs.utimesSync(localLock, d, d); };
+  let attempts = 0, written = 0;
+  const realHash = local._commitTree; local._commitTree = (...args) => { written++; return realHash.apply(local, args); };
+  recovery.recoverRegistryRefLock = (repo, target) => { attempts++; return { ok: false, reason: 'in-use', target }; };
+  fs.writeFileSync(localLock, ''); age(120000);
+  let code = null;
+  try { local.write([{ path: 'locks/b.json', content: '{"owner":"DemoUser#1"}' }], 'connector: fixture'); } catch (e) { code = e.code; }
+  check(code === 'REGISTRY_REF_LOCKED' && attempts === 1 && written === 0, 'an old unrepairable lock fails before any commit work');
+  code = null;
+  try { local.write([{ path: 'locks/b.json', content: '{"owner":"DemoUser#1"}' }], 'connector: fixture'); } catch (e) { code = e.code; }
+  check(code === 'REGISTRY_REF_LOCKED' && attempts === 1, 'repair attempts are throttled between background passes');
+  fs.unlinkSync(localLock);
+  local.write([{ path: 'locks/b.json', content: '{"owner":"DemoUser#1"}' }], 'connector: fixture');
+  check(local.read('locks/b.json') !== null, 'writes resume as soon as the lock is gone');
+  let target = null;
+  recovery.recoverRegistryRefLock = (repo, wanted) => { target = wanted; fs.unlinkSync(localLock); return { ok: true }; };
+  fs.writeFileSync(localLock, ''); age(120000);
+  local.write([{ path: 'locks/c.json', content: '{"owner":"DemoUser#1"}' }], 'connector: fixture');
+  check(target === local.localRef && local.read('locks/c.json') !== null, 'a repaired orphan lets the same write land');
+  recovery.recoverRegistryRefLock = () => { attempts++; return { ok: false }; };
+  attempts = 0; fs.writeFileSync(localLock, ''); age(1000);
+  code = null;
+  try { local.write([{ path: 'locks/d.json', content: '{"owner":"DemoUser#1"}' }], 'connector: fixture'); } catch (e) { code = e.code; }
+  check(attempts === 0 && code !== 'REGISTRY_REF_LOCKED', 'a young lock of a concurrent writer is never repaired or fast-failed');
+  fs.unlinkSync(localLock);
+  recovery.recoverRegistryRefLock = active;
+  local._commitTree = realHash;
+
   // Native Windows process/exclusive-handle probes and actual Git fetch/reconcile.
   // Other platforms retain the safe refusal while running the deterministic cases.
   if (process.platform === 'win32') {

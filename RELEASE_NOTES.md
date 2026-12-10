@@ -26,6 +26,19 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.3
+
+<!-- short
+- A stale Git lock left in a project after a crash no longer makes the app rewrite its locks over and over in the background, which kept the disk busy.
+-->
+<!-- short-ru
+- Брошенный после сбоя файл блокировки Git больше не заставляет приложение раз за разом переписывать блокировки в фоне и нагружать диск.
+-->
+<!-- ru
+- ⚡ **Брошенная блокировка реестра больше не грузит диск.** Если Git аварийно завершился во время записи, в проекте оставался файл блокировки реестра. Автоматически он снимался только при получении данных с сервера, поэтому в проекте без удалённого репозитория каждая фоновая проверка заново упаковывала все блокировки, пыталась их записать и получала отказ. Теперь такой файл старше минуты, который не держит ни один процесс Git, убирается в карантин прямо при записи. Если снять его нельзя, запись отказывает сразу, без повторной работы, а новая попытка снять блокировку делается не чаще раза в 5 минут.
+-->
+- ⚡ **A stale registry lock no longer keeps the disk busy.** When Git crashed mid-write, a registry lock file stayed in the project. It was repaired only while fetching from the server, so in a project without a remote every background pass re-packed all locks, tried to write them and failed. Such a file, older than a minute and held by no Git process, is now quarantined right in the write path. When it cannot be removed, the write fails at once without redoing the work, and repair is retried at most every 5 minutes.
+
 ## 0.43.2
 
 <!-- short

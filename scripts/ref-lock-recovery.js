@@ -1,11 +1,15 @@
 'use strict';
 
-// Recover only an orphaned remote-tracking ref lock. Never touch an index lock,
-// a local branch, a working file, or a teammate's coordination claim.
+// Recover only an orphaned registry ref lock: a remote-tracking ref, or the one local
+// registry ref the connector owns (a repository without a remote never fetches, so
+// its local ref needs the same repair). Never touch an index lock, a branch, a
+// working file, or a teammate's coordination claim.
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), cp = require('child_process');
 const MIN_AGE_MS = 60000;
+const LOCAL_REGISTRY_REF = 'refs/claude-connector/registry';
 function safeRef(ref) {
-  return typeof ref === 'string' && ref.length <= 512 && /^refs\/remotes\/[\w.-]+\/(?:[\w.-]+\/)*[\w.-]+$/.test(ref) &&
+  return typeof ref === 'string' && ref.length <= 512 &&
+    (ref === LOCAL_REGISTRY_REF || /^refs\/remotes\/[\w.-]+\/(?:[\w.-]+\/)*[\w.-]+$/.test(ref)) &&
     !ref.includes('..') && ref.split('/').every(part => !part.startsWith('.') && !part.endsWith('.lock'));
 }
 function snapshot(file) {
@@ -110,4 +114,4 @@ function recoverRegistryRefLock(repo, ref, options = {}) {
     return { ok: true, reason: 'orphan-quarantined', backup };
   } catch { return no('unavailable'); }
 }
-module.exports = { recoverRegistryRefLock, safeRef, MIN_AGE_MS };
+module.exports = { recoverRegistryRefLock, safeRef, MIN_AGE_MS, LOCAL_REGISTRY_REF };
