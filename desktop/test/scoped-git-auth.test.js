@@ -32,6 +32,8 @@ function scopeChecks() {
       check(get(env, 'credential.helper').join() === '' && get(env, 'http.followRedirects')[0] === 'false' &&
         get(env, 'http.' + url + '.followRedirects')[0] === 'false' && env.GIT_ALLOW_PROTOCOL === 'https',
         'untrusted helpers, protocol rewrites and HTTP redirects cannot receive the credential');
+      check(get(env, 'maintenance.auto')[0] === 'false' && get(env, 'gc.auto')[0] === '0',
+        'an authenticated fetch or push never starts Git\'s own background repack');
       check(get(env, 'http.' + url + '.extraHeader')[1] === 'Authorization: Basic ' + Buffer.from('oauth2:' + token).toString('base64') &&
         !get(env, 'http.extraHeader').some(x => x.includes(token)), 'header is scoped to exactly the verified project');
       check(!env.GIT_CONFIG_PARAMETERS && env.GIT_TRACE_CURL === '0' && env.GCM_TRACE_SECRETS === '0' && !env.GIT_SSL_NO_VERIFY &&

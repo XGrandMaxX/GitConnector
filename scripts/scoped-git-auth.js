@@ -78,6 +78,11 @@ function prepare(args, options, resolveRemote) {
   const entries = [
     ['credential.helper', ''], [`credential.${url}.helper`, ''], ['credential.interactive', 'false'], ['core.hooksPath', record.hooks],
     ['protocol.allow', 'never'], ['protocol.https.allow', 'always'],
+    // The environment above is rebuilt from scratch, which also dropped the runner's
+    // maintenance.auto=false: every authenticated registry fetch then started Git's own
+    // `maintenance run --auto --detach`, a repack nobody could yield or bound - measured
+    // at over an hour on a slow disk. Background maintenance has its own scheduler.
+    ['maintenance.auto', 'false'], ['gc.auto', '0'],
     ['http.followRedirects', 'false'], [`http.${url}.followRedirects`, 'false'],
     ['http.extraHeader', ''], [`http.${url}.extraHeader`, ''], [`http.${url}.extraHeader`, header],
     ['http.proxy', ''], [`http.${url}.proxy`, ''],
