@@ -123,6 +123,11 @@ function initRepo(root, opts = {}) {
   // Mint a stable per-install id and bake it into the owner so two clones on the
   // same host with the same git identity can never collide.
   if (!cfg.installId) cfg.installId = util.randomId(4);
+  if (opts.owner && cfg.owner && cfg.owner !== opts.owner && !created) {
+    // The same installation under a new key. Without this anchor its earlier presence
+    // record stays a second, unlinked person in the team list.
+    cfg.formerOwners = [...new Set([...(cfg.formerOwners || []), cfg.owner])].slice(-16);
+  }
   if (opts.owner) cfg.owner = opts.owner;
   else if (!/#/.test(cfg.owner)) cfg.owner = `${cfg.owner}#${cfg.installId}`;
   const genericIdentity = /^user@/.test(cfg.owner);

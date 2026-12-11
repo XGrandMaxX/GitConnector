@@ -13,7 +13,11 @@ function projectUrl(value) {
     const u = new URL(value);
     if (u.protocol !== 'https:' || u.hostname !== 'gitlab.com' || u.port || u.username || u.password || u.search || u.hash ||
         !/^\/[\w.-]+(?:\/[\w.-]+)+$/.test(u.pathname) || u.pathname.split('/').some(x => x === '.' || x === '..')) return null;
-    return { url: u.href, identity: u.href.replace(/\.git$/, '') };
+    // GitLab answers a project URL without `.git` with a 301 to the `.git` form. Redirects
+    // stay off (they could carry the header to another host), so ask for the canonical
+    // smart-HTTP address directly: same host, same project, no redirect to follow.
+    const identity = u.href.replace(/\.git$/, '');
+    return { url: identity + '.git', identity };
   } catch { return null; }
 }
 function withAuthentication(record, fn) {

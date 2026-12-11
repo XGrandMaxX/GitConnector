@@ -40,6 +40,12 @@ function scopeChecks() {
       hooks = get(env, 'core.hooksPath')[0];
       check(fs.statSync(hooks).isDirectory() && fs.readdirSync(hooks).length === 0, 'only a controlled empty directory is used for network hooks');
     }
+    // A remote saved without `.git` gets a 301 from GitLab, and redirects stay off here:
+    // every Sync failed with "returned error: 301" until the canonical form was used.
+    const bare = url.replace(/\.git$/, '');
+    const short = auth.prepare(['fetch', 'origin'], outside, () => ({ fetch: bare, push: bare }));
+    check(short.args.includes(url) && get(short.options.env, 'http.' + url + '.extraHeader')[1].startsWith('Authorization:'),
+      'a remote without .git is fetched at its canonical .git address, with the header scoped to it');
     const local = auth.prepare(['hash-object', '--stdin'], outside, () => { throw Error('not reached'); });
     check(local.options === outside, 'local commands receive no app credential or network configuration');
     for (const resolver of [() => ({ fetch: 'https://evil.invalid/Demo/Repository.git', push: url }),

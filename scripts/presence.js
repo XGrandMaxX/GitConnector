@@ -50,7 +50,8 @@ function displayName(owner) {
   return String(owner || '').split('@')[0].split('#')[0];
 }
 function localIds(cfg) {
-  return new Set([installationId(cfg.owner), installationId('#' + cfg.installId), installationId('#' + cfg.profileInstallId)].filter(Boolean));
+  const former = Array.isArray(cfg.formerOwners) ? cfg.formerOwners.map(installationId) : [];
+  return new Set([installationId(cfg.owner), installationId('#' + cfg.installId), installationId('#' + cfg.profileInstallId), ...former].filter(Boolean));
 }
 function redirects(records) {
   const byOwner = new Map(records.map(p => [p.owner, p]));

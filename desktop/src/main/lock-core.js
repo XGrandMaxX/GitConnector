@@ -1880,7 +1880,21 @@ const core = {
   /** Repair ONLY aliases proven by this installation's saved IDs. No mail/name guesses. */
   _syncProfile(store, cfg) {
     const ids = eng.presence.localIds(cfg);
-    const isMine = owner => owner === cfg.owner || (eng.presence.installationId(owner) && ids.has(eng.presence.installationId(owner)));
+    // The anonymous key the desktop uses before a profile exists. Its presence record is
+    // provably this machine's when no other machine has ever published it: records from
+    // teammates only ever arrive through the remote registry. Seen in the field as a second
+    // "GrandMax" row, still resolving against the default branch.
+    let remotePaths = null;
+    const localPlaceholder = owner => {
+      if (!/^participant#[a-f0-9]{8,64}$/i.test(String(owner || ''))) return false;
+      if (remotePaths === null) {
+        try { const tip = store.remoteTip(); remotePaths = tip ? store._lsTree(tip) : new Map(); }
+        catch { remotePaths = undefined; }
+      }
+      return !!remotePaths && !remotePaths.has(eng.presence.presenceStorePath(owner));
+    };
+    const isMine = owner => owner === cfg.owner || (eng.presence.installationId(owner) && ids.has(eng.presence.installationId(owner))) ||
+      localPlaceholder(owner);
     const tip = store.captureSnapshotTip();
     const entries = [
       ...locks.allLocks(store).filter(r => r.status === 'active').map(r => [queue.storePathFor(r), r]),
@@ -2330,6 +2344,9 @@ const core = {
     const cfg = loadConfig(repo);
     if (key === 'owner' && cfg.identityOwner && value !== cfg.identityOwner) {
       return { ok: false, error: 'ownership key is stable; use profile display name' };
+    }
+    if (key === 'owner' && cfg.owner && cfg.owner !== value) {
+      cfg.formerOwners = [...new Set([...(cfg.formerOwners || []), cfg.owner])].slice(-16);
     }
     cfg[key] = value;
     saveConfig(repo, cfg);

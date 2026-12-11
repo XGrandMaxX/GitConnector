@@ -74,6 +74,28 @@ releases.put(eng.locks.regionStorePath(lite.path, old), lite);
 releases.put(eng.locks.regionStorePath(lite.path, cfg.owner), { ...lite, owner: cfg.owner, status: 'released' });
 core._syncProfile(releases, cfg);
 check(releases.get(eng.locks.regionStorePath(lite.path, cfg.owner)).status === 'released' && releases.get(eng.locks.regionStorePath(lite.path, old)).status === 'active', 'ambiguous migration never resurrects a release or drops a held alias');
+// First connect runs under an anonymous key before the profile exists. Its record stayed a
+// second row with this person's name, still resolving against the default branch.
+const placeholder = 'participant#' + 'e'.repeat(32);
+for (const published of [false, true]) {
+  const team = fixture();
+  team.remoteTip = () => 'b'.repeat(40);
+  team._lsTree = () => new Map(published ? [[eng.presence.presenceStorePath(placeholder), {}]] : []);
+  team.put(eng.presence.presenceStorePath(placeholder), { owner: placeholder, displayName: cfg.displayName, active: true, at, updatedAt: at, integrationBranch: 'main' });
+  const fixed = core._syncProfile(team, cfg);
+  const beat = eng.presence.touch(team, cfg, undefined, { aliases: fixed.aliases, verified: true });
+  team.data.set(beat.path, beat.content);
+  const rows = core._members(team, cfg).filter(m => m.ownerName === cfg.displayName);
+  check(published ? rows.length === 2 : rows.length === 1 && rows[0].self,
+    published ? 'an anonymous key another machine published is never claimed' : 'this machine\'s unpublished anonymous key folds into its own row');
+}
+const swap = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-owner-swap-'));
+try {
+  fs.mkdirSync(path.join(swap, '.claude-connector'));
+  fs.writeFileSync(path.join(swap, '.claude-connector/config.json'), JSON.stringify({ owner: placeholder, installId: '88888888' }));
+  core.setConfig(swap, 'owner', 'Demo#99999999');
+  check(eng.presence.localIds(eng.config.loadLocalConfig(swap)).has('e'.repeat(32)), 'a replaced ownership key stays a proven local id');
+} finally { fs.rmSync(swap, { recursive: true, force: true }); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-profile-'));
 try {
   fs.mkdirSync(path.join(tmp, '.claude-connector'));
