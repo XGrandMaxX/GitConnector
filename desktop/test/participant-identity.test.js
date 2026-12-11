@@ -86,8 +86,13 @@ for (const published of [false, true]) {
   const beat = eng.presence.touch(team, cfg, undefined, { aliases: fixed.aliases, verified: true });
   team.data.set(beat.path, beat.content);
   const rows = core._members(team, cfg).filter(m => m.ownerName === cfg.displayName);
-  check(published ? rows.length === 2 : rows.length === 1 && rows[0].self,
-    published ? 'an anonymous key another machine published is never claimed' : 'this machine\'s unpublished anonymous key folds into its own row');
+  check(rows.length === 1 && rows[0].self && (!published || !fixed.aliases.includes(placeholder)),
+    published ? 'a published anonymous heartbeat is never claimed and never shown as a second person' : 'this machine\'s unpublished anonymous key folds into its own row');
+  if (published) {
+    const held = { path: 'Assets/Held.prefab', owner: placeholder, status: 'active', createdAt: at, updatedAt: at };
+    team.put(eng.locks.lockStorePath(held.path), { ...full, ...held });
+    check(core._members(team, cfg).some(m => m.owner === placeholder), 'a lock under an anonymous key still shows its holder');
+  }
 }
 const swap = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-owner-swap-'));
 try {

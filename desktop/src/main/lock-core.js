@@ -996,7 +996,12 @@ const core = {
    * the "hand off to..." picker.
    */
   _members(store, cfg) {
-    const presenceRecords = eng.presence.allRecords(store);
+    // The anonymous key a desktop uses for the seconds before its profile is read is not a
+    // person. A never-verified heartbeat under it reached the shared registry with the first
+    // successful Sync and showed every machine a second "GrandMax". Such a heartbeat is no
+    // roster row; locks or queue entries under that key still are, so nothing is hidden.
+    const presenceRecords = eng.presence.allRecords(store)
+      .filter(p => !(/^participant#[a-f0-9]{8,64}$/i.test(String(p.owner || '')) && !p.verifiedAt && !p.redirectTo));
     const redirects = eng.presence.redirects(presenceRecords);
     const ownIds = eng.presence.localIds(cfg);
     const preferred = new Map();

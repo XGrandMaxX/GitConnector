@@ -26,6 +26,20 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.7
+
+<!-- short
+- The team list no longer shows a second copy of you that was published before the profile was read.
+-->
+<!-- short-ru
+- Список команды больше не показывает вторую копию вас, опубликованную до чтения профиля.
+-->
+<!-- ru
+- ⚡ **Временная запись первого запуска больше не выглядит как участник.** В первые секунды, пока профиль не прочитан, приложение работает под анонимным ключом. Если запись присутствия под этим ключом успевала уйти в общий реестр с первой успешной синхронизацией, все участники видели второго человека с вашим именем, «активного N часов назад» и работающего с веткой по умолчанию. Анонимный ключ никогда не является человеком, поэтому его неподтверждённая запись присутствия больше не даёт строку в списке команды — ни у вас, ни у коллег. Блокировки и очередь под таким ключом по-прежнему видны, ничего не скрывается.
+-->
+
+- ⚡ **A first-start placeholder no longer looks like a teammate.** For the first seconds, before the profile is read, the app runs under an anonymous key. If a heartbeat under that key reached the shared registry with the first successful Sync, everyone saw a second person with your name, "active N hours ago" and resolving against the default branch. An anonymous key is never a person, so its unverified heartbeat no longer produces a team row, for you or for your teammates. Locks and queue entries under such a key are still shown; nothing is hidden.
+
 ## 0.43.6
 
 <!-- short
