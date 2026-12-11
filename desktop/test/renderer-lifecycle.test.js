@@ -75,5 +75,13 @@ check('main tracks every BrowserWindow renderer and reaps it before forced exit'
   shutdownSource.indexOf('forceRendererShutdown(BrowserWindow)') < shutdownSource.indexOf('setTimeout(() =>') &&
   shutdownSource.indexOf('setTimeout(() =>') < shutdownSource.indexOf('app.exit(0)'));
 
+// A git the registry worker started must not outlive the app: one kept a repack running
+// for hours after the window closed. Only git.exe children of this process are reaped.
+const reaper = mainSource.slice(mainSource.indexOf('function reapGitChildren('), mainSource.indexOf('function reapGitChildren(') + 900);
+check('forced exit reaps only this process\'s own git children',
+  /ParentProcessId=\$\{Number\(pid\)\} and Name='git\.exe'/.test(reaper) && /taskkill\.exe \/T \/F/.test(reaper) &&
+  shutdownSource.indexOf('reapGitChildren()') > shutdownSource.indexOf('setTimeout(() =>') &&
+  shutdownSource.indexOf('reapGitChildren()') < shutdownSource.indexOf('app.exit(0)'));
+
 console.log(`\n${fail ? 'FAILURES' : 'ALL PASS'}: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

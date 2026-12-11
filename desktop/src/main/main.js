@@ -1125,6 +1125,21 @@ app.on('before-quit', event => {
 let shuttingDown = false;
 // How long the polite shutdown gets before the process is ended outright.
 const EXIT_GRACE_MS = 1500;
+// Git that the app itself started and that is still running when the app leaves. A
+// registry worker runs git synchronously inside this process; quitting ends the process
+// but not its children, and on Windows a fetch left behind kept going without a parent -
+// one held a repack in another project for two hours after the window was closed. A
+// detached reaper outlives the exit and ends only direct git.exe children of THIS
+// process, with their trees. The update installer is not git.exe, so it is never touched.
+function reapGitChildren(pid = process.pid) {
+  if (process.platform !== 'win32') return;
+  const script = `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Number(pid)} and Name='git.exe'" | ` +
+    `ForEach-Object { taskkill.exe /T /F /PID $_.ProcessId | Out-Null }`;
+  try {
+    require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch { /* never block quitting */ }
+}
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -1172,6 +1187,7 @@ function shutdown() {
   // written synchronously as they change. So the tidy path gets a moment, and then the
   // process ends on its own terms rather than lingering into the next install.
   setTimeout(() => {
+    reapGitChildren();
     try { app.exit(0); } catch { process.exit(0); }
   }, EXIT_GRACE_MS);
 }
