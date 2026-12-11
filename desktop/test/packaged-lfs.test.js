@@ -12,7 +12,7 @@ async function main(){
   const stage=path.join(desktop,'build','stage','src','main');
   const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib/package.json'))]}));
   const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-  const scratch=path.join(root,'.cache');fs.mkdirSync(scratch,{recursive:true});
+  const scratch=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(root,'.cache'));fs.mkdirSync(scratch,{recursive:true});
   const extracted=fs.mkdtempSync(path.join(scratch,'packaged-lfs-'));
   try {
   let modules=0,totalBytes=0;
@@ -64,7 +64,7 @@ async function main(){
   console.log(output.slice(-24000));
   const progressChecks=Number(/LFS PROGRESS: (\d+) checks passed/.exec(output)?.[1]);
   if(tests.status!==0||!/large files and Push diagnostics \(81 checks\)/.test(output)||!/20 checks/.test(output)||!/3\/3 passed/.test(output)||progressChecks<10||!Number.isSafeInteger(progressChecks))throw Error('Packaged LFS verification failed');
-  fs.mkdirSync(path.join(root,'.cache'),{recursive:true});
+  fs.mkdirSync(path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(root,'.cache')),{recursive:true});
   fs.writeFileSync(path.join(root,'.cache','packaged-lfs-proof.json'),JSON.stringify({ok:true,largeFileChecks:81,stateChecks:20,progressChecks,asarBundleMatches:true,asarModulesExecuted:true,verifiedModules:modules,gitLfs:'3.8.0'}));
   console.log('PACKAGED LFS: actual ASAR modules, pinned runtimes, 101 real transfer/state checks and '+progressChecks+' progress-cache checks passed');
   } finally {

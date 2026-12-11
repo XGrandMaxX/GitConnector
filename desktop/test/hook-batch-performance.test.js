@@ -48,7 +48,7 @@ if (process.argv.includes('--child')) {
   });
   require('../../scripts/hook-posttooluse').main();
 } else {
-  const cache = path.join(workspace, '.cache');
+  const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(workspace, '.cache'));
   fs.mkdirSync(cache, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(cache, 'hook-batch-'));
   const savedEnvironment = {};

@@ -6,7 +6,7 @@ if(process.env.GC_TEST_SAFETY_MAIN_DIR){
  require.cache[require.resolve('../src/main/conflict-markers')]={exports:override};
 }
 const gitSvc=require('../src/main/git-service');
-const cache=path.resolve(__dirname,'../../.cache');fs.mkdirSync(cache,{recursive:true});
+const cache=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache'));fs.mkdirSync(cache,{recursive:true});
 const temporary=fs.mkdtempSync(path.join(cache,'conflict-markers-'));
 let checks=0;
 const check=(ok,label)=>{assert(ok,label);checks++;};

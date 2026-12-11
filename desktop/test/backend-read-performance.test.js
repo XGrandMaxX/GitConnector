@@ -304,7 +304,7 @@ async function overviewDependencyOrdering(repo) {
 
 async function main() {
   // Keep potentially bulky fixtures beside the workspace on D:, not in C: caches.
-  const cacheRoot = path.resolve(__dirname, '../../.cache');
+  const cacheRoot = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
   fs.mkdirSync(cacheRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(cacheRoot, 'backend-read-test-'));
   try {

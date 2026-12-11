@@ -6,7 +6,7 @@ const safetyMain=process.env.GC_TEST_SAFETY_MAIN_DIR||path.resolve(__dirname,'..
 const safe=require(path.join(safetyMain,'discard-undo'));
 require.cache[require.resolve('../src/main/discard-undo')]={exports:safe};
 const service=require('../src/main/git-service');
-const cache=path.resolve(__dirname,'../../.cache');fs.mkdirSync(cache,{recursive:true});
+const cache=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache'));fs.mkdirSync(cache,{recursive:true});
 const root=fs.mkdtempSync(path.join(cache,'discard-concurrency-'));
 let checks=0;
 const check=(condition,label)=>{assert(condition,label);checks++;console.log('PASS '+label);};

@@ -75,7 +75,7 @@ assert.match(uninstallTemplate, /Call un\.atomicRMDir[\s\S]*Call un\.restoreFile
 // installer/uninstaller, and write the result exclusively to this workspace cache.
 if (process.argv.includes('--nsis-guards') && process.platform === 'win32') {
   const { spawnSync } = require('child_process');
-  const scratchRoot = path.resolve(__dirname, '../../.cache');
+  const scratchRoot = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
   fs.mkdirSync(scratchRoot, { recursive: true });
   const scratch = fs.mkdtempSync(path.join(scratchRoot, 'nsis-guards-'));
   function findCompiler(dir, depth = 0) {

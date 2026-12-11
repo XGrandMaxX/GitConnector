@@ -76,7 +76,7 @@ f.ctx.store.reconcile=()=>{check(f.ctx._preflightDeadline-5000>=10000,'a healthy
 f.run();check(f.ctx._registryFresh===true,'disk pressure is not mistaken for unavailable team locks');
 // Live loose refs can be reread without launching a process each time. Only
 // cache their Git-resolved paths: replacement with the same mtime must be seen.
-const scratch=path.resolve(__dirname,'../../.cache');fs.mkdirSync(scratch,{recursive:true});
+const scratch=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache'));fs.mkdirSync(scratch,{recursive:true});
 const fixtureRoot=fs.mkdtempSync(path.join(scratch,'preflight-ref-'));
 const git=args=>{const r=cp.spawnSync('git',args,{cwd:fixtureRoot,encoding:'utf8',windowsHide:true});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
 try{

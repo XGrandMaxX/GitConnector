@@ -10,7 +10,7 @@ const { RepoManager } = require('../src/main/repo-manager');
 
 let checks = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
-const root = fs.mkdtempSync(path.join(path.resolve(__dirname, '../../.cache'), 'clone-workflow-'));
+const root = fs.mkdtempSync(path.join(path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache')), 'clone-workflow-'));
 const originalEnv = { ...process.env };
 const git = (cwd, args) => execFileSync('git', args, { cwd, windowsHide:true, stdio:['ignore','pipe','pipe'] }).toString().trim();
 const wait = () => new Promise(resolve => setImmediate(resolve));
@@ -99,6 +99,6 @@ const wait = () => new Promise(resolve => setImmediate(resolve));
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env,originalEnv);
     // Only this fixture owns root; no user-chosen clone destination is ever deleted.
-    if (path.dirname(root) === path.resolve(__dirname,'../../.cache') && path.basename(root).startsWith('clone-workflow-')) fs.rmSync(root,{recursive:true,force:true});
+    if (path.dirname(root) === path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache')) && path.basename(root).startsWith('clone-workflow-')) fs.rmSync(root,{recursive:true,force:true});
   }
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});

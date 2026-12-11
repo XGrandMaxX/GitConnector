@@ -95,7 +95,7 @@ async function denied(operation, code) {
   await assert.rejects(async () => operation(), error => error.message === 'GITLAB_' + code);
 }
 
-const base = path.resolve(__dirname, '../../.cache');
+const base = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
 fs.mkdirSync(base, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(base, 'gitlab-members-test-'));
 (async () => {

@@ -80,7 +80,7 @@ check(f.run().ok && !f.calls.length, 'local-only repository needs no publication
 
 // Real local Git server + independent reader: an ambiguous acknowledgement does
 // not lose claims and the retry must confirm the server state, not replay an edit.
-const cache = path.resolve(__dirname, '../../.cache'); fs.mkdirSync(cache, { recursive: true });
+const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache')); fs.mkdirSync(cache, { recursive: true });
 const temporary = fs.mkdtempSync(path.join(cache, 'publication-recovery-'));
 const git = (cwd, args) => cp.execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true,
   timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();

@@ -135,7 +135,7 @@ async function run(check,win,execute){
       // layout reads are current. Showing without focus supplies the real visual check.
       win.showInactive();
       await new Promise(r=>setTimeout(r,450));
-      const dir=path.resolve(__dirname,'../../.cache');fs.mkdirSync(dir,{recursive:true});
+      const dir=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache'));fs.mkdirSync(dir,{recursive:true});
       fs.writeFileSync(path.join(dir,'appearance-pink-preview.png'),(await win.webContents.capturePage()).toPNG());
       win.hide();
     }

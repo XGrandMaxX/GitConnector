@@ -8,7 +8,7 @@ const { EventEmitter } = require('events');
 const { bundleUpdater, isProductionInput } = require('../build/bundle-updater');
 
 (async () => {
-  const cache = path.resolve(__dirname, '../../.cache');
+  const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
   fs.mkdirSync(cache, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(cache, 'updater-bundle-test-'));
   const production = path.join(temporary, 'production-package');

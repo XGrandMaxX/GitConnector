@@ -39,7 +39,7 @@ async function fixture(routes, task) {
 }
 
 (async () => {
-  const scratch = path.resolve(__dirname, '../../.cache');
+  const scratch = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
   fs.mkdirSync(scratch, { recursive: true });
   const temporary = fs.mkdtempSync(path.join(scratch, 'http-test-'));
   let passed = 0;

@@ -37,7 +37,7 @@ async function main(){try{
  console.log('PACKAGED COORDINATION: script integrity, real peer lock/release, AI choice and ten-minute wait passed');
  console.log('PACKAGED REGISTRY: immutable publication, no lost peer claims, native index and bounded LFS fast path passed');
  const asar=require(require.resolve('@electron/asar',{paths:[path.dirname(require.resolve('app-builder-lib/package.json'))]}));
- const scratch=path.resolve(desktop,'../.cache');fs.mkdirSync(scratch,{recursive:true});
+ const scratch=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(desktop,'../.cache'));fs.mkdirSync(scratch,{recursive:true});
  const extracted=fs.mkdtempSync(path.join(scratch,'membership-asar-'));
  try{
   for(const file of ['gitlab-members.js','gitlab-identity.js','safe-quit.js','discard-undo.js','ipc-security.js','conflict-markers.js','hidden.js','atomic-file-replace.js','git-auth.js','automatic-coordination.js','background-coordination.js','coordination-authentication.js','lock-core.js','lock-worker.js','lock-service.js']){

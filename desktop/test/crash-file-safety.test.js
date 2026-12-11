@@ -159,7 +159,7 @@ if (process.argv[2] === '--discard-failpoint' || process.argv[2] === '--discard-
 }
 
 (async () => {
-const cache = path.resolve(__dirname, '../../.cache');
+const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname, '../../.cache'));
 fs.mkdirSync(cache, { recursive: true });
 const root = fs.mkdtempSync(path.join(cache, 'crash-file-safety-'));
 const previousTemp = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };

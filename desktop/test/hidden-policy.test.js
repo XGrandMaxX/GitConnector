@@ -6,7 +6,7 @@ if(process.env.GC_TEST_SAFETY_MAIN_DIR){
 }
 const gitSvc=require('../src/main/git-service'),hidden=require('../src/main/hidden');
 const {LockService}=require('../src/main/lock-service');
-const cache=path.resolve(__dirname,'../../.cache');fs.mkdirSync(cache,{recursive:true});
+const cache=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache'));fs.mkdirSync(cache,{recursive:true});
 const repo=fs.mkdtempSync(path.join(cache,'hidden-policy-'));
 const originalMap=LockService.lockMap;let checks=0;
 const check=(ok,label)=>{assert(ok,label);checks++;};

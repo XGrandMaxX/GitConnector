@@ -60,6 +60,14 @@ if (platformSkipped.length) console.log('WINDOWS NATIVE SUITES (run in Windows r
 const desktop = path.resolve(__dirname, '..');
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(desktop, '..', '.cache'));
 fs.mkdirSync(cache, { recursive: true });
+// A failed run keeps its directory for diagnosis, and nothing ever removed it: a test cache
+// that grew run after run. Keep the three newest failures; anything older than a day goes.
+try {
+  const old = fs.readdirSync(cache).filter(name => /^suite-[A-Za-z0-9]{6}$/.test(name))
+    .map(name => { try { return { name, at: fs.lstatSync(path.join(cache, name)).mtimeMs }; } catch { return null; } })
+    .filter(item => item && Date.now() - item.at > 24 * 3600 * 1000).sort((a, b) => b.at - a.at).slice(3);
+  for (const item of old) { try { fs.rmSync(path.join(cache, item.name), { recursive: true, force: true, maxRetries: 4, retryDelay: 250 }); } catch { /* next run */ } }
+} catch { /* best effort */ }
 const temporary = fs.mkdtempSync(path.join(cache, 'suite-'));
 const fixtureHome = path.join(temporary, 'home');
 fs.mkdirSync(fixtureHome);
@@ -84,7 +92,9 @@ async function run(name) {
     const own = path.join(temporary, name), home = path.join(own, 'home');
     fs.mkdirSync(home, { recursive: true });
     const child = spawn(process.execPath, [path.join(__dirname, `${name}.test.js`)], {
-      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home },
+      // The suite's own directory is also its cache root, so whatever a suite leaves behind -
+// on failure, or when Windows refuses a delete - is removed with this run, not kept forever.
+      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home, GC_TEST_CACHE_ROOT: own },
       windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     });
     const capture = (chunk) => {

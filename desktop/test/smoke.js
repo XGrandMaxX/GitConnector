@@ -2722,7 +2722,7 @@ app.whenReady().then(async () => {
     statusUxFixture.verify(check, await executeRenderer(statusUxFixture.drive));
     if (process.env.GC_RENDERER_STATUS_UX_CAPTURE === '1') {
       w.setSize(1180,800);w.webContents.setBackgroundThrottling(false);
-      const previewDir=path.join(DESKTOP,'..','.cache');fs.mkdirSync(previewDir,{recursive:true});
+      const previewDir=path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(DESKTOP,'..','.cache'));fs.mkdirSync(previewDir,{recursive:true});
       for (const theme of ['dark','light']) {
         await executeRenderer(`(async()=>{
           appCfg={...appCfg,theme:'${theme}',language:'ru',offlineMode:true};document.documentElement.setAttribute('data-theme','${theme}');
@@ -2748,7 +2748,7 @@ app.whenReady().then(async () => {
     if (process.env.GC_RENDERER_PROGRESS_CAPTURE === '1') {
       w.setSize(1180, 800); w.webContents.setBackgroundThrottling(false);
       await executeRenderer(indexProgressFixture.capture);
-      const previewDir = path.join(DESKTOP, '..', '.cache'); fs.mkdirSync(previewDir, {recursive:true});
+      const previewDir = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(DESKTOP, '..', '.cache')); fs.mkdirSync(previewDir, {recursive:true});
       for (const theme of ['dark', 'light']) {
         await executeRenderer(`(() => {appCfg.theme = '${theme}'; document.documentElement.setAttribute('data-theme','${theme}'); return true;})()`);
         await executeRenderer(`(() => {$('progress').querySelector('.bar').getAnimations().forEach(animation => {animation.pause(); animation.currentTime = 550;}); return true;})()`);
@@ -2788,7 +2788,7 @@ app.whenReady().then(async () => {
           : original(channel,payload);
         await showBuilds(); invoke = original;
       })()`);
-      const previewDir = path.join(DESKTOP, '..', '.cache'); fs.mkdirSync(previewDir, {recursive:true});
+      const previewDir = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(DESKTOP, '..', '.cache')); fs.mkdirSync(previewDir, {recursive:true});
       for (const page of ['profile','project','integrations','updates']) {
         await executeRenderer(`showSettingsPage('${page}')`); await new Promise(resolve => setTimeout(resolve, 150));
         fs.writeFileSync(path.join(previewDir, 'settings-' + page + '-preview.png'), (await w.webContents.capturePage()).toPNG());
@@ -2817,7 +2817,7 @@ app.whenReady().then(async () => {
         });
       })()`);
       await new Promise(resolve => setTimeout(resolve, 100));
-      const previewDir = path.join(DESKTOP, '..', '.cache');
+      const previewDir = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(DESKTOP, '..', '.cache'));
       fs.mkdirSync(previewDir, { recursive: true });
       fs.writeFileSync(path.join(previewDir, 'toast-layout-preview.png'), (await w.webContents.capturePage()).toPNG());
     }

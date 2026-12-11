@@ -160,7 +160,7 @@ try {
   check(eng.delivery.pendingByPath(b,other,fake,[...many.values()].map(raw=>JSON.parse(raw).path)).size===2000,'a thousand unreceived assets and their meta pairs are checked in one batch');
   const pending1000Ms = Math.round(performance.now()-pendingStart);
   const proof={checks:checks,acquisitionFetches,acquisitionMs,received1000Ms,pending1000Ms,immediatePublication:immediate,boundedPendingWarning:pendingWarning};
-  fs.mkdirSync(path.resolve(__dirname,'../../.cache'),{recursive:true});
+  fs.mkdirSync(path.resolve(process.env.GC_TEST_CACHE_ROOT || path.resolve(__dirname,'../../.cache')),{recursive:true});
   fs.writeFileSync(path.resolve(__dirname,'../../.cache/coordination-delivery-proof.json'),JSON.stringify(proof));
   console.log('Delivery timings: '+JSON.stringify(proof));
   console.log('ALL PASS: coordination delivery '+checks+' checks; commit/push/offline peer/fetch/pull and ignored-path safety');
