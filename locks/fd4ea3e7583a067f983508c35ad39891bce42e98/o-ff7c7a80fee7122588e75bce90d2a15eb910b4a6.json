@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/discard-undo.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 9,
+      "e": 9
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": "5d6d6b671e611bfceffc18c955a615266e28f45c",
+  "baseBlob": "5d6d6b671e611bfceffc18c955a615266e28f45c",
+  "workingHash": "f2e99886d290c1eb2ed495c80c5f83a9e7e72cca",
+  "divergedBlob": "f2e99886d290c1eb2ed495c80c5f83a9e7e72cca",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T18:44:23.840Z",
+  "updatedAt": "2026-10-25T18:44:23.840Z",
+  "ttlHours": 72
+}

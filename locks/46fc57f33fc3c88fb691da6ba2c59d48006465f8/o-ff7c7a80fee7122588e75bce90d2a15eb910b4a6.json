@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/renderer-clone-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "70dd76f3bb6d7d27b5085bdb5df94f469e463797",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "6f7fa557d3e808e5876d060d478c8aeaf6875430",
+  "divergedBlob": "6f7fa557d3e808e5876d060d478c8aeaf6875430",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-28T19:07:53.968Z",
+  "updatedAt": "2026-10-28T19:09:51.335Z",
+  "ttlHours": 72
+}

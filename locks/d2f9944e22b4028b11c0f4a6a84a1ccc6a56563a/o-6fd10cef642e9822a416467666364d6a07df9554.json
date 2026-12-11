@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/git-stage-plan.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/stage-coordination-warning",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "428c9e6f8c0b8cd22f0335829a9a44b693524dd6",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "b2620b62d954842c1f704f93c03c89a283aaf15a",
+  "divergedBlob": "b2620b62d954842c1f704f93c03c89a283aaf15a",
+  "everDiverged": true,
+  "workBranch": "codex/stage-coordination-warning",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:13:40.851Z",
+  "updatedAt": "2026-10-30T07:36:25.102Z",
+  "ttlHours": 72
+}

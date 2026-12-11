@@ -1,0 +1,99 @@
+{
+  "path": "desktop/src/renderer/profile-editor.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 7,
+      "e": 7
+    },
+    {
+      "s": 29,
+      "e": 29
+    },
+    {
+      "s": 100,
+      "e": 101
+    },
+    {
+      "s": 103,
+      "e": 103
+    },
+    {
+      "s": 107,
+      "e": 107
+    },
+    {
+      "s": 109,
+      "e": 110
+    },
+    {
+      "s": 115,
+      "e": 115
+    },
+    {
+      "s": 118,
+      "e": 118
+    },
+    {
+      "s": 122,
+      "e": 122
+    },
+    {
+      "s": 140,
+      "e": 142
+    },
+    {
+      "s": 170,
+      "e": 170
+    },
+    {
+      "s": 179,
+      "e": 179
+    },
+    {
+      "s": 185,
+      "e": 185
+    },
+    {
+      "s": 187,
+      "e": 187
+    },
+    {
+      "s": 196,
+      "e": 196
+    },
+    {
+      "s": 201,
+      "e": 201
+    },
+    {
+      "s": 204,
+      "e": 204
+    },
+    {
+      "s": 208,
+      "e": 208
+    },
+    {
+      "s": 214,
+      "e": 214
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5cf774496547c75c23bc81b2684b043c65144585",
+  "baselineBlob": "78c999729fd5b5071faa1c5a08fc1720b51cfbb0",
+  "baseBlob": "78c999729fd5b5071faa1c5a08fc1720b51cfbb0",
+  "workingHash": "03ccc0b88a1e37489711aaf43c21d260a68665cf",
+  "divergedBlob": "03ccc0b88a1e37489711aaf43c21d260a68665cf",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T17:14:31.283Z",
+  "updatedAt": "2026-10-24T20:20:02.640Z",
+  "ttlHours": 72
+}

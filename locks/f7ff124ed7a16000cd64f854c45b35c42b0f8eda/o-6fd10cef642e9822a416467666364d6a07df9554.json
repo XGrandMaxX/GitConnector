@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/live-preview.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "DETACHED",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "78c653216e16763870d34222f88ce00f4965da6c",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "7775073965b031b84fc4a4d31b396991dd8a86fb",
+  "divergedBlob": "7775073965b031b84fc4a4d31b396991dd8a86fb",
+  "everDiverged": true,
+  "workBranch": "DETACHED",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:33:00.142Z",
+  "updatedAt": "2026-10-29T08:42:16.232Z",
+  "ttlHours": 72
+}

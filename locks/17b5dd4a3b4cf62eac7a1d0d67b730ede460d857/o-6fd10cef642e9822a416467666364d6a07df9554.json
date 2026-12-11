@@ -1,0 +1,29 @@
+{
+  "path": "desktop/test/coordination-snapshot-cache.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/sync-stability-0-42-1",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "433c9dad50762f30876cef044a178601e9ded986",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "a75f317fde615a27351baf17f4789ba680b5de6e",
+  "divergedBlob": "a75f317fde615a27351baf17f4789ba680b5de6e",
+  "everDiverged": true,
+  "workBranch": "codex/sync-stability-0-42-1",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T11:26:54.710Z",
+  "updatedAt": "2026-10-30T13:36:41.492Z",
+  "ttlHours": 72,
+  "checkedHead": "433c9dad50762f30876cef044a178601e9ded986",
+  "phase": "working"
+}

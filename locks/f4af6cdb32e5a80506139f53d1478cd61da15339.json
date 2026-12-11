@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/run-suite.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "307e8fc9be9860eb234211fb9a24d1c307ead06a",
+  "baseBlob": "307e8fc9be9860eb234211fb9a24d1c307ead06a",
+  "workingHash": "307e8fc9be9860eb234211fb9a24d1c307ead06a",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Add clone-by-link repository workflow",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-10-24T14:57:16.819Z",
+  "updatedAt": "2026-10-29T07:42:13.102Z",
+  "ttlHours": 72
+}

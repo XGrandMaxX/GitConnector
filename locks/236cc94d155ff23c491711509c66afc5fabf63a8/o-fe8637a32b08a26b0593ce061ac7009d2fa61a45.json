@@ -1,0 +1,34 @@
+{
+  "path": "scripts/locks.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 21,
+      "e": 21
+    },
+    {
+      "s": 395,
+      "e": 395
+    },
+    {
+      "s": 427,
+      "e": 427
+    },
+    {
+      "s": 435,
+      "e": 437
+    },
+    {
+      "s": 474,
+      "e": 474
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T19:41:17.882Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

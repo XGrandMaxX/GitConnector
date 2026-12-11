@@ -1,0 +1,26 @@
+{
+  "path": "desktop/test/coordination-publish-state.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 6,
+      "e": 6
+    },
+    {
+      "s": 25,
+      "e": 25
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "30b27244135b831a90b26539920bbc02b785f959",
+  "baselineBlob": "6601ccb0d6a6076e48d45ddfe12b174f22f73a64",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T16:43:31.191Z",
+  "updatedAt": "2026-10-24T15:11:50.853Z",
+  "ttlHours": 72
+}

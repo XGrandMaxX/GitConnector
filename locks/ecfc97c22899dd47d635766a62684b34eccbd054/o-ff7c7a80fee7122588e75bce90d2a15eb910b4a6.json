@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/ref-lock-recovery.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 84,
+      "e": 84
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "e9fd39d9a12013c481f729593d0d8193b9eefdfe",
+  "baselineBlob": "a277d172de02e71ee83aab39086ff3233584a68a",
+  "baseBlob": "a277d172de02e71ee83aab39086ff3233584a68a",
+  "workingHash": "2817cb429925874ebab412c20984896aae4aa818",
+  "divergedBlob": "2817cb429925874ebab412c20984896aae4aa818",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-12-03T00:20:48.437Z",
+  "updatedAt": "2026-12-03T00:21:08.116Z",
+  "ttlHours": 72
+}

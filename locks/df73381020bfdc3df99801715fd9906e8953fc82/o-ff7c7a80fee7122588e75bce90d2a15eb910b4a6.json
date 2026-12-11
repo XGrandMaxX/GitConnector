@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/renderer/profile-style.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4ba774eaf332b64af799ee909aed1e82af2556d9",
+  "baselineBlob": null,
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T17:10:03.670Z",
+  "updatedAt": "2026-10-24T17:10:03.670Z",
+  "ttlHours": 72
+}

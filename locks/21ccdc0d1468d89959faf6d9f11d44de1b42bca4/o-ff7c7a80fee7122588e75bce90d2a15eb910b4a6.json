@@ -1,0 +1,51 @@
+{
+  "path": "desktop/test/smoke.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 39,
+      "e": 39
+    },
+    {
+      "s": 75,
+      "e": 75
+    },
+    {
+      "s": 238,
+      "e": 238
+    },
+    {
+      "s": 267,
+      "e": 267
+    },
+    {
+      "s": 330,
+      "e": 330
+    },
+    {
+      "s": 2654,
+      "e": 2654
+    },
+    {
+      "s": 3607,
+      "e": 3607
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "70dd76f3bb6d7d27b5085bdb5df94f469e463797",
+  "baselineBlob": "517066a0af291253623881bda7a721ffdbf728bb",
+  "baseBlob": "517066a0af291253623881bda7a721ffdbf728bb",
+  "workingHash": "58ccf4e4006215e8094d021e46a0fac69f1a4a62",
+  "divergedBlob": "58ccf4e4006215e8094d021e46a0fac69f1a4a62",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T15:00:37.743Z",
+  "updatedAt": "2026-10-29T07:48:01.185Z",
+  "ttlHours": 72
+}

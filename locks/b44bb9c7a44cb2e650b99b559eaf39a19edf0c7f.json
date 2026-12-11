@@ -1,0 +1,21 @@
+{
+  "path": ".cache/remove-obsolete-profile.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "6789edea8eed0947cf3002bbfe8fa237f35bdccc",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "6789edea8eed0947cf3002bbfe8fa237f35bdccc",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T22:51:26.482Z",
+  "updatedAt": "2026-10-23T22:51:26.482Z",
+  "ttlHours": 72
+}

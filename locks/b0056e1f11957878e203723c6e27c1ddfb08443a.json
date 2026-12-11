@@ -1,0 +1,21 @@
+{
+  "path": "docs/images/coordination-flow.svg",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "74a30eda17f1361454b733b8043f81cf8f4aa3fc",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "74a30eda17f1361454b733b8043f81cf8f4aa3fc",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-10-23T22:37:36.378Z",
+  "updatedAt": "2026-10-29T07:28:01.689Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/packaged-lfs.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 21,
+      "e": 21
+    },
+    {
+      "s": 25,
+      "e": 25
+    },
+    {
+      "s": 27,
+      "e": 28
+    }
+  ],
+  "branch": "codex/performance-0-42",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79e8bf297eb0bec9b7104f6456f7bc966ea1d6cb",
+  "baselineBlob": "2bd2e51129c161874f31592723504918c2f78e15",
+  "baseBlob": "2bd2e51129c161874f31592723504918c2f78e15",
+  "workingHash": "596a18f3b11d5051e756684041fff3481c885e19",
+  "divergedBlob": "596a18f3b11d5051e756684041fff3481c885e19",
+  "everDiverged": true,
+  "workBranch": "codex/performance-0-42",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T06:15:27.842Z",
+  "updatedAt": "2026-10-30T07:36:23.405Z",
+  "ttlHours": 72
+}

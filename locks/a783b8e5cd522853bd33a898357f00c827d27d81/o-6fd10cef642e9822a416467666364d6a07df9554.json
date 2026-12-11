@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/hook-marker-enforcement.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "2f1a3dd1db741b57f6b65c90451ee4f9bd423c47",
+  "divergedBlob": "2f1a3dd1db741b57f6b65c90451ee4f9bd423c47",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T06:20:53.748Z",
+  "updatedAt": "2026-11-02T09:09:07.320Z",
+  "ttlHours": 72
+}

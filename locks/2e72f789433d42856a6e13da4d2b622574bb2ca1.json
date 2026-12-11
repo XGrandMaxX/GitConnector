@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/renderer/index.html",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": null,
+  "branch": "codex/stage-coordination-warning",
+  "integrationBranch": "master",
+  "headBlob": "8219d5cd1bfa74c0ffd0318aac56efb701757432",
+  "baseBlob": "8219d5cd1bfa74c0ffd0318aac56efb701757432",
+  "workingHash": "90b6d8716faa2733c241a8a0bfd1e4f0db1a84c4",
+  "everDiverged": true,
+  "workBranch": "codex/stage-coordination-warning",
+  "divergedBlob": "90b6d8716faa2733c241a8a0bfd1e4f0db1a84c4",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-10-30T04:17:22.324Z",
+  "updatedAt": "2026-10-30T07:36:16.519Z",
+  "ttlHours": 72
+}

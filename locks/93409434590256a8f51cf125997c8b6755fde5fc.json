@@ -1,0 +1,21 @@
+{
+  "path": "scripts/coordination-safety.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "3381564b0da31998efa81165490575db1683ab66",
+  "baseBlob": "3381564b0da31998efa81165490575db1683ab66",
+  "workingHash": "3381564b0da31998efa81165490575db1683ab66",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T15:43:33.714Z",
+  "updatedAt": "2026-10-24T15:43:33.714Z",
+  "ttlHours": 72
+}

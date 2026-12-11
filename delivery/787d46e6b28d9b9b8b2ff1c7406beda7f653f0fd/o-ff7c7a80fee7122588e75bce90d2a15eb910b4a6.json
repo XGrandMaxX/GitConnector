@@ -1,0 +1,11 @@
+{
+  "path": "scripts/hooks/pre-commit",
+  "owner": "GrandMax#21ca0a9f",
+  "status": "published",
+  "publishedCommit": "78c653216e16763870d34222f88ce00f4965da6c",
+  "publishedBlob": "a00c8b80ecac36d72e48a2af511fe7c40900261a",
+  "integrationBranch": "master",
+  "mode": "file",
+  "createdAt": "2026-07-19T18:15:54.930Z",
+  "updatedAt": "2026-10-29T07:28:01.689Z"
+}

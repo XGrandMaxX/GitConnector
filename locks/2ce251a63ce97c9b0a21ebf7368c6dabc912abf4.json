@@ -1,0 +1,21 @@
+{
+  "path": "docs/ACCOUNT-SIGN-IN.md",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": null,
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "headBlob": "c30a14e0149b35b83a50892d365703bd90627563",
+  "baseBlob": "c30a14e0149b35b83a50892d365703bd90627563",
+  "workingHash": "769540aee1edf4fcb3502cc8e6582574765e16ff",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "divergedBlob": "769540aee1edf4fcb3502cc8e6582574765e16ff",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-11-02T07:28:22.869Z",
+  "updatedAt": "2026-11-02T09:09:03.115Z",
+  "ttlHours": 72
+}

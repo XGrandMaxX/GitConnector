@@ -1,0 +1,21 @@
+{
+  "path": "scripts/hook-codex.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "41edbc36902ed4402e6613f3ddd8964e86335ef6",
+  "baseBlob": "41edbc36902ed4402e6613f3ddd8964e86335ef6",
+  "workingHash": "41edbc36902ed4402e6613f3ddd8964e86335ef6",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Hook preflight recovery",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-25T02:02:59.249Z",
+  "updatedAt": "2026-10-25T02:02:59.249Z",
+  "ttlHours": 72
+}

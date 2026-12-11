@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/security-boundaries.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 166,
+      "e": 166
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "15594e5f07b1e3be383eb1f178c46d4e61fa7f8f",
+  "baselineBlob": "1489c2eac0dd63311e63115c98f0d823da6eeb06",
+  "baseBlob": "1489c2eac0dd63311e63115c98f0d823da6eeb06",
+  "workingHash": "da7c2569fe85a90a26ced5f3dcdfc53faa52e8c2",
+  "divergedBlob": "da7c2569fe85a90a26ced5f3dcdfc53faa52e8c2",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T00:26:29.756Z",
+  "updatedAt": "2026-10-25T02:22:50.956Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,30 @@
+{
+  "path": "desktop/test/gitlab-members.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 66,
+      "e": 66
+    },
+    {
+      "s": 97,
+      "e": 97
+    },
+    {
+      "s": 455,
+      "e": 455
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4ba774eaf332b64af799ee909aed1e82af2556d9",
+  "baselineBlob": "485fcb7a4302ce02cf0df9146a2f9ecaf300e2b3",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T22:46:22.138Z",
+  "updatedAt": "2026-10-24T17:19:46.682Z",
+  "ttlHours": 72
+}

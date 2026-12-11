@@ -1,0 +1,21 @@
+{
+  "path": ".cache/resume-ship-0.39.4.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "223689fd24f5e4ab497d14e64de355ed3f76e93f",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "1b10a79ec79afeb70b24a585e69bf630a4ba5012",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T17:12:11.966Z",
+  "updatedAt": "2026-10-23T17:12:55.792Z",
+  "ttlHours": 72
+}

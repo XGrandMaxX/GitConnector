@@ -1,0 +1,75 @@
+{
+  "path": "desktop/src/main/git-service.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 24,
+      "e": 24
+    },
+    {
+      "s": 28,
+      "e": 28
+    },
+    {
+      "s": 29,
+      "e": 29
+    },
+    {
+      "s": 76,
+      "e": 76
+    },
+    {
+      "s": 258,
+      "e": 258
+    },
+    {
+      "s": 282,
+      "e": 282
+    },
+    {
+      "s": 286,
+      "e": 286
+    },
+    {
+      "s": 342,
+      "e": 342
+    },
+    {
+      "s": 353,
+      "e": 355
+    },
+    {
+      "s": 2602,
+      "e": 2602
+    },
+    {
+      "s": 2612,
+      "e": 2612
+    },
+    {
+      "s": 2615,
+      "e": 2615
+    },
+    {
+      "s": 2782,
+      "e": 2782
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "91051c10c05cdc746e0c0b273114a688026aec30",
+  "baselineBlob": "3990470f86709e9dbd84ab875a958ff70eb67fe7",
+  "baseBlob": "3990470f86709e9dbd84ab875a958ff70eb67fe7",
+  "workingHash": "a3c1ba73d5ffd6e2c2b237293bb95ffefc174dbb",
+  "divergedBlob": "a3c1ba73d5ffd6e2c2b237293bb95ffefc174dbb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-19T12:18:56.893Z",
+  "updatedAt": "2026-11-28T11:10:39.610Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,21 @@
+{
+  "path": ".cache/archive-caption-build.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "6092feeeaa63e84bb03d33ffd106420ec541d7bb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "6092feeeaa63e84bb03d33ffd106420ec541d7bb",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T00:44:12.120Z",
+  "updatedAt": "2026-10-24T00:44:12.120Z",
+  "ttlHours": 72
+}

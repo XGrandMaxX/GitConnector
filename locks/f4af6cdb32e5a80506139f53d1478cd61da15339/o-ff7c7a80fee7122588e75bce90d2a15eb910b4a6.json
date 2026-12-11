@@ -1,0 +1,43 @@
+{
+  "path": "desktop/test/run-suite.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 33,
+      "e": 33
+    },
+    {
+      "s": 34,
+      "e": 34
+    },
+    {
+      "s": 57,
+      "e": 57
+    },
+    {
+      "s": 59,
+      "e": 59
+    },
+    {
+      "s": 89,
+      "e": 96
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "cf9afaa5a4957b9d4b55112618c4cd4cc4d2329e",
+  "baselineBlob": "02a190966128358e7241b946a88969510c5abe3a",
+  "baseBlob": "02a190966128358e7241b946a88969510c5abe3a",
+  "workingHash": "7629fb8bff91103d1047b020c0bf64ce4b9e660d",
+  "divergedBlob": "7629fb8bff91103d1047b020c0bf64ce4b9e660d",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T16:43:30.788Z",
+  "updatedAt": "2026-12-10T15:07:07.467Z",
+  "ttlHours": 72
+}

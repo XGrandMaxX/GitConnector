@@ -1,0 +1,21 @@
+{
+  "path": ".cache/verify-release-0.41.0.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "e84ee512277f9629f9efaa7024017f86cb0bf1f2",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "97d63a8294c5a01744ec2723953de42d35384931",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T17:51:02.105Z",
+  "updatedAt": "2026-10-24T18:09:01.177Z",
+  "ttlHours": 72
+}

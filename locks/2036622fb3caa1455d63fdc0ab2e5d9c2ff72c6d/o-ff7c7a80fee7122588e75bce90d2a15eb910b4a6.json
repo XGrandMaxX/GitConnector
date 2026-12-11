@@ -1,0 +1,38 @@
+{
+  "path": "scripts/config.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 312,
+      "e": 312
+    },
+    {
+      "s": 314,
+      "e": 315
+    },
+    {
+      "s": 327,
+      "e": 327
+    },
+    {
+      "s": 353,
+      "e": 353
+    },
+    {
+      "s": 419,
+      "e": 419
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "9e5e47424e694b490ee2cdfc2884ac37cc55426b",
+  "baselineBlob": "4f0db9ebf8956e5b1596ec504468a3c7bd35cd81",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-21T06:57:13.370Z",
+  "updatedAt": "2026-10-24T03:27:01.101Z",
+  "ttlHours": 72
+}

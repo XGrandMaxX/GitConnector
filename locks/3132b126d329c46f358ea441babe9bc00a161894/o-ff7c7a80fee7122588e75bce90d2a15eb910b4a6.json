@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/oauth-loopback.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f2fbcca7e7347fa1f89f6c078792941446bfb32d",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "2177e2e72a18118c6ded544801d1f34b42bef86f",
+  "divergedBlob": "2177e2e72a18118c6ded544801d1f34b42bef86f",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T19:19:24.292Z",
+  "updatedAt": "2026-10-24T19:19:24.292Z",
+  "ttlHours": 72
+}

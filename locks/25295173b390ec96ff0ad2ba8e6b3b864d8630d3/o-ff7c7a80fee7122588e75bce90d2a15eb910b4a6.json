@@ -1,0 +1,63 @@
+{
+  "path": "desktop/src/renderer/account-dialog.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 14,
+      "e": 14
+    },
+    {
+      "s": 22,
+      "e": 23
+    },
+    {
+      "s": 25,
+      "e": 26
+    },
+    {
+      "s": 28,
+      "e": 28
+    },
+    {
+      "s": 47,
+      "e": 51
+    },
+    {
+      "s": 54,
+      "e": 54
+    },
+    {
+      "s": 55,
+      "e": 55
+    },
+    {
+      "s": 57,
+      "e": 61
+    },
+    {
+      "s": 65,
+      "e": 66
+    },
+    {
+      "s": 88,
+      "e": 88
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f2fbcca7e7347fa1f89f6c078792941446bfb32d",
+  "baselineBlob": "0c454dd3510c11b7525a0d7c5737621628f658ba",
+  "baseBlob": "0c454dd3510c11b7525a0d7c5737621628f658ba",
+  "workingHash": "2f81812cc9da4ce9dee6e84be7439edfea4910f4",
+  "divergedBlob": "2f81812cc9da4ce9dee6e84be7439edfea4910f4",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T18:31:26.728Z",
+  "updatedAt": "2026-10-24T19:19:25.507Z",
+  "ttlHours": 72
+}

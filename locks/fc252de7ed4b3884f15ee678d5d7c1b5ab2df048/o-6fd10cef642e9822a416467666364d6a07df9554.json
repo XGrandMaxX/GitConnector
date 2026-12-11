@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/registry-append-protocol.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "3b805f25f4cd7751e96c0a36f61ff0d8650b5af9",
+  "divergedBlob": "3b805f25f4cd7751e96c0a36f61ff0d8650b5af9",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T16:51:46.561Z",
+  "updatedAt": "2026-10-30T18:25:07.735Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,55 @@
+{
+  "path": "desktop/src/main/gitlab-members.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 105,
+      "e": 105
+    },
+    {
+      "s": 124,
+      "e": 124
+    },
+    {
+      "s": 139,
+      "e": 139
+    },
+    {
+      "s": 145,
+      "e": 145
+    },
+    {
+      "s": 203,
+      "e": 203
+    },
+    {
+      "s": 206,
+      "e": 206
+    },
+    {
+      "s": 209,
+      "e": 209
+    },
+    {
+      "s": 212,
+      "e": 212
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "32b3c300e01637b1711ba1c8076e0809282da11d",
+  "baselineBlob": "4e50ddf6bc952b61920e4d4dc32bdfb6af28d264",
+  "baseBlob": "4e50ddf6bc952b61920e4d4dc32bdfb6af28d264",
+  "workingHash": "ed5f0d2c1af1d4d6c036c2e563d7c44d91649363",
+  "divergedBlob": "ed5f0d2c1af1d4d6c036c2e563d7c44d91649363",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T22:33:50.718Z",
+  "updatedAt": "2026-10-24T18:41:15.269Z",
+  "ttlHours": 72
+}

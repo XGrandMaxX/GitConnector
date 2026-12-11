@@ -1,0 +1,79 @@
+{
+  "path": "desktop/src/main/agent-setup.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 27,
+      "e": 27
+    },
+    {
+      "s": 73,
+      "e": 74
+    },
+    {
+      "s": 77,
+      "e": 77
+    },
+    {
+      "s": 81,
+      "e": 81
+    },
+    {
+      "s": 84,
+      "e": 84
+    },
+    {
+      "s": 143,
+      "e": 143
+    },
+    {
+      "s": 253,
+      "e": 253
+    },
+    {
+      "s": 256,
+      "e": 256
+    },
+    {
+      "s": 258,
+      "e": 259
+    },
+    {
+      "s": 261,
+      "e": 261
+    },
+    {
+      "s": 278,
+      "e": 287
+    },
+    {
+      "s": 301,
+      "e": 301
+    },
+    {
+      "s": 311,
+      "e": 322
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "fbcdb65034406bd8ef15d4a88eaa9d8a0bcadb81",
+  "baseBlob": "fbcdb65034406bd8ef15d4a88eaa9d8a0bcadb81",
+  "workingHash": "b9640794404f1d91d07f5cdd78760481564efbc1",
+  "divergedBlob": "b9640794404f1d91d07f5cdd78760481564efbc1",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T05:50:07.852Z",
+  "updatedAt": "2026-11-02T09:09:03.730Z",
+  "ttlHours": 72
+}

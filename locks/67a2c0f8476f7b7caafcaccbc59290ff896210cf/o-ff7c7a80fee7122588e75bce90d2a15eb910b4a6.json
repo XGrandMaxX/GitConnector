@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/preload/preload.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 45,
+      "e": 45
+    },
+    {
+      "s": 50,
+      "e": 50
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "70dd76f3bb6d7d27b5085bdb5df94f469e463797",
+  "baselineBlob": "9ce8ebdf3875aa10a74f38d54caaa89f3155aaeb",
+  "baseBlob": "9ce8ebdf3875aa10a74f38d54caaa89f3155aaeb",
+  "workingHash": "c68bebbd62a53863458c7bf3ea7c8daa060a59a1",
+  "divergedBlob": "c68bebbd62a53863458c7bf3ea7c8daa060a59a1",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-23T20:32:51.408Z",
+  "updatedAt": "2026-10-29T07:42:13.101Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/renderer/styles.css",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 2303,
+      "e": 2303
+    }
+  ],
+  "branch": "DETACHED",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "78c653216e16763870d34222f88ce00f4965da6c",
+  "baselineBlob": "232ff752961c775811b8ec1a71264cd86f008680",
+  "baseBlob": "232ff752961c775811b8ec1a71264cd86f008680",
+  "workingHash": "513e2db651f7526c59923caabee312539fdea018",
+  "divergedBlob": "513e2db651f7526c59923caabee312539fdea018",
+  "everDiverged": true,
+  "workBranch": "DETACHED",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:44:31.146Z",
+  "updatedAt": "2026-10-29T08:42:13.252Z",
+  "ttlHours": 72
+}

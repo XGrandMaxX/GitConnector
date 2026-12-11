@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/renderer-toast-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 99,
+      "e": 99
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "9e5e47424e694b490ee2cdfc2884ac37cc55426b",
+  "baselineBlob": "ba8f27c932e49bb9759277e344d3be4dd76cefac",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T02:42:18.704Z",
+  "updatedAt": "2026-10-24T02:42:18.704Z",
+  "ttlHours": 72
+}

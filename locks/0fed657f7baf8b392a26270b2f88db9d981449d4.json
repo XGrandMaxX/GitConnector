@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/renderer/team-members.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "cbafc9e5495124447209a7d67c5210aa3d4b6a1e",
+  "baseBlob": "cbafc9e5495124447209a7d67c5210aa3d4b6a1e",
+  "workingHash": "cbafc9e5495124447209a7d67c5210aa3d4b6a1e",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T17:09:08.141Z",
+  "updatedAt": "2026-10-24T18:28:59.149Z",
+  "ttlHours": 72
+}

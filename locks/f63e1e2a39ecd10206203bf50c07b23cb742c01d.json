@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/main-smoke.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "a0fdf285eae59ba3915db01ca8b08161ed1079aa",
+  "baseBlob": "a0fdf285eae59ba3915db01ca8b08161ed1079aa",
+  "workingHash": "a0fdf285eae59ba3915db01ca8b08161ed1079aa",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Use the verified bundled Git path independently of PATH",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-10-28T19:14:35.959Z",
+  "updatedAt": "2026-10-30T04:28:38.089Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/preload/preload.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 18,
+      "e": 18
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": "b86309dddaece608d073d06b7efbf2530d36b661",
+  "baseBlob": "b86309dddaece608d073d06b7efbf2530d36b661",
+  "workingHash": "3621cdda72b1e2aff03fb520dbb24b219cd4d8da",
+  "divergedBlob": "3621cdda72b1e2aff03fb520dbb24b219cd4d8da",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:43:08.754Z",
+  "updatedAt": "2026-11-02T01:34:19.156Z",
+  "ttlHours": 72
+}

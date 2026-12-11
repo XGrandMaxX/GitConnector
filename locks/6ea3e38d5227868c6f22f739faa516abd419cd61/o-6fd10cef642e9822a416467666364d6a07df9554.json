@@ -1,0 +1,27 @@
+{
+  "path": "desktop/build/upload-gitlab.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 34,
+      "e": 34
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "5e4dc5c3541fb4d71ae9e35b8cf2957703de6024",
+  "baseBlob": "5e4dc5c3541fb4d71ae9e35b8cf2957703de6024",
+  "workingHash": "dbead85e0108f196754da07283c9e67a7c8f422c",
+  "divergedBlob": "dbead85e0108f196754da07283c9e67a7c8f422c",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:32:49.035Z",
+  "updatedAt": "2026-11-02T09:09:05.008Z",
+  "ttlHours": 72
+}

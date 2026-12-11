@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/engine.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "77addd6892ccc35fa2bbef3e9bea7f9379d46643",
+  "baseBlob": "77addd6892ccc35fa2bbef3e9bea7f9379d46643",
+  "workingHash": "77addd6892ccc35fa2bbef3e9bea7f9379d46643",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "abb9072b705be20a9e6465ef799b5d54e3a3349b",
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-07-18T06:33:12.971Z",
+  "updatedAt": "2026-10-24T14:57:13.875Z",
+  "ttlHours": 72
+}

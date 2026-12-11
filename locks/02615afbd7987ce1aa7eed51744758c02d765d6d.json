@@ -1,0 +1,21 @@
+{
+  "path": "RELEASE_NOTES.md",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "b644bbe015aedc2d6914e7e1eede4f863cc25982",
+  "baseBlob": "b644bbe015aedc2d6914e7e1eede4f863cc25982",
+  "workingHash": "3c9896ef1ffc710e1fe2479992d163bb97e9445e",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "3c9896ef1ffc710e1fe2479992d163bb97e9445e",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-11-28T11:29:58.888Z",
+  "updatedAt": "2026-12-02T19:13:55.523Z",
+  "ttlHours": 72
+}

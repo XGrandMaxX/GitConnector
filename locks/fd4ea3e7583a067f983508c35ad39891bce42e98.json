@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/discard-undo.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "5d6d6b671e611bfceffc18c955a615266e28f45c",
+  "baseBlob": "5d6d6b671e611bfceffc18c955a615266e28f45c",
+  "workingHash": "5d6d6b671e611bfceffc18c955a615266e28f45c",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Exact-snapshot Discard and content-safe Undo",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-25T18:36:51.357Z",
+  "updatedAt": "2026-10-25T18:36:51.357Z",
+  "ttlHours": 72
+}

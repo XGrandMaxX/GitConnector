@@ -1,0 +1,31 @@
+{
+  "path": "desktop/test/large-files.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 124,
+      "e": 124
+    },
+    {
+      "s": 126,
+      "e": 126
+    }
+  ],
+  "branch": "codex/performance-0-42",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "7a666a3d4700b262a83139fbaa0da48039c5c9a1",
+  "baselineBlob": "99b6a691c95ec5bffa90ef4194025147d7891f1f",
+  "baseBlob": "99b6a691c95ec5bffa90ef4194025147d7891f1f",
+  "workingHash": "9d44afbfd6d9dcdfc7e43a8634ccd2129c0f72ed",
+  "divergedBlob": "9d44afbfd6d9dcdfc7e43a8634ccd2129c0f72ed",
+  "everDiverged": true,
+  "workBranch": "codex/performance-0-42",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:55:45.846Z",
+  "updatedAt": "2026-10-30T07:36:20.364Z",
+  "ttlHours": 72
+}

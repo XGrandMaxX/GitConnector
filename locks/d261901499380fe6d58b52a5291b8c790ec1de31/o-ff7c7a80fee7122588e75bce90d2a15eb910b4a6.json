@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/coordination-read-error.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "9e5e47424e694b490ee2cdfc2884ac37cc55426b",
+  "baselineBlob": null,
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T02:38:29.600Z",
+  "updatedAt": "2026-10-24T02:38:29.600Z",
+  "ttlHours": 72
+}

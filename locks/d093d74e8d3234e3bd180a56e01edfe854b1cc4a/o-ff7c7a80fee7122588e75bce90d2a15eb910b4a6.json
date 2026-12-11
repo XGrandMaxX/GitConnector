@@ -1,0 +1,46 @@
+{
+  "path": "desktop/test/coordination-delivery.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 38,
+      "e": 38
+    },
+    {
+      "s": 39,
+      "e": 39
+    },
+    {
+      "s": 54,
+      "e": 54
+    },
+    {
+      "s": 107,
+      "e": 107
+    },
+    {
+      "s": 109,
+      "e": 109
+    },
+    {
+      "s": 115,
+      "e": 115
+    },
+    {
+      "s": 116,
+      "e": 116
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "c42bf5c2e046223cceaa18f7d5459e20b3d984c7",
+  "baselineBlob": "a46627d47d9b38c910a2dd47be3b89dd0d935c71",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T15:57:03.334Z",
+  "updatedAt": "2026-10-24T16:40:28.602Z",
+  "ttlHours": 72
+}

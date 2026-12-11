@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/claude-usage.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 109,
+      "e": 109
+    },
+    {
+      "s": 307,
+      "e": 307
+    },
+    {
+      "s": 383,
+      "e": 383
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-29T15:56:51.488Z",
+  "updatedAt": "2026-08-10T14:00:25.649Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,23 @@
+{
+  "path": "desktop/src/main/connectors.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 56,
+      "e": 56
+    },
+    {
+      "s": 58,
+      "e": 58
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-29T19:19:22.526Z",
+  "updatedAt": "2026-07-31T10:25:47.360Z",
+  "ttlHours": 72
+}

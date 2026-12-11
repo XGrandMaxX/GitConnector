@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/git-push-plan.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/performance-0-42",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "428c9e6f8c0b8cd22f0335829a9a44b693524dd6",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "1a20f559784a5d9c671ec79ff5a4e0907ed8d4c8",
+  "divergedBlob": "1a20f559784a5d9c671ec79ff5a4e0907ed8d4c8",
+  "everDiverged": true,
+  "workBranch": "codex/performance-0-42",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:23:38.371Z",
+  "updatedAt": "2026-10-30T07:36:24.820Z",
+  "ttlHours": 72
+}

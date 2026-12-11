@@ -1,0 +1,24 @@
+{
+  "path": "desktop/src/main/main.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": "01a01c82-7e5b-7f81-b2a6-1f90d9363616",
+  "branch": "DETACHED",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 533,
+      "e": 536
+    }
+  ],
+  "baselineRef": null,
+  "baselineSha": null,
+  "baselineBlob": null,
+  "note": "blocked edit",
+  "waitingOn": "GrandMax#21ca0a9f",
+  "origin": "auto-defer",
+  "status": "released",
+  "attempts": 1,
+  "createdAt": "2026-10-29T07:34:16.695Z",
+  "updatedAt": "2026-10-29T07:43:06.739Z",
+  "ttlHours": 24
+}

@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/renderer/styles.css",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "7480f24f53e5a467b7ebd134b0e210f026eb8ef7",
+  "baseBlob": "7480f24f53e5a467b7ebd134b0e210f026eb8ef7",
+  "workingHash": "7480f24f53e5a467b7ebd134b0e210f026eb8ef7",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "1f40af8f40ead0bd287fe1cbc1ab16b0ae299076",
+  "note": "Add clone-by-link repository workflow",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-07-18T06:01:56.083Z",
+  "updatedAt": "2026-10-29T07:42:13.102Z",
+  "ttlHours": 72
+}

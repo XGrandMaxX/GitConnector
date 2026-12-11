@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/git-pack-stage.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "91051c10c05cdc746e0c0b273114a688026aec30",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "ef4c0f80cbaa0ab8e5ee590cc17cf61c5f26a2fe",
+  "divergedBlob": "ef4c0f80cbaa0ab8e5ee590cc17cf61c5f26a2fe",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-11-28T11:15:19.336Z",
+  "updatedAt": "2026-11-28T11:20:11.395Z",
+  "ttlHours": 72
+}

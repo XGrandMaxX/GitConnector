@@ -1,0 +1,74 @@
+{
+  "path": "scripts/connector.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 200,
+      "e": 200
+    },
+    {
+      "s": 202,
+      "e": 202
+    },
+    {
+      "s": 348,
+      "e": 348
+    },
+    {
+      "s": 353,
+      "e": 354
+    },
+    {
+      "s": 450,
+      "e": 450
+    },
+    {
+      "s": 453,
+      "e": 453
+    },
+    {
+      "s": 573,
+      "e": 574
+    },
+    {
+      "s": 624,
+      "e": 624
+    },
+    {
+      "s": 904,
+      "e": 904
+    },
+    {
+      "s": 906,
+      "e": 906
+    },
+    {
+      "s": 924,
+      "e": 924
+    },
+    {
+      "s": 927,
+      "e": 927
+    },
+    {
+      "s": 945,
+      "e": 945
+    },
+    {
+      "s": 949,
+      "e": 949
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "c42bf5c2e046223cceaa18f7d5459e20b3d984c7",
+  "baselineBlob": "981698e8e5f581f56be6165011d1d1ab2f852303",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-20T10:22:20.073Z",
+  "updatedAt": "2026-10-24T16:36:31.889Z",
+  "ttlHours": 72
+}

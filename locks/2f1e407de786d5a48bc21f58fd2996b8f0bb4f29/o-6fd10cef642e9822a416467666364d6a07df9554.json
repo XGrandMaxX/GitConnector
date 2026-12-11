@@ -1,0 +1,45 @@
+{
+  "path": "desktop/src/main/lock-service.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 31,
+      "e": 31
+    },
+    {
+      "s": 91,
+      "e": 91
+    },
+    {
+      "s": 112,
+      "e": 119
+    },
+    {
+      "s": 125,
+      "e": 125
+    },
+    {
+      "s": 199,
+      "e": 202
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "baselineBlob": "fcfe2225259fabd4909cbdbf91243cabc9c52da0",
+  "baseBlob": "fcfe2225259fabd4909cbdbf91243cabc9c52da0",
+  "workingHash": "022f5200f633df153fc7c6f002199e7d474a3272",
+  "divergedBlob": "022f5200f633df153fc7c6f002199e7d474a3272",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T16:08:11.160Z",
+  "updatedAt": "2026-10-30T18:25:23.937Z",
+  "ttlHours": 72,
+  "checkedHead": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "phase": "working"
+}

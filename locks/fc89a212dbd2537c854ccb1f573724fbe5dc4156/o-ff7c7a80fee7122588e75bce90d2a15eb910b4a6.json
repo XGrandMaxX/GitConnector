@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/participant-identity.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 89,
+      "e": 90
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "e42882033efd2aecff3f2787ed55c54183f1833b",
+  "baselineBlob": "d1f049ef3ef111b18079e4bbdb5d8abb7d0f1bf6",
+  "baseBlob": "d1f049ef3ef111b18079e4bbdb5d8abb7d0f1bf6",
+  "workingHash": "db800a86f284e4b21c84f95a7429cb9b29e34b42",
+  "divergedBlob": "db800a86f284e4b21c84f95a7429cb9b29e34b42",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-10-23T20:20:42.146Z",
+  "updatedAt": "2026-12-11T03:00:55.149Z",
+  "ttlHours": 72
+}

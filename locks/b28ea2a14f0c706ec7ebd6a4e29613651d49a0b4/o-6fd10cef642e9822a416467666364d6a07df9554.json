@@ -1,0 +1,29 @@
+{
+  "path": "desktop/test/registry-write-failure.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "90da213a3e004e629c730d1c85bd30ef6f381ae3",
+  "divergedBlob": "90da213a3e004e629c730d1c85bd30ef6f381ae3",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T16:10:40.172Z",
+  "updatedAt": "2026-10-30T18:25:25.851Z",
+  "ttlHours": 72,
+  "checkedHead": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "phase": "working"
+}

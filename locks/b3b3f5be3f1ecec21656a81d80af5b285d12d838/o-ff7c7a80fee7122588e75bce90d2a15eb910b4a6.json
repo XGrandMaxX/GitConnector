@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/ipc.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 174,
+      "e": 174
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "933e84418acfec7ba69a81ec75d42f2e0ec8b619",
+  "baselineBlob": "88c229fca01fc11cfc18048b34a620defdc22983",
+  "baseBlob": "88c229fca01fc11cfc18048b34a620defdc22983",
+  "workingHash": "ab916f9015bdc2f2c1a0584ae07c810b40cf48fb",
+  "divergedBlob": "ab916f9015bdc2f2c1a0584ae07c810b40cf48fb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-20T20:34:40.774Z",
+  "updatedAt": "2026-10-29T07:41:19.549Z",
+  "ttlHours": 72
+}

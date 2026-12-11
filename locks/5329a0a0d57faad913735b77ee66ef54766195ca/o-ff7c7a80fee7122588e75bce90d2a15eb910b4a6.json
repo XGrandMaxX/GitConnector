@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/agent-setup.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 280,
+      "e": 280
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "196f49e1e5b401b5d81f64bd3c028ae4d7fa52ad",
+  "baselineBlob": "64334fe44799aa4da1a02c4b6b5f57d69d2f80f0",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-30T20:21:24.224Z",
+  "updatedAt": "2026-10-23T16:41:00.540Z",
+  "ttlHours": 72
+}

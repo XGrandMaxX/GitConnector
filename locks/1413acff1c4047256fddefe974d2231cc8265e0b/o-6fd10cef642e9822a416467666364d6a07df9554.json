@@ -1,0 +1,29 @@
+{
+  "path": "desktop/test/startup-engine.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "6b87221e9e8d3523a2422fa64a92827649cc1901",
+  "divergedBlob": "6b87221e9e8d3523a2422fa64a92827649cc1901",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T00:11:01.299Z",
+  "updatedAt": "2026-11-02T01:34:10.027Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

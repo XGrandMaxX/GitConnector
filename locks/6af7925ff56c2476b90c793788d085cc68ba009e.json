@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/lfs-fast-path.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "7e3cb338afdbccd9249bf927b60a0ca84066927b",
+  "baseBlob": "7e3cb338afdbccd9249bf927b60a0ca84066927b",
+  "workingHash": "7e3cb338afdbccd9249bf927b60a0ca84066927b",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Large LFS Push budget and verified upload performance",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-28T19:46:03.900Z",
+  "updatedAt": "2026-10-28T19:46:03.900Z",
+  "ttlHours": 72
+}

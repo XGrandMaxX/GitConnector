@@ -1,0 +1,21 @@
+{
+  "path": "SECURITY.md",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "15837b295caca7a3bd939d5087eae487a196b5d6",
+  "baseBlob": "15837b295caca7a3bd939d5087eae487a196b5d6",
+  "workingHash": "31f41a70ddc9c03afb32bcba4ea728d00f277de0",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "1a51d67e2448651273f60e2c248550125bdc11d8",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T16:47:09.425Z",
+  "updatedAt": "2026-10-23T23:22:10.763Z",
+  "ttlHours": 72
+}

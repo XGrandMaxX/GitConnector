@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/renderer-profile-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "02fbf6e105d37dcc95fa7c61e680c8000a4a8aad",
+  "baseBlob": "02fbf6e105d37dcc95fa7c61e680c8000a4a8aad",
+  "workingHash": "02fbf6e105d37dcc95fa7c61e680c8000a4a8aad",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T18:29:01.810Z",
+  "updatedAt": "2026-10-24T18:29:01.810Z",
+  "ttlHours": 72
+}

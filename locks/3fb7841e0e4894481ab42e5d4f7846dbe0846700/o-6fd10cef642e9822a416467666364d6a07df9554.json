@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/registry-blob-cache.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "bdeee4cc6bf2bf33d8d275beeeeefdb73dff67a3",
+  "divergedBlob": "bdeee4cc6bf2bf33d8d275beeeeefdb73dff67a3",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T16:39:33.064Z",
+  "updatedAt": "2026-10-30T18:17:26.037Z",
+  "ttlHours": 72
+}

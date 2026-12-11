@@ -1,0 +1,22 @@
+{
+  "path": "desktop/build/ship.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 237,
+      "e": 237
+    },
+    {
+      "s": 239,
+      "e": 240
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T15:14:41.462Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/coordination-recovery.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 36,
+      "e": 36
+    },
+    {
+      "s": 38,
+      "e": 38
+    },
+    {
+      "s": 46,
+      "e": 46
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "3b80f4049b5cac0d6e48b5754edcd6d7250a0cb0",
+  "baselineBlob": "cddb979696207b721dc344e62f262ed326964681",
+  "baseBlob": "cddb979696207b721dc344e62f262ed326964681",
+  "workingHash": "6c0c6f7ba755baf0474f08f99230c59e59980346",
+  "divergedBlob": "6c0c6f7ba755baf0474f08f99230c59e59980346",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T03:29:58.609Z",
+  "updatedAt": "2026-10-26T22:06:12.757Z",
+  "ttlHours": 72
+}

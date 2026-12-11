@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/conflict-markers.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 124,
+      "e": 124
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "cf9afaa5a4957b9d4b55112618c4cd4cc4d2329e",
+  "baselineBlob": "0d73ce6e0d63ac4c495d6fa40ae600d1f115e0b5",
+  "baseBlob": "0d73ce6e0d63ac4c495d6fa40ae600d1f115e0b5",
+  "workingHash": "fda300743a9fae5e6d89af420d32e19d03d1108f",
+  "divergedBlob": "fda300743a9fae5e6d89af420d32e19d03d1108f",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T18:24:59.565Z",
+  "updatedAt": "2026-12-10T15:17:19.298Z",
+  "ttlHours": 72
+}

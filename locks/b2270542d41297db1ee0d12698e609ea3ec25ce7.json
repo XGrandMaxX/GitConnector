@@ -1,0 +1,21 @@
+{
+  "path": "INSTALL.md",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": null,
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "headBlob": "bf01f9e0508614127bea7fa32310a81f35b80e84",
+  "baseBlob": "bf01f9e0508614127bea7fa32310a81f35b80e84",
+  "workingHash": "7155a19b61aad2881949a0805e73d6675d2020c2",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "divergedBlob": "7155a19b61aad2881949a0805e73d6675d2020c2",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-11-02T07:27:23.408Z",
+  "updatedAt": "2026-11-02T09:09:07.320Z",
+  "ttlHours": 72
+}

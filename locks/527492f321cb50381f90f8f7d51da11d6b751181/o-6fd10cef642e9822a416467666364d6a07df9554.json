@@ -1,0 +1,39 @@
+{
+  "path": "desktop/test/registry-publication.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 92,
+      "e": 92
+    },
+    {
+      "s": 94,
+      "e": 95
+    },
+    {
+      "s": 128,
+      "e": 128
+    },
+    {
+      "s": 134,
+      "e": 134
+    }
+  ],
+  "branch": "codex/coordination-publication-fix",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "5051f9745a5da8f39361d9639dec877b118b9797",
+  "baselineBlob": "0eeca67237d6f9b7aedbdc7409a3ec951ebbff53",
+  "baseBlob": "0eeca67237d6f9b7aedbdc7409a3ec951ebbff53",
+  "workingHash": "c769f5e5b15a094186d22193f9225583aebeaad6",
+  "divergedBlob": "c769f5e5b15a094186d22193f9225583aebeaad6",
+  "everDiverged": true,
+  "workBranch": "codex/coordination-publication-fix",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T23:10:41.072Z",
+  "updatedAt": "2026-10-30T00:54:05.301Z",
+  "ttlHours": 72
+}

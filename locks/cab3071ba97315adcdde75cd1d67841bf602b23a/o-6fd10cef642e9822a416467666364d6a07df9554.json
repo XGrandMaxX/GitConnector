@@ -1,0 +1,29 @@
+{
+  "path": "desktop/test/coordination-worker-deadline.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 38,
+      "e": 38
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": "69d8f3467ecb41e29025cbc3d6524dd01f58c545",
+  "baseBlob": "69d8f3467ecb41e29025cbc3d6524dd01f58c545",
+  "workingHash": "6474a922c2746f715d92f3e3f93c954f0aa09705",
+  "divergedBlob": "6474a922c2746f715d92f3e3f93c954f0aa09705",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T00:03:47.608Z",
+  "updatedAt": "2026-11-02T01:34:34.677Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

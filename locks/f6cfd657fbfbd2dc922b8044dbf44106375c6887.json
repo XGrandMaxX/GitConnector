@@ -1,0 +1,21 @@
+{
+  "path": ".cache/profile-live-native.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "88b0c083b6231b606556283a872155de9aa28c2b",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "62a76ba31479ac888095a9e621ec11728a6e3fae",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T17:43:16.327Z",
+  "updatedAt": "2026-10-24T17:48:01.588Z",
+  "ttlHours": 72
+}

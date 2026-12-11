@@ -1,0 +1,25 @@
+{
+  "path": "tools/repository-privacy.test.cjs",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": null,
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "headBlob": "9c0b6a0f93d85960b474b795582a15dd691758a4",
+  "baseBlob": "9c0b6a0f93d85960b474b795582a15dd691758a4",
+  "workingHash": "b3fb96f9533dd8abef1a1eac3cae5b567a3e8b71",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "divergedBlob": "b3fb96f9533dd8abef1a1eac3cae5b567a3e8b71",
+  "note": "",
+  "origin": "takeover",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-11-02T07:35:49.234Z",
+  "updatedAt": "2026-11-02T09:09:09.251Z",
+  "ttlHours": 72,
+  "displaced": {
+    "owner": "GrandMax#21ca0a9f",
+    "branch": "master"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "path": "desktop/src/main/delivery.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-25T17:18:22.562Z",
+  "updatedAt": "2026-07-25T17:48:40.785Z",
+  "ttlHours": 72
+}

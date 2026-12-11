@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/coordination-publish-state.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "6601ccb0d6a6076e48d45ddfe12b174f22f73a64",
+  "baseBlob": "6601ccb0d6a6076e48d45ddfe12b174f22f73a64",
+  "workingHash": "6601ccb0d6a6076e48d45ddfe12b174f22f73a64",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T14:57:16.337Z",
+  "updatedAt": "2026-10-24T14:57:16.337Z",
+  "ttlHours": 72
+}

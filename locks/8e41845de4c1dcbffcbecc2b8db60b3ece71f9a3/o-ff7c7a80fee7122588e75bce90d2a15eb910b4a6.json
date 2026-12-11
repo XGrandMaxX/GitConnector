@@ -1,0 +1,43 @@
+{
+  "path": "scripts/util.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 340,
+      "e": 340
+    },
+    {
+      "s": 345,
+      "e": 345
+    },
+    {
+      "s": 373,
+      "e": 373
+    },
+    {
+      "s": 376,
+      "e": 383
+    },
+    {
+      "s": 389,
+      "e": 389
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "a5d61a958787f6c63b9bf778e797660afceb93af",
+  "baselineBlob": "1f6534e8b5ba57cca506760883de8bb425686ad2",
+  "baseBlob": "1f6534e8b5ba57cca506760883de8bb425686ad2",
+  "workingHash": "dd46259fd65e3b065e774b850e433d707d3404e4",
+  "divergedBlob": "dd46259fd65e3b065e774b850e433d707d3404e4",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-21T17:44:34.678Z",
+  "updatedAt": "2026-12-02T18:48:43.595Z",
+  "ttlHours": 72
+}

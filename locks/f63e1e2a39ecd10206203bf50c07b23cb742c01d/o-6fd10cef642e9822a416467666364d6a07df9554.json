@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/main-smoke.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 521,
+      "e": 521
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "b19b3dcd7d6398153c4833e8a065ea560fbd8098",
+  "baselineBlob": "b306f3f9c54b40da575f07510a6c92fd2e56cfa8",
+  "baseBlob": "b306f3f9c54b40da575f07510a6c92fd2e56cfa8",
+  "workingHash": "05edea656a3c233830534f1312ee4ac0362e90d2",
+  "divergedBlob": "05edea656a3c233830534f1312ee4ac0362e90d2",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:31:27.504Z",
+  "updatedAt": "2026-10-30T18:25:27.006Z",
+  "ttlHours": 72
+}

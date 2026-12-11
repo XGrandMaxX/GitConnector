@@ -1,0 +1,27 @@
+{
+  "path": "desktop/package.json",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 73,
+      "e": 73
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "8ce1e7744bda92a104ba0f8d216af8406eaff81c",
+  "baseBlob": "8ce1e7744bda92a104ba0f8d216af8406eaff81c",
+  "workingHash": "b9335daab4b85e86aec789036b941f70b5e3a732",
+  "divergedBlob": "b9335daab4b85e86aec789036b941f70b5e3a732",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:32:47.020Z",
+  "updatedAt": "2026-11-02T09:09:00.087Z",
+  "ttlHours": 72
+}

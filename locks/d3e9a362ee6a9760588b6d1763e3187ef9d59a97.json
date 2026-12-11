@@ -1,0 +1,21 @@
+{
+  "path": ".cache/render-documentation-svg.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "1bf1c7f6da7736fdc21d2651300ff558956a3f85",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "4dbe694704b4b9d33ca8ce15c34728767edc2755",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T22:40:27.585Z",
+  "updatedAt": "2026-10-23T22:41:24.237Z",
+  "ttlHours": 72
+}

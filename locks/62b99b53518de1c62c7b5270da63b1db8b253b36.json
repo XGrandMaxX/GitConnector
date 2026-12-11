@@ -1,0 +1,21 @@
+{
+  "path": ".cache/prepare-transport-rebuild-0.39.8.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "c3c2f5cae944cf718420f442b2a93a7d3f7fed9c",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "c3c2f5cae944cf718420f442b2a93a7d3f7fed9c",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T23:30:15.355Z",
+  "updatedAt": "2026-10-23T23:30:15.355Z",
+  "ttlHours": 72
+}

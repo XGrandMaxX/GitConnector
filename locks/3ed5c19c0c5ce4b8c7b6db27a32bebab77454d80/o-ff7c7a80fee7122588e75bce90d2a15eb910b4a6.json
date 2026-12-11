@@ -1,0 +1,39 @@
+{
+  "path": "desktop/build/sync-version.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 25,
+      "e": 25
+    },
+    {
+      "s": 29,
+      "e": 29
+    },
+    {
+      "s": 33,
+      "e": 34
+    },
+    {
+      "s": 94,
+      "e": 94
+    },
+    {
+      "s": 100,
+      "e": 100
+    },
+    {
+      "s": 119,
+      "e": 119
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-24T00:32:42.361Z",
+  "updatedAt": "2026-07-24T00:47:51.199Z",
+  "ttlHours": 72
+}

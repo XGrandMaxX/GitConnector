@@ -1,0 +1,27 @@
+{
+  "path": "desktop/build/stage.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 125,
+      "e": 125
+    },
+    {
+      "s": 128,
+      "e": 128
+    },
+    {
+      "s": 130,
+      "e": 130
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-22T06:35:19.622Z",
+  "updatedAt": "2026-07-22T09:35:52.608Z",
+  "ttlHours": 72
+}

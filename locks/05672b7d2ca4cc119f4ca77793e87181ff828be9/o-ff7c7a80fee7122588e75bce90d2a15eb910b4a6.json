@@ -1,0 +1,67 @@
+{
+  "path": "desktop/src/main/codex-usage.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 38,
+      "e": 38
+    },
+    {
+      "s": 121,
+      "e": 122
+    },
+    {
+      "s": 124,
+      "e": 125
+    },
+    {
+      "s": 136,
+      "e": 136
+    },
+    {
+      "s": 138,
+      "e": 138
+    },
+    {
+      "s": 139,
+      "e": 139
+    },
+    {
+      "s": 142,
+      "e": 142
+    },
+    {
+      "s": 147,
+      "e": 148
+    },
+    {
+      "s": 152,
+      "e": 152
+    },
+    {
+      "s": 154,
+      "e": 154
+    },
+    {
+      "s": 156,
+      "e": 156
+    },
+    {
+      "s": 210,
+      "e": 210
+    },
+    {
+      "s": 214,
+      "e": 214
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-30T20:18:11.362Z",
+  "updatedAt": "2026-08-13T04:34:50.586Z",
+  "ttlHours": 72
+}

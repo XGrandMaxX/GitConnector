@@ -1,0 +1,53 @@
+{
+  "path": "desktop/src/main/ipc.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 147,
+      "e": 147
+    },
+    {
+      "s": 164,
+      "e": 164
+    },
+    {
+      "s": 166,
+      "e": 166
+    },
+    {
+      "s": 217,
+      "e": 217
+    },
+    {
+      "s": 771,
+      "e": 771
+    },
+    {
+      "s": 779,
+      "e": 779
+    },
+    {
+      "s": 782,
+      "e": 797
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "032772973545b9a3b9cfe9a9b500bd1e3f8032e0",
+  "baselineBlob": "6ad2923fdc7bdf69469fedf36f061ad24a96f9a0",
+  "baseBlob": "6ad2923fdc7bdf69469fedf36f061ad24a96f9a0",
+  "workingHash": "869d64104730ae11745ab7f656c1901597b90b9c",
+  "divergedBlob": "869d64104730ae11745ab7f656c1901597b90b9c",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:43:07.295Z",
+  "updatedAt": "2026-11-02T02:29:08.907Z",
+  "ttlHours": 72,
+  "checkedHead": "032772973545b9a3b9cfe9a9b500bd1e3f8032e0",
+  "phase": "working"
+}

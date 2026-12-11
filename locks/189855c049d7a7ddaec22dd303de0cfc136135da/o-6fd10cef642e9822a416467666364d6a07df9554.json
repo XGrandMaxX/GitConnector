@@ -1,0 +1,39 @@
+{
+  "path": "scripts/hook-codex.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 347,
+      "e": 347
+    },
+    {
+      "s": 349,
+      "e": 349
+    },
+    {
+      "s": 477,
+      "e": 477
+    },
+    {
+      "s": 806,
+      "e": 806
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "41edbc36902ed4402e6613f3ddd8964e86335ef6",
+  "baseBlob": "41edbc36902ed4402e6613f3ddd8964e86335ef6",
+  "workingHash": "df2200a3ff9afc9f2ba2a491a01aa5f37daf37b2",
+  "divergedBlob": "df2200a3ff9afc9f2ba2a491a01aa5f37daf37b2",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T06:35:59.971Z",
+  "updatedAt": "2026-11-02T09:08:59.507Z",
+  "ttlHours": 72
+}

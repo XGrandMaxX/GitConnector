@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/operation-deadline.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 104,
+      "e": 104
+    },
+    {
+      "s": 108,
+      "e": 108
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "91051c10c05cdc746e0c0b273114a688026aec30",
+  "baselineBlob": "a8f7e179aca97eeadebf1f67fcfcb819ae3edad2",
+  "baseBlob": "a8f7e179aca97eeadebf1f67fcfcb819ae3edad2",
+  "workingHash": "02d14c4ce606122f674966aa1328ecec832c99fe",
+  "divergedBlob": "02d14c4ce606122f674966aa1328ecec832c99fe",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-28T19:59:06.020Z",
+  "updatedAt": "2026-11-28T11:07:11.649Z",
+  "ttlHours": 72
+}

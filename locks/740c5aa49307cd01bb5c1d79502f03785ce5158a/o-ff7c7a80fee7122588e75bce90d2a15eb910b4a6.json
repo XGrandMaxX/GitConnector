@@ -1,0 +1,31 @@
+{
+  "path": "desktop/test/subject-search.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 8,
+      "e": 8
+    },
+    {
+      "s": 108,
+      "e": 108
+    },
+    {
+      "s": 114,
+      "e": 114
+    },
+    {
+      "s": 210,
+      "e": 210
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "released",
+  "createdAt": "2026-09-02T18:17:05.981Z",
+  "updatedAt": "2026-09-03T07:13:26.387Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,21 @@
+{
+  "path": "commands/init.md",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "d86d784f80a2e9d9c751b70198dbbccd8984dfb7",
+  "baseBlob": "d86d784f80a2e9d9c751b70198dbbccd8984dfb7",
+  "workingHash": "377f65556066abd57eeb15aad40b46103e885435",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "377f65556066abd57eeb15aad40b46103e885435",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-10-23T21:48:25.214Z",
+  "updatedAt": "2026-10-29T07:28:01.689Z",
+  "ttlHours": 72
+}

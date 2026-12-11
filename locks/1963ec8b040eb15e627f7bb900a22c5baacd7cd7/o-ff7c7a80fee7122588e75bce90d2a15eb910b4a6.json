@@ -1,0 +1,23 @@
+{
+  "path": "desktop/build/release-notes.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 186,
+      "e": 186
+    },
+    {
+      "s": 189,
+      "e": 189
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T16:11:11.879Z",
+  "updatedAt": "2026-08-15T02:32:43.598Z",
+  "ttlHours": 72
+}

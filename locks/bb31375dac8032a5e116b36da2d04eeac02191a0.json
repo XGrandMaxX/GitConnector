@@ -1,0 +1,21 @@
+{
+  "path": ".cache/audit-claim-lifecycle.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "10cedb764f3b3aac13264e8878b40226ec498aa2",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "def2f8998dae764cb58a3c42c61b501c7384140e",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T15:18:04.938Z",
+  "updatedAt": "2026-10-24T15:20:06.568Z",
+  "ttlHours": 72
+}

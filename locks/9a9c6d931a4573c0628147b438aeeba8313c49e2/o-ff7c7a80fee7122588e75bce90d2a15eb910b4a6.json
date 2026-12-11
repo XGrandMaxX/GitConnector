@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/packaged-coordination.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 61,
+      "e": 61
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5a84787e4c67e6ff4e9d7e006fa6082236a2fc43",
+  "baselineBlob": "feb9010e1b53c6b400c218a3b7184030aecae6f7",
+  "baseBlob": "feb9010e1b53c6b400c218a3b7184030aecae6f7",
+  "workingHash": "beeec7136803a1ed0ed1871fffc9c6bbbc9885d3",
+  "divergedBlob": "beeec7136803a1ed0ed1871fffc9c6bbbc9885d3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T16:49:21.952Z",
+  "updatedAt": "2026-11-28T14:21:21.565Z",
+  "ttlHours": 72
+}

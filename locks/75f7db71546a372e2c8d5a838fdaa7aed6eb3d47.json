@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/conflict-markers.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": null,
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Detect unresolved conflict markers and guard commits",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-25T18:22:08.460Z",
+  "updatedAt": "2026-10-25T18:22:08.460Z",
+  "ttlHours": 72
+}

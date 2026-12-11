@@ -1,0 +1,27 @@
+{
+  "path": "scripts/selftest.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1038,
+      "e": 1038
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "a5d61a958787f6c63b9bf778e797660afceb93af",
+  "baselineBlob": "59dbbde019b3891f588949dd7fc78696813beffb",
+  "baseBlob": "59dbbde019b3891f588949dd7fc78696813beffb",
+  "workingHash": "56b0789ac8b07851cba6a8c975a5135cb980d2ce",
+  "divergedBlob": "56b0789ac8b07851cba6a8c975a5135cb980d2ce",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-19T15:38:12.482Z",
+  "updatedAt": "2026-12-02T18:51:28.722Z",
+  "ttlHours": 72
+}

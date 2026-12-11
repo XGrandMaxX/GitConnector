@@ -1,0 +1,43 @@
+{
+  "path": "scripts/hook-posttooluse.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 10,
+      "e": 10
+    },
+    {
+      "s": 15,
+      "e": 17
+    },
+    {
+      "s": 56,
+      "e": 63
+    },
+    {
+      "s": 65,
+      "e": 65
+    },
+    {
+      "s": 265,
+      "e": 265
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f7acab7ef6800607bf50d137530d33950ec3ffec",
+  "baselineBlob": "fba554e8d56a95ee6d4216dbc228ba726f091bbd",
+  "baseBlob": "fba554e8d56a95ee6d4216dbc228ba726f091bbd",
+  "workingHash": "bc29d0167c1ce0ce86120cd9f3b69767e7c79653",
+  "divergedBlob": "bc29d0167c1ce0ce86120cd9f3b69767e7c79653",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T15:48:30.958Z",
+  "updatedAt": "2026-10-26T01:23:28.198Z",
+  "ttlHours": 72
+}

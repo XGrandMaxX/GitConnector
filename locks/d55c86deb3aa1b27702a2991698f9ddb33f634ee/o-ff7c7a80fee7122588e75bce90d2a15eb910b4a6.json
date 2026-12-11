@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/oauth-clients.json",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 2,
+      "e": 2
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f2fbcca7e7347fa1f89f6c078792941446bfb32d",
+  "baselineBlob": "e24a8fd343b94a4a8a1f68d3ed2b4f486358acef",
+  "baseBlob": "e24a8fd343b94a4a8a1f68d3ed2b4f486358acef",
+  "workingHash": "311a4759f9fb5f0d81a15e3f3c78c830293ebd69",
+  "divergedBlob": "311a4759f9fb5f0d81a15e3f3c78c830293ebd69",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T18:29:57.287Z",
+  "updatedAt": "2026-10-24T19:15:19.470Z",
+  "ttlHours": 72
+}

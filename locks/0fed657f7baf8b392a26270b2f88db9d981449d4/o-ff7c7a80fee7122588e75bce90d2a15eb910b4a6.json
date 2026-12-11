@@ -1,0 +1,83 @@
+{
+  "path": "desktop/src/renderer/team-members.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 5,
+      "e": 5
+    },
+    {
+      "s": 6,
+      "e": 6
+    },
+    {
+      "s": 12,
+      "e": 13
+    },
+    {
+      "s": 15,
+      "e": 15
+    },
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 20,
+      "e": 21
+    },
+    {
+      "s": 26,
+      "e": 26
+    },
+    {
+      "s": 45,
+      "e": 45
+    },
+    {
+      "s": 48,
+      "e": 49
+    },
+    {
+      "s": 51,
+      "e": 51
+    },
+    {
+      "s": 59,
+      "e": 59
+    },
+    {
+      "s": 65,
+      "e": 65
+    },
+    {
+      "s": 115,
+      "e": 115
+    },
+    {
+      "s": 124,
+      "e": 124
+    },
+    {
+      "s": 148,
+      "e": 148
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "32b3c300e01637b1711ba1c8076e0809282da11d",
+  "baselineBlob": "cbafc9e5495124447209a7d67c5210aa3d4b6a1e",
+  "baseBlob": "cbafc9e5495124447209a7d67c5210aa3d4b6a1e",
+  "workingHash": "9f47aea97c01f53d8c94b1db711dd0597e16a39d",
+  "divergedBlob": "9f47aea97c01f53d8c94b1db711dd0597e16a39d",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T22:42:09.531Z",
+  "updatedAt": "2026-10-24T18:34:49.528Z",
+  "ttlHours": 72
+}

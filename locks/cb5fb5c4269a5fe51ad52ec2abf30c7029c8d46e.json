@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/app-settings.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "5d5d13a6b298d7eb84197aa50667dc77c14b650c",
+  "baseBlob": "5d5d13a6b298d7eb84197aa50667dc77c14b650c",
+  "workingHash": "5d5d13a6b298d7eb84197aa50667dc77c14b650c",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "55cc5821e8f5c752db188fe425e4d3038afed8db",
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-07-19T08:39:04.692Z",
+  "updatedAt": "2026-10-24T17:09:07.405Z",
+  "ttlHours": 72
+}

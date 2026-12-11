@@ -1,0 +1,39 @@
+{
+  "path": "desktop/test/git-auth.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 3,
+      "e": 3
+    },
+    {
+      "s": 62,
+      "e": 62
+    },
+    {
+      "s": 109,
+      "e": 109
+    },
+    {
+      "s": 125,
+      "e": 125
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "3b80f4049b5cac0d6e48b5754edcd6d7250a0cb0",
+  "baselineBlob": "8d34483427a7b183fbed189499ead494d76781d7",
+  "baseBlob": "8d34483427a7b183fbed189499ead494d76781d7",
+  "workingHash": "2318f23a2f860e1136fdcae73edcd64783f6b720",
+  "divergedBlob": "2318f23a2f860e1136fdcae73edcd64783f6b720",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T15:04:31.681Z",
+  "updatedAt": "2026-10-26T22:15:22.937Z",
+  "ttlHours": 72
+}

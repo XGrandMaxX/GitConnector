@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/renderer-recent-performance-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 40,
+      "e": 40
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "e44a2ec525c3870c92310192ea459dddb1a5cd93",
+  "baselineBlob": "bb13e744d1aab2dc3f3fbc4e2c517ae0904d9338",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T17:22:49.369Z",
+  "updatedAt": "2026-10-23T23:14:21.984Z",
+  "ttlHours": 72
+}

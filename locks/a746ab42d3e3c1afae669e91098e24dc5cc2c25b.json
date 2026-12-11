@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/lock-core.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "2e2bb464c226cd7e7fd4b1cea1d77226c25d7f85",
+  "baseBlob": "2e2bb464c226cd7e7fd4b1cea1d77226c25d7f85",
+  "workingHash": "2e2bb464c226cd7e7fd4b1cea1d77226c25d7f85",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "6676b95292a6602e3d5cf5bab36536e2dab8ef93",
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-07-18T06:33:17.769Z",
+  "updatedAt": "2026-10-24T15:43:33.991Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/hook-publication-recovery.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f7acab7ef6800607bf50d137530d33950ec3ffec",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "c58bef7273ec4bdd20c51e74105a661fa99bff0d",
+  "divergedBlob": "c58bef7273ec4bdd20c51e74105a661fa99bff0d",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-26T01:16:48.329Z",
+  "updatedAt": "2026-10-26T01:23:29.141Z",
+  "ttlHours": 72
+}

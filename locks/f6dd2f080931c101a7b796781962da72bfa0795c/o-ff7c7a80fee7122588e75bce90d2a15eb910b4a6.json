@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/fs-watch.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 27,
+      "e": 27
+    },
+    {
+      "s": 31,
+      "e": 32
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "a5d61a958787f6c63b9bf778e797660afceb93af",
+  "baselineBlob": "2fea293a9bbab39add8d72af769a66276d82dfd1",
+  "baseBlob": "2fea293a9bbab39add8d72af769a66276d82dfd1",
+  "workingHash": "a5a9f729f9d608c6ed8c5515a0990cae15caca44",
+  "divergedBlob": "a5a9f729f9d608c6ed8c5515a0990cae15caca44",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-22T16:16:12.579Z",
+  "updatedAt": "2026-12-02T18:49:04.088Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,39 @@
+{
+  "path": "scripts/gitstore.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 26,
+      "e": 26
+    },
+    {
+      "s": 522,
+      "e": 522
+    },
+    {
+      "s": 1621,
+      "e": 1621
+    },
+    {
+      "s": 1775,
+      "e": 1775
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "e9fd39d9a12013c481f729593d0d8193b9eefdfe",
+  "baselineBlob": "48a6b927186bc4c762fb55731db2ca037160fec9",
+  "baseBlob": "48a6b927186bc4c762fb55731db2ca037160fec9",
+  "workingHash": "846b9d4c57a304439c39dde16d1ed4ebe23585d3",
+  "divergedBlob": "846b9d4c57a304439c39dde16d1ed4ebe23585d3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-20T09:51:46.820Z",
+  "updatedAt": "2026-12-03T00:20:13.937Z",
+  "ttlHours": 72
+}

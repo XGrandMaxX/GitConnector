@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/coordination-offline.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 50,
+      "e": 50
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "bf0bcccc88efb895781f16ec8c6afd44ced481ab",
+  "baselineBlob": "0dd4e8892e704bacc7c04707b48be909e9bceb72",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T20:20:43.732Z",
+  "updatedAt": "2026-10-23T21:41:23.462Z",
+  "ttlHours": 72
+}

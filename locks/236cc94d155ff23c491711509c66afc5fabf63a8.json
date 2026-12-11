@@ -1,0 +1,21 @@
+{
+  "path": "scripts/locks.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "0ff1de717500059ab98422bd22376e4243e620f9",
+  "baseBlob": "0ff1de717500059ab98422bd22376e4243e620f9",
+  "workingHash": "0ff1de717500059ab98422bd22376e4243e620f9",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "9825ddba00cbc2d0c87753abe5b93640cf04ab6f",
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-07-18T11:08:10.087Z",
+  "updatedAt": "2026-10-24T15:43:31.920Z",
+  "ttlHours": 72
+}

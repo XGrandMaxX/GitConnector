@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/coordination-delivery.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 11,
+      "e": 11
+    },
+    {
+      "s": 19,
+      "e": 19
+    },
+    {
+      "s": 27,
+      "e": 27
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "81f99b7c6074b05bd6149b1251627cfbab6fffb5",
+  "baselineBlob": "be4fd6aa55751d417b0f83e6d92c6a61ba4678c7",
+  "baseBlob": "be4fd6aa55751d417b0f83e6d92c6a61ba4678c7",
+  "workingHash": "fcea407bc277c72f3d66f965565bf7af10d1b2a3",
+  "divergedBlob": "fcea407bc277c72f3d66f965565bf7af10d1b2a3",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T01:32:49.966Z",
+  "updatedAt": "2026-11-02T11:26:30.209Z",
+  "ttlHours": 72
+}

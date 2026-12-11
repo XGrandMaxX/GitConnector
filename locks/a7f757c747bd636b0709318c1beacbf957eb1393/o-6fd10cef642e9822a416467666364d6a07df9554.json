@@ -1,0 +1,29 @@
+{
+  "path": "desktop/test/coordination-sync-coalescing.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "b5be19b1a44382effd13a61af348e8fb920d4b87",
+  "divergedBlob": "b5be19b1a44382effd13a61af348e8fb920d4b87",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T16:10:40.888Z",
+  "updatedAt": "2026-10-30T18:25:25.438Z",
+  "ttlHours": 72,
+  "checkedHead": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "phase": "working"
+}

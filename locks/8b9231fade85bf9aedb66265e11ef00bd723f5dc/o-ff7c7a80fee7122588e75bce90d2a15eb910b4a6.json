@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/account-auth.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 97,
+      "e": 97
+    },
+    {
+      "s": 99,
+      "e": 100
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "3b80f4049b5cac0d6e48b5754edcd6d7250a0cb0",
+  "baselineBlob": "8ab7adf03963081191ccd6627f28acb7d184672d",
+  "baseBlob": "8ab7adf03963081191ccd6627f28acb7d184672d",
+  "workingHash": "0be80caf53238e2af9b216c3d500f521b182b683",
+  "divergedBlob": "0be80caf53238e2af9b216c3d500f521b182b683",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T18:29:57.856Z",
+  "updatedAt": "2026-10-26T22:02:06.160Z",
+  "ttlHours": 72
+}

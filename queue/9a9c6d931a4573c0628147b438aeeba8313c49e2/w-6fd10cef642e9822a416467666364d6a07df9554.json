@@ -1,0 +1,24 @@
+{
+  "path": "desktop/test/packaged-coordination.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": "01a01c82-7e5b-7f81-b2a6-1f90d9363616",
+  "branch": "codex/live-preview-release",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 14,
+      "e": 16
+    }
+  ],
+  "baselineRef": null,
+  "baselineSha": null,
+  "baselineBlob": null,
+  "note": "blocked edit",
+  "waitingOn": "GrandMax#21ca0a9f",
+  "origin": "auto-defer",
+  "status": "released",
+  "attempts": 1,
+  "createdAt": "2026-10-29T23:22:04.726Z",
+  "updatedAt": "2026-10-29T23:23:33.698Z",
+  "ttlHours": 24
+}

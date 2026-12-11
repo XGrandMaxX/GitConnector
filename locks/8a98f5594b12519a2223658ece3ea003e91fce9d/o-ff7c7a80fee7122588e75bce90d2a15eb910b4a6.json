@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/git-bulk-stage.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 50,
+      "e": 50
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "91051c10c05cdc746e0c0b273114a688026aec30",
+  "baselineBlob": "24e434aa083ce2b47cf1bdf0764122efb9ba238f",
+  "baseBlob": "24e434aa083ce2b47cf1bdf0764122efb9ba238f",
+  "workingHash": "be53325f459da69f7581c9d94fc9e6026af984b8",
+  "divergedBlob": "be53325f459da69f7581c9d94fc9e6026af984b8",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-11-28T11:12:48.224Z",
+  "updatedAt": "2026-11-28T11:12:48.224Z",
+  "ttlHours": 72
+}

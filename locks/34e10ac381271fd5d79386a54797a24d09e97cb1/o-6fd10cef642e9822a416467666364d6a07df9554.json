@@ -1,0 +1,37 @@
+{
+  "path": "desktop/test/registered-repo-async.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 37,
+      "e": 37
+    },
+    {
+      "s": 39,
+      "e": 40
+    },
+    {
+      "s": 55,
+      "e": 55
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": "00705b1721269c185d3089e0b79986a338aff369",
+  "baseBlob": "00705b1721269c185d3089e0b79986a338aff369",
+  "workingHash": "03b3828698047007bac72dd8663abef868b7b242",
+  "divergedBlob": "03b3828698047007bac72dd8663abef868b7b242",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T12:30:02.477Z",
+  "updatedAt": "2026-11-02T01:34:12.013Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

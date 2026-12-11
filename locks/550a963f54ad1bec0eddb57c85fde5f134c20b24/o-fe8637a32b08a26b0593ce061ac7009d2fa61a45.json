@@ -1,0 +1,26 @@
+{
+  "path": "desktop/src/main/gitlab.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 192,
+      "e": 192
+    },
+    {
+      "s": 197,
+      "e": 197
+    },
+    {
+      "s": 199,
+      "e": 204
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T17:42:15.073Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,26 @@
+{
+  "path": "desktop/test/privacy-hardening.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 40,
+      "e": 41
+    },
+    {
+      "s": 43,
+      "e": 44
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "bf0bcccc88efb895781f16ec8c6afd44ced481ab",
+  "baselineBlob": "ade60182b37525cdd475af21fb3c35f39e4417ab",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T18:55:53.454Z",
+  "updatedAt": "2026-10-23T21:35:04.312Z",
+  "ttlHours": 72
+}

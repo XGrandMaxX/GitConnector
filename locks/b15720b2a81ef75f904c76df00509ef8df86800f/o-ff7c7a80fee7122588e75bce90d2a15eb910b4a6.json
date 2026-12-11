@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/git-hooks.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 120,
+      "e": 120
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": "59b2c5f2e36677765e6f1598489be5409898931a",
+  "baseBlob": "59b2c5f2e36677765e6f1598489be5409898931a",
+  "workingHash": "90f5e68e937c3e0bd254742fcfcb5195630a6007",
+  "divergedBlob": "90f5e68e937c3e0bd254742fcfcb5195630a6007",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-19T18:17:26.182Z",
+  "updatedAt": "2026-10-25T18:28:50.531Z",
+  "ttlHours": 72
+}

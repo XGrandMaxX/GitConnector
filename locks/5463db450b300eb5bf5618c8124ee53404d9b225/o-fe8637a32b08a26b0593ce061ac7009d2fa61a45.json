@@ -1,0 +1,42 @@
+{
+  "path": "scripts/hook-pretooluse.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 22,
+      "e": 22
+    },
+    {
+      "s": 32,
+      "e": 32
+    },
+    {
+      "s": 35,
+      "e": 35
+    },
+    {
+      "s": 37,
+      "e": 38
+    },
+    {
+      "s": 39,
+      "e": 39
+    },
+    {
+      "s": 181,
+      "e": 184
+    },
+    {
+      "s": 185,
+      "e": 185
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-20T08:35:46.986Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

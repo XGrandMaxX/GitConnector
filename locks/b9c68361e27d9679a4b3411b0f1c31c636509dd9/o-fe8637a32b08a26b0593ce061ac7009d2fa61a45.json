@@ -1,0 +1,34 @@
+{
+  "path": "desktop/src/renderer/app.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 289,
+      "e": 289
+    },
+    {
+      "s": 425,
+      "e": 425
+    },
+    {
+      "s": 662,
+      "e": 662
+    },
+    {
+      "s": 668,
+      "e": 668
+    },
+    {
+      "s": 2514,
+      "e": 2514
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T12:20:28.218Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

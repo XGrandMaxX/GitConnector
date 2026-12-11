@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/git-service.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "dbf7c32af11d5869fbcf3f88181ac4d4ee69caf3",
+  "baseBlob": "dbf7c32af11d5869fbcf3f88181ac4d4ee69caf3",
+  "workingHash": "dbf7c32af11d5869fbcf3f88181ac4d4ee69caf3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "ab16069232f61bfec9afde017e06e2d98faf59ef",
+  "note": "Add clone-by-link repository workflow",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-07-18T06:14:07.672Z",
+  "updatedAt": "2026-10-30T04:15:26.931Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/git-model-read.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "861a65fc61706d3ddbb1ddb7c7f7bd70a1f391d5",
+  "baseBlob": "861a65fc61706d3ddbb1ddb7c7f7bd70a1f391d5",
+  "workingHash": "861a65fc61706d3ddbb1ddb7c7f7bd70a1f391d5",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Large LFS Push budget and verified upload performance",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-28T19:46:04.723Z",
+  "updatedAt": "2026-10-28T19:46:04.723Z",
+  "ttlHours": 72
+}

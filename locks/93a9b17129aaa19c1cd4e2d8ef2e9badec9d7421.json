@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/renderer/profile-editor.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "2be5288270feaf8b55fd0123add577c895d74435",
+  "baseBlob": "2be5288270feaf8b55fd0123add577c895d74435",
+  "workingHash": "2be5288270feaf8b55fd0123add577c895d74435",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T18:28:59.774Z",
+  "updatedAt": "2026-10-24T18:28:59.774Z",
+  "ttlHours": 72
+}

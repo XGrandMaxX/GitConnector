@@ -1,0 +1,24 @@
+{
+  "path": "desktop/src/main/git-service.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": "01a01c82-7e5b-7f81-b2a6-1f90d9363616",
+  "branch": "codex/stage-coordination-warning",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 2675,
+      "e": 2675
+    }
+  ],
+  "baselineRef": null,
+  "baselineSha": null,
+  "baselineBlob": null,
+  "note": "blocked edit",
+  "waitingOn": "GrandMax#21ca0a9f",
+  "origin": "auto-defer",
+  "status": "released",
+  "attempts": 1,
+  "createdAt": "2026-10-30T04:15:05.742Z",
+  "updatedAt": "2026-10-30T04:16:12.369Z",
+  "ttlHours": 24
+}

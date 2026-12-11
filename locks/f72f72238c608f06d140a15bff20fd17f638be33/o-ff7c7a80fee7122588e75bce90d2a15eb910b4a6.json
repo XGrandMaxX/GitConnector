@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/window-controls.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "9eed8ae0b836ea08c88a6bf759992030eb7c25a7",
+  "baselineBlob": null,
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T00:25:00.876Z",
+  "updatedAt": "2026-10-24T00:25:00.876Z",
+  "ttlHours": 72
+}

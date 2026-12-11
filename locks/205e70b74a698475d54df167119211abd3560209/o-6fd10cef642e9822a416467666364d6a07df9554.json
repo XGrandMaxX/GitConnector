@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/hook-publication-recovery.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 6,
+      "e": 6
+    },
+    {
+      "s": 8,
+      "e": 9
+    },
+    {
+      "s": 11,
+      "e": 11
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "f865e11bca70128b3a519777f0f0b12b73300457",
+  "baseBlob": "f865e11bca70128b3a519777f0f0b12b73300457",
+  "workingHash": "9f1fa9affc33de3fb7c79ed91e4d65dddf6a9525",
+  "divergedBlob": "9f1fa9affc33de3fb7c79ed91e4d65dddf6a9525",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T05:49:13.381Z",
+  "updatedAt": "2026-11-02T09:09:00.648Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/registry-recovery-safety.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 21,
+      "e": 21
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "9eb06879b07e3a3bcc1b5b603d5e3d1c5a60a9f7",
+  "baselineBlob": "04f24625829aa448340e310f8ed641594e52f742",
+  "baseBlob": "04f24625829aa448340e310f8ed641594e52f742",
+  "workingHash": "a10d9d2e2d4afe9b2ec178310b06a707e41611a8",
+  "divergedBlob": "a10d9d2e2d4afe9b2ec178310b06a707e41611a8",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T13:54:23.718Z",
+  "updatedAt": "2026-10-30T15:30:01.637Z",
+  "ttlHours": 72
+}

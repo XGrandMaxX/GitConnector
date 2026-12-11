@@ -1,0 +1,35 @@
+{
+  "path": "desktop/src/main/ipc-security.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 204,
+      "e": 204
+    },
+    {
+      "s": 207,
+      "e": 207
+    },
+    {
+      "s": 210,
+      "e": 212
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "15594e5f07b1e3be383eb1f178c46d4e61fa7f8f",
+  "baselineBlob": "ffc68e743a52793f0216f8c4cee423a591d76ccc",
+  "baseBlob": "ffc68e743a52793f0216f8c4cee423a591d76ccc",
+  "workingHash": "1514b8cd7bc43f10044c3f58deb9a5ae09a53b35",
+  "divergedBlob": "1514b8cd7bc43f10044c3f58deb9a5ae09a53b35",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T22:29:23.887Z",
+  "updatedAt": "2026-10-25T02:22:49.795Z",
+  "ttlHours": 72
+}

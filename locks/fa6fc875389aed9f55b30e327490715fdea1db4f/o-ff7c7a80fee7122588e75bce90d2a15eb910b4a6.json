@@ -1,0 +1,23 @@
+{
+  "path": "desktop/package-lock.json",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 3,
+      "e": 3
+    },
+    {
+      "s": 9,
+      "e": 9
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "released",
+  "createdAt": "2026-08-28T12:58:18.052Z",
+  "updatedAt": "2026-08-28T19:53:16.961Z",
+  "ttlHours": 72
+}
