@@ -1573,7 +1573,8 @@ function renderTabs() {
   ul.innerHTML = '';
   for (const r of state.repos) {
     const li = document.createElement('li');
-    li.className = (r.path === state.repo && state.view !== 'radar' ? 'active' : '') + (r.exists === false ? ' missing' : '');
+    li.className = (r.path === state.repo && state.view !== 'radar' ? 'active' : '') + (r.exists === false ? ' missing' : '') +
+      (r.path === repoLoading ? ' loading' : '');
     li.title =
       r.path + (r.exists === false ? '  (missing)' : '') + (r.host ? `\norigin: ${r.host}` : '') + '\n(drag to reorder)';
     li.innerHTML = `${hostIcon(r.host)}<span class="rn">${esc(r.name)}</span><span class="x" title="Remove">✕</span>`;
@@ -1690,6 +1691,14 @@ function showLoading(on, text) {
 }
 
 let switchSeq = 0;
+// The repository whose switch is still reading Git. Its tab shows a running bar, so a
+// cached view that is about to refresh never looks frozen or finished.
+let repoLoading = null;
+function markRepoLoading(path) {
+  repoLoading = path;
+  const tabs = $('repo-tabs');
+  if (tabs) for (const li of tabs.children) li.classList.toggle('loading', !!path && li.classList.contains('active'));
+}
 /**
  * Per-repo view model, so returning to a tab is instant instead of a full recompute.
  *
@@ -1779,6 +1788,7 @@ async function selectRepo(r) {
   $('toolbar').classList.remove('hidden');
   $('empty').classList.add('hidden');
   $('repo-title').textContent = r.name;
+  repoLoading = r.path;
   renderTabs(); // paint the active tab immediately, before any git work
   invoke('repo:describe', { repo: r.path }).then(display => {
     if (seq !== switchSeq) return;
@@ -1819,7 +1829,7 @@ async function selectRepo(r) {
   } catch (e) {
     if (seq === switchSeq && !/^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(e.code || '')) toast('Failed to load repo: ' + (e.message || e), 'err');
   } finally {
-    if (seq === switchSeq) showLoading(false);
+    if (seq === switchSeq) { showLoading(false); markRepoLoading(null); }
   }
   // Identity fix-up is not part of opening a repo - do it after, without blocking.
   applyIdentity().then((changed) => { if (changed && seq === switchSeq) refreshActive(); })

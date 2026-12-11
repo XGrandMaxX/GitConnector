@@ -41,6 +41,17 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     await assert.rejects(second,error=>error.code==='OPERATION_STOPPED');
     assert(fs.existsSync(end),'already-running write was reaped before stop result');
     assert.strictEqual(fs.readFileSync(work,'utf8'),'working file remains intact\n');
+    // A helper Git leaves behind (detached auto-maintenance, credential helper) inherits the
+    // output pipes. The finished command must not wait for it: Sync hung on exactly this.
+    const holder=path.join(root,'holder.cjs'),pidFile=path.join(root,'holder.pid');
+    fs.writeFileSync(holder,"const {spawn}=require('child_process');if(process.argv[2]==='hold'){setTimeout(()=>{},20000);}else{process.stdout.write('finished');const c=spawn(process.execPath,[__filename,'hold'],{stdio:['ignore','inherit','inherit'],detached:true});require('fs').writeFileSync(process.argv[2],String(c.pid));c.unref();process.exit(0);}");
+    const holdAlias='!'+[process.execPath,holder,pidFile].map(quote).join(' ');
+    const heldAt=Date.now();
+    const held=await git.runGit(root,['-c','alias.held-pipe-fixture='+holdAlias,'held-pipe-fixture']);
+    try{process.kill(Number(fs.readFileSync(pidFile,'utf8')));}catch{}
+    await wait(300); // let Windows release the killed helper's working directory
+    assert(held.ok&&held.stdout==='finished','output written before exit is kept: '+JSON.stringify(held.stdout));
+    assert(Date.now()-heldAt<8000,'an inherited pipe does not hold a finished Git command: '+(Date.now()-heldAt)+'ms');
     console.log('OPERATION STOP: all pass; real Git child finishes, later step blocked, working files retained');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

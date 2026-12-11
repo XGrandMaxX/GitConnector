@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.6
+
+<!-- short
+- Sync works again on projects whose address has no `.git` suffix, the team list no longer shows you twice after a first start, and Sync no longer waits on helper processes or starts Git's own background repack.
+-->
+<!-- short-ru
+- Синхронизация снова работает в проектах, чей адрес записан без `.git`, список команды больше не показывает вас дважды после первого запуска, а синхронизация не ждёт вспомогательные процессы и не запускает фоновую перепаковку Git.
+-->
+<!-- ru
+- ⚡ **Синхронизация работает с адресом без `.git`.** GitLab отвечает на такой адрес перенаправлением, а авторизованный запрос намеренно не следует перенаправлениям, чтобы учётные данные не ушли на другой адрес. Поэтому каждая синхронизация в таком проекте завершалась ошибкой HTTP 301, и блокировки не публиковались. Теперь запрос сразу идёт на канонический адрес с `.git`, а учётные данные по-прежнему привязаны только к нему. Настройки репозитория менять не нужно.
+- ⚡ **Вы больше не видите себя в команде дважды.** При первом запуске приложение регистрируется под временным именем, пока не прочитан профиль. Если эта запись успевала попасть в реестр, после смены имени она оставалась отдельным «участником» с вашим именем. Теперь неопубликованная временная запись и все прежние имена этой установки считаются вашими и сливаются в одну строку.
+- ⚡ **Синхронизация не запускает фоновую перепаковку Git.** Авторизованные получение и отправка реестра собирают окружение Git заново и теряли запрет на встроенное автообслуживание. После каждой синхронизации Git мог запустить перепаковку всего хранилища, которая часами занимала диск.
+- **Завершённая команда Git не ждёт чужой вывод.** Вспомогательный процесс, оставленный Git, наследовал его вывод, и приложение ждало закрытия этого вывода до предела времени — в строке состояния это было видно как «ожидание закрытия вывода вспомогательных процессов». Теперь после короткой паузы вывод закрывается, и команда завершается.
+- **Переключение репозитория видно сразу.** Пока открытая вкладка обновляет данные, сверху на ней бежит полоска, поэтому сохранённое состояние, которое вот-вот обновится, не выглядит ни зависшим, ни окончательным.
+-->
+
+- ⚡ **Sync works with an address that has no `.git`.** GitLab answers such an address with a redirect, and an authenticated request deliberately follows no redirect so its credential cannot travel to another address. Every Sync in such a project therefore failed with HTTP 301 and no lock was published. The request now goes straight to the canonical `.git` address, and the credential is still scoped to it alone. The repository settings need no change.
+- ⚡ **You no longer appear twice in the team.** On a first start the app registers under a temporary name until the profile is read. If that record reached the registry, it stayed behind as a separate "participant" with your name once the real one was set. An unpublished temporary record and every earlier name of the same installation now count as yours and merge into one row.
+- ⚡ **Sync no longer starts Git's background repack.** An authenticated registry fetch or push rebuilds Git's environment from scratch and lost the setting that keeps Git's built-in auto-maintenance off. After a Sync, Git could start a whole-store repack that held the disk for hours.
+- **A finished Git command no longer waits for someone else's output.** A helper process Git left running inherited its output, and the app waited for that output to close until the deadline, shown in the status bar as "waiting for helper output to close". After a short drain the output is now closed and the command finishes.
+- **A repository switch shows at once.** While the open tab refreshes its data, a bar runs across its top, so a saved view about to be refreshed never looks frozen or final.
+
 ## 0.43.5
 
 <!-- short

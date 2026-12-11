@@ -17,6 +17,7 @@ const { normalizeRepoRelative, resolveRepoRelative } = require('./ipc-security')
 const fsp = fs.promises;
 const operationDeadline = require('./operation-deadline');
 const {stepOf} = require('./operation-observer');
+const PIPE_DRAIN_MS = 1500;
 const {processFailure, createModelReader} = require('./git-model-read');
 const bulkWritePolicy = require('./git-bulk-write').createBulkWritePolicy({
   readMethod: repo => runGit(repo, ['config', '--get', 'core.fsyncMethod'], {readOnly: true, timeoutMs: 1500}),
@@ -357,6 +358,7 @@ function runGit(repo, args, {
         if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
           await control.stop('maxBuffer');
         }
+        if (pipeRelease) clearTimeout(pipeRelease);
         control.cleanup();
         sourceStream?.destroy();
         if (untrack) untrack();
@@ -385,9 +387,18 @@ function runGit(repo, args, {
       try { require('os').setPriority(child.pid, require('os').constants.priority.PRIORITY_BELOW_NORMAL); }
       catch { /* priority is a courtesy, never a reason to fail maintenance */ }
     }
+    // Git has written everything it will write once it exits. A helper it left running -
+    // a detached auto-maintenance, a credential helper - can inherit stdout/stderr and keep
+    // them open for minutes, so a finished Sync sat on "waiting for helper output" until
+    // its deadline. After a short drain, close our ends of the pipes and finish.
+    let pipeRelease = null;
     child.once('exit', () => {
       exitedAt = Date.now();
       operationDeadline.processStep(step, 'exited', {token});
+      pipeRelease = setTimeout(() => {
+        try { child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* already closed */ }
+      }, PIPE_DRAIN_MS);
+      pipeRelease.unref?.();
     });
     if ((interactive && isNetworkGit(args)) || step === 'lfs' || progressPhase)
       require('./git-progress').attach(child, step, progressPhase);
