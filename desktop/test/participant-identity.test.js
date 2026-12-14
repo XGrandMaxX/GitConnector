@@ -112,4 +112,20 @@ try {
   check(core.setConfig(tmp, 'owner', 'Other#77777777').ok === false, 'legacy callers cannot change an anchored ownership key');
   check(core.setConfig(tmp, 'identityOwner', null).ok === false, 'generic settings cannot erase the stable identity anchor');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+// Seen in the field: a config read that failed mid-swap was taken as "no config", and a
+// new owner key was saved over the real one, so one machine became two teammates.
+const torn = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-owner-torn-'));
+try {
+  const file = path.join(torn, '.claude-connector/config.json');
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, '{"owner":"participant#');
+  let refused = null;
+  try { eng.config.saveConfig(torn, { ...eng.config.loadLocalConfig(torn), owner: 'participant#' + 'b'.repeat(32) }); } catch (error) { refused = error.code; }
+  check(refused === 'CONFIG_UNREADABLE' && fs.readFileSync(file, 'utf8') === '{"owner":"participant#', 'an unreadable config is refused, never replaced by a new owner');
+  fs.writeFileSync(file, JSON.stringify({ owner: 'participant#' + 'a'.repeat(32), installId: '12121212' }));
+  eng.config.saveConfig(torn, { ...eng.config.loadLocalConfig(torn), owner: 'Demo#34343434' });
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  check(saved.formerOwners.includes('participant#' + 'a'.repeat(32)) && eng.presence.localIds(eng.config.loadLocalConfig(torn)).has('a'.repeat(32)),
+    'any owner change keeps the earlier key linked to this installation');
+} finally { fs.rmSync(torn, { recursive: true, force: true }); }
 console.log('ALL PASS: participant identity ' + checks + ' checks');

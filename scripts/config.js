@@ -43,6 +43,33 @@ function configPath(root) {
 }
 
 /**
+ * The stored config, or {} when there is none yet. A file that exists but cannot be read
+ * (Windows refuses a read while another process swaps it in) is retried first. Readers
+ * then fall back to defaults as before, but a save (strict) refuses: an empty read made
+ * initRepo mint a new owner and save it over the real one, so the same machine appeared
+ * to teammates as a second person.
+ */
+function readConfigFile(root, { strict = false } = {}) {
+  const file = configPath(root);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+      throw new Error('not an object');
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return {};
+      if (attempt >= 4) {
+        if (!strict) return {};
+        const unreadable = new Error('git-connector config is unreadable; refusing to replace it');
+        unreadable.code = 'CONFIG_UNREADABLE';
+        throw unreadable;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+    }
+  }
+}
+
+/**
  * Best guess at the branch this team integrates into.
  *
  * Order matters: the branch the CURRENT branch tracks is the strongest signal (you push
@@ -336,7 +363,7 @@ function loadGuardConfig(root) {
 }
 
 function buildConfig(root, { guardOnly = false } = {}) {
-  const stored = readJson(configPath(root), {}) || {};
+  const stored = readConfigFile(root);
   // All fields in one config must refer to the same registry snapshot. Resolve its
   // tip once, not twice for each field; on Windows those six process launches alone
   // consumed most of the half-second config TTL even on an idle repository.
@@ -391,6 +418,15 @@ function buildConfig(root, { guardOnly = false } = {}) {
 function saveConfig(root, cfg) {
   const saved = automaticConfig(cfg);
   for (const key of Object.keys(AUTOMATIC_COORDINATION)) delete saved[key];
+  // Whatever path changes this installation's owner key, the earlier key stays linked to
+  // it. The next sync then redirects the old presence row and moves its locks, instead of
+  // teammates seeing the same machine as two people, one holding locks against the other.
+  const previous = readConfigFile(root, { strict: true }).owner;
+  if (typeof previous === 'string' && previous && saved.owner && previous !== saved.owner) {
+    saved.formerOwners = [...new Set([...(Array.isArray(saved.formerOwners) ? saved.formerOwners : []), previous])]
+      .filter((owner) => owner !== saved.owner).slice(-16);
+    cfg.formerOwners = saved.formerOwners;
+  }
   writeJson(configPath(root), saved);
   invalidateConfig(root); // a write must be visible to the very next read
   return cfg;
@@ -398,7 +434,7 @@ function saveConfig(root, cfg) {
 
 // Offline preferences must not resolve the registry ref, remote owner or branch.
 function loadLocalConfig(root) {
-  return automaticConfig({ ...defaults(root, { lazy: true }), ...(readJson(configPath(root), {}) || {}) });
+  return automaticConfig({ ...defaults(root, { lazy: true }), ...readConfigFile(root) });
 }
 
 /** Profile saves remain local and work offline; publication rides the next verified sync. */

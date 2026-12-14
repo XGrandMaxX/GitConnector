@@ -26,6 +26,20 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.8
+
+<!-- short
+- The same machine no longer turns into a second teammate after its settings file is rewritten; earlier duplicate keys of this installation are merged into one row.
+-->
+<!-- short-ru
+- Один компьютер больше не превращается во второго участника после перезаписи файла настроек; прежние ключи этой установки сливаются в одну строку.
+-->
+<!-- ru
+- ⚡ **Один компьютер — один участник.** Две записи настроек проекта, сделанные одновременно, могли использовать один временный файл, а неудачное чтение настроек принималось за их отсутствие. Тогда приложение выдавало установке новый ключ и сохраняло его поверх прежнего: коллеги видели второго человека с вашим именем, иногда с вашей же блокировкой, а настроенное имя и роль к нему не привязывались. Теперь каждая запись идёт через свой временный файл, настройки, которые не удалось прочитать, никогда не перезаписываются, а при любой смене ключа прежний остаётся привязанным к установке — следующая синхронизация объединяет строки и переносит блокировки.
+-->
+
+- ⚡ **One machine, one teammate.** Two simultaneous saves of a project's settings could share one temporary file, and a failed settings read was taken as "no settings". The app then minted a new key for the installation and saved it over the old one: teammates saw a second person with your name, sometimes holding your own lock, and the customised name and role did not attach to it. Each save now uses its own temporary file, settings that cannot be read are never overwritten, and any change of key keeps the earlier one linked to this installation, so the next Sync merges the rows and moves the locks.
+
 ## 0.43.7
 
 <!-- short

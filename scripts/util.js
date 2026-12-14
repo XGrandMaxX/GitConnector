@@ -485,9 +485,16 @@ function readJson(file, fallback = null) {
 /** Write a JSON file atomically (best effort), creating parent dirs. */
 function writeJson(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, file);
+  // Unique per write: worker threads share one pid, and two saves sharing a temporary
+  // file could rename a half-written one into place.
+  const tmp = `${file}.tmp-${process.pid}-${require('crypto').randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    throw error;
+  }
 }
 
 /** True once `throttleSec` seconds have passed since the timestamp stored in `stampFile`. */
