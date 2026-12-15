@@ -94,7 +94,10 @@ async function run(name) {
     const child = spawn(process.execPath, [path.join(__dirname, `${name}.test.js`)], {
       // The suite's own directory is also its cache root, so whatever a suite leaves behind -
 // on failure, or when Windows refuses a delete - is removed with this run, not kept forever.
-      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home, GC_TEST_CACHE_ROOT: own },
+      // PowerShell started by a suite wrote its module-analysis cache into the checkout
+      // (desktop/Microsoft/...), which a release rightly refuses as a changed source tree.
+      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home, GC_TEST_CACHE_ROOT: own,
+        PSModuleAnalysisCachePath: path.join(own, 'ps-module-analysis-cache') },
       windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     });
     const capture = (chunk) => {
