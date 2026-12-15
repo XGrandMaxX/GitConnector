@@ -4968,6 +4968,42 @@ async function main() {
       (await gitSvc.conflictInfo(cw, 'nope.txt')).ok === false, 'clean file');
     check('conflict: a nonsense side is refused rather than guessed',
       (await gitSvc.resolveConflict(cw, 'f.txt', 'whatever')).ok === false, 'bad side');
+
+    // Seen in the field: each side appended a new method after the same member of a C#
+    // class. Git stops although nothing either side wrote collides; keeping both is offered,
+    // with CRLF kept. A side that also changed an existing line is never merged this way.
+    const cs = (members) => ['class Demo', '{', '    [Server]', '    public void Old() { }', ...members, '}', ''].join('\r\n');
+    g('checkout', '-q', 'main');
+    fs.writeFileSync(P.join(cw, 'Demo.cs'), cs([]));
+    g('add', 'Demo.cs'); g('commit', '-qm', 'cs base');
+    g('checkout', '-qb', 'cs-mine');
+    fs.writeFileSync(P.join(cw, 'Demo.cs'), cs(['', '    [Server]', '    public void Collect(int amount)', '    {', '        total += amount;', '    }']));
+    g('commit', '-qam', 'mine adds Collect');
+    g('checkout', '-q', 'main');
+    fs.writeFileSync(P.join(cw, 'Demo.cs'), cs(['', '    [Server]', '    public void Incident(int amount)', '    {', '        total -= amount;', '    }']));
+    g('commit', '-qam', 'server adds Incident');
+    g('checkout', '-q', 'cs-mine');
+    try { g('merge', 'main'); } catch { /* expected to conflict */ }
+    const added = await gitSvc.conflictInfo(cw, 'Demo.cs');
+    check('conflict: two pure C# additions offer "keep both" naming both members',
+      added.both?.mine?.join() === 'Collect' && added.both?.server?.join() === 'Incident', JSON.stringify(added.both));
+    r = await gitSvc.resolveConflict(cw, 'Demo.cs', 'both');
+    const kept = fs.readFileSync(P.join(cw, 'Demo.cs'), 'utf8');
+    check('conflict: keeping both adds both members in order, keeps CRLF and stages the file',
+      r.ok === true && kept.indexOf('Collect') > 0 && kept.indexOf('Collect') < kept.indexOf('Incident') &&
+      !/\r?\n<<<<<<<|[^\r]\n/.test(kept) && (kept.match(/\[Server\]/g) || []).length === 3 &&
+      !/^UU/m.test(g('status', '--porcelain')), kept);
+    g('commit', '-qm', 'merged both');
+    g('checkout', '-q', 'main');
+    fs.writeFileSync(P.join(cw, 'Demo.cs'), cs(['', '    public void Next() { }']).replace('Old()', 'Renamed()'));
+    g('commit', '-qam', 'server edits a line');
+    g('checkout', '-q', 'cs-mine');
+    fs.writeFileSync(P.join(cw, 'Demo.cs'), kept + '');
+    try { g('merge', 'main'); } catch { /* expected to conflict */ }
+    const edited = await gitSvc.conflictInfo(cw, 'Demo.cs');
+    check('conflict: a side that changed an existing line is left to the person',
+      edited.ok !== true || !edited.both, JSON.stringify(edited.both || null));
+    try { g('merge', '--abort'); } catch {}
   }
 
   // ── Codex (ChatGPT) spend, from its own rollout logs ───────────────────────────────────

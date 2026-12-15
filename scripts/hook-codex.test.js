@@ -658,7 +658,9 @@ function main() {
       'check', 'Assets/ConcurrentFirst.asset', '--json',
     ]).stdout).files[0];
     check('another session Stop cannot consume an in-flight patch journal',
-      concurrentEarly.state === 'free' && fs.existsSync(
+      // The changed file is this installation's own work either way: Stop now claims it as
+      // an unseen change, but must still leave the other session's journal in place.
+      ['free', 'self'].includes(concurrentEarly.state) && fs.existsSync(
         require('./apply-patch-journal').journalPath(alice, concurrentPayload)),
       JSON.stringify(concurrentEarly));
     write(path.join(alice, 'Assets', 'ConcurrentSecond.asset'), 'second: changed\n');
@@ -698,6 +700,17 @@ function main() {
     const lateClaimed = JSON.parse(connector(alice, ['check', 'Assets/LateLock.asset', '--json']).stdout).files[0];
     check('the retained journal claims that changed path after the competing lock releases',
       lateClaimed.state === 'self', JSON.stringify(lateClaimed));
+
+    // A script or shell command bypasses the edit hooks. Stop claims what it changed, so a
+    // teammate is warned before editing the same file, and says so to the session.
+    write(path.join(alice, 'Assets', 'ScriptWritten.asset'), 'written: by a script\n');
+    const unseenStop = hook(STOP, alice, {
+      hook_event_name: 'Stop', cwd: alice, session_id: 'script-session', turn_id: 'script-turn',
+    });
+    const unseen = JSON.parse(connector(alice, ['check', 'Assets/ScriptWritten.asset', '--json']).stdout).files[0];
+    check('Stop claims a file changed outside the edit tools and reports it',
+      unseen.state === 'self' && /ScriptWritten\.asset/.test(unseenStop.json?.systemMessage || ''),
+      JSON.stringify({ unseen, out: unseenStop.result.stdout }));
 
     const partialPayload = {
       session_id: 'partial-session', turn_id: 'partial-turn', hook_event_name: 'PreToolUse',

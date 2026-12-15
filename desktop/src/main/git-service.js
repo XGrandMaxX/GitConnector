@@ -3067,6 +3067,8 @@ async function conflictInfo(repo, file) {
     mineDeleted: !mineSha, serverDeleted: !serverSha,
   };
   if (!mineSha || !serverSha) return info;
+  const both = await insertionMerge(repo, file, stages).catch(() => null);
+  if (both && both.ok) info.both = { mine: both.mine, server: both.server };
   const d = await runGit(repo, ['diff', '--no-color', mineSha, serverSha], {
     readOnly: true,
     maxBuffer: LOCKED_DIFF_LIMIT,
@@ -3086,7 +3088,58 @@ async function conflictInfo(repo, file) {
  */
 const CONFLICT_SIDE_MISSING_RE = /\bdoes not have (?:our|their) version\b/i;
 
+/** Conflict stages of one file: { '1': base, '2': ours, '3': theirs } blob ids. */
+async function conflictStages(repo, file) {
+  const raw = await out(repo, ['ls-files', '-u', '--', file]);
+  const stages = {};
+  for (const line of String(raw || '').split('\n')) {
+    const m = /^\d+\s+([0-9a-f]{40,64})\s+(\d)\t/.exec(line);
+    if (m) stages[m[2]] = m[1];
+  }
+  return stages;
+}
+
+/**
+ * Both sides of a C# conflict only added members: keep both (see insertion-merge.js).
+ * "Mine" is placed first, mapped through the rebase rule exactly like the side buttons.
+ */
+async function insertionMerge(repo, file, stages) {
+  if (!/\.cs$/i.test(file) || !stages['1'] || !stages['2'] || !stages['3']) return { ok: false, reason: 'not-applicable' };
+  const rebase = rebaseInProgress(repo);
+  const mine = rebase ? stages['3'] : stages['2'], server = rebase ? stages['2'] : stages['3'];
+  const read = async (args) => {
+    const r = await runGit(repo, args, { readOnly: true, maxBuffer: LOCKED_DIFF_LIMIT });
+    if (!r || !r.ok || r.tooLarge) throw new Error('unreadable');
+    return r.stdout || '';
+  };
+  const diff = (sha) => read(['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--diff-algorithm=histogram', stages['1'], sha]);
+  const [base, mineDiff, serverDiff] = await Promise.all([read(['cat-file', 'blob', stages['1']]), diff(mine), diff(server)]);
+  return require('./insertion-merge').mergeInsertions(base, mineDiff, serverDiff);
+}
+
+async function resolveBoth(repo, file, opts) {
+  const merged = await insertionMerge(repo, file, await conflictStages(repo, file)).catch(() => null);
+  if (!merged || !merged.ok) return { ok: false, error: 'Both sides cannot be kept automatically; choose a side or edit the file.' };
+  const target = path.resolve(repo, file);
+  if (!isInside(path.resolve(repo), target)) return { ok: false, error: 'bad request' };
+  let current = '';
+  try { current = fs.readFileSync(target, 'utf8'); } catch { /* deleted in the work tree */ }
+  // Keep the work tree's line endings: the index holds LF under core.autocrlf.
+  const text = current.includes('\r\n') ? merged.text.replace(/\r?\n/g, '\r\n') : merged.text;
+  const temporary = `${target}.gitconnector-merge-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(temporary, text, 'utf8');
+    fs.renameSync(temporary, target);
+  } catch (error) {
+    try { fs.unlinkSync(temporary); } catch { /* not created */ }
+    return { ok: false, error: 'Could not write ' + file + ': ' + (error.code || error.message) };
+  }
+  const added = await runGitMut(repo, ['add', '--', file], opts);
+  return added && added.ok ? { ...added, both: { mine: merged.mine, server: merged.server } } : added;
+}
+
 async function resolveConflict(repo, file, side, opts = {}) {
+  if (file && side === 'both') return resolveBoth(repo, file, opts);
   if (!file || (side !== 'mine' && side !== 'server')) return { ok: false, error: 'bad request' };
   const flag = sideFlag(repo, side);
   const r = await runGitMut(repo, ['checkout', flag, '--', file], opts);

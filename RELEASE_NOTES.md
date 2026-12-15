@@ -26,6 +26,22 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.9
+
+<!-- short
+- Files changed by a script or shell command are now claimed at the end of the AI turn, and a C# conflict where both sides only added members can be resolved with "Keep both additions".
+-->
+<!-- short-ru
+- Файлы, изменённые скриптом или командой, теперь заявляются в конце хода ИИ, а конфликт C#, где обе стороны только добавили члены класса, решается кнопкой «Оставить оба добавления».
+-->
+<!-- ru
+- **Правки в обход редактора больше не остаются невидимыми.** Проверка замков срабатывает на инструментах редактирования, а файл, переписанный скриптом или командой оболочки, проходил мимо неё: коллега не видел, что файл занят, и правил то же место. Теперь в конце каждого хода ИИ изменённые файлы без заявки заявляются автоматически, а сессия получает предупреждение — с названием файла, если он занят другим участником.
+- **«Оставить оба добавления» для конфликтов C#.** Когда вы и коллега добавили по новому методу или полю в одно и то же место класса, Git останавливается, хотя оба изменения нужны. Если каждая сторона только добавила код и ничего не меняла и не удаляла, в окне конфликта появляется кнопка, которая называет добавляемые члены и после подтверждения оставляет оба, сохраняя переводы строк файла. Любой другой конфликт остаётся решать человеку.
+-->
+
+- **Edits made outside the editor no longer go unseen.** Lock checks run on the edit tools, and a file rewritten by a script or a shell command passed them by: a teammate could not see the file was taken and edited the same spot. At the end of every AI turn, changed files without a claim are now claimed automatically, and the session is told so, naming the file if another participant holds it.
+- **"Keep both additions" for C# conflicts.** When you and a teammate each added a method or field at the same spot of a class, Git stops although both changes are needed. If each side only added code and changed or removed nothing, the conflict view offers a button that names the members being added and, once confirmed, keeps both, preserving the file's line endings. Every other conflict is still left to the person.
+
 ## 0.43.8
 
 <!-- short

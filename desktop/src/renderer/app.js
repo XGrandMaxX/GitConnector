@@ -5741,10 +5741,16 @@ async function renderConflictPane(file) {
       '<b>' + esc(label) + '</b>' +
       '<span>' + esc(gone ? t('conflict.deletedThere') : t('conflict.keepWhole')) + '</span>' +
     '</button>';
+  // Offered only when both sides merely added code (checked in the main process): the
+  // usual "two new methods in the same spot" conflict, where the answer is to keep both.
+  const names = list => list.slice(0, 4).join(', ') + (list.length > 4 ? ' +' + (list.length - 4) : '');
+  const both = info.both ? { mine: names(info.both.mine), server: names(info.both.server) } : null;
   box.innerHTML =
     '<div class="cf-head"><b>' + esc(t('conflict.title')) + '</b>' +
       '<span>' + esc(t(info.rebase ? 'conflict.duringRebase' : 'conflict.duringMerge')) + '</span></div>' +
     '<div class="cf-sides">' +
+      (both ? '<button class="cf-side" data-side="both"><b>' + esc(t('conflict.both')) + '</b>' +
+        '<span>' + esc(t('conflict.bothDetail', both)) + '</span></button>' : '') +
       side('mine', t('conflict.mine'), info.mineDeleted) +
       side('server', t('conflict.server'), info.serverDeleted) +
     '</div>' +
@@ -5757,12 +5763,13 @@ async function renderConflictPane(file) {
       // Taking a side throws the other one away, and there is no undo once the index is
       // rewritten - so it is confirmed, naming which side is being kept.
       const label = which === 'mine' ? t('conflict.mine') : t('conflict.server');
-      if (!(await confirmDialog(t('conflict.confirm', { side: label, file }), { danger: true }))) return;
+      const question = which === 'both' ? t('conflict.bothConfirm', { ...both, file }) : t('conflict.confirm', { side: label, file });
+      if (!(await confirmDialog(question, { danger: which !== 'both' }))) return;
       if (repo !== state.repo || selection !== state.selected) return;
       const r = await invoke('git:resolveConflict', { repo, file, side: which });
       if (!r || r.ok === false) { toast((r && r.error) || t('conflict.failed'), 'err'); return; }
       if (repo !== state.repo || selection !== state.selected) return;
-      toastCompleted(t('conflict.resolved', { side: label }), r);
+      toastCompleted(which === 'both' ? t('conflict.bothResolved') : t('conflict.resolved', { side: label }), r);
       clearFilePreview();
       await refreshActive();
     };

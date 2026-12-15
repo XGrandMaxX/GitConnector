@@ -231,7 +231,7 @@ function liteUpdate(root, cfg, store, rel, pre) {
   const hunks = H.locks.fileHunks(root, cfg, rel);
   const existing = H.locks.ownRegionRecord(store, rel, cfg.owner);
   const spath = H.locks.regionStorePath(rel, cfg.owner);
-  if (hunks === null) process.exit(0); // diff error: preserve any existing claim
+  if (hunks === null) return null; // diff error: preserve any existing claim, publish the rest
   if (!hunks.length) {
     // back to base -> retire our region claim (tombstone survives union merge)
     if (existing && existing.status === 'active') {
