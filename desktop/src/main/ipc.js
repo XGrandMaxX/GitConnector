@@ -828,6 +828,9 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
   handle('git:remoteBranches', ({ repo, remote }) => gitSvc.remoteBranches(repo, remote));
   handleMut('git:checkout', ({ repo, branch, localChanges }) => gitSvc.checkout(repo, branch, { localChanges }));
   handleMut('git:checkoutRemote', ({ repo, remoteRef }) => gitSvc.checkoutRemote(repo, remoteRef));
+  handleMut('git:checkoutCommit', ({ repo, sha }) => gitSvc.checkoutCommit(repo, sha));
+  handleMut('git:returnFromCommit', ({ repo }) => gitSvc.returnFromCommit(repo));
+  handle('git:commitView', ({ repo }) => gitSvc.commitView(repo));
   handleMut('git:createBranch', ({ repo, name, checkout, from }) => gitSvc.createBranch(repo, name, { checkout, from }));
   handleMut('git:deleteBranch', ({ repo, name, force }) => gitSvc.deleteBranch(repo, name, { force }));
   handleMut('git:renameBranch', ({ repo, from, to }) => gitSvc.renameBranch(repo, from, to));
@@ -891,7 +894,10 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
   handle('git:cancelAuthentication', ({ repo }) => authentication.cancel(repo));
   if (accountAuth) {
     handle('account:describe', ({ repo }) => accountAuth.describe(repo));
-    handle('account:state', ({ repo }) => accountAuth.state(repo));
+    // Owners only choose which push-log entries to look up; the account comes from GitLab.
+    handle('account:state', ({ repo, owners }) => accountAuth.state(repo, (Array.isArray(owners) ? owners : []).slice(0, 64)
+      .filter(o => o && typeof o.owner === 'string' && o.owner.length <= 200)
+      .map(o => ({ owner: o.owner, at: typeof o.at === 'string' ? o.at.slice(0, 40) : '' }))));
     handle('account:begin', ({ repo, provider }) => mutationShutdownReserved()
       ? Promise.reject(new Error('ACCOUNT_CANCELLED')) : accountAuth.begin(repo, provider));
     handle('account:poll', ({ repo, attempt }) => accountAuth.poll(repo, attempt));

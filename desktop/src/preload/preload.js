@@ -17,7 +17,7 @@ const INVOKE_CHANNELS = new Set([
   'git:addRemote', 'git:aheadBehind', 'git:apply', 'git:applyLines', 'git:blobBase64',
   'git:authenticate', 'git:authenticationTarget', 'git:cancelAuthentication', 'repo:describe',
   'git:branchInfo', 'git:branches', 'git:cancelWorkingSymbol', 'git:checkout',
-  'git:checkoutRemote', 'git:commit', 'git:commitDetail', 'git:commitFileDiff',
+  'git:checkoutRemote', 'git:checkoutCommit', 'git:returnFromCommit', 'git:commitView', 'git:commit', 'git:commitDetail', 'git:commitFileDiff',
   'git:commitFiles', 'git:conflictInfo', 'git:createBranch', 'git:deleteBranch',
   'git:deleteRemoteBranch', 'git:diff', 'git:discard', 'git:fetch', 'git:fileAtCommit',
   'git:findWorkingSymbol', 'git:fullFile', 'git:lockedFileDiff', 'git:log', 'git:pull',

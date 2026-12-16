@@ -3,7 +3,7 @@
 // Host accounts come from GitLab, never from a peer's nickname or email.
 window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged = () => {} }) => {
   let current = null, loading = null, updated = 0, version = 0, selected = null;
-  let identityKey = '', identityAttempts = 0, identityAt = 0;
+  let identityKey = '', identityAttempts = 0, identityAt = 0, observed = [];
   const prompted = new Set();
   const authentication = window.createAccountDialog({ invoke, t, scope: () => getCurrentScope() });
   async function verify(scope, automatic = false) {
@@ -55,7 +55,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     if (!force && Date.now() - updated < 60000) return;
     let settle; loading = new Promise(resolve => { settle = resolve; }); const generation = version;
     try {
-      const data = await invoke('account:state', { repo });
+      const data = await invoke('account:state', { repo, owners: observed });
       if (generation !== version) return;
       current = { ...data, repo };
       $('team-status').textContent = data.connected
@@ -137,7 +137,10 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     const ids = new Set(manual.map(user => user.id));
     if (ids.size > 1) return null;
     if (ids.size === 1) return manual[0];
-    return actor && current.identities?.[actor] || null;
+    // Snippet (installation id) and push log (owner key) must agree when both speak.
+    const bySnippet = actor && current.identities?.[actor] || null, byPush = current.owners?.[owner] || null;
+    if (bySnippet && byPush && bySnippet.id !== byPush.id) return null;
+    return bySnippet || byPush;
   }
   function renderUnconfirmed(ul, represented) {
     if (!current?.connected) return;
@@ -156,9 +159,11 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
   }
   function observeOwners(members) {
     const scope = getCurrentScope();
+    observed = (members || []).filter(member => !member.self && member.owner)
+      .map(member => ({ owner: member.owner, at: member.lastSeen || '' })).slice(0, 64);
     if (!current?.connected || scope.offline || scope.repo !== current.repo) return;
     const unknown = [...new Set((members || []).filter(member => !member.self && !linkedAccount(member.owner, false))
-      .map(member => window.ProfileStyle.actor(member.owner)).filter(Boolean))].sort();
+      .map(member => member.owner).filter(Boolean))].sort();
     const key = scope.repo + ':' + unknown.join(',');
     if (key !== identityKey) { identityKey = key; identityAttempts = 0; identityAt = 0; }
     if (!unknown.length || loading || identityAttempts >= 2 || Date.now() - identityAt < 5000) return;

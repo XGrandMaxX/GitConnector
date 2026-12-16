@@ -5004,6 +5004,22 @@ async function main() {
     check('conflict: a side that changed an existing line is left to the person',
       edited.ok !== true || !edited.both, JSON.stringify(edited.both || null));
     try { g('merge', '--abort'); } catch {}
+
+    // Checkout of an old commit parks local work and Return gives back branch and work intact.
+    g('checkout', '-q', 'main');
+    const oldSha = g('rev-parse', 'HEAD~1').trim();
+    fs.writeFileSync(P.join(cw, 'Demo.cs'), 'staged work\r\n'); g('add', 'Demo.cs');
+    fs.writeFileSync(P.join(cw, 'untracked.txt'), 'untracked work\n');
+    const viewed = await gitSvc.checkoutCommit(cw, oldSha);
+    check('checkout commit: detaches at the commit with local work put aside',
+      viewed.ok && viewed.stashed && g('rev-parse', 'HEAD').trim() === oldSha && !fs.existsSync(P.join(cw, 'untracked.txt')) &&
+      (await gitSvc.commitView(cw)).branch === 'main', JSON.stringify(viewed));
+    const returned = await gitSvc.returnFromCommit(cw);
+    check('checkout commit: Return restores the branch, staged and untracked work, and drops only its own stash',
+      returned.ok && returned.restored && g('symbolic-ref', '--short', 'HEAD').trim() === 'main' &&
+      fs.readFileSync(P.join(cw, 'untracked.txt'), 'utf8') === 'untracked work\n' && /^M  Demo\.cs$/m.test(g('status', '--porcelain')) &&
+      !g('stash', 'list').trim() && !(await gitSvc.commitView(cw)).active, JSON.stringify(returned) + g('status', '--porcelain'));
+    g('reset', '-q', '--hard'); fs.rmSync(P.join(cw, 'untracked.txt'), { force: true });
   }
 
   // ── Codex (ChatGPT) spend, from its own rollout logs ───────────────────────────────────

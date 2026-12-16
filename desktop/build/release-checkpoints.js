@@ -97,6 +97,57 @@ function createCheckpoints(root, version, options = {}) {
     } else report('RELEASE CHECK ' + id + ': failed; completed checks retained, retry with --resume');
     return result;
   }
-  return { save, restore, verify, run };
+  /**
+   * Several independent checks at once. Each keeps its own receipt, so an interrupted or
+   * failed group reruns only what did not pass. Output lines carry the check id.
+   */
+  async function runParallel(list) {
+    if (!frozen) throw Error('Frozen qualification context required');
+    safeCache(); verify();
+    const report = options.report || console.log;
+    const spawnChild = options.spawn || require('child_process').spawn;
+    const results = await Promise.all(list.map(({ id, command, args, settings = {} }) => new Promise((resolve) => {
+      if (!/^[a-z][a-z0-9-]{0,63}$/.test(id)) throw Error('Frozen qualification context required');
+      const recipe = sha(JSON.stringify({ command, args, settings }));
+      const receiptPath = path.join(directory, id + '.json'), receipt = read(receiptPath);
+      if (receipt?.format === 1 && receipt.ok === true && receipt.fingerprint === frozen.fingerprint && receipt.recipe === recipe) {
+        report('RELEASE CHECK ' + id + ': reused verified unchanged inputs');
+        return resolve({ id, status: 0, reused: true });
+      }
+      report('RELEASE CHECK ' + id + ': running (parallel)');
+      const start = Date.now();
+      const { stdio, timeout, ...rest } = settings;
+      const child = spawnChild(command, args, { ...rest, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const prefix = (stream, target) => {
+        let pending = '';
+        stream?.on('data', chunk => {
+          const lines = (pending + chunk.toString('utf8')).split(/\r?\n/); pending = lines.pop();
+          for (const line of lines) target.write('[' + id + '] ' + line + '\n');
+        });
+        stream?.on('end', () => { if (pending) target.write('[' + id + '] ' + pending + '\n'); });
+      };
+      prefix(child.stdout, process.stdout); prefix(child.stderr, process.stderr);
+      const timer = timeout ? setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, timeout) : null;
+      let settled = false;
+      const finish = (status, error, signal) => {
+        if (settled) return; settled = true; if (timer) clearTimeout(timer);
+        const elapsedMs = Date.now() - start;
+        const ok = status === 0 && !error && !signal;
+        report('RELEASE CHECK ' + id + (ok ? ': passed in ' + Math.round(elapsedMs / 1000) + 's'
+          : ': failed; completed checks retained, retry with --resume'));
+        resolve({ id, status, error, signal, ok, receiptPath, recipe, elapsedMs });
+      };
+      child.on('error', error => finish(null, error, null));
+      child.on('close', (status, signal) => finish(status, null, signal));
+    })));
+    // Inputs are judged once every sibling has exited: a check still running must not
+    // turn a finished one's evidence into an error, and changed inputs void them all.
+    verify(); safeCache();
+    for (const r of results) {
+      if (r.ok) write(r.receiptPath, { format: 1, ok: true, fingerprint: frozen.fingerprint, recipe: r.recipe, elapsedMs: r.elapsedMs });
+    }
+    return results;
+  }
+  return { save, restore, verify, run, runParallel };
 }
 module.exports = { createCheckpoints, fileHash };

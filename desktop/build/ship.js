@@ -738,7 +738,7 @@ async function main() {
   if (!resuming && (!npmCli || !fs.existsSync(npmCli))) {
     die('could not locate npm safely; invoke this command through `npm run ship -- <version>`');
   }
-  if (!resuming) run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund'], {
+  if (!resuming) run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund', '--prefer-offline'], {
     cwd: DESKTOP,
     env: sanitizedChildEnv(),
   });
@@ -945,20 +945,37 @@ async function main() {
   if (usageSmoke.status !== 0) {
     die('the staged AI usage worker failed its smoke test. Nothing was uploaded.');
   }
-  const smoke = qualify('renderer', process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
-    cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(),
-  });
-  if (smoke.status !== 0) {
-    die('the built app failed its smoke test. Nothing was uploaded.\n' +
-      '  Scroll up for the failing checks - they name what broke.');
+  // The packaged smokes and the related-suite group are independent of each other and
+  // used to run one after another: about 24 minutes, most of it one CPU at a time. They
+  // now run side by side, each with its own receipt. Suites the packaged coordination
+  // group already proves are not run a second time, and the machine-judging (timing,
+  // native lock) suites of the related group run afterwards, alone.
+  const runCoordination = !fast || fast.coordination;
+  const packagedSuites = runCoordination ? [...new Set([...fs.readFileSync(path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), 'utf8')
+    .matchAll(/'run-suite\.js'\),((?:'[a-z0-9-]+',?)+)\]/g)].flatMap(m => m[1].match(/[a-z0-9-]+/g)))] : [];
+  const relatedEnv = fast ? { ...sanitizedChildEnv(), GC_TEST_RELATED: fast.changed.join('\n'), GC_TEST_EXCLUDE: packagedSuites.join('\n') } : null;
+  const parallel = [
+    { id: 'renderer', command: process.execPath, args: [path.join(DESKTOP, 'test', 'smoke.js')],
+      settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
+      failure: 'the built app failed its smoke test. Nothing was uploaded.\n  Scroll up for the failing checks - they name what broke.' },
+    // The renderer smoke stubs Git. Exercise the packaged ASAR's real main/preload/IPC
+    // and bulk index writes before changing the update feed, using an isolated repository.
+    { id: 'main-ipc', command: process.execPath,
+      args: [path.join(DESKTOP, 'test', 'main-smoke.test.js'), '--packaged-dir', path.join(OUT, 'win-unpacked')],
+      settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
+      failure: 'the packaged main/IPC/Git smoke test failed. Nothing was uploaded.' },
+    ...(runCoordination ? [{ id: 'coordination-safety', command: process.execPath,
+      args: [path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked')],
+      settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
+      failure: 'the packaged coordination/AI write guard tests failed. Nothing was uploaded.' }] : []),
+    ...(fast ? [{ id: 'fast-regressions', command: process.execPath, args: [path.join(DESKTOP, 'test', 'run-suite.js')],
+      settings: { cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'skip' } },
+      failure: 'the tests related to the changed files failed. Nothing was uploaded.' }] : []),
+  ];
+  const outcomes = await checkpoints.runParallel(parallel);
+  for (const outcome of outcomes) {
+    if (outcome.status !== 0) die(parallel.find(item => item.id === outcome.id).failure);
   }
-
-  // The renderer smoke stubs Git. Exercise the packaged ASAR's real main/preload/IPC
-  // and bulk index writes before changing the update feed, using an isolated repository.
-  const mainSmoke = qualify('main-ipc', process.execPath, [
-    path.join(DESKTOP, 'test', 'main-smoke.test.js'), '--packaged-dir', path.join(OUT, 'win-unpacked'),
-  ], { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() });
-  if (mainSmoke.status !== 0) die('the packaged main/IPC/Git smoke test failed. Nothing was uploaded.');
   console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
   if (!fast || fast.lfs) {
     const lfsSmoke = qualify('lfs', process.execPath, [
@@ -966,18 +983,11 @@ async function main() {
     ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
     if(lfsSmoke.status!==0)die('the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.');
   }
-  if (!fast || fast.coordination) {
-    const coordinationSmoke = qualify('coordination-safety', process.execPath, [
-      path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked'),
-    ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
-    if(coordinationSmoke.status!==0)die('the packaged coordination/AI write guard tests failed. Nothing was uploaded.');
-  }
   if (fast) {
-    const related = qualify('fast-regressions', process.execPath, [path.join(DESKTOP, 'test', 'run-suite.js')], {
-      cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000,
-      env: { ...sanitizedChildEnv(), GC_TEST_RELATED: fast.changed.join('\n') },
+    const exclusive = qualify('fast-exclusive', process.execPath, [path.join(DESKTOP, 'test', 'run-suite.js')], {
+      cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'only' },
     });
-    if (related.status !== 0) die('the tests related to the changed files failed. Nothing was uploaded.');
+    if (exclusive.status !== 0) die('the timing and native lock suites related to the changed files failed. Nothing was uploaded.');
   }
   const coordinationRecoverySmoke = fast ? { status: 0 } : qualify('source-regressions', process.execPath, [
     path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone', 'repo-connect', 'repo-connect-review',

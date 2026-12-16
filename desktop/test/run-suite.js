@@ -54,6 +54,17 @@ if (relatedList.length) console.log(`FAST SELECTION: ${tests.length}/${requested
 const EXCLUSIVE = new Set(['workflow-performance', 'push-performance', 'backend-read-performance', 'commit-performance',
   'hook-batch-performance', 'discard-concurrency', 'crash-file-safety', 'ref-lock-recovery', 'large-files', 'lfs-fast-path',
   'index-lock-recovery', 'safe-quit']);
+// A release runs several groups side by side: GC_TEST_EXCLUDE drops suites another group
+// already proves against the packaged build, and GC_TEST_EXCLUSIVE_MODE=skip|only moves the
+// machine-judging suites into a later phase that runs alone.
+{
+  const excluded = new Set(String(process.env.GC_TEST_EXCLUDE || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean));
+  const mode = process.env.GC_TEST_EXCLUSIVE_MODE || '';
+  const keep = tests.filter(name => !excluded.has(name) &&
+    (mode === 'skip' ? !EXCLUSIVE.has(name) : mode === 'only' ? EXCLUSIVE.has(name) : true));
+  if (keep.length !== tests.length) console.log(`PHASE SELECTION: ${keep.length}/${tests.length} suites${mode ? ' (exclusive: ' + mode + ')' : ''}`);
+  tests.splice(0, tests.length, ...keep);
+}
 const jobs = Math.max(1, Math.min(8, Math.floor(Number(process.env.GC_TEST_JOBS)) ||
   Math.max(2, Math.min(6, require('os').cpus().length - 2))));
 if (platformSkipped.length) console.log('WINDOWS NATIVE SUITES (run in Windows release checks): ' + platformSkipped.join(', '));

@@ -223,9 +223,9 @@ function createManager({ members, vault, tokens, remote, offline, clients = CLIE
         .finally(() => { attempt.job = null; });
       return attempt.job;
     },
-    async state(repo) {
+    async state(repo, owners = []) {
       guard(); const target = await remote(repo);
-      if (target.provider === 'gitlab') return { ...await members.state(repo), provider: 'gitlab' };
+      if (target.provider === 'gitlab') return { ...await members.state(repo, owners), provider: 'gitlab' };
       if (!tokens.get('github')?.token) return { connected: false, provider: 'github' };
       const c = await github(repo);
       return { connected: true, ...c, isOwner: c.owner, canManage: false, members: [], links: {} };

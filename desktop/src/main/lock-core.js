@@ -844,6 +844,8 @@ const core = {
   autoClaimChanges(repo, changedPaths) {
     if (eng.coordinationMode.isOffline()) return { ok: false, offline: true, claimed: [], regioned: [], errorCode: 'COORDINATION_OFFLINE' };
     if (!Array.isArray(changedPaths) || !changedPaths.length) return { ok: true, claimed: [], skipped: [] };
+    // Looking at an old commit is not work on the shared branch (the Claude hook agrees).
+    if (eng.util.currentBranch(repo) === 'DETACHED') return { ok: true, claimed: [], skipped: changedPaths, reason: 'detached' };
     if (!isInitialized(repo)) core.init(repo);
     const cfg = { ...loadConfig(repo), _registryOnlyPreflight: true };
     const netTimeout = interactiveNetTimeout(cfg);

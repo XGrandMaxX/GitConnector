@@ -3640,6 +3640,134 @@ async function checkoutRemote(repo, remoteRef) {
   return runGitMut(repo, ['checkout', '-b', local, '--track', remoteRef]);
 }
 
+/**
+ * Look at an old commit and come back exactly where you were.
+ *
+ * `git checkout <sha>` alone leaves HEAD detached with no way back in the UI, and refuses
+ * (or drags along) uncommitted work. Here the branch and any local work are recorded
+ * first: work goes into a stash the app owns, the record lives in .git, and Return puts
+ * the branch and the work back. Nothing is ever dropped unless it came back in full.
+ */
+const COMMIT_VIEW_FILE = 'gitconnector-commit-view.json';
+async function commitViewPath(repo) {
+  const p = await out(repo, ['rev-parse', '--path-format=absolute', '--git-path', COMMIT_VIEW_FILE]);
+  return p ? p.trim() : '';
+}
+async function readCommitView(repo) {
+  const file = await commitViewPath(repo);
+  try {
+    const view = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return view && typeof view === 'object' && /^[0-9a-f]{40,64}$/i.test(view.target || '') ? view : null;
+  } catch { return null; }
+}
+async function operationInProgress(repo) {
+  for (const name of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG']) {
+    const p = await out(repo, ['rev-parse', '--path-format=absolute', '--git-path', name]);
+    if (p && fs.existsSync(p.trim())) return name;
+  }
+  return '';
+}
+async function dirtyTree(repo) {
+  const st = await status(repo);
+  return !!(st.staged.length || st.unstaged.length || st.untracked.length);
+}
+/** Park anything uncommitted in an app-owned stash; '' when there was nothing to park. */
+async function parkWork(repo, message) {
+  if (!await dirtyTree(repo)) return { ok: true, sha: '' };
+  const r = await runGitMut(repo, ['stash', 'push', '-u', '-m', message]);
+  if (!r.ok) return { ok: false, stderr: r.stderr || 'could not put local changes aside' };
+  if (/No local changes to save/i.test(r.stdout || '')) return { ok: true, sha: '' };
+  const sha = await out(repo, ['rev-parse', 'refs/stash']);
+  return sha ? { ok: true, sha: sha.trim() } : { ok: false, stderr: 'could not read the new stash entry' };
+}
+async function commitView(repo) {
+  const view = await readCommitView(repo);
+  if (!view) return { active: false };
+  const branch = await out(repo, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  // Switched to a branch some other way: the look at the old commit is over, but the
+  // parked work is still owed back, so the record stays until Return restores it.
+  return { active: true, onBranch: (branch || '').trim(), ...view };
+}
+async function checkoutCommit(repo, sha) {
+  if (!/^[0-9a-f]{7,64}$/i.test(String(sha || ''))) return { ok: false, stderr: 'invalid commit id' };
+  const busy = await operationInProgress(repo);
+  if (busy) return { ok: false, stderr: `finish or abort the operation in progress first (${busy})` };
+  const target = ((await out(repo, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`])) || '').trim();
+  if (!target) return { ok: false, stderr: 'that commit is not in this repository' };
+  const existing = await readCommitView(repo);
+  const short = target.slice(0, 8);
+  let view = existing;
+  let keptAside = '';
+  if (existing) {
+    // Already looking at an old commit: anything changed meanwhile is kept, never mixed
+    // into the work that is owed back to the branch.
+    const parked = await parkWork(repo, `GitConnector: changes made while viewing ${existing.target.slice(0, 8)}`);
+    if (!parked.ok) return parked;
+    keptAside = parked.sha;
+  } else {
+    const branch = ((await out(repo, ['symbolic-ref', '--short', '-q', 'HEAD'])) || '').trim();
+    const head = ((await out(repo, ['rev-parse', '--verify', '--quiet', 'HEAD'])) || '').trim();
+    const parked = await parkWork(repo, `GitConnector: kept while viewing ${short}${branch ? ' (from ' + branch + ')' : ''}`);
+    if (!parked.ok) return parked;
+    view = { branch, returnTo: head, stash: parked.sha, at: new Date().toISOString() };
+  }
+  view = { ...view, target };
+  // Written before HEAD moves: a crash in between still leaves the way back on disk.
+  const file = await commitViewPath(repo);
+  try { fs.writeFileSync(file, JSON.stringify(view, null, 2)); }
+  catch (e) {
+    if (!existing && view.stash) await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+    return { ok: false, stderr: 'could not record the way back: ' + String(e.message || e) };
+  }
+  const co = await runGitMut(repo, ['checkout', '--detach', target]);
+  if (!co.ok) {
+    if (!existing) {
+      try { fs.rmSync(file, { force: true }); } catch { /* best effort */ }
+      if (view.stash) await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+    } else if (keptAside) {
+      await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+    }
+    return co;
+  }
+  return { ok: true, target, branch: view.branch, stashed: !!view.stash, keptAside };
+}
+async function returnFromCommit(repo) {
+  const view = await readCommitView(repo);
+  if (!view) return { ok: false, stderr: 'not viewing an old commit' };
+  const busy = await operationInProgress(repo);
+  if (busy) return { ok: false, stderr: `finish or abort the operation in progress first (${busy})` };
+  const parked = await parkWork(repo, `GitConnector: changes made while viewing ${view.target.slice(0, 8)}`);
+  if (!parked.ok) return parked;
+  const back = view.branch ? ['checkout', view.branch] : ['checkout', '--detach', view.returnTo || 'HEAD'];
+  const co = await runGitMut(repo, back);
+  if (!co.ok) {
+    if (parked.sha) await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+    return co;
+  }
+  const file = await commitViewPath(repo);
+  const result = { ok: true, branch: view.branch, keptAside: parked.sha, restored: false };
+  if (view.stash) {
+    const listed = ((await out(repo, ['stash', 'list', '--format=%H'])) || '').split('\n').map(x => x.trim());
+    if (!listed.includes(view.stash)) {
+      result.stashMissing = true;
+    } else {
+      let applied = await runGitMut(repo, ['stash', 'apply', '--index', view.stash]);
+      // --index refuses when the staged half no longer applies; the work itself still can.
+      if (!applied.ok && !await dirtyTree(repo)) applied = await runGitMut(repo, ['stash', 'apply', view.stash]);
+      if (!applied.ok) {
+        try { fs.rmSync(file, { force: true }); } catch { /* best effort */ }
+        return { ...result, stashConflict: true, stash: view.stash,
+          out: 'Back on ' + (view.branch || 'the previous commit') + ', but your changes did not apply cleanly. They are safe in the stash list.' };
+      }
+      result.restored = true;
+      const dropped = await stashDrop(repo, view.stash);
+      if (!dropped.ok) result.dropWarning = dropped.stderr;
+    }
+  }
+  try { fs.rmSync(file, { force: true }); } catch { /* best effort */ }
+  return result;
+}
+
 /** Delete a LOCAL branch (never a remote one). -d refuses unmerged; force uses -D. */
 function deleteBranch(repo, name, { force = false } = {}) {
   return runGit(repo, ['branch', force ? '-D' : '-d', name]);
@@ -4406,6 +4534,9 @@ module.exports = {
   probeRemoteAccess,
   remoteNameProblem,
   checkoutRemote,
+  checkoutCommit,
+  returnFromCommit,
+  commitView,
   deleteBranch,
   renameBranch,
   tags,

@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.44.0
+
+<!-- short
+- Checkout of any commit from All Commits, with local changes put aside and restored on return; teammates are recognised by their GitLab account, with the Owner badge; faster releases.
+-->
+<!-- short-ru
+- Checkout любого коммита из «Все коммиты»: изменения откладываются и возвращаются при возврате; участники узнаются по аккаунту GitLab с меткой Owner; выпуски быстрее.
+-->
+<!-- ru
+- **Checkout коммита.** Правый клик по коммиту в «Все коммиты» → «Checkout этого коммита» открывает проект таким, каким он был в этом коммите. Незакоммиченные изменения, включая новые файлы, временно откладываются, а плашка сверху возвращает на прежнюю ветку и восстанавливает их. Правки, сделанные на старом коммите, не смешиваются с вашей работой и остаются в списке stash. Пока открыт старый коммит, файлы не заявляются.
+- **Участники узнаются по аккаунту GitLab.** Установка, которая ни разу не входила в GitLab, теперь связывается с аккаунтом по журналу push-событий проекта: сервер сам указывает, какой аккаунт публиковал её присутствие. У владельца проекта появляется метка Owner, а старые неактивные записи того же человека, без замков, сворачиваются в одну строку.
+- ⚡ **Выпуски быстрее.** Независимые группы проверок выпуска идут параллельно, а не друг за другом, и набор, уже проверенный на собранном приложении, не запускается повторно.
+-->
+
+- **Checkout of a commit.** Right-click a commit in All Commits → "Checkout this commit" shows the project as it was at that commit. Uncommitted changes, new files included, are put aside, and the banner at the top returns to the previous branch and restores them. Edits made while on the old commit are never mixed into your work and stay in the stash list. No files are claimed while an old commit is open.
+- **Participants are recognised by their GitLab account.** An installation that never signed in to GitLab is now tied to its account through the project's push log: the server itself says which account published its presence. The project owner gets the Owner badge, and older idle records of the same person that hold no locks fold into one row.
+- ⚡ **Faster releases.** Independent release check groups run side by side instead of one after another, and a suite already proven against the built app is not run a second time.
+
 ## 0.43.10
 
 <!-- short

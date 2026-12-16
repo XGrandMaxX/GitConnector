@@ -5,13 +5,17 @@ let checks = 0;
 const check = (value, label) => { assert(value, label); checks++; };
 function fixture() {
   const state = { rows: [], raw: new Map(), next: 100, posts: [], offline: false, time: 1000,
-    owner: 'CustomDisplay#abcdef12', reads: 0, onCall: null };
+    owner: 'CustomDisplay#abcdef12', reads: 0, onCall: null, events: [], eventQueries: [] };
   const directory = createDirectory({ config: async () => ({ owner: state.owner }), offline: () => state.offline, now: () => state.time });
   const context = (id, username) => ({ user: { id, username }, project: { id: 20 }, location: 'demo/project', authRevision: 1,
     call: async (method, endpoint, body) => {
       if (state.onCall) await state.onCall(method, endpoint);
       if (state.offline) throw Error('GITLAB_OFFLINE');
       if (endpoint.startsWith('/projects/20/snippets?')) return { data: structuredClone(state.rows) };
+      if (endpoint.startsWith('/projects/20/events?')) {
+        state.eventQueries.push(endpoint);
+        return { data: /page=1(?:&|$)/.test(endpoint) ? structuredClone(state.events) : [] };
+      }
       if (method === 'POST') {
         const row = { id: state.next++, title: body.title, file_name: body.files[0].file_path, project_id: 20,
           author: { id, username }, updated_at: '2026-01-01' };
@@ -83,5 +87,18 @@ function fixture() {
   f.add(peer,'abcdef34');
   result = await f.directory.resolve('demo',c,[peer]);
   check(result.identities.abcdef34.id === 2,'a newly registered peer is visible on refresh without waiting for listing-cache expiry');
+  // An installation that never signed in to GitLab is still tied to the account whose
+  // pushes published its heartbeats; ghost keys from the same account fold into one person.
+  f = fixture(); c = f.context(1, 'api-self');
+  const push = (user, title, ref = 'claude-connector') => ({ author_id: user, push_data: { ref_type: 'branch', ref, commit_title: title } });
+  f.state.events = [push(2, 'connector: presence peer@HOST#e17e2cfd'), push(2, 'connector: presence peer@HOST'),
+    push(3, 'connector: presence shared#abcdef99'), push(2, 'connector: presence shared#abcdef99'),
+    push(3, 'connector: presence other#abcdef77', 'main')];
+  result = await f.directory.resolve('demo', c, [peer, { id: 3, username: 'third' }], [
+    { owner: 'peer@HOST#e17e2cfd', at: '' }, { owner: 'peer@HOST', at: '' }, { owner: 'shared#abcdef99', at: '' },
+    { owner: 'other#abcdef77', at: '' }, { owner: 'gone#abcdef55', at: new Date(f.state.time).toISOString() }]);
+  check(result.owners['peer@HOST#e17e2cfd'].id === 2 && result.owners['peer@HOST'].id === 2, 'push log ties every heartbeat key to the pushing account');
+  check(!result.owners['shared#abcdef99'] && !result.owners['other#abcdef77'], 'two pushers or another branch never link an owner');
+  check(f.state.eventQueries.some(q => /after=.*&before=/.test(q)), 'an owner missing from recent pushes is looked up on the day it last wrote');
   console.log('ALL PASS: GitLab identity ' + checks + ' checks');
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

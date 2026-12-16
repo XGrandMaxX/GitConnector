@@ -9,13 +9,20 @@ const actor = owner => /#([a-f0-9]{8,64})$/i.exec(String(owner || ''))?.[1].toLo
 const validActor = value => typeof value === 'string' && /^[a-f0-9]{8,64}$/.test(value);
 const validUser = value => Number.isSafeInteger(value?.id) && value.id > 0 && /^[\w.-]{1,255}$/.test(value.username || '');
 const fail = () => { throw new Error('GITLAB_IDENTITY'); };
+// Every heartbeat is a registry commit titled with its owner and pushed with the
+// pusher's own GitLab credentials, so the server's push log says which account
+// published which owner - also for installations that never signed in to GitLab.
+const PRESENCE_TITLE = /^connector: presence (.{1,200})$/;
+const DAY_MS = 86400000;
+const day = ms => new Date(ms).toISOString().slice(0, 10);
 
 function createDirectory({ config, offline = () => false, now = Date.now }) {
   const listings = new Map(), documents = new Map(), publications = new Map(), jobs = new Map();
+  const pushedBy = new Map(), scannedDays = new Map();
   let generation = 0;
   const keyFor = c => JSON.stringify([c.project.id, c.user.id, c.authRevision, c.location]);
   const bound = map => { while (map.size > 32) map.delete(map.keys().next().value); };
-  const clear = () => { generation++; listings.clear(); documents.clear(); publications.clear(); jobs.clear(); };
+  const clear = () => { generation++; listings.clear(); documents.clear(); publications.clear(); jobs.clear(); pushedBy.clear(); scannedDays.clear(); };
   function guard(epoch) { if (offline() || epoch !== generation) fail(); }
   async function rows(c) {
     const key = keyFor(c), old = listings.get(key);
@@ -81,7 +88,63 @@ function createDirectory({ config, offline = () => false, now = Date.now }) {
     })().finally(() => { if (jobs.get(key) === job) jobs.delete(key); });
     jobs.set(key, job); return job;
   }
-  async function resolve(repo, c, members) {
+  /** owner -> the one GitLab account whose pushes published its heartbeats, from the push log. */
+  async function pushers(repo, c, wanted, allowed, epoch) {
+    const owners = [...new Set((wanted || []).map(w => w && w.owner).filter(o => typeof o === 'string' && o.length <= 200))].slice(0, 64);
+    if (!owners.length) return {};
+    const branch = (await config(repo))?.syncBranch || 'claude-connector';
+    const projectKey = String(c.project.id);
+    if (!pushedBy.has(projectKey)) { pushedBy.set(projectKey, new Map()); bound(pushedBy); }
+    const seen = pushedBy.get(projectKey), known = new Set(owners);
+    const visit = event => {
+      const data = event && event.push_data;
+      if (!data || data.ref_type !== 'branch' || data.ref !== branch) return;
+      const user = event.author_id;
+      if (!allowed.has(user)) return;
+      const match = PRESENCE_TITLE.exec(String(data.commit_title || ''));
+      if (!match) return;
+      let owner = match[1];
+      if (!known.has(owner) && owner.endsWith('...')) {
+        // GitLab shortens long titles; accept only an unambiguous prefix of a known owner.
+        const hits = owners.filter(o => o.startsWith(owner.slice(0, -3)));
+        if (hits.length !== 1) return;
+        owner = hits[0];
+      }
+      if (!known.has(owner)) return;
+      if (!seen.has(owner)) seen.set(owner, new Set());
+      seen.get(owner).add(user);
+    };
+    const scan = async (query, pages) => {
+      for (let page = 1; page <= pages; page++) {
+        guard(epoch);
+        const result = (await c.call('GET', `/projects/${c.project.id}/events?action=pushed&per_page=100&page=${page}${query}`)).data;
+        guard(epoch);
+        if (!Array.isArray(result)) fail();
+        result.forEach(visit);
+        if (result.length < 100) break;
+      }
+    };
+    await scan('', 1);
+    // Older heartbeats: read the push log around the day each unresolved owner last wrote.
+    // Past days are immutable and read once per session; today is re-read hourly.
+    for (const w of wanted || []) {
+      if (!w || !known.has(w.owner) || seen.has(w.owner)) continue;
+      const at = Date.parse(w.at || '');
+      if (!Number.isFinite(at) || at > now() + DAY_MS) continue;
+      const key = projectKey + '|' + day(at), last = scannedDays.get(key);
+      if (last && (day(at) !== day(now()) || now() - last < 3600000)) continue;
+      if (scannedDays.size >= 64) break;
+      scannedDays.set(key, now());
+      await scan(`&after=${day(at - DAY_MS)}&before=${day(at + DAY_MS)}`, 10);
+    }
+    const out = {};
+    for (const owner of owners) {
+      const users = seen.get(owner);
+      if (users && users.size === 1) out[owner] = allowed.get([...users][0]);
+    }
+    return out;
+  }
+  async function resolve(repo, c, members, wanted = []) {
     const epoch = generation;
     await announce(repo, c); guard(epoch);
     const allowed = new Map((members || []).filter(validUser).map(user => [user.id, { id: user.id, username: user.username }]));
@@ -106,7 +169,11 @@ function createDirectory({ config, offline = () => false, now = Date.now }) {
       if (users.size === 1) identities[installationId] = allowed.get([...users][0]);
       else ambiguous.push(installationId);
     }
-    return { identities, ambiguous };
+    // The push log is supporting evidence; when it cannot be read, the snippets still stand.
+    let owners = {};
+    try { owners = await pushers(repo, c, wanted, allowed, epoch); }
+    catch (error) { if (epoch !== generation) throw error; owners = {}; }
+    return { identities, ambiguous, owners };
   }
   return { announce, resolve, clear };
 }

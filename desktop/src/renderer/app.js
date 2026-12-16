@@ -1935,7 +1935,9 @@ async function refreshActive(opts = {}) {
   refreshJobs.set(repo, job);
   refreshBusy = true;
   try {
-    return await refreshActiveInner(request);
+    const refreshed = await refreshActiveInner(request);
+    updateCommitViewBanner(repo);
+    return refreshed;
   } finally {
     refreshJobs.delete(repo);
     refreshBusy = refreshJobs.has(state.repo);
@@ -2671,6 +2673,62 @@ async function checkout(branch) {
     : `You have ${dirty} uncommitted changes.`;
   $('checkout-modal').dataset.branch = branch;
   $('checkout-modal').classList.remove('hidden');
+}
+
+/**
+ * Look at an old commit. Local work is parked in an app-owned stash and the branch is
+ * remembered; the banner then offers the way back, which restores both.
+ */
+async function checkoutCommit(c) {
+  if (!c || !/^[0-9a-f]{7,64}$/i.test(String(c.sha || '')) || !state.repo) return;
+  const st = (state.overview && state.overview.status) || { staged: [], unstaged: [], untracked: [] };
+  const dirty = st.staged.length + st.unstaged.length + st.untracked.length;
+  const ask = t('commitView.ask', { sha: c.short || c.sha.slice(0, 8), subject: c.subject || '' }) +
+    (dirty ? '\n\n' + t('commitView.askDirty', { n: dirty }) : '');
+  if (!(await confirmDialog(ask))) return;
+  await withBusy(async () => {
+    const r = await invoke('git:checkoutCommit', { repo: state.repo, sha: c.sha });
+    if (r && r.ok === false) { showGitFailure(r, null, { repo: state.repo }); return; }
+    toastCompleted(t('commitView.done', { sha: c.short || c.sha.slice(0, 8) }), r);
+    await refreshActive();
+    await renderSidebarBranches();
+  });
+}
+async function returnFromCommit() {
+  if (!state.repo) return;
+  await withBusy(async () => {
+    const r = await invoke('git:returnFromCommit', { repo: state.repo });
+    if (r && r.ok === false) { showGitFailure(r, null, { repo: state.repo }); return; }
+    if (r && r.stashConflict) { toast(t('commitView.conflict'), 'warn'); termWrite(r.out || '', 'err'); }
+    else toastCompleted(t(r && r.restored ? 'commitView.backRestored' : 'commitView.back', { branch: (r && r.branch) || '' }), r);
+    if (r && r.keptAside) toast(t('commitView.keptAside'), 'warn');
+    await refreshActive();
+    await renderSidebarBranches();
+    renderSidebarExtras().catch(() => {});
+  });
+}
+let commitViewActive = false;
+/** Cheap unless HEAD is detached or a look is already known to be open. */
+async function updateCommitViewBanner(repo) {
+  const el = $('commit-view-banner');
+  if (!el || repo !== state.repo) return;
+  const branch = state.overview && state.overview.branch && state.overview.branch.branch;
+  if (!commitViewActive && branch !== '(detached)') { el.classList.add('hidden'); return; }
+  const view = await invoke('git:commitView', { repo }).catch(() => null);
+  if (repo !== state.repo) return;
+  commitViewActive = !!(view && view.active);
+  el.classList.toggle('hidden', !commitViewActive);
+  if (!commitViewActive) return;
+  el.querySelector('.rb-title').textContent = t('commitView.title', { sha: view.target.slice(0, 8) });
+  el.querySelector('.rb-urls').textContent = t(view.stash ? 'commitView.detailStash' : 'commitView.detail',
+    { branch: view.branch || view.returnTo?.slice(0, 8) || '' });
+  const actions = el.querySelector('.rb-actions');
+  actions.replaceChildren();
+  const back = document.createElement('button');
+  back.className = 'accent';
+  back.textContent = t('commitView.return', { branch: view.branch || view.returnTo?.slice(0, 8) || '' });
+  back.onclick = () => returnFromCommit();
+  actions.appendChild(back);
 }
 
 async function doCheckout(branch, localChanges) {
@@ -7948,6 +8006,14 @@ function commitRowEl(c, i, gw) {
   // added at the top, index-based lookup would silently select the neighbour.
   tr.dataset.sha = c.sha;
   tr.onclick = () => selectCommit(c);
+  tr.oncontextmenu = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openContextMenu(e.clientX, e.clientY, [
+      { label: t('commitView.menu'), hint: t('commitView.menuHint'), action: () => checkoutCommit(c) },
+      { label: t('commitView.copySha'), action: () => navigator.clipboard.writeText(c.sha).catch(() => {}) },
+    ]);
+  };
   return tr;
 }
 
@@ -9999,6 +10065,20 @@ function renderRoster(members, others) {
     const o = byOwner.get(key);
     if (!o.paths.has(l.path)) { o.paths.add(l.path); o.count++; }
     if (l.stale) o.stale = true;
+  }
+  // One person seen under several installation keys (a reinstall, two first starts racing):
+  // once GitLab ties the keys to one account, an idle older key holding nothing folds into
+  // that person's current row instead of being listed as another participant.
+  const newestByAccount = new Map();
+  const recency = x => x.self ? Infinity : Date.parse(x.lastSeen || '') || 0;
+  for (const [owner, o] of byOwner) {
+    o.account = teamMembers.accountId(owner, o.self);
+    if (!o.account) continue;
+    const best = newestByAccount.get(o.account);
+    if (!best || recency(o) > recency(byOwner.get(best))) newestByAccount.set(o.account, owner);
+  }
+  for (const [owner, o] of [...byOwner]) {
+    if (o.account && newestByAccount.get(o.account) !== owner && !o.count) byOwner.delete(owner);
   }
   const represented = new Set();
   if (!byOwner.size) {

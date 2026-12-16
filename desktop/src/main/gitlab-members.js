@@ -231,7 +231,7 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
       return { connected: true, user: c.user };
     },
     disconnect() { guard(); const v = vault.get(); vault.set({ ...v, token: '', oauth: null, credentialSource: false, links: {} }); authRevision++; challenges.clear(); identities?.clear(); return { connected: false }; },
-    async state(repo) {
+    async state(repo, owners = []) {
       guard(); projectPath(await remote(repo));
       if (!vault.get().token && vault.get().credentialSource !== true) return { connected: false };
       const c = await context(repo); const members = [];
@@ -267,7 +267,7 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
       }
       let automatic = { identities: {}, ambiguous: [] }, identityUnavailable = false;
       if (identities) {
-        try { automatic = await identities.resolve(repo, identityContext(repo, c), [...projectMembers, ...members]); }
+        try { automatic = await identities.resolve(repo, identityContext(repo, c), [...projectMembers, ...members], owners); }
         catch (error) {
           if (!/^GITLAB_(?:PERMISSION|NETWORK|TIMEOUT|HTTP|RESPONSE|RESPONSE_LIMIT|LIMIT|IDENTITY)$/.test(error?.message || '')) throw error;
           identityUnavailable = true;
@@ -282,7 +282,7 @@ function createManager({ vault, remote, snapshot, retire, offline, credential, o
         accessLevel: c.accessLevel, ownerId: c.ownerId, members,
         projectMembers: [...new Map(projectMembers.map(member => [member.id, member])).values()],
         rosterUnavailable, rosterCheckedAt: rosterUnavailable ? null : new Date(now()).toISOString(),
-        links, identities: automatic.identities, ambiguousIdentities: automatic.ambiguous,
+        links, identities: automatic.identities, ambiguousIdentities: automatic.ambiguous, owners: automatic.owners || {},
         identityUnavailable, cleanupPending: !!v.pending[String(c.project.id)] };
     },
     async link(repo, owner, userId) {

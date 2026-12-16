@@ -90,3 +90,24 @@ try {
   if (path.dirname(root) !== fs.realpathSync(os.tmpdir()) || !path.basename(root).startsWith('gc-release-checkpoints-')) throw Error('Unsafe checkpoint fixture cleanup');
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+
+// Parallel groups: each keeps its own receipt; a failed sibling reruns alone after --resume.
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-release-checkpoints-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'artifact'), 'aaaa');
+    fs.writeFileSync(path.join(dir, 'runtime'), 'node');
+    const opts = { inputs: ['artifact'], runtime: path.join(dir, 'runtime'), report() {} };
+    const node = process.execPath, ok = ['-e', 'console.log("fine")'], bad = ['-e', 'process.exit(3)'];
+    const first = createCheckpoints(dir, '2.0.0', opts); first.save({ commit: 'c'.repeat(40) });
+    const one = await first.runParallel([{ id: 'good', command: node, args: ok }, { id: 'bad', command: node, args: bad }]);
+    check(one.find(r => r.id === 'good').status === 0 && one.find(r => r.id === 'bad').status === 3, 'parallel checks report their own exit codes');
+    const again = createCheckpoints(dir, '2.0.0', opts); again.restore();
+    const two = await again.runParallel([{ id: 'good', command: node, args: ok }, { id: 'bad', command: node, args: ok }]);
+    check(two.find(r => r.id === 'good').reused && !two.find(r => r.id === 'bad').reused, 'only the failed parallel check runs again');
+    console.log('ALL PASS: release checkpoints parallel ' + checks + ' checks');
+  } finally {
+    if (path.dirname(dir) !== fs.realpathSync(os.tmpdir()) || !path.basename(dir).startsWith('gc-release-checkpoints-')) throw Error('Unsafe checkpoint fixture cleanup');
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+})().catch(error => { console.error(error.message); process.exitCode = 1; });
