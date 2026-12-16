@@ -518,9 +518,9 @@ async function main() {
   check('a script under Assets/ is line-locked, its .meta stays whole-file',
     eng.locks.lockModeFor('Assets/Game/Player.cs', fcfg) === 'lite' &&
       eng.locks.lockModeFor('Assets/Game/Player.cs.meta', fcfg) === 'file');
-  const lines = eng.locks.makeRegionRecord(repo, fcfg, 'Assets/Game/Player.cs', [{ s: 3, e: 5 }], {});
-  lines.owner = 'pair-owner@host#pair01';
-  fstore.write([{ path: eng.locks.regionStorePath(lines.path, lines.owner), content: JSON.stringify(lines, null, 2) + '\n' }],
+  const scriptLines = eng.locks.makeRegionRecord(repo, fcfg, 'Assets/Game/Player.cs', [{ s: 3, e: 5 }], {});
+  scriptLines.owner = 'pair-owner@host#pair01';
+  fstore.write([{ path: eng.locks.regionStorePath(scriptLines.path, scriptLines.owner), content: JSON.stringify(scriptLines, null, 2) + '\n' }],
     'inject script line claim');
   check('a teammate\'s line claim on a script still guards its .meta',
     LockService.editGuard(repo, 'Assets/Game/Player.cs.meta', { s: 1, e: 1 }).conflict === true);
