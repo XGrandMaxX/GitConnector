@@ -1936,7 +1936,7 @@ async function refreshActive(opts = {}) {
   refreshBusy = true;
   try {
     const refreshed = await refreshActiveInner(request);
-    updateCommitViewBanner(repo);
+    if (typeof updateCommitViewBanner === 'function') updateCommitViewBanner(repo);
     return refreshed;
   } finally {
     refreshJobs.delete(repo);
