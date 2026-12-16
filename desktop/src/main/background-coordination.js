@@ -5,7 +5,12 @@
 function createBackgroundCoordination({ run, watch, isOffline, canRun = () => true,
   onChange = () => {}, onError = () => {}, now = () => Date.now(),
   setTimer = setTimeout, clearTimer = clearTimeout,
-  intervalMs = 30000, scanIntervalMs = 60000, delayMs = 250, retryMs = 5000 }) {
+  intervalMs = 30000, scanIntervalMs = 60000, delayMs = 250, retryMs = 5000,
+  startupDelayMs = 0, startupStaggerMs = 0 }) {
+  // Launch (and the restart after an update) is when the machine is busiest: the window is
+  // warming up, the installer just wrote hundreds of megabytes and the antivirus is scanning
+  // them. Projects in other tabs wait their turn instead of all scanning in the first second.
+  let firstSet = true;
   const interval = Math.max(1000, Number(intervalMs) || 30000);
   const scanInterval = Math.max(interval, Number(scanIntervalMs) || 60000);
   const delay = Math.max(1, Number(delayMs) || 250);
@@ -90,9 +95,12 @@ function createBackgroundCoordination({ run, watch, isOffline, canRun = () => tr
       if (disposed) return;
       const wanted = new Set((paths || []).filter(repo => typeof repo === 'string' && repo));
       for (const [repo, entry] of entries) if (!wanted.has(repo)) { stopWatch(entry); entries.delete(repo); }
+      let order = 0;
       for (const repo of wanted) if (!entries.has(repo)) entries.set(repo, {
-        repo, due: now() + delay, lastStart: 0, revision: 1, scannedRevision: 0, scanAt: 0, unwatch: null,
+        repo, due: now() + (firstSet ? Math.max(delay, startupDelayMs + startupStaggerMs * order++) : delay),
+        lastStart: 0, revision: 1, scannedRevision: 0, scanAt: 0, unwatch: null,
       });
+      if (wanted.size) firstSet = false;
       reconcileWatches();
     },
     setActive(repo) { active = repo || null; reconcileWatches(); },

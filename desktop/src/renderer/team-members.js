@@ -119,6 +119,11 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
         badge.textContent = ' (' + t('profile.owner') + ')'; li.querySelector('.lock-name')?.appendChild(badge);
       }
     }
+    if (!linked && !self) {
+      const hint = document.createElement('span'); hint.className = 'seen away account-unverified';
+      hint.textContent = t('team.accountUnverified'); hint.title = t('team.accountUnverifiedTip');
+      li.querySelector('.lp')?.appendChild(hint);
+    }
     if (!current.canManage || self) return;
     const kick = document.createElement('button'); kick.className = 'danger team-kick'; kick.textContent = '×';
     kick.title = t('team.manage'); kick.setAttribute('aria-label', t('team.manage'));

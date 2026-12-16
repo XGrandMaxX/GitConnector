@@ -513,6 +513,17 @@ async function main() {
   const pairClaim = LockService.claim(repo, ['Assets/Pair.prefab.meta'], 'try split ownership');
   check('manual Lock cannot split Unity asset/.meta ownership',
     pairClaim.ok === false && pairClaim.result[0].reason.includes('Assets/Pair.prefab'), JSON.stringify(pairClaim));
+  // A Unity script is mergeable code: its .meta neighbour must not turn every edit into a
+  // whole-file lock, yet a teammate's LINE claim on the script still guards the .meta.
+  check('a script under Assets/ is line-locked, its .meta stays whole-file',
+    eng.locks.lockModeFor('Assets/Game/Player.cs', fcfg) === 'lite' &&
+      eng.locks.lockModeFor('Assets/Game/Player.cs.meta', fcfg) === 'file');
+  const lines = eng.locks.makeRegionRecord(repo, fcfg, 'Assets/Game/Player.cs', [{ s: 3, e: 5 }], {});
+  lines.owner = 'pair-owner@host#pair01';
+  fstore.write([{ path: eng.locks.regionStorePath(lines.path, lines.owner), content: JSON.stringify(lines, null, 2) + '\n' }],
+    'inject script line claim');
+  check('a teammate\'s line claim on a script still guards its .meta',
+    LockService.editGuard(repo, 'Assets/Game/Player.cs.meta', { s: 1, e: 1 }).conflict === true);
 
   const fr = LockService.forceRelease(repo, ['src/foreign.js']);
   check('force-release clears a foreign lock', fr.released.includes('src/foreign.js'));
@@ -5017,7 +5028,7 @@ async function main() {
     const returned = await gitSvc.returnFromCommit(cw);
     check('checkout commit: Return restores the branch, staged and untracked work, and drops only its own stash',
       returned.ok && returned.restored && g('symbolic-ref', '--short', 'HEAD').trim() === 'main' &&
-      fs.readFileSync(P.join(cw, 'untracked.txt'), 'utf8') === 'untracked work\n' && /^M  Demo\.cs$/m.test(g('status', '--porcelain')) &&
+      fs.readFileSync(P.join(cw, 'untracked.txt'), 'utf8').replace(/\r\n/g, '\n') === 'untracked work\n' && /^M  Demo\.cs$/m.test(g('status', '--porcelain')) &&
       !g('stash', 'list').trim() && !(await gitSvc.commitView(cw)).active, JSON.stringify(returned) + g('status', '--porcelain'));
     g('reset', '-q', '--hard'); fs.rmSync(P.join(cw, 'untracked.txt'), { force: true });
   }

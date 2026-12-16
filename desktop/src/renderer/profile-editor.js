@@ -167,12 +167,15 @@ window.createProfileEditor = ({ invoke, t, toast, confirm, scope, account, verif
     load([...document.querySelectorAll('[data-profile-email]')].map(x => x.dataset.profileEmail));
     if (publish) toast(t(result.published ? 'profile.published' : 'profile.saved'), 'ok');
   }
-  function decorate(li, owner, self) {
-    const p = self ? teamProfiles.find(x => x.user.id === account()?.user?.id) || { style: P.sanitize(scope().style, account()?.isOwner === true), name: scope().username || '' }
-      : actorProfile(owner);
-    if (!p) return;
+  function decorate(li, owner, self, shared = null) {
     const name = li.querySelector('.lock-name'); if (!name) return;
-    name.style.color = P.contrast(p.style.color, bg()); name.classList.toggle('profile-pulse', p.style.pulse);
+    // Without a verified GitLab profile: the look their own machine published in the
+    // registry, or the default avatar - every teammate has a face, signed in or not.
+    const label = (name.firstChild && name.firstChild.nodeType === 3 ? name.firstChild.textContent : name.textContent).split(' · ')[0].trim();
+    const p = self ? teamProfiles.find(x => x.user.id === account()?.user?.id) || { style: P.sanitize(scope().style, account()?.isOwner === true), name: scope().username || '' }
+      : actorProfile(owner) || { style: P.sanitize(shared || {}, false), name: label, registry: true };
+    if (!p.registry || shared?.color) name.style.color = P.contrast(p.style.color, bg());
+    name.classList.toggle('profile-pulse', p.style.pulse);
     name.parentElement.insertAdjacentHTML('afterbegin', avatarHTML(p.name || owner, p.style));
     if (!self && p.isOwner && !name.querySelector('.profile-owner-label')) {
       const badge = document.createElement('span'); badge.className = 'profile-owner-label'; badge.textContent = ' (' + t('profile.owner') + ')'; name.appendChild(badge);

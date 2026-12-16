@@ -262,9 +262,19 @@ function createRepoMaintenance({
     // One status here, allowed to write the index, refreshes the stat cache and stores
     // Git's untracked cache; the read-only passes then reuse both ("keep" is the default).
     // The index lock is optional for status: if anybody holds it, Git just skips saving.
+    // Remembered in .git, not only in memory: every restart (and every update is one) used
+    // to walk the whole Unity tree again two minutes after launch.
     const refreshKey = keyOf(repo);
-    const refreshDue = now() - (refreshedAt.get(refreshKey) || 0) >= REFRESH_EVERY_MS;
-    if (refreshDue) refreshedAt.set(refreshKey, now());
+    const stampFile = path.join(objects, '..', 'gitconnector-index-refresh');
+    if (!refreshedAt.has(refreshKey)) {
+      try { refreshedAt.set(refreshKey, Number(await fsp.readFile(stampFile, 'utf8')) || 0); } catch { refreshedAt.set(refreshKey, 0); }
+    }
+    const last = refreshedAt.get(refreshKey) || 0;
+    const refreshDue = now() - last >= REFRESH_EVERY_MS || last > now() + 60000;
+    if (refreshDue) {
+      refreshedAt.set(refreshKey, now());
+      await fsp.writeFile(stampFile, String(now())).catch(() => {});
+    }
     const refreshed = refreshDue ? await runGit(repo, ['-c', 'core.untrackedCache=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
       timeoutMs: 10 * 60 * 1000, signal, background: true,
       lowPriority: true, maxBuffer: 64 * 1024 * 1024,

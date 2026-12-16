@@ -131,6 +131,8 @@ function createManager({ members, settings, nativeImage, offline, config, now = 
   }
   return {
     clear, state,
+    /** The locally saved look, without any account: what the registry presence may carry. */
+    localStyle: () => palette.sanitize(settings.get().profileStyle),
     async save(repo, value, publish = false) {
       if (!value || typeof value !== 'object') throw new Error('PROFILE_STYLE');
       const restricted = palette.red(value.color || palette.defaults().color) || value.pulse === true;

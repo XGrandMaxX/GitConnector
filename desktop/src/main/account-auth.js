@@ -58,9 +58,13 @@ function request(provider, endpoint, values, token, signal) {
       res.on('end', () => {
         if (api && res.statusCode === 404) return finish(null, null);
         // OAuth errors use 400/401; their *codes*, never descriptions, are handled below.
+        // 451, or a 403 that is a web page rather than an API answer: the provider refuses
+        // this network or region outright. Said as such - "check your connection" misleads.
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (res.statusCode === 451 || res.statusCode === 403 && /^\s*</.test(text)) return finish('REGION');
         if (![200, 400, 401, 403].includes(res.statusCode)) return finish('NETWORK');
         try {
-          const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const data = JSON.parse(text);
           if (!data || typeof data !== 'object' || Array.isArray(data)) return finish('RESPONSE');
           if (api && res.statusCode !== 200) return finish(res.statusCode === 403 ? 'PERMISSION' : 'AUTH');
           finish(null, data);

@@ -477,6 +477,8 @@ const backgroundCoordination = require('./background-coordination').createBackgr
   // files; six of those every half minute kept a slow disk saturated while the app idled.
   // A save in such a project still triggers its scan through the watcher.
   intervalMs: 5 * 60 * 1000, scanIntervalMs: 15 * 60 * 1000, retryMs: 30 * 1000,
+  // Launch and the restart after an update: first scans wait and then go one by one.
+  startupDelayMs: 20 * 1000, startupStaggerMs: 10 * 1000,
   watch: watchRepo,
   isOffline: () => require('./engine').coordinationMode.isOffline(),
   canRun: () => !polling,

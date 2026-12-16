@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.44.1
+
+<!-- short
+- C# scripts in Unity are locked by lines again, not as whole files; faster start after an update; the commit being viewed is marked and Pull is hidden; avatars and colours show without GitLab sign-in.
+-->
+<!-- short-ru
+- C#-скрипты в Unity снова блокируются по строкам, а не целиком; запуск после обновления легче; открытый коммит отмечен, Pull скрыт; аватар и цвет видны без входа в GitLab.
+-->
+<!-- ru
+- **C#-скрипты в Unity блокируются по строкам.** Каждый скрипт в Assets/ лежит рядом со своим .meta, и из-за этой пары любая правка .cs блокировала весь файл. Теперь заявка снова покрывает только изменённые строки, и коллеги могут работать в других методах того же файла. Пара по-прежнему защищена: пока у коллеги заняты строки скрипта, его .meta не редактируется.
+- ⚡ **Запуск и перезапуск после обновления легче.** Фоновые проекты больше не начинают проверку все сразу через долю секунды после открытия окна: первая ждёт 20 секунд, остальные идут по одной. Прогрев индекса Git помнит время последнего запуска и не обходит заново всё дерево Unity после каждого перезапуска. Из установки убраны языки Chromium, кроме английского и русского, поэтому обновление записывает на диск почти на 50 МБ меньше.
+- **Видно, на каком коммите вы находитесь.** Во время просмотра старого коммита его строка подсвечена в истории и отмечена меткой HEAD, а Pull не предлагается, пока вы не вернётесь на ветку.
+- **Аватар и цвет ника без аккаунта GitLab.** Оформление профиля передаётся вместе с присутствием, поэтому коллеги видят выбранный цвет и аватар по умолчанию, даже если вход в GitLab недоступен. Для таких участников в Sync указано, что аккаунт GitLab не подтверждён.
+- **Понятнее, почему не удаётся войти в GitLab.** Если GitLab недоступен из-за региональной блокировки или сети, сообщение говорит об этом прямо и напоминает, что замки и Sync продолжают работать.
+-->
+
+- **C# scripts in Unity are locked by lines.** Every script under Assets/ sits next to its .meta, and that pair made every .cs edit lock the whole file. A claim now covers only the changed lines again, so teammates can work in other methods of the same file. The pair stays protected: while a teammate holds lines in a script, its .meta cannot be edited.
+- ⚡ **Lighter start and restart after an update.** Background projects no longer all start checking a fraction of a second after the window opens: the first waits 20 seconds and the rest follow one at a time. The Git index warm-up remembers when it last ran and no longer walks the whole Unity tree after every restart. Chromium languages other than English and Russian are left out of the install, so an update writes almost 50 MB less to disk.
+- **The commit you are on is visible.** While an old commit is open, its row is highlighted in the history and marked HEAD, and Pull is not offered until you return to the branch.
+- **Avatar and name colour without a GitLab account.** Profile styling travels with presence, so teammates see the chosen colour and a default avatar even when GitLab sign-in is unavailable. Such participants are marked in Sync as not confirmed with GitLab.
+- **Clearer GitLab sign-in failures.** When GitLab is unreachable because of a regional block or the network, the message says so and notes that locks and Sync keep working.
+
 ## 0.44.0
 
 <!-- short

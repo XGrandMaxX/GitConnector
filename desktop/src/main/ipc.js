@@ -916,8 +916,30 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
     handleCoordinationMut('team:gitlabRetry', ({ repo }) => gitlabMembers.retryCleanup(repo));
   }
   if (profiles) {
-    handle('profile:state', ({ repo, force }) => profiles.state(repo, force === true));
-    handleCoordinationMut('profile:save', ({ repo, style, publish }) => profiles.save(repo, style, publish === true));
+    // Name colour and frame also ride this machine's presence record, so teammates see them
+    // without any GitLab sign-in. Written once per repository per session and on every save.
+    const sharedStyle = new Map();
+    const shareStyle = async (style, repos) => {
+      const compact = require('./engine').presence.compactStyle(style);
+      const key = JSON.stringify(compact);
+      for (const repo of repos) {
+        if (!repo || sharedStyle.get(repo) === key) continue;
+        try { const r = await LockService.setConfig(repo, 'presenceStyle', compact); if (r && r.ok !== false) sharedStyle.set(repo, key); }
+        catch { /* not initialised yet: the next profile read retries */ }
+      }
+    };
+    const knownRepos = () => (Array.isArray(repoManager && repoManager.repos) ? repoManager.repos
+      : (repoManager && typeof repoManager.list === 'function' ? repoManager.list() : [])).map(e => e && e.path).filter(Boolean);
+    handle('profile:state', async ({ repo, force }) => {
+      // Shared before the account check: a teammate who cannot sign in still has a look.
+      if (typeof profiles.localStyle === 'function') shareStyle(profiles.localStyle(), [repo]).catch(() => {});
+      return profiles.state(repo, force === true);
+    });
+    handleCoordinationMut('profile:save', async ({ repo, style, publish }) => {
+      const result = await profiles.save(repo, style, publish === true);
+      await shareStyle(result.style, [repo, ...knownRepos()]).catch(() => {});
+      return result;
+    });
     handle('profile:resolve', ({ repo, emails }) => profiles.resolve(repo, emails));
     handle('profile:image', ({ image }) => require('./profile-images').normalizeImage(image, require('electron').nativeImage));
   }

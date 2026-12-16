@@ -2329,3 +2329,8 @@ body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
 .locked-toolbar [role="status"] { flex: 1 1 220px; min-width: 0; color: var(--text-dim); font-size: calc(11px * var(--fs)); overflow-wrap: anywhere; }
 .locked-toolbar .preview-warning { color: var(--gold); }
 #locked-body { white-space: pre; overflow: auto; }
+
+/* Detached HEAD: the row the project files currently show. */
+.commit-table tr.detached-head td { background: var(--rl-head-bg); }
+.commit-table tr.detached-head td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.reflabel.head.detached { border-style: dashed; }

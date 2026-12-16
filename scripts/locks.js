@@ -328,11 +328,11 @@ function matchesIgnore(relPath, patterns) {
 
 /** How a file should be coordinated: 'ignore' | 'lite' (line-level) | 'file' (whole). */
 function lockModeFor(relPath, cfg) {
-  // A Unity asset and its .meta sidecar share one arbitration key. Treat the unit as
-  // whole-file even when the asset's extension is normally mergeable: a line claim on
-  // the asset and a simultaneous whole claim on the .meta would otherwise publish to
-  // different records and split ownership of one Unity object.
-  if (relatedCoordinationPaths(relPath).length) return 'file';
+  // Every script in a Unity project lives under Assets/ next to its .meta. Forcing that
+  // pair to whole-file made every .cs edit lock the entire file, so two people could no
+  // longer work in different methods. The pair is still one unit where it matters: the
+  // .meta itself is never mergeable, and coordinationConflict / the PreToolUse pair check
+  // treat a teammate's LINE claim on X.cs as a claim on X.cs.meta and vice versa.
   const dot = relPath.lastIndexOf('.');
   const ext = dot >= 0 ? relPath.slice(dot).toLowerCase() : '';
   const lite = (cfg.liteLockTypes || []).map((x) => x.toLowerCase());

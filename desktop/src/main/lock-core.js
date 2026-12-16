@@ -1019,7 +1019,7 @@ const core = {
       const id = eng.presence.installationId(redirected);
       const self = redirected === cfg.owner || owner === cfg.owner || (id && ownIds.has(id));
       const key = self ? cfg.owner : id ? '#' + id : redirected;
-      if (!groups.has(key)) groups.set(key, { owner: self ? cfg.owner : preferred.get(id)?.owner || redirected, ownerName: '', aliases: new Set(), self, nameAt: 0 });
+      if (!groups.has(key)) groups.set(key, { owner: self ? cfg.owner : preferred.get(id)?.owner || redirected, ownerName: '', aliases: new Set(), self, nameAt: 0, style: null });
       const group = groups.get(key);
       group.aliases.add(owner);
       return group;
@@ -1054,6 +1054,7 @@ const core = {
       if (typeof p.displayName === 'string' && p.displayName && nameAt >= group.nameAt) {
         group.ownerName = p.displayName;
         group.nameAt = nameAt;
+        group.style = eng.presence.compactStyle(p.style);
       }
       note(p.owner, p.at, p.integrationBranch);
     }
@@ -1064,6 +1065,7 @@ const core = {
         owner,
         ownerName: byOwner.get(owner)?.self && cfg.displayName ? cfg.displayName : byOwner.get(owner)?.ownerName || displayName(owner),
         aliases: [...(byOwner.get(owner)?.aliases || [])],
+        style: byOwner.get(owner)?.style || null,
         lastSeen: ts || null,
         away: !ts || Date.now() - ts > awayMs,
         self: byOwner.get(owner)?.self || owner === cfg.owner,
@@ -2352,6 +2354,7 @@ const core = {
     if (key === 'owner' && cfg.identityOwner && value !== cfg.identityOwner) {
       return { ok: false, error: 'ownership key is stable; use profile display name' };
     }
+    if (key === 'presenceStyle' && JSON.stringify(cfg.presenceStyle || null) === JSON.stringify(value || null)) return { ok: true };
     if (key === 'owner' && cfg.owner && cfg.owner !== value) {
       cfg.formerOwners = [...new Set([...(cfg.formerOwners || []), cfg.owner])].slice(-16);
     }

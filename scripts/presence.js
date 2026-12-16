@@ -64,6 +64,25 @@ function redirects(records) {
   return out;
 }
 
+/**
+ * Name colour and avatar frame, shared through the registry so a teammate without a
+ * GitLab sign-in still looks the way they chose. Cosmetic only: no image (records are
+ * rewritten every heartbeat), no red, no pulse - those stay with verified accounts.
+ */
+const HEX = /^#[0-9a-f]{6}$/i;
+function compactStyle(value) {
+  if (!value || typeof value !== 'object') return null;
+  const out = {};
+  for (const key of ['color', 'background', 'backgroundEnd', 'frameColor', 'frameEnd']) {
+    if (HEX.test(value[key] || '')) out[key] = value[key].toLowerCase();
+  }
+  if (['none', 'solid', 'double', 'dashed', 'glow'].includes(value.frame)) out.frame = value.frame;
+  for (const [key, min, max] of [['angle', 0, 360], ['width', 1, 5], ['radius', 0, 50]]) {
+    if (Number.isFinite(value[key])) out[key] = Math.round(Math.max(min, Math.min(max, value[key])));
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function parse(text) {
   if (!text) return null;
   try { return JSON.parse(text); } catch { return null; }
@@ -107,7 +126,9 @@ function touch(store, cfg, everyMs = EVERY_MS, opts = {}) {
   const label = newer ? prev.displayName : configuredLabel;
   const labelAt = newer ? prev.displayNameUpdatedAt : cfg.displayNameUpdatedAt || prev?.displayNameUpdatedAt || null;
   const aliases = [...new Set([...(Array.isArray(prev?.aliases) ? prev.aliases.slice(-128) : []), ...(opts.aliases || [])])].filter(x => typeof x === 'string' && x !== cfg.owner).slice(-128);
-  const profileSame = prev && prev.displayName === label && JSON.stringify(prev.aliases || []) === JSON.stringify(aliases);
+  const style = compactStyle(cfg.presenceStyle);
+  const profileSame = prev && prev.displayName === label && JSON.stringify(prev.aliases || []) === JSON.stringify(aliases) &&
+    JSON.stringify(compactStyle(prev.style)) === JSON.stringify(style);
   // A record dated in the future is a clock disagreement, not a recent visit; overwrite it.
   // An inactive lease is also always overwritten: this is how somebody who still has
   // repository access rejoins after their machine was offline beyond the lease window.
@@ -119,6 +140,7 @@ function touch(store, cfg, everyMs = EVERY_MS, opts = {}) {
     displayName: label,
     displayNameUpdatedAt: labelAt,
     aliases,
+    ...(style ? { style } : {}),
     at,
     // Presence is an access lease: this record reaches the shared registry only when the
     // same sync can still push to the repository. A revoked client can update its local
@@ -150,4 +172,4 @@ function deactivate(ownerOrRecord, reason = 'access-lease-expired') {
   return { path: presenceStorePath(owner), content: JSON.stringify(rec, null, 2) + '\n' };
 }
 
-module.exports = { PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch, deactivate, installationId, displayName, localIds, redirects };
+module.exports = { compactStyle, PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch, deactivate, installationId, displayName, localIds, redirects };

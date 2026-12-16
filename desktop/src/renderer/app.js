@@ -2104,15 +2104,17 @@ function renderStatus(ov) {
   // while the shared branch collected commits - and the first sign of it was a push being
   // refused, after the fact, in a toast. `compare` is that same distance measured against
   // the shared branch, which is the thing the push would have hit.
-  const cmp = b.compare && b.compare.behind ? b.compare : null;
-  const behind = b.behind || (cmp ? cmp.behind : 0);
+  // On an old commit the shared branch is naturally "ahead"; pulling there would be wrong.
+  const detached = b.branch === '(detached)';
+  const cmp = !detached && b.compare && b.compare.behind ? b.compare : null;
+  const behind = detached ? 0 : b.behind || (cmp ? cmp.behind : 0);
   const againstRef = b.upstream || (cmp ? cmp.ref : '');
   $('behind').textContent = behind ? String(behind) : '';
   $('ahead').textContent = b.ahead ? String(b.ahead) : '';
   const pullBtn = document.querySelector('[data-act="pull"]');
   if (pullBtn) {
     const word = window.i18n.plural(behind, [t('unit.commitOne'), t('unit.commitFew'), t('unit.commitMany')]);
-    pullBtn.title = behind
+    pullBtn.title = detached ? t('commitView.noPull') : behind
       ? t('tip.pullBehind', { n: behind, commits: word, ref: againstRef })
       : t('tip.pullLevel', { ref: againstRef || t('tip.theRemote') });
     // Not a warning, an invitation - but it has to catch the eye, because the whole
@@ -7063,7 +7065,8 @@ function reflabelHTML(refs) {
         const name = r.slice(8);
         return `<span class="reflabel head" title="${esc(t('ref.headTip', { name }))}">✓ ${esc(name)}</span>`;
       }
-      if (r === 'HEAD') return '';
+      // A bare HEAD means it is detached: say plainly that this is where the files are now.
+      if (r === 'HEAD') return `<span class="reflabel head detached" title="${esc(t('ref.detachedTip'))}">📍 ${esc(t('ref.detached'))}</span>`;
       if (r.includes('/')) {
         const at = r.indexOf('/');
         const remote = r.slice(0, at);
@@ -7991,7 +7994,8 @@ function commitRowEl(c, i, gw) {
         (commitSearch.hits[commitSearch.cur] === i ? ' csearch-current' : '') : ' csearch-dim')
     : '';
   tr.className = (state.selectedCommit === c.sha ? 'selected' : '') +
-    (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '') + searchCls;
+    (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '') + searchCls +
+    (c.refs.includes('HEAD') ? ' detached-head' : '');
   const isHead = c.refs.some(isHeadRef);
   const subjHtml = m ? csMark(c.subject, m.subj) : esc(c.subject);
   const authHtml = m ? csMark(c.author, m.auth) : esc(c.author);
@@ -10019,7 +10023,7 @@ async function renderTransfers() {
 /** How many commits are waiting on the remote for the current branch. */
 function behindCount() {
   const b = (state.overview && state.overview.branch) || {};
-  return Number(b.behind) || 0;
+  return b.branch === '(detached)' ? 0 : Number(b.behind) || 0;
 }
 
 /** The branch this team has agreed to merge into, for messages that compare against it. */
@@ -10054,7 +10058,7 @@ function renderRoster(members, others) {
     byOwner.set(m.owner, {
       count: 0, stale: false, away: m.away, lastSeen: m.lastSeen,
       paths: new Set(),
-      self: m.self, aliases: m.aliases || [], ownerName: m.ownerName,
+      self: m.self, aliases: m.aliases || [], ownerName: m.ownerName, style: m.style || null,
       integ: m.integrationBranch, mismatch: m.integrationMismatch,
     });
   }
@@ -10104,7 +10108,7 @@ function renderRoster(members, others) {
         : '') +
       `<span class="who">${o.count ? o.count + ' ' + window.i18n.plural(o.count, [t('coord.lockOne'), t('coord.lockFew'), t('coord.lockMany')]) : t('coord.noLocks')}</span>`;
     teamMembers.decorate(li, owner, o.ownerName || shortOwner(owner), o.self, o.count);
-    profileEditor.decorate(li, owner, o.self);
+    profileEditor.decorate(li, owner, o.self, o.style);
     if (!o.count || o.self) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
     btn.textContent = 'Release all';
@@ -10469,6 +10473,7 @@ async function refreshVersionRow() {
 async function openPullDialog() {
   const ov = state.overview || {};
   const cur = (ov.branch && ov.branch.branch) || '';
+  if (cur === '(detached)') { toast(t('commitView.noPull'), 'warn'); return; }
   const upstream = (ov.branch && ov.branch.upstream) || '';
   $('pull-into').textContent = cur || '(no branch)';
   $('pull-rebase').checked = false;

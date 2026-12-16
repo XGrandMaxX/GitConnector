@@ -32,6 +32,10 @@
   "build": {
     "appId": "com.gitconnector.desktop",
     "productName": "GitConnector Desktop",
+    "electronLanguages": [
+      "en-US",
+      "ru"
+    ],
     "electronFuses": {
       "runAsNode": false,
       "enableNodeOptionsEnvironmentVariable": false,
