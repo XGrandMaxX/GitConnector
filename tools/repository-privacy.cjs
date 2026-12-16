@@ -37,7 +37,7 @@ function cleanEnv(source=process.env) {
   env.GIT_TERMINAL_PROMPT='0'; env.GCM_INTERACTIVE='never'; return env;
 }
 function git(root,args,input) {
-  return execFileSync('git',['-c','safe.directory='+path.resolve(root),'-c','core.quotePath=false',...args],{cwd:root,env:cleanEnv(),windowsHide:true,timeout:30000,maxBuffer:MAX_GIT,input,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']});
+  return execFileSync('git',['-c','safe.directory='+path.resolve(root),'-c','core.quotePath=false',...args],{cwd:root,env:cleanEnv(),windowsHide:true,timeout:120000,maxBuffer:MAX_GIT,input,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']});
 }
 function privateTermsPath(root) {
   let common;
@@ -471,6 +471,6 @@ function main(args=process.argv.slice(2)) {
   if(!print(result))return 1;
   return hook?previousHook(root,hook,args.slice(hookAt+2),input):0;
 }
-if(require.main===module)try{process.exitCode=main();}catch(error){console.error('Repository privacy check could not complete ('+error.name+'). Nothing is approved for publication.');process.exitCode=2;}
+if(require.main===module)try{process.exitCode=main();}catch(error){console.error('Repository privacy check could not complete ('+error.name+(/^[A-Z_]{3,32}$/.test(String(error.code||''))?' '+error.code:'')+'). Nothing is approved for publication.');process.exitCode=2;}
 module.exports={fileRule,scanText,scanFile,identityFindings,scanIndex,scanCommits,scanHistory,cleanEnv,safeLocation,install,main,
   PRIVATE_TERMS_BASENAME,privateTermsPath,loadPrivateTerms,mergePrivateTerms,copyPrivateTerms};
