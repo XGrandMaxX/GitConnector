@@ -248,7 +248,9 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
       const index=path.resolve(repo,await git(repo,['rev-parse','--git-path','index']));
       if ((await fsp.lstat(common)).isSymbolicLink() || (await fsp.lstat(index)).isSymbolicLink()) throw new Error('LFS_UNSAFE_GIT_PATH');
       if ((await fsp.stat(index)).size > 64*1024*1024) throw new Error('LFS_INDEX_TOO_LARGE');
-      const originalIndex=await fsp.readFile(index);
+      let originalIndex=await fsp.readFile(index);
+      const staged=()=>git(repo,['ls-files','--stage','-z'],{env:{GIT_OPTIONAL_LOCKS:'0'}});
+      const originalStage=await staged();
       temporary=await fsp.mkdtemp(path.join(common,'gitconnector-lfs-'));
       const bare=path.join(temporary,'prepared.git');
       await git(repo,['clone','--bare','--shared','--single-branch','--branch',opts.branch,'--',repo,bare],{timeoutMs:300000});
@@ -305,8 +307,17 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
       const lastRemote=advertisedRefs(await git(repo,['ls-remote','--heads','--tags','--',fresh.url],{interactive:true}));
       await unchangedDestination(repo,fresh,lastRemote,opts.remoteBranch);
       await checkPublishedDuringPreparation(repo,bare,fresh,next,lastRemote);
-      if (await git(repo,['rev-parse','HEAD'])!==fresh.head || digest(await fsp.readFile(index))!==digest(originalIndex) ||
+      // Any `git status` meanwhile - this app's own refresh, an IDE, a terminal - may rewrite
+      // the index only to refresh file timestamps. The same staged entries mean there is
+      // nothing to lose, so adopt those bytes instead of abandoning minutes of preparation.
+      // Checked after status, which can itself refresh the index.
+      if (await git(repo,['rev-parse','HEAD'])!==fresh.head ||
           await git(repo,['status','--porcelain=v1','-z','--untracked-files=no'])) throw new Error('LFS_PLAN_CHANGED');
+      const indexNow=await fsp.readFile(index);
+      if(digest(indexNow)!==digest(originalIndex)){
+        if(await staged()!==originalStage)throw new Error('LFS_PLAN_CHANGED');
+        originalIndex=indexNow;
+      }
       for(const a of attributes) {
         let now=null; try{now=await fsp.readFile(a.full);}catch(e){if(e.code!=='ENOENT')throw e;}
         if ((now===null)!==(a.old===null) || (now && digest(now)!==digest(a.old))) throw new Error('LFS_PLAN_CHANGED');
@@ -334,7 +345,8 @@ function createLargeFiles({runGit, writeBarrier = (_repo, work) => work(), limit
           finally{await fsp.unlink(temp).catch(()=>{});}
         }
         try {
-          if(digest(await fsp.readFile(index))!==digest(originalIndex))throw new Error('LFS_PLAN_CHANGED');
+          // The lock is ours now, so nothing can rewrite the index after this comparison.
+          if(digest(await fsp.readFile(index))!==digest(originalIndex) && await staged()!==originalStage)throw new Error('LFS_PLAN_CHANGED');
           await h.writeFile(data); await h.sync();
           // Preserve existing hooks; never install/replace a user's pre-push script.
           await git(repo,['lfs','install','--local','--skip-repo']);

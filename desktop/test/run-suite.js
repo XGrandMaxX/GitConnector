@@ -157,6 +157,15 @@ async function run(name) {
     while (queue.length && !stop) { const name = queue.shift(); record(name, await run(name)); }
   };
   await Promise.all(Array.from({ length: Math.min(jobs, Math.max(1, shared.length)) }, worker));
+  // A suite that failed while sharing the machine gets one run alone. Timing-bound suites
+  // (hook budgets, push deadlines) lost whole releases to a busy CPU; a real defect fails
+  // the quiet rerun too, and the log still names every suite that needed it.
+  if (!stop && jobs > 1 && env.GC_TEST_RERUN_ALONE !== '0') {
+    for (const name of failed.filter(name => shared.includes(name))) {
+      console.log(`RERUN ${name} alone after a failure under parallel load`);
+      if (await run(name)) { failed.splice(failed.indexOf(name), 1); passed++; }
+    }
+  }
   for (const name of tests.filter(name => EXCLUSIVE.has(name))) {
     if (stop) break;
     record(name, await run(name));

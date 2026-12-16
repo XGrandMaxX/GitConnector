@@ -40,6 +40,7 @@ why you would restart now", not "this mentions performance".
 - **Видно, на каком коммите вы находитесь.** Во время просмотра старого коммита его строка подсвечена в истории и отмечена меткой HEAD, а Pull не предлагается, пока вы не вернётесь на ветку.
 - **Аватар и цвет ника без аккаунта GitLab.** Оформление профиля передаётся вместе с присутствием, поэтому коллеги видят выбранный цвет и аватар по умолчанию, даже если вход в GitLab недоступен. Для таких участников в Sync указано, что аккаунт GitLab не подтверждён.
 - **Понятнее, почему не удаётся войти в GitLab.** Если GitLab недоступен из-за региональной блокировки или сети, сообщение говорит об этом прямо и напоминает, что замки и Sync продолжают работать.
+- **Подготовка больших файлов к отправке не срывается.** Если во время подготовки LFS другая программа запускала `git status` и Git обновлял в индексе только отметки времени, подготовка отменялась. Теперь сравниваются сами проиндексированные файлы, а настоящее изменение индекса по-прежнему её останавливает.
 -->
 
 - **C# scripts in Unity are locked by lines.** Every script under Assets/ sits next to its .meta, and that pair made every .cs edit lock the whole file. A claim now covers only the changed lines again, so teammates can work in other methods of the same file. The pair stays protected: while a teammate holds lines in a script, its .meta cannot be edited.
@@ -47,6 +48,7 @@ why you would restart now", not "this mentions performance".
 - **The commit you are on is visible.** While an old commit is open, its row is highlighted in the history and marked HEAD, and Pull is not offered until you return to the branch.
 - **Avatar and name colour without a GitLab account.** Profile styling travels with presence, so teammates see the chosen colour and a default avatar even when GitLab sign-in is unavailable. Such participants are marked in Sync as not confirmed with GitLab.
 - **Clearer GitLab sign-in failures.** When GitLab is unreachable because of a regional block or the network, the message says so and notes that locks and Sync keep working.
+- **Large-file preparation is no longer cut short.** A `git status` from another program during LFS preparation could rewrite only file timestamps in the index, and preparation was abandoned. The staged entries themselves are now compared, and a real change to the index still stops it.
 
 ## 0.44.0
 
