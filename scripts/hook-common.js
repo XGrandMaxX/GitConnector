@@ -241,7 +241,7 @@ function targetRepoRels(root, input, target) {
   const absolute = path.isAbsolute(target) ? path.normalize(target) : path.resolve(base, target);
   const lexical = util.toRepoRel(root, absolute);
   if (util.isOutsideRepo(lexical)) {
-    return { ok: false, error: 'target resolves outside the repository', rels: [] };
+    return { ok: false, outside: true, error: 'target resolves outside the repository', rels: [] };
   }
 
   try {

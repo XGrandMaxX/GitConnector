@@ -501,6 +501,13 @@ function main() {
           escaped.json.hookSpecificOutput.permissionDecisionReason || ''), escaped.result.stdout);
     }
 
+    // Writing a scratch file outside the checkout was refused ~30 times a session.
+    const outsideWrite = hook(PRE, alice, {
+      session_id: 'fixture-session', hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: alice,
+      tool_input: { file_path: path.join(outsideDir, 'notes.md'), content: 'x' } });
+    check('a plain Write outside the repository passes through', decision(outsideWrite) !== 'deny',
+      outsideWrite.result.stdout);
+
     const selectedEnvironment = fixture('apply-patch-multi.json', alice);
     selectedEnvironment.tool_input.command =
       '*** Begin Patch\n*** Environment ID: remote\n' +

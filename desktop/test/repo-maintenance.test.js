@@ -50,6 +50,16 @@ const old = file => {const at = new Date(Date.now() - 2 * 60 * 60 * 1000); fs.ut
       !fs.existsSync(temp('.tmp-999999-pack-dead.pack')) && fs.existsSync(temp('.tmp-999998-pack-young.pack')) &&
       fs.existsSync(temp('.tmp-' + process.pid + '-pack-alive.pack')) && fs.existsSync(temp('pack-keep.pack')));
     check('temporary output must be at least an hour old', STALE_TEMP_PACK_MS >= 60 * 60 * 1000);
+    // Git's own tmp_pack_* (no PID in the name) piled up to a gigabyte after killed repacks.
+    fs.writeFileSync(temp('tmp_pack_Dead01'), 'x'); old(temp('tmp_pack_Dead01'));
+    fs.writeFileSync(temp('tmp_idx_Young1'), 'x');
+    const gitTempsWith = value => createRepoMaintenance({runGit: async () => ({ok: false}), enabled: false,
+      processProbe: async () => value, pidAlive: () => true});
+    check('a possible live Git writer keeps tmp_pack output', await gitTempsWith({ok: true, active: true}).removeDeadTemporaryPacks(objects) === 0 &&
+      fs.existsSync(temp('tmp_pack_Dead01')));
+    check('old tmp_pack output of dead Git is removed, young output kept',
+      await gitTempsWith({ok: true, active: false}).removeDeadTemporaryPacks(objects) === 1 &&
+      !fs.existsSync(temp('tmp_pack_Dead01')) && fs.existsSync(temp('tmp_idx_Young1')) && fs.existsSync(temp('pack-keep.pack')));
 
     // ---- scheduling ------------------------------------------------------------
     let clock = 1000000; const timers = new Map(); let nextTimer = 1;

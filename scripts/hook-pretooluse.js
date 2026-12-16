@@ -322,11 +322,15 @@ function main(input = H.readInput()) {
   const groups = new Map();
   for (const target of parsed.targets) {
     const resolved = H.targetRepoRels(root, input, target.path);
+    // A plain Edit/Write of a file outside this checkout (a scratch file, another folder)
+    // is not shared state this registry coordinates: let it through instead of refusing.
+    // Symlink escapes, nested repositories and every apply_patch path stay refused.
+    if (!resolved.ok && resolved.outside && !H.isApplyPatch(input)) continue;
     if (!resolved.ok) {
       if (H.isApplyPatch(input)) {
         H.decide('deny', `git-connector: unsafe apply_patch target "${target.path}" (${resolved.error}).`, input);
       }
-      H.decide('deny', 'git-connector: this edit target could not be resolved safely inside the coordinated repository.', input);
+      H.decide('deny', `git-connector: this edit target could not be resolved safely inside the coordinated repository (${resolved.error}).`, input);
     }
     for (const rel of resolved.rels) {
       if (rel.startsWith('.claude-connector/')) continue;

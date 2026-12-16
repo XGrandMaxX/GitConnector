@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.43.10
+
+<!-- short
+- Fewer "could not confirm publication" warnings, with the reason named; files outside the project can be written; leftover temporary Git packs are cleaned up.
+-->
+<!-- short-ru
+- Реже предупреждение «не удалось подтвердить публикацию», и в нём указана причина; файлы вне проекта можно записывать; брошенные временные пакеты Git удаляются.
+-->
+<!-- ru
+- **Реже «не удалось подтвердить публикацию».** Отправка заявки обрывалась через 6 секунд, хотя на обычном соединении она занимает 3–7 секунд, и часто уже успевала дойти до сервера. Теперь на неё отводится до 12 секунд, а после обрыва одна быстрая проверка сервера подтверждает, что заявка дошла. В оставшихся предупреждениях указана причина: таймаут сервера, занятый диск или код ошибки Git.
+- **Запись файлов вне проекта больше не блокируется.** Заметки и временные файлы за пределами репозитория не координируются, поэтому теперь проходят без отказа. Ссылки, уводящие за пределы проекта, и вложенные репозитории по-прежнему отклоняются, и в отказе указана причина.
+- ⚡ **Мусор от прерванного обслуживания Git удаляется.** Прерванная перепаковка оставляла временные пакеты по сотням мегабайт и блокировку multi-pack-index. Через час, если ни один процесс Git не мог их писать, они удаляются, а прерванная перепаковка повторяется всё реже. Просроченные ожидания в локальной очереди отложенных правок удаляются через сутки.
+-->
+
+- **Fewer "could not confirm publication" warnings.** A claim upload was cut off after 6 seconds although it takes 3-7 seconds on a healthy connection, and it had often reached the server already. It now gets up to 12 seconds, and after a cut-off one quick read of the server confirms that the claim landed. The remaining warnings name the reason: a server timeout, a busy disk or a Git exit code.
+- **Writing files outside the project is no longer refused.** Notes and scratch files outside the repository are not coordinated, so they now pass. Links that lead outside the project and nested repositories are still refused, and the refusal names why.
+- ⚡ **Leftovers of interrupted Git maintenance are removed.** An interrupted repack left temporary packs of hundreds of megabytes and a multi-pack-index lock behind. After an hour, when no Git process could still be writing them, they are removed, and an interrupted repack is retried less and less often. Timed-out waits in the local deferred-edit queue are dropped after a day.
+
 ## 0.43.9
 
 <!-- short

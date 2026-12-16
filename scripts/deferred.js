@@ -15,9 +15,15 @@ function deferredPath(root) {
   return path.join(dataDir(root), 'deferred.json');
 }
 
+// A timed-out wait stays visible for the rest of the day (todo --retry, same-session
+// budget); after that it is history, not work, and is dropped from the local queue.
+const SKIPPED_KEEP_MS = 24 * 60 * 60 * 1000;
+
 function load(root) {
   const data = readJson(deferredPath(root), { items: [] });
   if (!data.items) data.items = [];
+  data.items = data.items.filter(item => !(item.waitTimeoutMs && ['waiting', 'skipped'].includes(item.status) &&
+    Date.now() >= Date.parse(item.createdAt || 0) + item.waitTimeoutMs + SKIPPED_KEEP_MS));
   for (const item of data.items) {
     if (item.waitTimeoutMs && item.status === 'waiting' &&
         Date.now() >= Date.parse(item.createdAt || 0) + item.waitTimeoutMs) {

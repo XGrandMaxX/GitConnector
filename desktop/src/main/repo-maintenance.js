@@ -38,6 +38,13 @@ const REFRESH_EVERY_MS = 6 * 60 * 60 * 1000;
 const STALE_LOCK_MS = 10 * 60 * 1000;
 const STALE_TEMP_PACK_MS = 60 * 60 * 1000;
 const TEMP_PACK = /^\.tmp-(\d+)-pack-[0-9A-Za-z_.-]+$/;
+// Git's own temporary pack output (index-pack, pack-objects, multi-pack-index). These
+// names carry no PID; a dead writer is proven by age plus the start-time process check.
+const GIT_TEMP_PACK = /^tmp_(?:pack|idx|rev|mtimes|bitmap)_[0-9A-Za-z]+$/;
+// A repack the user interrupted is retried later each time, never every ten minutes:
+// each interrupted attempt rewrites hundreds of megabytes it then throws away.
+const YIELD_BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
+const yieldBackoff = yields => yields > 0 ? Math.min(YIELD_BACKOFF_MAX_MS, MIN_INTERVAL_MS * 2 ** yields) : 0;
 
 function processAlive(pid) {
   try { process.kill(pid, 0); return true; }
@@ -77,7 +84,7 @@ function createRepoMaintenance({
     const key = keyOf(repo);
     let item = repos.get(key);
     if (!item) {
-      item = {key, repo, timer: null, queued: false, again: false, noticed: false, lastRun: 0};
+      item = {key, repo, timer: null, queued: false, again: false, noticed: false, lastRun: 0, yields: 0};
       repos.set(key, item);
     }
     return item;
@@ -90,7 +97,7 @@ function createRepoMaintenance({
     if (stopped || !enabled) return;
     if (running === item) { item.again = true; return; }
     if (item.timer || item.queued) return;
-    const at = Math.max(now() + delayMs, item.lastRun ? item.lastRun + MIN_INTERVAL_MS : 0);
+    const at = Math.max(now() + delayMs, item.lastRun ? item.lastRun + Math.max(MIN_INTERVAL_MS, yieldBackoff(item.yields)) : 0);
     later(item, at - now());
   }
   function enqueue(item) {
@@ -108,7 +115,10 @@ function createRepoMaintenance({
     running = item;
     runController = new AbortController();
     Promise.resolve().then(() => outside(() => runOnce(item.repo)))
-      .then(result => { try { onResult(result); } catch { /* diagnostics only */ } }, () => {})
+      .then(result => {
+        if (result && result.ok && !result.aborted) item.yields = 0;
+        try { onResult(result); } catch { /* diagnostics only */ }
+      }, () => {})
       .finally(() => {
         item.lastRun = now();
         running = null;
@@ -118,8 +128,8 @@ function createRepoMaintenance({
       });
   }
 
-  async function recoverStaleLock(objects) {
-    const lockPath = path.join(objects, 'maintenance.lock');
+  async function recoverStaleLock(objects, name = 'maintenance.lock') {
+    const lockPath = path.join(objects, name);
     const read = async () => {
       try { return {stat: await fsp.lstat(lockPath, {bigint: true})}; }
       catch (error) { return {missing: error && error.code === 'ENOENT'}; }
@@ -168,6 +178,31 @@ function createRepoMaintenance({
     let names;
     try { names = await fsp.readdir(directory); } catch { return 0; }
     let removed = 0;
+    // Git-named leftovers: only when old and no Git process alive since before the newest
+    // of them could still be writing one. An unreadable process list keeps them all.
+    const gitTemps = [];
+    for (const name of names) {
+      if (!GIT_TEMP_PACK.test(name)) continue;
+      try {
+        const stat = await fsp.lstat(path.join(directory, name));
+        if (stat.isFile() && now() - stat.mtimeMs >= STALE_TEMP_PACK_MS) gitTemps.push({name, mtimeMs: stat.mtimeMs});
+      } catch { /* vanished or unreadable: not ours to judge */ }
+    }
+    if (gitTemps.length && typeof processProbe === 'function') {
+      let probe = null;
+      try { probe = await processProbe(Math.max(...gitTemps.map(t => t.mtimeMs))); } catch { probe = null; }
+      if (probe && probe.ok !== false && probe.active === false) {
+        for (const {name, mtimeMs} of gitTemps) {
+          const file = path.join(directory, name);
+          try {
+            const stat = await fsp.lstat(file);
+            if (!stat.isFile() || stat.mtimeMs !== mtimeMs) continue;
+            await fsp.unlink(file);
+            removed++;
+          } catch { /* antivirus or an open handle: try again next time */ }
+        }
+      }
+    }
     for (const name of names) {
       const match = TEMP_PACK.exec(name);
       if (!match) continue;
@@ -200,6 +235,8 @@ function createRepoMaintenance({
     if (!objects || !path.isAbsolute(objects)) return {ok: false, step: 'locate'};
     const lock = await recoverStaleLock(objects);
     if (lock.state === 'held') return {ok: true, skipped: 'locked'};
+    // A multi-pack-index.lock left by a killed repack makes every later midx write fail.
+    const midxLock = await recoverStaleLock(path.join(objects, 'pack'), 'multi-pack-index.lock');
     const temporaryPacks = await removeDeadTemporaryPacks(objects);
     if (stopped) return {ok: false, aborted: true};
     const looseEstimate = await looseCensus(objects);
@@ -238,7 +275,8 @@ function createRepoMaintenance({
       autoMaintenance: true, lowPriority: true, maxBuffer: 1024 * 1024,
     });
     return {ok: !!(result && result.ok), code: result && result.code, aborted: !!(result && result.aborted),
-      timedOut: !!(result && result.timedOut), recoveredLock: lock.state === 'recovered', temporaryPacks,
+      timedOut: !!(result && result.timedOut), recoveredLock: lock.state === 'recovered',
+      recoveredMidxLock: midxLock.state === 'recovered', temporaryPacks,
       looseEstimate, indexRefreshed: !!(refreshed && refreshed.ok),
       elapsedMs: Math.max(0, now() - started)};
   }
@@ -274,6 +312,7 @@ function createRepoMaintenance({
       const mine = drive(running.repo), theirs = drive(repo);
       if (!(mine && theirs ? mine === theirs : keyOf(running.repo) === keyOf(repo))) return false;
       running.again = true;
+      running.yields = (running.yields || 0) + 1;
       runController.abort();
       return true;
     },

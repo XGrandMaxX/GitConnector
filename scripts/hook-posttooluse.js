@@ -15,7 +15,21 @@ const H = require('./hook-common');
 const patchJournal = require('./apply-patch-journal');
 const POST_BUDGET_MS = 20000;
 const POST_GIT_DEADLINE_MS = 25000;
-function unconfirmed(reason = 'pending') {
+const REASONS = {
+  timeout: 'the server did not answer in time',
+  'local-timeout': 'a local Git step ran out of time (busy disk)',
+  'hook-budget': 'the edit hook ran out of its time budget',
+  failed: 'Git could not reach the server',
+  'exhausted-retries': 'the registry kept changing during publication',
+  verification: 'the published registry did not contain this claim',
+  pending: 'publication did not finish',
+};
+/** One short, value-free line: why publication was not confirmed. */
+function reasonText(reason, detail) {
+  const exit = /exit(?:ed)? (?:code |with )?(\d+)/i.exec(String(detail || ''));
+  return (REASONS[reason] || String(reason || 'unknown')) + (exit ? ` (git exit ${exit[1]})` : '');
+}
+function unconfirmed(reason = 'pending', detail = '') {
   const action = reason === 'claim-conflict'
     ? 'A competing claim was confirmed. Defer further edits to the affected files; do not bypass coordination.'
     : reason === 'rejected'
@@ -24,8 +38,24 @@ function unconfirmed(reason = 'pending') {
         'Do not ask the user to click Synchronize locks for a single timeout; report a persistent failure.';
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse',
     additionalContext: 'GitConnector saved the edit locally but could not confirm publication of its claims after automatic recovery. ' +
+      'Reason: ' + reasonText(reason, detail) + '. ' +
       (reason === 'claim-conflict' ? '' : 'This is not a foreign-lock denial and does not undo the edit. ') +
       'Do not assume protection on other machines yet. ' + action } }));
+}
+
+/** The remote registry already holds exactly our local tip: the timed-out push landed. */
+function landedAfterTimeout(store, timeoutMs) {
+  try {
+    const tip = store.localTip();
+    if (!tip) return null;
+    const probe = store._runRegistryProbe(timeoutMs);
+    const remote = probe && probe.ok ? (/^([0-9a-f]{40,64})\s/.exec(probe.stdout || '') || [])[1] : null;
+    if (remote !== tip) return null;
+    const previous = store.remoteTip();
+    H.util.runGit(['update-ref', store.remoteRef, tip, previous || ''], { cwd: store.root });
+    if (typeof store._invalidate === 'function') store._invalidate();
+    return { ok: true, publishedTip: tip, confirmedAfterTimeout: true };
+  } catch { return null; }
 }
 
 /** One shared deadline for push, lease recovery and a transient retry, never per file. */
@@ -44,9 +74,10 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
     if (isOffline()) return { ok: false, reason: 'offline' };
     const available = remaining();
     if (available < 750) break;
-    // The historical 4s preference killed healthy 5s pushes. Give the first
-    // request up to 6s; reserve the remainder for one recovery, below the 30s host cap.
-    const timeout = Math.min(6000, available);
+    // A push is two HTTPS round trips plus a credential-helper call; measured at 3-7s on
+    // healthy connections, so a 6s cap killed pushes the server had already accepted and
+    // reported them unconfirmed. Allow 12s; the shared deadline still bounds the hook.
+    const timeout = Math.min(12000, available);
     try {
       // A Git network call has its own timeout. Lease recovery also needs local
       // verification/reconciliation, within the remaining shared hook budget.
@@ -60,6 +91,12 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
       pushed = { ok: false, reason: ['push', 'fetch', 'ls-remote'].includes(error.command) ? 'timeout' : 'local-timeout' };
     }
     if (pushed.ok) return pushed;
+    // A push cut off by its timeout may still have landed. One cheap read of the remote
+    // ref answers that before anything is retried or reported as unconfirmed.
+    if (pushed.reason === 'timeout' && remaining() >= 3000 && !isOffline()) {
+      const landed = landedAfterTimeout(store, Math.min(8000, remaining() - 500));
+      if (landed) return landed;
+    }
     if (require('./auth-status').needsSignIn(pushed.detail) || pushed.reason === 'timeout') {
       const available = remaining();
       if (available >= 750 && !isOffline()) {
@@ -122,7 +159,7 @@ function main() {
   if (result.applied?.length) {
     const pushed = publishClaims(ctx, result.applied, { deadline: started + POST_BUDGET_MS });
     publicationConfirmed = pushed.ok === true;
-    if (!pushed.ok && pushed.reason !== 'offline') unconfirmed(pushed.reason);
+    if (!pushed.ok && pushed.reason !== 'offline') unconfirmed(pushed.reason, pushed.detail);
   }
   if (journalEntry && publicationConfirmed && !result.error && !result.skipped.length) patchJournal.remove(root, input);
   process.exit(0);
@@ -322,4 +359,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { main, writeBatch, commitTargets, captureTargetOids, recoverJournals, publishClaims, POST_BUDGET_MS, POST_GIT_DEADLINE_MS };
+module.exports = { main, reasonText, landedAfterTimeout, writeBatch, commitTargets, captureTargetOids, recoverJournals, publishClaims, POST_BUDGET_MS, POST_GIT_DEADLINE_MS };

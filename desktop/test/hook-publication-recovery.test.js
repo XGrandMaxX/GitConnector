@@ -40,10 +40,10 @@ try {
   util.withGitDeadline = (ms, callback) => { sharedBudget = ms; return withDeadline(ms, callback); };
   firstResult = f.run();
 } finally { util.withGitDeadline = withDeadline; }
-check(firstResult.ok && f.calls.length === 1 && f.calls[0].ms === 6000 && sharedBudget === POST_BUDGET_MS,
-  'publication retains the 6s network limit and the full shared recovery budget');
+check(firstResult.ok && f.calls.length === 1 && f.calls[0].ms === 12000 && sharedBudget === POST_BUDGET_MS,
+  'publication allows a 12s push and the full shared recovery budget');
 f = fixture((n, ms, advance) => { advance(n === 1 ? ms : 1000); return n === 1 ? { ok: false, reason: 'timeout' } : { ok: true }; });
-check(f.run().ok && f.calls.length === 2 && f.calls[1].ms === 6000, 'transient timeout recovers inside the original shared budget');
+check(f.run().ok && f.calls.length === 2 && f.calls[1].ms === POST_BUDGET_MS - 12000, 'transient timeout recovers inside the original shared budget');
 check(f.calls.every(c => c.attempts === 2 && c.options.hasRemote && c.options.claimGuards[0].owner === 'DemoUser#1'), 'both attempts retain lease recovery and ownership guards');
 f = fixture((n, ms, advance) => { advance(ms); return { ok: false, reason: 'timeout' }; });
 check(!f.run().ok && f.calls.length === 2, 'persistent failure stays unconfirmed with bounded retries');
@@ -110,7 +110,9 @@ try {
     return attempts === 1 ? { ok: false, reason: 'timeout' } : result;
   };
   const result = publishClaims({ cfg, store }, [rel], { deadline: performance.now() + INTEGRATION_TIMEOUT_MS });
-  check(result.ok && attempts === 2, 'ambiguous successful upload is recovered without losing the local claim');
+  // A push that landed but timed out is confirmed by one remote read, not by pushing again.
+  check(result.ok && attempts === 1 && result.confirmedAfterTimeout, 'ambiguous successful upload is confirmed without losing the local claim');
+  check(store.remoteTip() === store.localTip(), 'confirmation advances the remote-tracking registry ref');
   const reader = locks.attachIndex(new GitStore(peer, cfg)); reader.fetch(6000, { registryOnly: true }); reader.reconcile();
   check(reader.read(rel) === content, 'independent peer receives the exact claim');
   check(store.read(rel) === content, 'recovery never rewrites the local claim');
