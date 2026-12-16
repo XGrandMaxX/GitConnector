@@ -954,10 +954,20 @@ async function main() {
   const packagedSuites = runCoordination ? [...new Set([...fs.readFileSync(path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), 'utf8')
     .matchAll(/'run-suite\.js'\),((?:'[a-z0-9-]+',?)+)\]/g)].flatMap(m => m[1].match(/[a-z0-9-]+/g)))] : [];
   const relatedEnv = fast ? { ...sanitizedChildEnv(), GC_TEST_RELATED: fast.changed.join('\n'), GC_TEST_EXCLUDE: packagedSuites.join('\n') } : null;
+  // Electron unpacks its runtime on the first require after `npm ci`. Two checks starting
+  // at once both tried to, and one failed on the other's half-written directory.
+  const electronReady = require('child_process').spawnSync(process.execPath, ['-e', "require('electron')"],
+    { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(), windowsHide: true, timeout: 10 * 60 * 1000 });
+  if (electronReady.status !== 0) die('the Electron runtime could not be prepared for the smoke tests. Nothing was uploaded.');
+  // The renderer smoke counts animation frames, so it runs first and alone.
+  const smoke = qualify('renderer', process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
+    cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(),
+  });
+  if (smoke.status !== 0) {
+    die('the built app failed its smoke test. Nothing was uploaded.\n' +
+      '  Scroll up for the failing checks - they name what broke.');
+  }
   const parallel = [
-    { id: 'renderer', command: process.execPath, args: [path.join(DESKTOP, 'test', 'smoke.js')],
-      settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
-      failure: 'the built app failed its smoke test. Nothing was uploaded.\n  Scroll up for the failing checks - they name what broke.' },
     // The renderer smoke stubs Git. Exercise the packaged ASAR's real main/preload/IPC
     // and bulk index writes before changing the update feed, using an isolated repository.
     { id: 'main-ipc', command: process.execPath,
@@ -972,11 +982,6 @@ async function main() {
       settings: { cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'skip' } },
       failure: 'the tests related to the changed files failed. Nothing was uploaded.' }] : []),
   ];
-  // Electron unpacks its runtime on the first require after `npm ci`. Two checks starting
-  // at once both tried to, and one failed on the other's half-written directory.
-  const electronReady = require('child_process').spawnSync(process.execPath, ['-e', "require('electron')"],
-    { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(), windowsHide: true, timeout: 10 * 60 * 1000 });
-  if (electronReady.status !== 0) die('the Electron runtime could not be prepared for the smoke tests. Nothing was uploaded.');
   const outcomes = await checkpoints.runParallel(parallel);
   for (const outcome of outcomes) {
     if (outcome.status !== 0) die(parallel.find(item => item.id === outcome.id).failure);
