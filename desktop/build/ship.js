@@ -972,6 +972,11 @@ async function main() {
       settings: { cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'skip' } },
       failure: 'the tests related to the changed files failed. Nothing was uploaded.' }] : []),
   ];
+  // Electron unpacks its runtime on the first require after `npm ci`. Two checks starting
+  // at once both tried to, and one failed on the other's half-written directory.
+  const electronReady = require('child_process').spawnSync(process.execPath, ['-e', "require('electron')"],
+    { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(), windowsHide: true, timeout: 10 * 60 * 1000 });
+  if (electronReady.status !== 0) die('the Electron runtime could not be prepared for the smoke tests. Nothing was uploaded.');
   const outcomes = await checkpoints.runParallel(parallel);
   for (const outcome of outcomes) {
     if (outcome.status !== 0) die(parallel.find(item => item.id === outcome.id).failure);
