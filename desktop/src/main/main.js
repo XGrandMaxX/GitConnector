@@ -176,7 +176,7 @@ function createWindow() {
     show: !startHidden,
     // The BODY colour, not the header colour: this paints the pre-load flash and the
     // gutter while a window edge is dragged, both of which are body area.
-    backgroundColor: saved==='pink'?'#faedf3':isLight ? '#e9e9ec' : '#171a1f',
+    backgroundColor: saved==='pink'?'#faedf3':saved==='terminal'?'#0b0e0d':isLight ? '#e9e9ec' : '#171a1f',
     title: 'GitConnector Desktop',
     icon: ICON,
     ...(USE_CUSTOM_TITLEBAR ? {

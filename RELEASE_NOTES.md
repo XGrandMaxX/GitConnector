@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.45.0
+
+<!-- short
+- A more modern look: pill tabs, indent guides in the file tree, monospace paths and line ranges, a waveform audio preview; a new Terminal theme; the update notice no longer covers the window.
+-->
+<!-- short-ru
+- Более современный вид: вкладки-плашки, направляющие в дереве файлов, моноширинные пути и строки, волна вместо аудиоплеера; новая тема «Терминал»; уведомление об обновлении больше не закрывает окно.
+-->
+<!-- ru
+- **Обновлённый вид.** Те же цвета, но спокойнее оформление: вкладки проектов стали плашками, у активного пункта меню и выбранного файла появилась акцентная полоска, тонкие направляющие показывают вложенность папок в дереве. Пути, номера строк, счётчики и ветки набраны моноширинным шрифтом, буквы статуса M/D/A стали цветными без плашек, а Amend — переключателем.
+- **Волна вместо аудиоплеера.** Звуковой файл показывается своей волной: видно, где звук и насколько он громкий. Клик по волне переносит воспроизведение в это место.
+- **Тема «Терминал».** Почти чёрный фон, зелёный акцент и моноширинный шрифт во всём интерфейсе. Выбирается в Настройки → Внешний вид.
+- **Обновление не перекрывает работу.** Сообщение о новой версии появляется карточкой в правом нижнем углу, а не окном поверх всего приложения.
+- **Иконка C#-файлов в розовой теме.** Она была белой на светлом фоне и не была видна.
+-->
+
+- **A refreshed look.** The same colours with quieter chrome: project tabs are pills, the active menu item and the selected file carry an accent bar, and thin guides show folder nesting in the file tree. Paths, line numbers, counts and branches use a monospace face, the M/D/A status letters are coloured text without boxes, and Amend is a switch.
+- **A waveform instead of the audio player.** An audio file shows its waveform, so you can see where the sound is and how loud it gets. Clicking the waveform jumps playback there.
+- **Terminal theme.** A near-black background, a green accent and monospace throughout. Choose it in Settings → Appearance.
+- **Updates no longer cover your work.** A new version is announced by a card in the bottom-right corner instead of a dialog over the whole app.
+- **C# file icon in the Rose theme.** It was white on a light background and could not be seen.
+
 ## 0.44.1
 
 <!-- short

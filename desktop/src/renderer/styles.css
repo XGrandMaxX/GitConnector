@@ -2334,3 +2334,113 @@ body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
 .commit-table tr.detached-head td { background: var(--rl-head-bg); }
 .commit-table tr.detached-head td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .reflabel.head.detached { border-style: dashed; }
+
+/* ===== Modern shell =====
+   Same palettes, quieter chrome: hairlines instead of boxes, pill tabs, a mono face for
+   anything a programmer reads as data (paths, counts, line ranges), and indent guides so a
+   deep Unity tree keeps its shape. Layered last so every theme inherits it. */
+:root {
+  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --guide: rgba(255, 255, 255, .1);
+  --soft-line: rgba(255, 255, 255, .06);
+  --chip-bg: rgba(255, 255, 255, .06);
+  --depth: 0;
+}
+:root[data-theme="light"], :root[data-theme="pink"] { --guide: rgba(0, 0, 0, .09); --soft-line: rgba(0, 0, 0, .07); --chip-bg: rgba(0, 0, 0, .06); }
+
+.repo-tabs { gap: 3px; padding: 0 6px; align-items: center; }
+.repo-tabs li { height: 28px; border-right: 0; border: 1px solid transparent; border-radius: 8px; padding: 0 10px 0 12px; }
+.repo-tabs li.active { background: var(--panel-2); border-color: var(--line-2); box-shadow: none; }
+.repo-tabs li.active.drop-target { box-shadow: inset 3px 0 0 var(--accent); }
+.tab-add { border-radius: 8px; }
+
+.repo-actions button { border-color: var(--soft-line); background: var(--panel-2); border-radius: 9px; }
+.repo-actions button.wide { background: transparent; border-color: color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 9px; }
+.act-count { font-family: var(--mono); }
+
+.nav-item { margin: 1px 8px; padding: 5px 10px; border-radius: 7px; }
+.nav-item.active { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+.pill { font-family: var(--mono); font-weight: 500; border-radius: 999px; }
+.side-title { font-weight: 500; color: var(--text-faint); }
+#side-branches, #side-remotes, #side-tags { font-family: var(--mono); font-size: calc(12px * var(--fs)); }
+
+.group-head { font-weight: 500; background: var(--panel); border-bottom-color: var(--soft-line); }
+.group-head #h-unstaged, .group-head #h-staged { font-variant-numeric: tabular-nums; }
+
+/* Indent guides: one hairline per ancestor folder, drawn behind the row. */
+#list-unstaged li, #list-staged li {
+  background-image: repeating-linear-gradient(90deg, var(--guide) 0 1px, transparent 1px 16px);
+  background-position: 11px 0; background-size: calc(var(--depth, 0) * 16px) 100%; background-repeat: no-repeat;
+}
+.filelist li { font-family: var(--mono); font-size: calc(12px * var(--fs)); }
+.filelist li.selected { box-shadow: inset 2px 0 0 var(--accent); }
+.filelist .code, :root[data-theme] .filelist .code { background: none; width: 13px; font-family: var(--mono); font-size: calc(11px * var(--fs)); font-weight: 600; }
+:root[data-theme] .filelist .code.M { color: var(--gold); } :root[data-theme] .filelist .code.A { color: var(--green); }
+:root[data-theme] .filelist .code.D { color: var(--red); } :root[data-theme] .filelist .code.R { color: var(--purple); }
+:root[data-theme] .filelist .code.U { color: var(--text-dim); }
+:root[data-theme] .filelist .fico.code, .fico.code { color: var(--purple); }
+.lockbadge { font-family: var(--mono); font-size: calc(10.5px * var(--fs)); border-radius: 999px; padding: 1px 8px; }
+
+.commit-box { background: var(--panel); }
+.commit-box #commit-subject, .commit-box textarea { border-radius: 8px; }
+.commit-box .amend input[type="checkbox"] {
+  appearance: none; width: 26px; height: 15px; margin: 0 4px 0 0; border-radius: 999px; background: var(--line-2);
+  position: relative; cursor: pointer; vertical-align: -3px; transition: background .15s;
+}
+.commit-box .amend input[type="checkbox"]::before {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%;
+  background: var(--text-dim); transition: transform .15s, background .15s;
+}
+.commit-box .amend input[type="checkbox"]:checked { background: var(--accent); }
+.commit-box .amend input[type="checkbox"]:checked::before { transform: translateX(11px); background: #fff; }
+.commit-box .amend input[type="checkbox"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+
+.statusbar { font-family: var(--mono); font-size: calc(11px * var(--fs)); }
+::-webkit-scrollbar-thumb { border-radius: 999px; }
+
+/* Waveform preview for audio: drawn from the decoded file, click to seek. */
+.wave-player { width: min(520px, 92%); background: var(--panel); border: 1px solid var(--soft-line); border-radius: 14px; padding: 14px 16px; }
+.wave-row { display: flex; align-items: center; gap: 14px; }
+.wave-play { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.wave-play svg { width: 16px; height: 16px; }
+.wave-canvas { flex: 1; height: 48px; min-width: 0; cursor: pointer; }
+.wave-time { display: flex; justify-content: space-between; margin-top: 8px; font-family: var(--mono); font-size: calc(10.5px * var(--fs)); color: var(--text-dim); }
+
+/* An available update is news, not an interruption: a card in the corner, the app stays usable. */
+#update-modal.modal-backdrop { background: transparent; align-items: flex-end; justify-content: flex-end; padding: 0 16px 46px; pointer-events: none; }
+#update-modal.modal-backdrop { backdrop-filter: none; }
+#update-modal .modal { pointer-events: auto; width: 360px; border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, .38); }
+#update-modal .modal-head { padding: 10px 14px; border-bottom: 0; color: var(--text-dim); font-size: calc(12px * var(--fs)); }
+#update-modal .modal-body { padding: 0 14px 4px; }
+#update-modal .update-version { font-size: calc(17px * var(--fs)); font-weight: 600; font-family: var(--mono); color: var(--accent); margin: 0; }
+#update-modal .update-sub { margin-top: 2px; }
+#update-modal .update-notes { max-height: 150px; }
+#update-modal .modal-foot { border-top: 0; padding: 8px 14px 12px; }
+
+/* ===== Terminal theme =====
+   Near-black, phosphor accent, monospace everywhere. Built on the dark palette, so every
+   variable not named here keeps a tested dark value. */
+:root[data-theme="terminal"] {
+  --sans: var(--mono);
+  --bg: #0b0e0d; --panel: #101513; --panel-2: #141b18; --sidebar: #0e1311; --tabbar: #090c0b;
+  --hover: #17201c; --sel: #163027; --sel-strong: #1d3d32; --line: #1d2925; --line-2: #2a3a34;
+  --text: #cfe0d6; --text-dim: #8aa197; --text-faint: #62766d;
+  --accent: #3ddc97; --accent-2: #2bb57a; --editor-stage-fg: #7ff0bd;
+  --green: #3ddc97; --red: #ff6b6b; --gold: #f2c94c; --teal: #4fd1c5; --purple: #b794f6;
+  --editor-dirty-fg: #f2c94c;
+  --tip-bg: #141b18; --tip-fg: #e1efe7; --tip-bd: #2a3a34;
+  --toast-bg: #141b18; --overlay: rgba(5, 8, 7, .78);
+  --unsynced-bg: #141b18; --unsynced-fg: #8aa197; --sync-chip: #1a2420; --sync-in: #f2c94c; --sync-out: #3ddc97;
+  --warn-bg: #2a2412; --warn-bd: #5c4c1c;
+  --pill-bg: #1d2925; --pill-fg: #cfe0d6;
+  --info-bg: #0f1c17; --info-bd: #1f3a2f;
+  --lb-self-bg: rgba(61, 220, 151, .12); --lb-busy-bg: rgba(255, 107, 107, .14); --lb-stale-bg: rgba(242, 201, 76, .14);
+  --diff-add-bg: rgba(61, 220, 151, .13); --diff-add-fg: #8df0c3;
+  --diff-del-bg: rgba(255, 107, 107, .14); --diff-del-fg: #ffadad;
+  --hunk-bg: rgba(61, 220, 151, .09);
+  --rl-head-bg: #10291f; --rl-head-bd: #1f5a43; --rl-head-fg: #7ff0bd;
+  --guide: rgba(61, 220, 151, .1); --soft-line: rgba(61, 220, 151, .09); --chip-bg: rgba(61, 220, 151, .08);
+  --radius: 3px;
+}
+:root[data-theme="terminal"] .wave-play, :root[data-theme="terminal"] button.accent, :root[data-theme="terminal"] .btn-commit { color: #04150d; }

@@ -2665,6 +2665,20 @@ app.whenReady().then(async () => {
   await new Promise((r) => setTimeout(r, 900));
   await executeRenderer(ERR_HOOK).catch(() => {});
 
+  // Design work: GC_RENDERER_SHOTS=<folder> saves the main screen in every theme and exits.
+  if (process.env.GC_RENDERER_SHOTS) {
+    const dir = path.resolve(process.env.GC_RENDERER_SHOTS);
+    fs.mkdirSync(dir, { recursive: true });
+    w.showInactive();
+    for (const theme of (process.env.GC_RENDERER_SHOTS_THEMES || 'dark,light,pink,terminal').split(',')) {
+      await executeRenderer(`(async()=>{applyTheme(${JSON.stringify(theme)});${process.env.GC_RENDERER_SHOTS_JS || ''};return true;})()`);
+      await new Promise((r) => setTimeout(r, 400));
+      fs.writeFileSync(path.join(dir, theme + '.png'), (await w.webContents.capturePage()).toPNG());
+      if (process.env.GC_RENDERER_SHOTS_PROBE) console.log(theme + ': ' + JSON.stringify(await executeRenderer(process.env.GC_RENDERER_SHOTS_PROBE)));
+    }
+    w.destroy(); app.exit(0); return;
+  }
+
   if (process.env.GC_RENDERER_CLONE_ONLY === '1') {
     cloneFixture.verify(check, await executeRenderer(cloneFixture.drive));
     console.log('CLONE UI: '+PASS+' passed, '+FAIL+' failed');

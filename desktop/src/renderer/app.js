@@ -4328,6 +4328,7 @@ function renderChangeTree(rows, items, staged) {
       if (li._dirFingerprint !== fingerprint) {
         li._dirFingerprint = fingerprint;
         li.style.paddingLeft = (6 + depth * TREE_STEP) + 'px';
+        li.style.setProperty('--depth', depth);
         li.innerHTML =
           '<span class="tw">' + (shut ? '▸' : '▾') + '</span>' +
           '<span class="fico dir">' + FICONS.folder + '</span>' +
@@ -4357,6 +4358,7 @@ function paintChangeRowIndent(row, depth, nested) {
   row._changeNested = nested;
   const indent = 6 + depth * TREE_STEP + (depth ? TREE_FILE_INSET : 0);
   row.style.paddingLeft = (indent + (nested ? META_INSET : 0)) + 'px';
+  row.style.setProperty('--depth', depth);
   row.classList.toggle('metarow', nested);
   if (nested) row.style.setProperty('--elbow', (indent + 4) + 'px');
   else row.style.removeProperty('--elbow');
@@ -5150,6 +5152,80 @@ let fileSelectionSeq = 0;
 // what "audio files are slow to stage" was.
 let painted = null; // { repo, file, size, mtimeMs }
 
+/** Larger files still play; only the drawing of their waveform is skipped. */
+const WAVE_DECODE_LIMIT = 24 * 1024 * 1024;
+
+/**
+ * Audio as its waveform instead of the stock Chromium player: you can see where the sound
+ * is, how loud it gets and where you are, and click anywhere to jump there. Decoding is
+ * local; a format the browser cannot decode keeps a flat line and still plays if it can.
+ */
+function wavePlayer(src, base64) {
+  const box = document.createElement('div'); box.className = 'wave-player';
+  const audio = document.createElement('audio'); audio.src = src; audio.preload = 'metadata';
+  const play = document.createElement('button'); play.type = 'button'; play.className = 'wave-play';
+  play.setAttribute('aria-label', t('preview.play')); play.title = t('preview.play');
+  const canvas = document.createElement('canvas'); canvas.className = 'wave-canvas';
+  const row = document.createElement('div'); row.className = 'wave-row'; row.append(play, canvas);
+  const time = document.createElement('div'); time.className = 'wave-time';
+  const now = document.createElement('span'), total = document.createElement('span'); time.append(now, total);
+  box.append(row, time, audio);
+  const PLAY = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.5v11l9-5.5z"/></svg>';
+  const PAUSE = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg>';
+  play.innerHTML = PLAY;
+  let peaks = null;
+  const clock = (s) => Number.isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
+  const draw = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    const g = canvas.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.documentElement);
+    const on = css.getPropertyValue('--accent').trim(), off = css.getPropertyValue('--line-2').trim();
+    const bars = Math.max(16, Math.floor(w / 4));
+    const at = audio.duration ? audio.currentTime / audio.duration : 0;
+    for (let i = 0; i < bars; i++) {
+      const v = peaks ? peaks[Math.floor(i * peaks.length / bars)] : 0.08;
+      const bh = Math.max(2, v * h);
+      g.fillStyle = i / bars < at ? on : off;
+      g.fillRect(i * 4, (h - bh) / 2, 2.5, bh);
+    }
+  };
+  const tick = () => { now.textContent = clock(audio.currentTime); draw(); };
+  audio.addEventListener('loadedmetadata', () => { total.textContent = clock(audio.duration); tick(); });
+  audio.addEventListener('timeupdate', tick);
+  audio.addEventListener('play', () => { play.innerHTML = PAUSE; });
+  audio.addEventListener('pause', () => { play.innerHTML = PLAY; });
+  play.onclick = () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
+  canvas.onclick = (e) => {
+    if (!audio.duration) return;
+    const r = canvas.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
+    tick();
+  };
+  now.textContent = '0:00';
+  new ResizeObserver(draw).observe(canvas);
+  if (base64 && base64.length * 0.75 <= WAVE_DECODE_LIMIT) (async () => {
+    try {
+      const raw = atob(base64), bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = await ctx.decodeAudioData(bytes.buffer).finally(() => ctx.close().catch(() => {}));
+      const data = buf.getChannelData(0), n = 360, step = Math.max(1, Math.floor(data.length / n));
+      const out = new Float32Array(n); let max = 0;
+      for (let i = 0; i < n; i++) {
+        let m = 0;
+        for (let j = i * step, end = Math.min(data.length, j + step); j < end; j += 4) { const a = Math.abs(data[j]); if (a > m) m = a; }
+        out[i] = m; if (m > max) max = m;
+      }
+      peaks = max ? out.map((v) => v / max) : out;
+      draw();
+    } catch { /* undecodable here: the flat line stays */ }
+  })();
+  return box;
+}
+
 async function previewBinary(file) {
   const repo = state.repo;
   const ext = file.toLowerCase().split('.').pop();
@@ -5216,9 +5292,7 @@ async function previewBinary(file) {
     };
     wrap.appendChild(img);
   } else if (mime.startsWith('audio/')) {
-    const a = document.createElement('audio');
-    a.controls = true; a.src = src;
-    wrap.appendChild(a);
+    wrap.appendChild(wavePlayer(src, r.base64));
   } else {
     const v = document.createElement('video');
     v.controls = true; v.src = src;

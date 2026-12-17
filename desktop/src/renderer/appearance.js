@@ -47,7 +47,7 @@
     });
   }
   function language(value) { return codes.has(value) ? value : 'en'; }
-  function theme(value) { return ['dark','light','pink'].includes(value) ? value : 'dark'; }
+  function theme(value) { return ['dark','light','pink','terminal'].includes(value) ? value : 'dark'; }
   function phase(at, now=Date.now()) {
     if (!Number.isFinite(at) || at <= 0 || at > now + 5000) return '';
     const age = Math.max(0,now-at);
