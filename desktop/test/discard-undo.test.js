@@ -37,6 +37,15 @@ function run(args) { return execFileSync('git', args, { cwd: tmp, encoding: 'utf
     fs.writeFileSync(path.join(tmp, 'src', 'tracked.txt'), 'working bytes\nwith tail  \n');
     fs.writeFileSync(path.join(tmp, 'src', 'new.bin'), Buffer.from([0, 1, 2, 3, 255]));
     let reservedManifestSize = 0;
+    // Each flush is a full disk round trip. Flushed one by one - directories included,
+    // which Windows cannot even flush - a five-file Discard took a minute on a busy disk.
+    let flushes = 0;
+    const realOpen = fs.promises.open;
+    fs.promises.open = async (...args) => {
+      const handle = await realOpen(...args), sync = handle.sync.bind(handle);
+      handle.sync = () => { flushes++; return sync(); };
+      return handle;
+    };
     const first = await safe.discard(tmp, ['src/tracked.txt', 'src/new.bin'], async (repo, files) => {
       const undoRoot = path.join(tmp, '.git', 'gitconnector', 'undo');
       const token = fs.readdirSync(undoRoot)[0];
@@ -46,7 +55,9 @@ function run(args) { return execFileSync('git', args, { cwd: tmp, encoding: 'utf
         JSON.parse(reserved).records.every((r) => r.postHash === '0'.repeat(64)));
       return git.discard(repo, files);
     });
+    fs.promises.open = realOpen;
     check('discard returns a persistent Undo token', first.ok && first.undoToken, JSON.stringify(first));
+    if (process.platform === 'win32') check('a two-file Discard flushes each Undo copy once, never a directory', flushes <= 6, String(flushes));
     check('finalizing Undo cannot grow its manifest beyond the pre-discard reservation',
       fs.statSync(path.join(tmp, '.git', 'gitconnector', 'undo', first.undoToken, 'manifest.json')).size === reservedManifestSize);
     check('tracked file is restored immediately', fs.readFileSync(path.join(tmp, 'src', 'tracked.txt'), 'utf8') === 'committed\n');

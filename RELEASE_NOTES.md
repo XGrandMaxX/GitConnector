@@ -26,6 +26,26 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.45.1
+
+<!-- short
+- Pushed work no longer stays locked for the team while its author is away, Force unlock is no longer offered on committed work, and Discard is much faster on a busy disk.
+-->
+<!-- short-ru
+- Запушенная работа больше не остаётся заблокированной для команды, пока автора нет, Force unlock не предлагается для закоммиченной работы, а Discard стал намного быстрее на загруженном диске.
+-->
+<!-- ru
+- ⚡ **Запушенные построчные блокировки снимаются без автора.** Любой участник может снять чужую блокировку, если её содержимое уже лежит в общей ветке на сервере. Это правило не действовало для построчных блокировок, а Unity-скрипты блокируются именно построчно. Поэтому если коллега пушил и сразу выключал компьютер, команда до его следующего входа видела десятки блокировок «Committed · not pushed» на работу, которая уже была на сервере. Теперь такие блокировки снимаются при первой же синхронизации любого участника. Блокировка снимается и тогда, когда после пуша в тот же файл успела попасть чужая правка: достаточно, чтобы коммит общей ветки, сделанный после начала блокировки, содержал ровно эти байты. Более старая история не учитывается.
+- **Force unlock не предлагается для закоммиченной работы.** Закоммиченная правка уже стала частью истории автора и уйдёт на сервер с его следующим пушем. Принудительное снятие не могло этого отменить: оно только убирало предупреждение, а конфликт оставался. Для таких файлов остаётся «Wait for it».
+- ⚡ **Discard на загруженном диске стал быстрее.** Для защиты «Отмены» каждый файл сбрасывался на диск отдельно, а заодно и каждая папка, хотя Windows вообще не умеет сбрасывать папку — такой вызов всегда завершался ошибкой. Пока диск был занят, каждый сброс ждал больше полсекунды, и Discard пяти файлов растягивался на минуту. Теперь сбросы папок на Windows не выполняются, копии для «Отмены» сбрасываются одной серией, а повторный сброс файла, байты которого уже надёжно сохранены, убран: на 5 файлах 12 сбросов вместо 39. Помощник подмены файлов запускается одновременно со снимком. Защита «Отмены» не изменилась.
+- **Discard больше не убирает файлы по одному.** Пока шёл Discard, список перерисовывался после каждого подменённого файла, и строки исчезали по одной, как будто приложение подвисло. Теперь список обновляется один раз, когда Discard закончен.
+-->
+
+- ⚡ **Pushed line claims are retired without their author.** Any participant may retire a teammate's claim once its recorded content is on the shared branch, but that rule skipped line claims, which is how Unity scripts are claimed. A teammate who pushed and switched the computer off left the team looking at dozens of "Committed · not pushed" claims on work that was already on the server until they came back. Such claims are now retired by the next sync on any machine. This also holds when another edit reached the same file after the push: a commit on the shared branch, made after the claim began, must hold exactly those bytes. Older history is not consulted.
+- **Force unlock is no longer offered on committed work.** A committed change is already part of its author's history and reaches the server with their next push. Forcing the claim open could not take that back; it only removed the warning while the conflict stayed. "Wait for it" remains for such files.
+- ⚡ **Discard is faster on a busy disk.** Undo protection flushed every file to disk on its own, and every directory too, although Windows cannot flush a directory at all: the call always failed. While the disk was busy each flush waited over half a second, and a five-file Discard took a minute. Directory flushes are now skipped on Windows, Undo copies are flushed as one batch, and a second flush of a file whose bytes were already safely stored is gone: 12 flushes instead of 39 for five files. The file-replacement helper starts while the Undo copy is being made. Undo protection is unchanged.
+- **Discard no longer removes files one at a time.** While a Discard ran, the list redrew after each replaced file and rows vanished one by one, as if the app were stalling. The list now refreshes once, when the Discard is done.
+
 ## 0.45.0
 
 <!-- short

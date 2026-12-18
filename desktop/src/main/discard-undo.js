@@ -81,7 +81,21 @@ async function lstatOrNull(file) {
   try { return await fsp.lstat(file); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
 }
 
+// Flushes run side by side: a spinning disk serves a batch of them in about the time of
+// one, while one after another each waits a full round trip - over half a second apiece
+// while background work held the disk, which made a five-file Discard take a minute.
+async function eachLimited(items, limit, work) {
+  let next = 0;
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await work(items[next++]);
+  });
+  await Promise.all(lanes);
+}
+
 async function syncDirectory(directory) {
+  // Windows cannot flush a directory handle: the call always ends in EPERM and persists
+  // nothing (NTFS journals the entry itself). Opening and closing it was pure delay.
+  if (process.platform === 'win32') return;
   let handle;
   try {
     handle = await fsp.open(directory, 'r');
@@ -97,7 +111,7 @@ async function syncBackupTree(file, { directoriesOnly = false } = {}) {
   const st = await fsp.lstat(file);
   if (st.isSymbolicLink()) return; // Persist the link's directory entry, never its target.
   if (st.isDirectory()) {
-    for (const name of await fsp.readdir(file)) await syncBackupTree(path.join(file, name), { directoriesOnly });
+    await eachLimited(await fsp.readdir(file), 8, name => syncBackupTree(path.join(file, name), { directoriesOnly }));
     await syncDirectory(file);
     return;
   }
@@ -131,7 +145,7 @@ async function syncParents(boundary, directory) {
   }
 }
 
-async function copyToBackup(src, dest, st) {
+async function copyToBackup(src, dest, st, { flush = true } = {}) {
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   if (st.isSymbolicLink()) {
     const target = await fsp.readlink(src);
@@ -147,7 +161,7 @@ async function copyToBackup(src, dest, st) {
   await fsp.copyFile(src, dest, fs.constants.COPYFILE_EXCL);
   await fsp.chmod(dest, st.mode).catch(() => {});
   await fsp.utimes(dest, st.atime, st.mtime).catch(() => {});
-  await syncBackupTree(dest);
+  if (flush) await syncBackupTree(dest);
   return { kind: 'file', mode: st.mode, mtimeMs: st.mtimeMs, size: st.size };
 }
 
@@ -232,16 +246,19 @@ async function createSnapshot(repo, files) {
   const token = crypto.randomUUID();
   const dir = path.join(root, token);
   await fsp.mkdir(path.join(dir, 'files'), { recursive: true });
-  const records = [];
+  const records = [], unflushed = [];
   try {
     for (const rel of targets) {
       const src = safeLeaf(repo, rel);
       const st = await lstatOrNull(src);
       if (!st) { records.push({ path: rel, kind: 'missing', preHash: postHash('missing'), postHash: EMPTY_POST_HASH }); continue; }
       const dest = path.join(dir, 'files', ...rel.split('/'));
-      const copied = await copyToBackup(src, dest, st);
+      const copied = await copyToBackup(src, dest, st, { flush: false });
+      if (copied.kind === 'file') unflushed.push(dest);
       records.push({ path: rel, ...copied, preHash: postHash(await fingerprint(dest)), postHash: EMPTY_POST_HASH });
     }
+    // Every copy is durable before the manifest names it, and before any source is touched.
+    await eachLimited(unflushed, 8, file => syncBackupTree(file));
     const createdAt = Date.now();
     const manifest = {
       version: 1,
@@ -391,7 +408,9 @@ async function executeDiscard(repo, files, prepare) {
       // including saves after the initial durable copy. Never destroy this copy.
       const current = moved ? await fingerprint(displaced) : 'missing';
       if (postHash(current) !== rec.preHash) throw unreadable('The file changed after its Undo copy was created; the newer bytes are preserved.');
-      if (moved) await syncBackupTree(displaced);
+      // No flush of the displaced file here: it was just proven byte-identical to the Undo
+      // copy, which was made durable before anything was touched. Flushing it again cost a
+      // disk round trip per file inside the loop the person watches.
       safeLeaf(repo, rec.path);
       if (!untracked.has(rec.path) && live === 'missing') await installNoClobber(safeLeaf(prepared, rec.path), destination);
       context.posts.set(rec.path, posts.get(rec.path));
@@ -595,14 +614,18 @@ async function cleanupRoot(root) {
 
 async function discard(repo, files, discardFn) {
   let snap;
+  // The replacement helper is a PowerShell process; starting it only at the first file put
+  // its start-up on the critical path. It starts while the Undo copy is being made.
+  const early = { session: process.platform === 'win32' ? require('./atomic-file-replace').createReplacementSession() : null };
   try { snap = await createSnapshot(repo, files); }
   catch (error) {
+    await closeReplacement(early);
     if (error.code !== 'UNDO_MANIFEST_TOO_LARGE') throw error;
     return { ok: false, code: error.code, error: error.message };
   }
-  if (!snap) return { ok: true, discarded: [] };
+  if (!snap) { await closeReplacement(early); return { ok: true, discarded: [] }; }
   let result;
-  const context = { snap, active: true, executing: false, mutationPossible: false, posts: new Map() };
+  const context = { snap, active: true, executing: false, mutationPossible: false, posts: new Map(), session: early.session };
   try { result = await discardContext.run(context, () => discardFn(repo, snap.manifest.targets)); }
   catch (err) { result = { ok: false, stderr: String(err.message || err) }; }
   finally { context.active = false; await closeReplacement(context); }

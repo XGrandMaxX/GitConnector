@@ -4990,6 +4990,7 @@ function withMetaSiblings(files) {
   return [...out];
 }
 
+let discardingRepo = null;
 /** Restore the snapshot produced by git:discard while its short-lived token is valid. */
 async function undoDiscard(repo, undoToken, force = false) {
   try {
@@ -5090,7 +5091,10 @@ async function rowAction(action, file, opts = {}) {
     }
     else if (action === 'discard') {
       const repo = state.repo;
-      const res = await invoke('git:discard', { repo, files });
+      let res;
+      discardingRepo = repo;
+      try { res = await invoke('git:discard', { repo, files }); }
+      finally { if (discardingRepo === repo) discardingRepo = null; }
       if (res && res.ok === false) {
         if (res.undoToken) {
           toast(t('discard.failedSaved'), 'err', {
@@ -5099,6 +5103,8 @@ async function rowAction(action, file, opts = {}) {
           });
         } else toast(res.code === 'UNDO_MANIFEST_TOO_LARGE' ? t('discard.tooLarge') :
           res.stderr || res.error || 'discard failed', 'err');
+        // Watcher refreshes were held back while it ran; show whatever it did change.
+        refreshActive({ claim: false }).catch(() => {});
         return;
       }
       showDiscardUndo(repo, res, files.length);
@@ -9362,7 +9368,10 @@ async function renderCoord() {
       l.away ? t('lock.awayTip', { when: l.lastSeen ? shortWhenAgo(Date.parse(l.lastSeen)) : '?' }) : '',
       l.stale ? t('lock.staleTip') : '',
     ].filter(Boolean).join('\n\n'),
-    force: true,
+    // Committed work is already part of their history and will reach the server with their
+    // next push. Force unlock cannot take that back - it only removed the warning while the
+    // conflict stayed - so it is not offered; wait for the push or ask them.
+    force: (l.phase || 'working') !== 'committed',
     forcePath: l.path,
     // Reading what they are doing to it turns "wait for it" from a guess into a decision.
     onOpen: () => openLockedFile(l),
@@ -11644,8 +11653,14 @@ function wire() {
     const box = toast(msg, warning ? 'warn' : 'err', {logMessage: msg + (detail ? '\n' + window.pushDiagnostics.summary(detail) : '')}, {scope:repo});
     if (box) box._coordinationRepo = repo;
   });
+  // A Discard replaces its files one after another, and every replacement is a watcher
+  // event: the list redrew mid-way and rows vanished one at a time, like a stalled app.
+  // The Discard refreshes once when it is done.
   window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
-    if (repo === state.repo) {if(localOnly){recency.invalidate(changedPaths);changeSizeMeter.invalidate(repo);}refreshActive({ localOnly: !!localOnly });}
+    if (repo !== state.repo) return;
+    if(localOnly){recency.invalidate(changedPaths);changeSizeMeter.invalidate(repo);}
+    if (discardingRepo === repo) return;
+    refreshActive({ localOnly: !!localOnly });
   });
 }
 
