@@ -628,6 +628,33 @@ function runQueue(root, cfg, store) {
   return { granted, changes };
 }
 
+const LANDED_CLOCK_SKEW_MS = 10 * 60000;
+/**
+ * Every blob the integration branch wrote to the given claims' files since the oldest of
+ * them began, as "path\0blob" -> newest commit time (ms). One git process per 100 paths.
+ */
+function landedBlobs(root, intRef, recs) {
+  const out = new Map();
+  const since = Math.min(...recs.map(r => Date.parse(r.createdAt || r.updatedAt || '') || Infinity));
+  if (!Number.isFinite(since)) return out;
+  const paths = [...new Set(recs.map(r => r.path))];
+  for (let i = 0; i < paths.length; i += 100) {
+    const log = util.gitOut(['-c', 'core.quotepath=false', 'log', '--no-abbrev', '--no-renames', '--raw',
+      '--format=%x01%ct', '--since=' + Math.floor((since - LANDED_CLOCK_SKEW_MS) / 1000), intRef, '--',
+      ...paths.slice(i, i + 100)], { cwd: root, env: { GIT_LITERAL_PATHSPECS: '1' } });
+    if (log == null) return null; // unknown is never proof
+    let when = 0;
+    for (const line of log.split('\n')) {
+      if (line.startsWith('\x01')) { when = Number(line.slice(1)) * 1000 || 0; continue; }
+      const m = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]{40,64}) [AMT]\t(.+)$/.exec(line);
+      if (!m) continue;
+      const key = m[2] + '\0' + m[1];
+      if (!(out.get(key) >= when)) out.set(key, when);
+    }
+  }
+  return out;
+}
+
 /**
  * Auto-release any of OUR locks whose files are no longer diverging, then take our
  * turn on anything we are queued for. Returns { freed, granted }.
@@ -637,8 +664,11 @@ function runGc(root, cfg, store) {
   // the git-backed checks below stay completely idle when there is no relevant claim.
   const all = locks.allLocks(store);
   const mine = all.filter((l) => l.owner === cfg.owner && l.status === 'active');
+  // Line claims count too. Unity scripts are claimed by line, and excluding them left a
+  // teammate's pushed work blocking everybody until their own machine next ran - they
+  // pushed, switched the computer off, and the team saw 52 "committed, not pushed" claims.
   const foreignPublished = all.filter((l) =>
-    l.status === 'active' && l.owner !== cfg.owner && l.mode !== 'lite' && l.divergedBlob
+    l.status === 'active' && l.owner !== cfg.owner && l.divergedBlob
   );
   const changes = [];
   const freed = [];
@@ -889,11 +919,22 @@ function runGc(root, cfg, store) {
   // left strictly alone.
   const intRef = `${cfg.remote}/${cfg.integrationBranch}`;
   if (intTip && foreignPre) {
+    const notAtTip = [];
     for (const rec of foreignPublished) {
       // All paths at this ref are answered by one cat-file process. The former
       // blobAtRev() call spawned once per teammate claim.
-      if (foreignPre.blobAt(intRef, rec.path) !== rec.divergedBlob) continue;
+      if (foreignPre.blobAt(intRef, rec.path) !== rec.divergedBlob) { notAtTip.push(rec); continue; }
       settle(rec, foreignPre);
+    }
+    // Landed, then moved on: somebody merged into the same file after the push. The bytes
+    // are still provably shared if a commit on the integration branch, made after the claim
+    // began, wrote exactly them. Older history is not consulted: a working copy that merely
+    // went back to an earlier version is real unpublished work, not a landed one.
+    const landed = notAtTip.length ? landedBlobs(root, intRef, notAtTip) : null;
+    for (const rec of notAtTip) {
+      const at = landed && landed.get(rec.path + '\0' + rec.divergedBlob);
+      const began = Date.parse(rec.createdAt || rec.updatedAt || '') || 0;
+      if (at && began && at >= began - LANDED_CLOCK_SKEW_MS) settle(rec, foreignPre);
     }
   }
 

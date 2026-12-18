@@ -107,6 +107,15 @@ try {
   check(core.editGuard(b,'src/code.js',{s:4,e:4}).requiresPull,'unreceived published code is conservatively protected until Pull');
   git(b,['merge','--ff-only','origin/main']); core.sync(b,15000);
   check(!core.editGuard(b,'src/code.js',{s:2,e:2}).conflict,'received published code is editable again');
+  // The author pushes and switches the computer off before their app syncs again. Their
+  // line claims must not keep blocking the team until they come back: seen as 52
+  // "committed, not pushed" claims for work that was already on the server.
+  put(a,'src/code.js','first\nchanged\nthird\nlast\n'); core.autoClaimChanges(a,['src/code.js']);
+  git(a,['add','src/code.js']); git(a,['commit','-m','Demo offline publication']); core.sync(a,15000);
+  check(core.summary(a).mine.some(r=>r.path==='src/code.js' && r.mode==='lite' && r.phase==='committed'),'author line claim is committed before the silent push');
+  git(a,['push','origin','main']); core.sync(b,15000);
+  check(!core.summary(b).others.some(r=>r.path==='src/code.js'),'a pushed line claim is retired by a teammate while its owner is away');
+  git(b,['merge','--ff-only','origin/main']); core.sync(b,15000); core.sync(a,15000);
   put(a,'Hidden.private','local data\n');
   check(post(a,'Hidden.private').status===0 && !core.lockMap(a)['Hidden.private'],'AI observation hook also excludes ignored new files');
   check(!core.autoClaimChanges(a,['Hidden.private']).claimed.length,'ignored new file is not automatically published');
