@@ -1,0 +1,21 @@
+{
+  "path": ".cache/retire-failed-build-0.39.8.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "37851993ef8c9e9b9a964fe3e1f64013e8263ff3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "37851993ef8c9e9b9a964fe3e1f64013e8263ff3",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T23:15:34.602Z",
+  "updatedAt": "2026-10-23T23:15:34.602Z",
+  "ttlHours": 72
+}

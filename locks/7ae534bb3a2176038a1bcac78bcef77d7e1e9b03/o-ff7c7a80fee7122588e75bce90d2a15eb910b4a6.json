@@ -1,0 +1,66 @@
+{
+  "path": "scripts/transfer.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 425,
+      "e": 425
+    },
+    {
+      "s": 428,
+      "e": 428
+    },
+    {
+      "s": 430,
+      "e": 430
+    },
+    {
+      "s": 431,
+      "e": 431
+    },
+    {
+      "s": 432,
+      "e": 432
+    },
+    {
+      "s": 433,
+      "e": 433
+    },
+    {
+      "s": 453,
+      "e": 453
+    },
+    {
+      "s": 476,
+      "e": 476
+    },
+    {
+      "s": 502,
+      "e": 502
+    },
+    {
+      "s": 512,
+      "e": 512
+    },
+    {
+      "s": 681,
+      "e": 681
+    },
+    {
+      "s": 691,
+      "e": 696
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "88c5aff360772b72a04f065c193b9e3df1bd06fe",
+  "baselineBlob": "b7cfc88d8701d712aa18516227fd241464290966",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-20T12:22:57.838Z",
+  "updatedAt": "2026-10-23T22:29:23.507Z",
+  "ttlHours": 72
+}

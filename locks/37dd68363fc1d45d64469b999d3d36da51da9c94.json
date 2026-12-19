@@ -1,0 +1,21 @@
+{
+  "path": "AGENTS.md",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "8cc3f8b83bbb7261ba2d81f6310183e3e57c57f9",
+  "baseBlob": "8cc3f8b83bbb7261ba2d81f6310183e3e57c57f9",
+  "workingHash": "045f5e8d1d4ed3d24f1cfb03ef260ed17cfc6548",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "045f5e8d1d4ed3d24f1cfb03ef260ed17cfc6548",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T00:03:12.216Z",
+  "updatedAt": "2026-12-10T14:16:02.238Z",
+  "ttlHours": 72
+}

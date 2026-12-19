@@ -1,0 +1,21 @@
+{
+  "path": ".cache/audit-public-refs.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "8bf1de83ee7f9bd164d57547ce1564b02d36cb74",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "dbec803830d3af10f05d64febc6aec7cad0ad099",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T22:57:53.581Z",
+  "updatedAt": "2026-10-23T22:59:18.958Z",
+  "ttlHours": 72
+}

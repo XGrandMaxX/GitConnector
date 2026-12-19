@@ -1,0 +1,24 @@
+{
+  "path": "desktop/src/main/ipc.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": "01a01c82-7e5b-7f81-b2a6-1f90d9363616",
+  "branch": "DETACHED",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 756,
+      "e": 756
+    }
+  ],
+  "baselineRef": null,
+  "baselineSha": null,
+  "baselineBlob": null,
+  "note": "blocked edit",
+  "waitingOn": "GrandMax#21ca0a9f",
+  "origin": "auto-defer",
+  "status": "released",
+  "attempts": 1,
+  "createdAt": "2026-10-29T07:35:17.699Z",
+  "updatedAt": "2026-10-29T07:43:07.699Z",
+  "ttlHours": 24
+}

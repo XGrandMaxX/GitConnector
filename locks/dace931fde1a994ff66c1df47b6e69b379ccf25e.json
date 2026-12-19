@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/discard-concurrency.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "eb62bb07a74ee36b03d86771650b1e30f31f69d7",
+  "baseBlob": "eb62bb07a74ee36b03d86771650b1e30f31f69d7",
+  "workingHash": "eb62bb07a74ee36b03d86771650b1e30f31f69d7",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Serialize overlapping recovery retention cleanup before release",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-28T19:33:03.913Z",
+  "updatedAt": "2026-10-28T19:33:03.913Z",
+  "ttlHours": 72
+}

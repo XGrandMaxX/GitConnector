@@ -1,0 +1,21 @@
+{
+  "path": ".cache/retry-profile-release.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "0ba079b4bcdb3bd10cc9a9faff387f98afedd8ac",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "0ba079b4bcdb3bd10cc9a9faff387f98afedd8ac",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T17:59:57.209Z",
+  "updatedAt": "2026-10-24T17:59:57.209Z",
+  "ttlHours": 72
+}

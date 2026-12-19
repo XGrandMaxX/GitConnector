@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/smoke.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 160,
+      "e": 160
+    },
+    {
+      "s": 257,
+      "e": 257
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T15:00:37.743Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

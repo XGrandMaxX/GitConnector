@@ -1,0 +1,21 @@
+{
+  "path": "skills/git-connector/SKILL.md",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "07a83372825f185ea4fab98547953ab1fc680c70",
+  "baseBlob": "07a83372825f185ea4fab98547953ab1fc680c70",
+  "workingHash": "7f3886eefc0870ff905ce5b3d62d7115aa0b1943",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "7f3886eefc0870ff905ce5b3d62d7115aa0b1943",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-10-23T21:51:53.647Z",
+  "updatedAt": "2026-10-29T07:28:01.689Z",
+  "ttlHours": 72
+}

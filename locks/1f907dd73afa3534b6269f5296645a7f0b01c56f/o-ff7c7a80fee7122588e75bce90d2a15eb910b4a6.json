@@ -1,0 +1,27 @@
+{
+  "path": "desktop/package.json",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 34,
+      "e": 34
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "332958fa8e214370a376256a2f0cb8d7ff037265",
+  "baselineBlob": "3049a794fa66eaacc3c31cbe263b32edc05e4c93",
+  "baseBlob": "3049a794fa66eaacc3c31cbe263b32edc05e4c93",
+  "workingHash": "799be893cad2b84d310308782ada427f324d9bbb",
+  "divergedBlob": "799be893cad2b84d310308782ada427f324d9bbb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-16T22:27:59.966Z",
+  "updatedAt": "2026-12-16T22:27:59.966Z",
+  "ttlHours": 72
+}

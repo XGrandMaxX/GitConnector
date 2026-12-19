@@ -1,0 +1,21 @@
+{
+  "path": "scripts/hook-pretooluse.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "493b246d1185a3a1d927d425c3cb4fc03dcf15f2",
+  "baseBlob": "493b246d1185a3a1d927d425c3cb4fc03dcf15f2",
+  "workingHash": "493b246d1185a3a1d927d425c3cb4fc03dcf15f2",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "c9e4a3efa3c26e960bb9edbd9db7506af19d6a0b",
+  "note": "Bounded single-request preflight recovery",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-07-18T06:31:53.595Z",
+  "updatedAt": "2026-10-25T06:21:53.582Z",
+  "ttlHours": 72
+}

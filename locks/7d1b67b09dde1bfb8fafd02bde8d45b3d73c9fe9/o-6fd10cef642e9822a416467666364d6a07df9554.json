@@ -1,0 +1,59 @@
+{
+  "path": "desktop/src/main/updater.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 136,
+      "e": 137
+    },
+    {
+      "s": 141,
+      "e": 147
+    },
+    {
+      "s": 348,
+      "e": 349
+    },
+    {
+      "s": 355,
+      "e": 355
+    },
+    {
+      "s": 381,
+      "e": 381
+    },
+    {
+      "s": 414,
+      "e": 414
+    },
+    {
+      "s": 434,
+      "e": 434
+    },
+    {
+      "s": 553,
+      "e": 556
+    },
+    {
+      "s": 576,
+      "e": 580
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "acad150b2de95f55cb978405b7c6529bc1514634",
+  "baseBlob": "acad150b2de95f55cb978405b7c6529bc1514634",
+  "workingHash": "441f3f8202491cc23e7801c87d233dd5f1dfe143",
+  "divergedBlob": "441f3f8202491cc23e7801c87d233dd5f1dfe143",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:33:23.283Z",
+  "updatedAt": "2026-11-02T09:09:05.316Z",
+  "ttlHours": 72
+}

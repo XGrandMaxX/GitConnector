@@ -1,0 +1,35 @@
+{
+  "path": "desktop/src/main/profile-manager.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 147,
+      "e": 147
+    },
+    {
+      "s": 149,
+      "e": 149
+    },
+    {
+      "s": 151,
+      "e": 151
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5cf774496547c75c23bc81b2684b043c65144585",
+  "baselineBlob": "8d6a2dcd172cb57c9e2abb0e70369e9ecfe9b9cb",
+  "baseBlob": "8d6a2dcd172cb57c9e2abb0e70369e9ecfe9b9cb",
+  "workingHash": "fde8cc54f63460afecabc2567b9f04e79d97f176",
+  "divergedBlob": "fde8cc54f63460afecabc2567b9f04e79d97f176",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T17:12:19.487Z",
+  "updatedAt": "2026-10-24T20:13:20.964Z",
+  "ttlHours": 72
+}

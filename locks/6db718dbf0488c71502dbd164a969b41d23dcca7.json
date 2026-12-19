@@ -1,0 +1,21 @@
+{
+  "path": ".cache/refresh-installed-coordination-0.39.4.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "30a0f2169f4edaddc5c9d45ad0f92d730477b5b9",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "30a0f2169f4edaddc5c9d45ad0f92d730477b5b9",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-23T17:00:07.264Z",
+  "updatedAt": "2026-10-23T17:00:07.264Z",
+  "ttlHours": 72
+}

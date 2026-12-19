@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/wip.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 196,
+      "e": 196
+    },
+    {
+      "s": 202,
+      "e": 202
+    },
+    {
+      "s": 204,
+      "e": 204
+    },
+    {
+      "s": 206,
+      "e": 210
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-31T22:28:55.571Z",
+  "updatedAt": "2026-08-18T18:57:31.628Z",
+  "ttlHours": 72
+}

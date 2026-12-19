@@ -1,0 +1,21 @@
+{
+  "path": "scripts/connector.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "09bc6b813d585a56caa17cbfd0c8e7803cc7f832",
+  "baseBlob": "09bc6b813d585a56caa17cbfd0c8e7803cc7f832",
+  "workingHash": "09bc6b813d585a56caa17cbfd0c8e7803cc7f832",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "09bc6b813d585a56caa17cbfd0c8e7803cc7f832",
+  "note": "",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-07-18T06:29:38.392Z",
+  "updatedAt": "2026-10-24T15:43:32.142Z",
+  "ttlHours": 72
+}

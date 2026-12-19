@@ -1,0 +1,31 @@
+{
+  "path": "desktop/test/offline-hook.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 26,
+      "e": 26
+    },
+    {
+      "s": 57,
+      "e": 57
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": "f2cdb2227b7612e6ff64bc1fb3aaafde21bf48cc",
+  "baseBlob": "f2cdb2227b7612e6ff64bc1fb3aaafde21bf48cc",
+  "workingHash": "92ea40033bc682cac3a6ddee5ef7ff4ab4117b08",
+  "divergedBlob": "92ea40033bc682cac3a6ddee5ef7ff4ab4117b08",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T18:33:48.427Z",
+  "updatedAt": "2026-10-25T18:33:48.427Z",
+  "ttlHours": 72
+}

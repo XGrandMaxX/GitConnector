@@ -1,0 +1,19 @@
+{
+  "path": "desktop/test/prune.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-22T11:53:32.096Z",
+  "updatedAt": "2026-07-22T12:32:57.559Z",
+  "ttlHours": 72
+}

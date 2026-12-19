@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/repo-clone.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "b5d5b39b3b779975476bdbaf5d1ecbaf6f8b6f82",
+  "baseBlob": "b5d5b39b3b779975476bdbaf5d1ecbaf6f8b6f82",
+  "workingHash": "b5d5b39b3b779975476bdbaf5d1ecbaf6f8b6f82",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Use the verified bundled Git path independently of PATH",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-28T19:01:00.471Z",
+  "updatedAt": "2026-10-28T20:04:04.486Z",
+  "ttlHours": 72
+}

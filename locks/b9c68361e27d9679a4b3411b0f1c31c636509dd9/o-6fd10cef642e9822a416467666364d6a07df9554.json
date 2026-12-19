@@ -1,0 +1,109 @@
+{
+  "path": "desktop/src/renderer/app.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 130,
+      "e": 130
+    },
+    {
+      "s": 191,
+      "e": 191
+    },
+    {
+      "s": 211,
+      "e": 214
+    },
+    {
+      "s": 223,
+      "e": 223
+    },
+    {
+      "s": 1438,
+      "e": 1438
+    },
+    {
+      "s": 1440,
+      "e": 1440
+    },
+    {
+      "s": 1504,
+      "e": 1504
+    },
+    {
+      "s": 1600,
+      "e": 1600
+    },
+    {
+      "s": 1606,
+      "e": 1606
+    },
+    {
+      "s": 1637,
+      "e": 1637
+    },
+    {
+      "s": 1661,
+      "e": 1661
+    },
+    {
+      "s": 1685,
+      "e": 1685
+    },
+    {
+      "s": 1692,
+      "e": 1693
+    },
+    {
+      "s": 1747,
+      "e": 1747
+    },
+    {
+      "s": 1762,
+      "e": 1763
+    },
+    {
+      "s": 1768,
+      "e": 1768
+    },
+    {
+      "s": 1769,
+      "e": 1769
+    },
+    {
+      "s": 1774,
+      "e": 1779
+    },
+    {
+      "s": 1782,
+      "e": 1782
+    },
+    {
+      "s": 2091,
+      "e": 2091
+    },
+    {
+      "s": 2167,
+      "e": 2167
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": "5e94f0079128742ed6cc69d0305af9e83d227a78",
+  "baseBlob": "5e94f0079128742ed6cc69d0305af9e83d227a78",
+  "workingHash": "07c40a31855e14119b80f6502caf74e9a56bdfe9",
+  "divergedBlob": "07c40a31855e14119b80f6502caf74e9a56bdfe9",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:43:41.126Z",
+  "updatedAt": "2026-11-02T01:34:31.718Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

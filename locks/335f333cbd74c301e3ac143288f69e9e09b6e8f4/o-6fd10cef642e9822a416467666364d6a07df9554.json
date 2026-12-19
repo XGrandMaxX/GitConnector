@@ -1,0 +1,55 @@
+{
+  "path": "desktop/test/hook-preflight-recovery.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 3,
+      "e": 3
+    },
+    {
+      "s": 9,
+      "e": 9
+    },
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 55,
+      "e": 55
+    },
+    {
+      "s": 58,
+      "e": 58
+    },
+    {
+      "s": 68,
+      "e": 68
+    },
+    {
+      "s": 69,
+      "e": 69
+    },
+    {
+      "s": 91,
+      "e": 91
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "08b9fc8868322b9689d01124d7415331f80b9ccf",
+  "baseBlob": "08b9fc8868322b9689d01124d7415331f80b9ccf",
+  "workingHash": "1269a37c5935db263b4dd1824b5fa0ddf4729403",
+  "divergedBlob": "1269a37c5935db263b4dd1824b5fa0ddf4729403",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T08:09:22.209Z",
+  "updatedAt": "2026-11-02T09:09:03.436Z",
+  "ttlHours": 72
+}

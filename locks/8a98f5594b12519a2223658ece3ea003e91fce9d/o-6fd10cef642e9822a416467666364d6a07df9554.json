@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/git-bulk-stage.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 34,
+      "e": 34
+    },
+    {
+      "s": 37,
+      "e": 37
+    },
+    {
+      "s": 72,
+      "e": 72
+    }
+  ],
+  "branch": "codex/stage-coordination-warning",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "428c9e6f8c0b8cd22f0335829a9a44b693524dd6",
+  "baselineBlob": "f9bdd1b003b3aa506fc089c0b6db3bf2abf441e4",
+  "baseBlob": "f9bdd1b003b3aa506fc089c0b6db3bf2abf441e4",
+  "workingHash": "24e434aa083ce2b47cf1bdf0764122efb9ba238f",
+  "divergedBlob": "24e434aa083ce2b47cf1bdf0764122efb9ba238f",
+  "everDiverged": true,
+  "workBranch": "codex/stage-coordination-warning",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:11:50.490Z",
+  "updatedAt": "2026-10-30T07:36:21.396Z",
+  "ttlHours": 72
+}

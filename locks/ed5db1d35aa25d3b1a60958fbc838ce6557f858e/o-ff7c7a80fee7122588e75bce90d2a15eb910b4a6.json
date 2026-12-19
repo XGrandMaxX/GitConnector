@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/lock-worker.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 25,
+      "e": 25
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "84512d9a071e1e2d27fa1f07d74632801067ed45",
+  "baselineBlob": "3151b35482a32a4f6681c350b6bc103ff762ab09",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T20:17:53.778Z",
+  "updatedAt": "2026-10-24T16:10:52.184Z",
+  "ttlHours": 72
+}

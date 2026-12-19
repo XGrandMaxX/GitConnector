@@ -1,0 +1,83 @@
+{
+  "path": "desktop/src/main/git-auth.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 16,
+      "e": 16
+    },
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 27,
+      "e": 27
+    },
+    {
+      "s": 41,
+      "e": 42
+    },
+    {
+      "s": 44,
+      "e": 44
+    },
+    {
+      "s": 48,
+      "e": 48
+    },
+    {
+      "s": 56,
+      "e": 56
+    },
+    {
+      "s": 57,
+      "e": 57
+    },
+    {
+      "s": 68,
+      "e": 68
+    },
+    {
+      "s": 84,
+      "e": 84
+    },
+    {
+      "s": 91,
+      "e": 91
+    },
+    {
+      "s": 94,
+      "e": 98
+    },
+    {
+      "s": 100,
+      "e": 100
+    },
+    {
+      "s": 101,
+      "e": 101
+    },
+    {
+      "s": 104,
+      "e": 104
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "3b80f4049b5cac0d6e48b5754edcd6d7250a0cb0",
+  "baselineBlob": "e04a2ea239a3eccb7bab8632a26b4feee13fd21e",
+  "baseBlob": "e04a2ea239a3eccb7bab8632a26b4feee13fd21e",
+  "workingHash": "54ba3648a09a1d942ac7866be2f9f09396019110",
+  "divergedBlob": "54ba3648a09a1d942ac7866be2f9f09396019110",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T15:00:05.312Z",
+  "updatedAt": "2026-10-26T22:05:12.918Z",
+  "ttlHours": 72
+}

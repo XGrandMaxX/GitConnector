@@ -1,0 +1,35 @@
+{
+  "path": "desktop/build/upload-gitlab.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 70,
+      "e": 70
+    },
+    {
+      "s": 110,
+      "e": 110
+    },
+    {
+      "s": 276,
+      "e": 277
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "21da39760dde3019e29b82af57188f26a1b819dc",
+  "baselineBlob": "dbead85e0108f196754da07283c9e67a7c8f422c",
+  "baseBlob": "dbead85e0108f196754da07283c9e67a7c8f422c",
+  "workingHash": "b91b7c6f4dae979f56ec4fb2e8f4da9a8fdfc84e",
+  "divergedBlob": "b91b7c6f4dae979f56ec4fb2e8f4da9a8fdfc84e",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-12-02T23:14:47.524Z",
+  "updatedAt": "2026-12-02T23:14:47.524Z",
+  "ttlHours": 72
+}

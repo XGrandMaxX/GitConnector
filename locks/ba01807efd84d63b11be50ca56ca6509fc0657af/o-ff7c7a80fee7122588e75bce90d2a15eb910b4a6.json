@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/renderer-appearance-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 13,
+      "e": 13
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4ba774eaf332b64af799ee909aed1e82af2556d9",
+  "baselineBlob": "932981fa4ee4adb14a784261289dc290042223b8",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T00:27:32.244Z",
+  "updatedAt": "2026-10-24T17:31:58.355Z",
+  "ttlHours": 72
+}

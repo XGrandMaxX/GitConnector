@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/repo-maintenance.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 264,
+      "e": 264
+    },
+    {
+      "s": 266,
+      "e": 267
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "332958fa8e214370a376256a2f0cb8d7ff037265",
+  "baselineBlob": "3e7ef4e2345c5174fab89ee07faab74bd46ac260",
+  "baseBlob": "3e7ef4e2345c5174fab89ee07faab74bd46ac260",
+  "workingHash": "ea7722ab7f8532ac3667b9659d46f8345a05cf72",
+  "divergedBlob": "ea7722ab7f8532ac3667b9659d46f8345a05cf72",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-11-28T11:09:34.802Z",
+  "updatedAt": "2026-12-16T22:28:00.464Z",
+  "ttlHours": 72
+}

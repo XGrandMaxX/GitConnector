@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/repo-clone.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 7,
+      "e": 7
+    },
+    {
+      "s": 41,
+      "e": 41
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "933e84418acfec7ba69a81ec75d42f2e0ec8b619",
+  "baselineBlob": "b5d5b39b3b779975476bdbaf5d1ecbaf6f8b6f82",
+  "baseBlob": "b5d5b39b3b779975476bdbaf5d1ecbaf6f8b6f82",
+  "workingHash": "f769a9d592768a6f225fe0f392473bf7e9a6ae2f",
+  "divergedBlob": "f769a9d592768a6f225fe0f392473bf7e9a6ae2f",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-28T19:03:10.796Z",
+  "updatedAt": "2026-10-28T20:04:13.602Z",
+  "ttlHours": 72
+}

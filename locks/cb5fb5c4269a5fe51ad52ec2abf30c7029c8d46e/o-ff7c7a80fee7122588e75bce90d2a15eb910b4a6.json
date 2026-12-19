@@ -1,0 +1,42 @@
+{
+  "path": "desktop/src/main/app-settings.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 24,
+      "e": 24
+    },
+    {
+      "s": 78,
+      "e": 78
+    },
+    {
+      "s": 81,
+      "e": 81
+    },
+    {
+      "s": 83,
+      "e": 83
+    },
+    {
+      "s": 112,
+      "e": 113
+    },
+    {
+      "s": 119,
+      "e": 119
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4ba774eaf332b64af799ee909aed1e82af2556d9",
+  "baselineBlob": "5d5d13a6b298d7eb84197aa50667dc77c14b650c",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-20T10:08:23.389Z",
+  "updatedAt": "2026-10-24T17:25:24.725Z",
+  "ttlHours": 72
+}

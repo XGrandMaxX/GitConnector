@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/registry-batch.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "05eeabb6b2b93538309a74b318dc722e30cd0334",
+  "baseBlob": "05eeabb6b2b93538309a74b318dc722e30cd0334",
+  "workingHash": "05eeabb6b2b93538309a74b318dc722e30cd0334",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Hook preflight recovery",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-25T02:02:59.778Z",
+  "updatedAt": "2026-10-25T02:02:59.778Z",
+  "ttlHours": 72
+}

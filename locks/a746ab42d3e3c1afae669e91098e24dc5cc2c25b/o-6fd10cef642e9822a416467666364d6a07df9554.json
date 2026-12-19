@@ -1,0 +1,35 @@
+{
+  "path": "desktop/src/main/lock-core.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1934,
+      "e": 1934
+    },
+    {
+      "s": 1992,
+      "e": 1992
+    },
+    {
+      "s": 2054,
+      "e": 2054
+    }
+  ],
+  "branch": "codex/sync-stability-0-42-1",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "433c9dad50762f30876cef044a178601e9ded986",
+  "baselineBlob": "0d1d357cf8da6ff69e0a5a74f018422b6c38ee1e",
+  "baseBlob": "0d1d357cf8da6ff69e0a5a74f018422b6c38ee1e",
+  "workingHash": "017f78f0a1b6c76a22d5f6e882d9f27f10ad376c",
+  "divergedBlob": "017f78f0a1b6c76a22d5f6e882d9f27f10ad376c",
+  "everDiverged": true,
+  "workBranch": "codex/sync-stability-0-42-1",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T12:22:13.103Z",
+  "updatedAt": "2026-10-30T16:26:42.835Z",
+  "ttlHours": 72
+}

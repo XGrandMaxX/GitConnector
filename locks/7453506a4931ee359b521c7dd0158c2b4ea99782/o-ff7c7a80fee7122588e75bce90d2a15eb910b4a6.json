@@ -1,0 +1,31 @@
+{
+  "path": "desktop/test/release-manifest.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 10,
+      "e": 10
+    },
+    {
+      "s": 356,
+      "e": 356
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "cf9afaa5a4957b9d4b55112618c4cd4cc4d2329e",
+  "baselineBlob": "d4e2fc02894b1ab3e196d08984970b23d62b82df",
+  "baseBlob": "d4e2fc02894b1ab3e196d08984970b23d62b82df",
+  "workingHash": "7f33639f8b0ed659a4a76b8c4a6ca1dd29c84586",
+  "divergedBlob": "7f33639f8b0ed659a4a76b8c4a6ca1dd29c84586",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T22:22:01.471Z",
+  "updatedAt": "2026-12-10T15:13:42.181Z",
+  "ttlHours": 72
+}

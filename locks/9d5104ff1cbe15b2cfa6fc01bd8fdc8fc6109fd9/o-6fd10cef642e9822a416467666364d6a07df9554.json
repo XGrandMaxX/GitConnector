@@ -1,0 +1,27 @@
+{
+  "path": "desktop/build/ship.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 839,
+      "e": 839
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "84ba86c2e598dfa1bc7c3e2620b8175cca416d77",
+  "baselineBlob": "91fd575fd4742b01e5352782e78b96a53bb99cbb",
+  "baseBlob": "91fd575fd4742b01e5352782e78b96a53bb99cbb",
+  "workingHash": "bc7b1c16a354abd323a9e42888828474fb6b4a37",
+  "divergedBlob": "bc7b1c16a354abd323a9e42888828474fb6b4a37",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T08:13:41.048Z",
+  "updatedAt": "2026-11-02T09:09:06.986Z",
+  "ttlHours": 72
+}

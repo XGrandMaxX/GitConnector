@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/smoke.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "517066a0af291253623881bda7a721ffdbf728bb",
+  "baseBlob": "517066a0af291253623881bda7a721ffdbf728bb",
+  "workingHash": "517066a0af291253623881bda7a721ffdbf728bb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "802a2fea87196cf9237bb3963710bc671b6fd12d",
+  "note": "Verify clone menu and lifecycle in Chromium",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-07-25T09:32:41.271Z",
+  "updatedAt": "2026-10-29T07:48:01.184Z",
+  "ttlHours": 72
+}

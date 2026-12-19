@@ -1,0 +1,19 @@
+{
+  "path": "desktop/src/main/usage-scope.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-30T20:17:26.211Z",
+  "updatedAt": "2026-07-30T20:49:45.236Z",
+  "ttlHours": 72
+}

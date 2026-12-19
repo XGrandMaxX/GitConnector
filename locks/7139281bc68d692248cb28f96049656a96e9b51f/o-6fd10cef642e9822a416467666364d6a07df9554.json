@@ -1,0 +1,55 @@
+{
+  "path": "desktop/src/main/git-bulk-stage.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 4,
+      "e": 4
+    },
+    {
+      "s": 30,
+      "e": 30
+    },
+    {
+      "s": 32,
+      "e": 32
+    },
+    {
+      "s": 33,
+      "e": 33
+    },
+    {
+      "s": 54,
+      "e": 54
+    },
+    {
+      "s": 63,
+      "e": 63
+    },
+    {
+      "s": 73,
+      "e": 74
+    },
+    {
+      "s": 112,
+      "e": 112
+    }
+  ],
+  "branch": "codex/performance-0-42",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "428c9e6f8c0b8cd22f0335829a9a44b693524dd6",
+  "baselineBlob": "7507f79501b430ed1ad3522a2faf800f8c019ea4",
+  "baseBlob": "7507f79501b430ed1ad3522a2faf800f8c019ea4",
+  "workingHash": "91ff94c9d615d192099e6fc78569c9bb1259f4ae",
+  "divergedBlob": "91ff94c9d615d192099e6fc78569c9bb1259f4ae",
+  "everDiverged": true,
+  "workBranch": "codex/performance-0-42",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:11:34.933Z",
+  "updatedAt": "2026-10-30T07:36:20.856Z",
+  "ttlHours": 72
+}

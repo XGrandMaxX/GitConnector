@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/coordination-e2e.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "cf42f1c6a3a6647680e45856d7560e30b234ba25",
+  "baseBlob": "cf42f1c6a3a6647680e45856d7560e30b234ba25",
+  "workingHash": "cf42f1c6a3a6647680e45856d7560e30b234ba25",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Bounded single-request preflight recovery",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-25T06:21:56.038Z",
+  "updatedAt": "2026-10-25T06:21:56.038Z",
+  "ttlHours": 72
+}

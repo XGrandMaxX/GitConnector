@@ -1,0 +1,34 @@
+{
+  "path": "desktop/test/renderer-delivery-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 4,
+      "e": 4
+    },
+    {
+      "s": 28,
+      "e": 28
+    },
+    {
+      "s": 33,
+      "e": 33
+    },
+    {
+      "s": 39,
+      "e": 39
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "c42bf5c2e046223cceaa18f7d5459e20b3d984c7",
+  "baselineBlob": "ee69004c6f9e90f0422716fffb0e60cc9793cc14",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T16:07:03.326Z",
+  "updatedAt": "2026-10-24T16:30:55.675Z",
+  "ttlHours": 72
+}

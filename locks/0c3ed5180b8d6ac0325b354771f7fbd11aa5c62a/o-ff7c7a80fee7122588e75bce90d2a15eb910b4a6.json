@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/git-runtime.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 7,
+      "e": 7
+    },
+    {
+      "s": 31,
+      "e": 31
+    },
+    {
+      "s": 36,
+      "e": 36
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "933e84418acfec7ba69a81ec75d42f2e0ec8b619",
+  "baselineBlob": "a71f4ab6d74120b10ae40051babca6d9432194e3",
+  "baseBlob": "a71f4ab6d74120b10ae40051babca6d9432194e3",
+  "workingHash": "44aaeebc3716713d6b644f042e5717af38458fe3",
+  "divergedBlob": "44aaeebc3716713d6b644f042e5717af38458fe3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-28T20:04:14.055Z",
+  "updatedAt": "2026-10-28T20:04:14.055Z",
+  "ttlHours": 72
+}

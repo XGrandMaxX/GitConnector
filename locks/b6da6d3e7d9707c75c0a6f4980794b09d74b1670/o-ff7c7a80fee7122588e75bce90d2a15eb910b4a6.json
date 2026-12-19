@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/git-progress.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 8,
+      "e": 8
+    },
+    {
+      "s": 10,
+      "e": 10
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "70dd76f3bb6d7d27b5085bdb5df94f469e463797",
+  "baselineBlob": "9032192a9c6e5a1e1d2431a793bf316908c6292b",
+  "baseBlob": "9032192a9c6e5a1e1d2431a793bf316908c6292b",
+  "workingHash": "ef257ef1cb8b9277f72938d0bf0034b8bba5f76b",
+  "divergedBlob": "ef257ef1cb8b9277f72938d0bf0034b8bba5f76b",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-28T19:03:11.383Z",
+  "updatedAt": "2026-10-30T06:17:01.209Z",
+  "ttlHours": 72
+}

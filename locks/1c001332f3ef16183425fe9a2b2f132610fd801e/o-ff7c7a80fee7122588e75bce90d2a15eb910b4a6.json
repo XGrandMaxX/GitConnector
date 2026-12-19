@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/renderer-conflict-markers-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "e379401a75d2d9c36fbc2af7ef5b8cd88402ba74",
+  "divergedBlob": "e379401a75d2d9c36fbc2af7ef5b8cd88402ba74",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T18:32:30.818Z",
+  "updatedAt": "2026-10-25T18:37:58.888Z",
+  "ttlHours": 72
+}

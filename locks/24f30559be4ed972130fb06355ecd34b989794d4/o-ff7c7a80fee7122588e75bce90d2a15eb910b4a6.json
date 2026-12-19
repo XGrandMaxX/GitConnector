@@ -1,0 +1,43 @@
+{
+  "path": "desktop/test/renderer-profile-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 15,
+      "e": 15
+    },
+    {
+      "s": 19,
+      "e": 19
+    },
+    {
+      "s": 26,
+      "e": 26
+    },
+    {
+      "s": 63,
+      "e": 63
+    },
+    {
+      "s": 70,
+      "e": 70
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5cf774496547c75c23bc81b2684b043c65144585",
+  "baselineBlob": "a2f521af7298166c59d402d3c7318c1729e56156",
+  "baseBlob": "a2f521af7298166c59d402d3c7318c1729e56156",
+  "workingHash": "0a5aadeab19d66be265a975ba3d6645c4632eb0a",
+  "divergedBlob": "0a5aadeab19d66be265a975ba3d6645c4632eb0a",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T17:22:35.306Z",
+  "updatedAt": "2026-10-24T20:20:04.474Z",
+  "ttlHours": 72
+}

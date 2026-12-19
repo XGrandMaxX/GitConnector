@@ -1,0 +1,21 @@
+{
+  "path": ".cache/check-staged-profile.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "8e3e7749039775ebadecec93ca67267fae710f71",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "8e3e7749039775ebadecec93ca67267fae710f71",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T17:57:23.649Z",
+  "updatedAt": "2026-10-24T17:57:23.649Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/backend-read-performance.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 174,
+      "e": 174
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "9e5e47424e694b490ee2cdfc2884ac37cc55426b",
+  "baselineBlob": "450e9dcce8546574f59acf2c7c102e61edd0873a",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T03:28:32.299Z",
+  "updatedAt": "2026-10-24T03:28:32.299Z",
+  "ttlHours": 72
+}

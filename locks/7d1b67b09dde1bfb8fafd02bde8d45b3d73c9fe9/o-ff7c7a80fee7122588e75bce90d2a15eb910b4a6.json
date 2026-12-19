@@ -1,0 +1,43 @@
+{
+  "path": "desktop/src/main/updater.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 45,
+      "e": 45
+    },
+    {
+      "s": 117,
+      "e": 117
+    },
+    {
+      "s": 331,
+      "e": 331
+    },
+    {
+      "s": 347,
+      "e": 347
+    },
+    {
+      "s": 384,
+      "e": 384
+    },
+    {
+      "s": 403,
+      "e": 403
+    },
+    {
+      "s": 456,
+      "e": 456
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-22T12:00:01.827Z",
+  "updatedAt": "2026-07-24T12:47:59.944Z",
+  "ttlHours": 72
+}

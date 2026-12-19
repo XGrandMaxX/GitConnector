@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/account-auth.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "8ab7adf03963081191ccd6627f28acb7d184672d",
+  "baseBlob": "8ab7adf03963081191ccd6627f28acb7d184672d",
+  "workingHash": "8ab7adf03963081191ccd6627f28acb7d184672d",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Recover saved authentication before requesting browser sign-in",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T18:28:56.636Z",
+  "updatedAt": "2026-10-26T22:01:10.933Z",
+  "ttlHours": 72
+}

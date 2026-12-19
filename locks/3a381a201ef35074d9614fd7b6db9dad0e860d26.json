@@ -1,0 +1,23 @@
+{
+  "path": "scripts/hook-sessionstart.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "headBlob": "cef59667102b8d91c186ab53bcb19749dee1105b",
+  "baseBlob": "cef59667102b8d91c186ab53bcb19749dee1105b",
+  "workingHash": "259f2e348d5a473bc225cbe38758224f28ee0eef",
+  "everDiverged": true,
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-18T06:32:34.823Z",
+  "updatedAt": "2026-09-03T07:13:26.275Z",
+  "ttlHours": 72,
+  "checkedWorking": "259f2e348d5a473bc225cbe38758224f28ee0eef",
+  "checkedInt": "",
+  "checkedRemotes": "origin faf8aa700ed5c5b3997bcc420792619a129af4d4\norigin/codex/add-ci-release-integrity 9923e330872b64a06757bf18d122bbc54af3e13c\norigin/codex/fix-lock-correctness 48fe100ef7e8a6b3d7c77aa025bdc5f0deb4e962\norigin/codex/harden-desktop-ipc 328144ab6cad00f88ce094c3ee1674d74a9a61cc\norigin/master faf8aa700ed5c5b3997bcc420792619a129af4d4",
+  "checkedHead": "faf8aa700ed5c5b3997bcc420792619a129af4d4",
+  "checkedHeld": true,
+  "checkedDiverging": false,
+  "unmergedOn": "master"
+}

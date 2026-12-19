@@ -1,0 +1,21 @@
+{
+  "path": "desktop/build/ship.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "d28b959830c67a08a2c2d0a90f91600d5ac8c9b9",
+  "baseBlob": "d28b959830c67a08a2c2d0a90f91600d5ac8c9b9",
+  "workingHash": "d28b959830c67a08a2c2d0a90f91600d5ac8c9b9",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "576f2176afc44367a6ae96ed20c54f1a5aea0042",
+  "note": "Release clone-by-link workflow with packaged IPC verification",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-07-18T08:58:41.004Z",
+  "updatedAt": "2026-10-29T08:12:11.786Z",
+  "ttlHours": 72
+}

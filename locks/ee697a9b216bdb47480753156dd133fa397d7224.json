@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/operation-deadline.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "ea0cb04acffabb828ed1649a95c963369174c71d",
+  "baseBlob": "ea0cb04acffabb828ed1649a95c963369174c71d",
+  "workingHash": "ea0cb04acffabb828ed1649a95c963369174c71d",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Large LFS Push budget and verified upload performance",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-28T19:46:03.348Z",
+  "updatedAt": "2026-10-28T19:46:03.348Z",
+  "ttlHours": 72
+}
