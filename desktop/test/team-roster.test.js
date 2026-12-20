@@ -55,11 +55,21 @@ const check = value => { assert(value); checks++; };
   check(team.account().stale === true && team.account().canManage === false);
   const stale = new Element('ul'); team.renderUnconfirmed(stale, new Set([11]));
   check(stale.textContent.includes('team.rosterCached') && stale.children.length === 1);
-  scope = { repo: 'B', offline: false }; await team.refresh('B', false, true);
+  scope = { repo: 'B', offline: false };
+  check(team.accountId('ChangedNickname#22222222',false) === null);
+  await team.refresh('B', false, true);
   const other = new Element('ul'); team.renderUnconfirmed(other, new Set());
   check(other.children.length === 0);
   error = null; await team.refresh('B', false, true);
   scope.offline = true; const before = calls; await team.refresh('B', true, true);
   check(team.account() === null && calls === before);
+  const app = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const recipients = vm.runInNewContext(app.slice(app.indexOf('function handoffRecipients('), app.indexOf('function renderHandoffRecipients(')) + '\nhandoffRecipients');
+  const rowsForHandoff = recipients([
+    {owner:'self',self:true}, {owner:'other-self'}, {owner:'recent',lastSeen:20},
+    {owner:'queued',aliases:['old-key'],lastSeen:10}, {owner:'unlinked',lastSeen:5},
+  ], [{owner:'old-key'}], owner => ({self:11,'other-self':11,recent:22,queued:22})[owner]);
+  check(rowsForHandoff.map(row=>row.owner).join(',') === 'queued,unlinked');
+  check(rowsForHandoff[0].waitingOwner === 'old-key');
   console.log('TEAM ROSTER: ' + checks + ' checks passed');
 })().catch(error => { console.error(error.code || error.name); process.exitCode = 1; });

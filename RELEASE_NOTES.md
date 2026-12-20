@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.45.2
+
+<!-- short
+- Hand off shows teammate names and the full file path. History marks the current commit, and repository switches show a loading screen while commands pause.
+-->
+<!-- short-ru
+- Hand off показывает имена коллег и полный путь к файлу. В истории виден текущий коммит, а при смене проекта экран загрузки временно блокирует команды.
+-->
+<!-- ru
+- **Передача файла.** В Hand off отображаются имена и аватары из координации. Те, кто ждёт файл, идут первыми. Имя файла и папка показаны отдельно, длинный путь переносится на несколько строк.
+- **Текущий коммит.** В списке всех коммитов появилась отметка «Текущий». Она обновляется после checkout, в том числе при переходе между коммитами без смены веток.
+- **Открытие проекта.** Экран загрузки показывает название проекта и временно блокирует вкладки, команды и горячие клавиши.
+-->
+
+- **File handoff.** The picker shows names and avatars from Coordination. Teammates waiting for the file appear first. The filename has its own line and long folder paths wrap.
+- **Current commit.** All Commits marks the checked-out commit, including when switching between commits without changing any branch refs.
+- **Opening repositories.** A loading screen names the repository being opened and pauses tabs, commands and shortcuts until the view is ready.
+
 ## 0.45.1
 
 <!-- short

@@ -1095,7 +1095,9 @@ async function statusAndBranch(repo) {
   }
   // Match branchInfo's useful no-upstream badge. This is the uncommon path; repositories
   // with an upstream finish after the single status process above.
-  if (!info.upstream && info.branch !== '(detached)') {
+  if (info.branch === '(detached)') {
+    info.head = await modelOut(repo, ['rev-parse', '--verify', 'HEAD']);
+  } else if (!info.upstream) {
     const remotes = await modelOut(repo, ['remote']);
     if (remotes) {
       const n = await modelOut(repo, ['rev-list', '--count', 'HEAD', '--not', '--remotes'], {

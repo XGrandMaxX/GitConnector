@@ -2,7 +2,8 @@
 
 const drive = String.raw`(async () => {
   const out = {}, wait = () => new Promise(r=>setTimeout(r,60));
-  const original = {loadRepos, selectRepo, toast, repos:state.repos};
+  const original = {loadRepos, selectRepo, toast, repos:state.repos, repo:state.repo, overview:state.overview,
+    refreshTeam:teamMembers.refresh, observeOwners:teamMembers.observeOwners, offline:appCfg.offlineMode};
   const language = window.i18n.getLanguage();
   let loaded = 0, opened = null;
   try {
@@ -102,9 +103,58 @@ const drive = String.raw`(async () => {
     const approval=window.probe.clonePayloads().at(-1);
     out.approval=approval.channel==='repos:connectApply'&&approval.manualMany===true&&approval.choices.length===51&&!Object.hasOwn(approval,'path');
     out.reviewFreed=!cloneUi.review&&$('connect-preview-local').textContent===''&&$('connect-file-list').children.length===0;
+    markRepoLoading({name:'Demo Repository',path:'D:/Projects/Demo'});
+    const loader=$('repo-switch-loading'), push=document.querySelector('[data-act="push"]');
+    const prevented=!document.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}));
+    out.switchGuard=!loader.classList.contains('hidden') && $('repo-switch-name').textContent==='Demo Repository'
+      && document.activeElement===loader && push.closest('[inert]')===$('body') && $('repo-tabs').closest('[inert]')===$('tabbar') && prevented;
+    markRepoLoading(null);
+    out.switchRestored=loader.classList.contains('hidden') && !push.closest('[inert]') && !$('repo-tabs').closest('[inert]');
+
+    state.repo='D:/Projects/Demo'; appCfg.offlineMode=false;
+    teamMembers.refresh=async()=>{}; teamMembers.observeOwners=()=>{};
+    state.overview={coordination:{members:[
+      {owner:'participant#11111111',ownerName:'Demo Teammate',aliases:['old#11111111']},
+      {owner:'participant#22222222',ownerName:'Another Teammate'},
+    ]}};
+    const file='Assets/Game/Scripts/Runtime/Long Folder Name/Another Folder/A Long But Readable File.cs';
+    openHandoff(file,[{owner:'old#11111111'}]);
+    const card=$('handoff-modal').querySelector('.modal');
+    out.handoffNames=$('ho-owner').textContent.includes('Demo Teammate') && !$('ho-owner').textContent.includes('participant#')
+      && $('ho-owner').querySelector('.handoff-waiting')?.textContent===t('handoff.waiting');
+    out.handoffFile=$('ho-file').textContent==='A Long But Readable File.cs'
+      && $('ho-directory').textContent===splitPath(file).dir && card.scrollWidth<=card.clientWidth+1;
+    const second=$('ho-owner').querySelectorAll('input')[1];
+    second.click();
+    state.overview.coordination.members[1].ownerName='Renamed Teammate';
+    renderHandoffRecipients();
+    out.handoffRefresh=$('ho-owner').querySelector(':checked').closest('li').textContent.includes('Renamed Teammate');
+    state.overview.coordination.members.pop();renderHandoffRecipients();
+    out.handoffNoSilentRetarget=$('ho-go').disabled && !$('ho-owner').querySelector(':checked');
+    closeHandoff();
+    const previousGraph=state.graph, previousSelection=state.selectedCommit;
+    try {
+      const commits=['First','Second'].map((subject,index)=>({
+        sha:String(index+1).repeat(40), short:String(index+1).repeat(7), parents:[],
+        author:'Demo', email:'demo@example.invalid', ts:Date.now(), subject,
+        refs:index===0?['HEAD -> main']:[],
+      }));
+      state.graph=computeGraph(commits);
+      state.selectedCommit=commits[1].sha;
+      const current=commitRowEl(commits[0],0);
+      const picked=commitRowEl(commits[1],1);
+      commits[0].refs=['main'];commits[1].refs=['HEAD'];
+      out.checkoutMarker=current.getAttribute('aria-current')==='true' && !current.classList.contains('selected')
+        && !picked.hasAttribute('aria-current') && picked.classList.contains('selected')
+        && !commitRowEl(commits[0],0).classList.contains('current-head')
+        && commitRowEl(commits[1],1).querySelector('.current-head-badge')?.textContent===t('commitView.current');
+    } finally { state.graph=previousGraph;state.selectedCommit=previousSelection; }
     out.noErrors=(window.__errors||[]).length===0;
   } finally {
+    closeHandoff();markRepoLoading(null);
     loadRepos=original.loadRepos;selectRepo=original.selectRepo;toast=original.toast;state.repos=original.repos;
+    state.repo=original.repo;state.overview=original.overview;appCfg.offlineMode=original.offline;
+    teamMembers.refresh=original.refreshTeam;teamMembers.observeOwners=original.observeOwners;
     $('clone-modal').classList.add('hidden');setRepoAddMenu(false);
     applyLanguage(language);document.documentElement.setAttribute('data-theme',appCfg.theme||'dark');
   }

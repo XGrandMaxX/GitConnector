@@ -50,8 +50,14 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
   async function refresh(repo, offline, force = false) {
     authentication.reconcile();
     if (!repo || offline) { version++; current = null; updated = 0; identityKey = ''; close(); $('team-status').textContent = t('offline.label'); return; }
-    if (current?.repo !== repo) { version++; current = { repo }; updated = 0; identityKey = ''; }
-    if (loading) { if (force) { await loading; if (getCurrentScope().repo === repo && !getCurrentScope().offline) return refresh(repo, offline, true); } return; }
+    const changedRepo = current?.repo !== repo;
+    if (changedRepo) { version++; current = { repo }; updated = 0; identityKey = ''; }
+    if (loading) {
+      if (!force && !changedRepo) return;
+      await loading;
+      if (getCurrentScope().repo === repo && !getCurrentScope().offline) return refresh(repo, offline, force);
+      return;
+    }
     if (!force && Date.now() - updated < 60000) return;
     let settle; loading = new Promise(resolve => { settle = resolve; }); const generation = version;
     try {
@@ -105,8 +111,8 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     if (result.publicReadRemains && !emptyOnly) toast(t('team.publicRead'), 'warn');
     await refresh(scope.repo, false, true);
   }
-  function decorate(li, owner, profile, self, count) {
-    if (!current?.connected) return;
+  function decorate(li, owner, profile, self, count, { manage = true } = {}) {
+    if (!current?.connected || current.repo !== getCurrentScope().repo) return;
     const linked = linkedAccount(owner, self);
     if (linked) {
       const label = document.createElement('span'); label.className = 'gitlab-login'; label.textContent = ' (' + linked.username + ')';
@@ -124,7 +130,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
       hint.textContent = t('team.accountUnverified'); hint.title = t('team.accountUnverifiedTip');
       li.querySelector('.lp')?.appendChild(hint);
     }
-    if (!current.canManage || self) return;
+    if (!manage || !current.canManage || self) return;
     const kick = document.createElement('button'); kick.className = 'danger team-kick'; kick.textContent = '×';
     kick.title = t('team.manage'); kick.setAttribute('aria-label', t('team.manage'));
     kick.onclick = () => { pick(owner, profile); $('team-retire').classList.toggle('hidden', count > 0); };
@@ -135,7 +141,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     return linkedAccount(owner, self)?.id || null;
   }
   function linkedAccount(owner, self) {
-    if (!current?.connected) return null;
+    if (!current?.connected || current.repo !== getCurrentScope().repo || getCurrentScope().offline) return null;
     if (self) return current.user;
     const actor = window.ProfileStyle.actor(owner);
     const manual = Object.entries(current.links || {}).filter(([name]) => name === owner || actor && window.ProfileStyle.actor(name) === actor).map(([, user]) => user);

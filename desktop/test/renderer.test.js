@@ -495,8 +495,8 @@ check('overwrite confirmation is conditional, not shown for a safe receive',
 check('received bytes offer a tokenized Undo action',
   /undoToken[\s\S]{0,220}?run:\s*\(\)\s*=>\s*undoReceivedHandoff/.test(APP) &&
   /invoke\('lock:undoReceive',\s*\{\s*repo,\s*undoToken\s*\}\)/.test(APP));
-check('sender copy explains the transfer ref and never promises a branch commit',
-  HTML.includes('data-i18n-html="handoff.senderInfo"') &&
+check('sender copy explains the file and lock transfer',
+  HTML.includes('data-i18n="handoff.transferSummary"') &&
   /lock:handoffSend/.test(APP) &&
   !/ho-deliver|ui\.handOffWhenDone|tip\.handoffSend/.test(APP + HTML));
 

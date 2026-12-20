@@ -353,6 +353,17 @@ async function testModelReadsNeverPublishCancelledEmpties(repo, tempRoot) {
   assert.deepStrictEqual(await gitService.branchInfo(detached), {
     branch: '(detached)', ahead: 0, behind: 0, upstream: null,
   });
+  const firstHead = (await gitService.statusAndBranch(detached)).branch.head;
+  assert.strictEqual(firstHead, git(detached, ['rev-parse', 'HEAD']).trim());
+  git(detached, ['checkout', '-q', 'main']);
+  git(detached, ['commit', '--allow-empty', '-qm', 'Second commit']);
+  git(detached, ['checkout', '-q', '--detach', firstHead]);
+  const refs = await gitService.refsSignature(detached);
+  git(detached, ['checkout', '-q', '--detach', 'main']);
+  const secondHead = (await gitService.statusAndBranch(detached)).branch.head;
+  assert.notStrictEqual(secondHead, firstHead);
+  assert.strictEqual(await gitService.refsSignature(detached), refs);
+  assert.strictEqual((await gitService.log(detached)).find(commit => commit.refs.includes('HEAD'))?.sha, secondHead);
 }
 
 async function main() {

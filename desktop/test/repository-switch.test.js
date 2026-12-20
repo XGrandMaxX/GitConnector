@@ -23,23 +23,43 @@ const check = condition => { assert(condition); checks++; };
   check(requests.length === 4 && requests[3].repo === 'C');
   requests[3].resolve('latest'); check(await waiter === 'latest'); check(jobs.size === 0);
   // The old tab's completion must not start sidebar IPC after the tab was closed.
-  let finishRefresh, sidebarCalls=0, viewCalls=0;
+  let finishRefresh, sidebarCalls=0, viewCalls=0, described=0;
   const inert=()=>{};
+  const loading=[];
   const selection={state:{repo:null,repos:[{path:'A'}]},switchSeq:0,overviewFreshness:0,lastRefsSig:null,
+    repoSelectionPending:false,repoLoading:null,historyStateRepo:null,commitSeq:0,
     repoModels:new Map(),repositoryAuthentication:{reconcile:inert},window:{api:{setActiveRepo:inert}},
     mayLeaveFileEditor:async()=>true,closeLockedFile:inert,cancelSymbolNavigation:inert,
+    closeHandoff:inert,closeContextMenu:inert,closeUsagePop:inert,stopCoordSync:inert,renderStatus:inert,renderReconnect:inert,setPill:inert,
     clearFilePreview:inert,clearCommitDetail:inert,clearPicked:inert,loadDraft:inert,autoInstallHook:inert,
     renderTabs:inert,showLoading:inert,setStale:inert,renderChanges:inert,
     renderSidebarBranchesFrom:inert,renderTree:inert,renderStashes:inert,renderHidden:inert,
-    invoke:async()=>({}),refreshActive:()=>new Promise(resolve=>{finishRefresh=resolve;}),
+    markRepoLoading:repo=>{selection.repoLoading=repo?.path||null;loading.push(selection.repoLoading);},
+    invoke:async()=>{described++;return {};},refreshActive:()=>new Promise(resolve=>{finishRefresh=resolve;}),
     renderSidebarBranches:async()=>{sidebarCalls++;},setView:()=>{viewCalls++;},
     applyIdentity:async()=>false,logEvent:inert,toast:inert,t:value=>value,
-    $:()=>({value:'',textContent:'',classList:{remove:inert,add:inert}})};
+    $:()=>({value:'',textContent:'',replaceChildren:inert,classList:{remove:inert,add:inert}})};
   const selected=vm.createContext(selection);
   const start=source.indexOf('async function selectRepo(r)');
   vm.runInContext(source.slice(start,source.indexOf('// ---- Overview',start)),selected);
-  const pendingSelection=selected.selectRepo({name:'A',path:'A'});await tick();
-  check(typeof finishRefresh==='function');selected.switchSeq++;selected.state.repo=null;
-  finishRefresh();await pendingSelection;check(sidebarCalls===0&&viewCalls===0);
+  const pendingSelection=selected.selectRepo({name:'A',path:'A'});
+  await selected.selectRepo({name:'B',path:'B'});await tick();
+  check(typeof finishRefresh==='function' && selected.state.repo==='A' && described===1);
+  await selected.selectRepo({name:'B',path:'B'});
+  check(described===1 && loading.join(',')==='A');
+  finishRefresh();await pendingSelection;
+  check(sidebarCalls===1&&viewCalls===1&&loading.at(-1)===null);
+  const closing=selected.selectRepo({name:'B',path:'B'});await tick();
+  selected.switchSeq++;selected.state.repo=null;
+  finishRefresh();await closing;
+  check(sidebarCalls===1&&viewCalls===2);
+
+  const history = {state:{overview:{refsSig:'unchanged',branch:{branch:'main'}}}};
+  vm.runInNewContext(source.slice(source.indexOf('function historySignature('),source.indexOf('/**',source.indexOf('function historySignature('))),history);
+  const attached=history.historySignature();
+  history.state.overview.branch={branch:'(detached)',head:'one'};
+  const detached=history.historySignature();
+  history.state.overview.branch.head='two';
+  check(detached!==attached && history.historySignature()!==detached);
   console.log('REPOSITORY SWITCH: ' + checks + ' checks passed');
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

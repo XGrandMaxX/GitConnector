@@ -956,10 +956,11 @@ function applyLanguage(lang) {
   closeContextMenu();
   if (state.overview) {
     renderStatus(state.overview);
-  renderReconnect(state.overview.coordination);
+    renderReconnect(state.overview.coordination);
     if (state.view === 'changes') renderChanges();
     if (state.view === 'coord') renderCoord();
   }
+  if (handoff?.repo === state.repo) renderHandoffRecipients();
   renderSidebarBranchesFrom(state.branches);
   updateDiffLineActionBar();
   updateDiffModeBtn();
@@ -1398,10 +1399,10 @@ async function startClone(event) {
     }
     if (result?.ok) {
       clearConnectReview();
+      await loadRepos();
       $('clone-modal').classList.add('hidden');
       toast(t(connecting ? 'connect.done' : 'clone.done'), 'ok');
       if (result.backupPath) toast(t('connect.review.backup', { path: result.backupPath }), 'ok');
-      await loadRepos();
       const repo = state.repos.find(r => r.path === result.path);
       if (repo) await selectRepo(repo);
     } else {
@@ -1578,7 +1579,7 @@ function renderTabs() {
     li.title =
       r.path + (r.exists === false ? '  (missing)' : '') + (r.host ? `\norigin: ${r.host}` : '') + '\n(drag to reorder)';
     li.innerHTML = `${hostIcon(r.host)}<span class="rn">${esc(r.name)}</span><span class="x" title="Remove">✕</span>`;
-    li.querySelector('.rn').onclick = () => selectRepo(r);
+    li.onclick = () => selectRepo(r);
     li.querySelector('.x').onclick = (e) => {
       e.stopPropagation();
       closeRepoTab(r).catch(() => {});
@@ -1648,10 +1649,13 @@ function resetToEmpty() {
   cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
   state.repo = null;
+  markRepoLoading(null);
+  closeHandoff();
   repositoryAuthentication.reconcile();
   stopCoordSync();
   clearFilePreview();
   clearCommitDetail();
+  $('commit-view-banner').classList.add('hidden');
   state.overview = null;
   state.branches = null;
   state.commits = [];
@@ -1691,13 +1695,21 @@ function showLoading(on, text) {
 }
 
 let switchSeq = 0;
-// The repository whose switch is still reading Git. Its tab shows a running bar, so a
-// cached view that is about to refresh never looks frozen or finished.
+let repoSelectionPending = false;
 let repoLoading = null;
-function markRepoLoading(path) {
-  repoLoading = path;
-  const tabs = $('repo-tabs');
-  if (tabs) for (const li of tabs.children) li.classList.toggle('loading', !!path && li.classList.contains('active'));
+function markRepoLoading(repo) {
+  repoLoading = repo?.path || null;
+  const overlay = $('repo-switch-loading');
+  for (const id of ['tabbar', 'body', 'term-panel', 'split-term', 'statusbar', 'commit-view-banner', 'reconnect-banner']) {
+    const element = $(id);
+    if (element) element.inert = !!repo;
+  }
+  overlay.classList.toggle('hidden', !repo);
+  if (repo) {
+    $('repo-switch-name').textContent = repo.name;
+    overlay.focus();
+  }
+  renderTabs();
 }
 /**
  * Per-repo view model, so returning to a tab is instant instead of a full recompute.
@@ -1750,13 +1762,27 @@ function repositoryAuthenticationRequired(overview = state.overview) {
 }
 
 async function selectRepo(r) {
+  if (repoSelectionPending || repoLoading || (r.path === state.repo && state.overview && state.view !== 'radar')) return;
+  repoSelectionPending = true;
   const seq = ++switchSeq;
-  if (!(await mayLeaveFileEditor('', r.path)) || seq !== switchSeq) return;
+  try {
+    if (!(await mayLeaveFileEditor('', r.path)) || seq !== switchSeq) return;
+    markRepoLoading(r);
+    await openSelectedRepo(r, seq);
+  } finally {
+    repoSelectionPending = false;
+    if (seq === switchSeq) markRepoLoading(null);
+  }
+}
+
+async function openSelectedRepo(r, seq) {
+  closeContextMenu();
+  closeUsagePop();
+  closeHandoff();
   closeLockedFile();
   cancelSymbolNavigation();
-  // Last click wins. Clicking a second tab while the first is still loading used to
-  // interleave two loads, and the slower one would overwrite the newer one's data -
-  // which looked like "the tab did not respond".
+  stopCoordSync();
+  showLoading(false);
   overviewFreshness++;
   clearFilePreview();
   state.repo = r.path;
@@ -1769,6 +1795,8 @@ async function selectRepo(r) {
   state.repoName = r.name;
   state.selected = null;
   state.selectedCommit = null;
+  historyStateRepo = null;
+  commitSeq++;
   // Branch fallback is repository-local. Never let the previous tab's model participate in
   // validation or duplicate-name checks while the next repository is loading.
   state.branches = null;
@@ -1779,6 +1807,8 @@ async function selectRepo(r) {
   state.treeOpen = new Set();
   if ($('ftree-filter')) $('ftree-filter').value = '';
   clearCommitDetail();
+  $('commit-rows').replaceChildren();
+  $('commit-view-banner').classList.add('hidden');
   clearPicked();
   loadDraft();
   autoInstallHook();
@@ -1788,30 +1818,35 @@ async function selectRepo(r) {
   $('toolbar').classList.remove('hidden');
   $('empty').classList.add('hidden');
   $('repo-title').textContent = r.name;
-  repoLoading = r.path;
-  renderTabs(); // paint the active tab immediately, before any git work
+  setPill('n-changes', 0, false);
+  setPill('n-coord', 0, true);
+  renderStatus(state.overview);
+  renderReconnect(state.overview?.coordination);
+  for (const id of ['side-branches', 'side-remotes', 'side-tags', 'side-stashes', 'side-hidden']) {
+    $(id).replaceChildren();
+  }
+  if (!cached?.overview) {
+    $('list-staged').replaceChildren();
+    $('list-unstaged').replaceChildren();
+    setStale([]);
+  }
+  // Render the destination behind the loader while its first refresh runs.
+  if (cached && cached.overview) {
+    setStale((cached.overview || {}).stale);
+    lastRefsSig = cached.overview.refsSig || null;
+    if (cached.branches) renderSidebarBranchesFrom(cached.branches);
+    if (cached.tags) renderTree('side-tags', 'sec-tags', cached.tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
+    if (cached.stashes) renderStashes(cached.stashes);
+    if (cached.hiddenList) renderHidden(cached.hiddenList);
+  }
+  setView('changes');
+  renderTabs();
   invoke('repo:describe', { repo: r.path }).then(display => {
     if (seq !== switchSeq) return;
     const entry = state.repos.find(item => item.path === r.path);
     if (entry) Object.assign(entry, display);
     renderTabs();
   }).catch(() => {});
-
-  // If this repo has been open before, show its last known state at once - no spinner,
-  // no wait. The refresh below then quietly brings it up to date.
-  if (cached && cached.overview) {
-    state.overview = cached.overview;
-    setStale((cached.overview || {}).stale);
-    lastRefsSig = cached.overview.refsSig || null;
-    setView('changes');
-    renderChanges();
-    if (cached.branches) renderSidebarBranchesFrom(cached.branches);
-    if (cached.tags) renderTree('side-tags', 'sec-tags', cached.tags, (t) => `<span class="bico">🏷</span><span class="bname">${esc(t)}</span>`);
-    if (cached.stashes) renderStashes(cached.stashes);
-    if (cached.hiddenList) renderHidden(cached.hiddenList);
-  } else {
-    showLoading(true, `Loading ${r.name}…`);
-  }
 
   try {
     // The file list is what the person opened the repo to see, and it needs one git status
@@ -1824,13 +1859,10 @@ async function selectRepo(r) {
     // A changed signature already scheduled the sidebar inside refreshActive. When the
     // cached signature is still current, refresh extras once here; never launch both copies.
     if (lastRefsSig === refsBeforeRefresh) renderSidebarBranches().catch(() => {});
-    if (seq !== switchSeq) return; // a newer switch started; drop this result
-    setView('changes');
   } catch (e) {
     if (seq === switchSeq && !/^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(e.code || '')) toast('Failed to load repo: ' + (e.message || e), 'err');
-  } finally {
-    if (seq === switchSeq) { showLoading(false); markRepoLoading(null); }
   }
+  if (seq !== switchSeq) return;
   // Identity fix-up is not part of opening a repo - do it after, without blocking.
   applyIdentity().then((changed) => { if (changed && seq === switchSeq) refreshActive(); })
     .catch(() => { if (seq === switchSeq) logEvent('warn', t('coord.profilePending')); });
@@ -1998,6 +2030,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
   const accessBefore = state.overview && state.overview.repositoryAccess
     ? state.overview.repositoryAccess.state : 'unknown';
   state.overview = overview;
+  if (!useLocal && handoff?.repo === forRepo) renderHandoffRecipients();
   if (useLocal) {
     const status = overview.status || { staged: [], unstaged: [], untracked: [], conflicted: [] };
     const coordination = overview.coordination || {};
@@ -2683,16 +2716,18 @@ async function checkout(branch) {
  */
 async function checkoutCommit(c) {
   if (!c || !/^[0-9a-f]{7,64}$/i.test(String(c.sha || '')) || !state.repo) return;
+  const repo = state.repo;
   const st = (state.overview && state.overview.status) || { staged: [], unstaged: [], untracked: [] };
   const dirty = st.staged.length + st.unstaged.length + st.untracked.length;
   const ask = t('commitView.ask', { sha: c.short || c.sha.slice(0, 8), subject: c.subject || '' }) +
     (dirty ? '\n\n' + t('commitView.askDirty', { n: dirty }) : '');
-  if (!(await confirmDialog(ask))) return;
+  if (!(await confirmDialog(ask)) || repo !== state.repo || repoLoading) return;
   await withBusy(async () => {
-    const r = await invoke('git:checkoutCommit', { repo: state.repo, sha: c.sha });
-    if (r && r.ok === false) { showGitFailure(r, null, { repo: state.repo }); return; }
+    const r = await invoke('git:checkoutCommit', { repo, sha: c.sha });
+    if (r && r.ok === false) { showGitFailure(r, null, { repo }); return; }
     toastCompleted(t('commitView.done', { sha: c.short || c.sha.slice(0, 8) }), r);
-    await refreshActive();
+    if (state.repo !== repo) return;
+    await refreshActive({ waitForResult: true });
     await renderSidebarBranches();
   });
 }
@@ -2704,7 +2739,7 @@ async function returnFromCommit() {
     if (r && r.stashConflict) { toast(t('commitView.conflict'), 'warn'); termWrite(r.out || '', 'err'); }
     else toastCompleted(t(r && r.restored ? 'commitView.backRestored' : 'commitView.back', { branch: (r && r.branch) || '' }), r);
     if (r && r.keptAside) toast(t('commitView.keptAside'), 'warn');
-    await refreshActive();
+    await refreshActive({ waitForResult: true });
     await renderSidebarBranches();
     renderSidebarExtras().catch(() => {});
   });
@@ -2746,7 +2781,7 @@ async function doCheckout(branch, localChanges) {
     } else {
       toastCompleted('Checked out ' + branch, r);
     }
-    await refreshActive();
+    await refreshActive({ waitForResult: true });
     await renderSidebarBranches();
   });
 }
@@ -2798,7 +2833,7 @@ async function checkoutRemote(remoteRef) {
   if (!(await confirmDialog(`Check out remote branch "${remoteRef}"?\n\nThis creates/switches to a local tracking branch "${local}".`))) return;
   await withBusy(async () => {
     if (await gitMut('git:checkoutRemote', { repo: state.repo, remoteRef }, 'Checked out ' + remoteRef)) {
-      await refreshActive();
+      await refreshActive({ waitForResult: true });
       await renderSidebarBranches();
     }
   });
@@ -7268,6 +7303,10 @@ function rowGraphSVG(g, width) {
 }
 
 const isHeadRef = (r) => r === 'HEAD' || r.startsWith('HEAD -> ');
+function historySignature() {
+  const overview = state.overview;
+  return JSON.stringify([overview?.refsSig, overview?.branch?.branch, overview?.branch?.head]);
+}
 
 /**
  * The newest commit on the CURRENT branch.
@@ -7296,7 +7335,7 @@ function clearCommitDetail() {
 async function loadHistory(showLoad) {
   if (!state.repo) return;
   const repo = state.repo;
-  const refsSig = (state.overview && state.overview.refsSig) || '';
+  const refsSig = historySignature();
   const wantedLimit = commitSearch.open ? 2000 : 300;
   // The poll and setView used to launch the same four Git reads back-to-back. Reuse a
   // completed result while source refs are unchanged, and let concurrent callers share one
@@ -7335,7 +7374,7 @@ async function loadHistory(showLoad) {
     const applied = await job;
     // The first caller owns selection/detail work. Everyone else awaited the same load and
     // would only repeat commit detail IPC calls here.
-    if (!ownsJob || !applied) return;
+    if (!ownsJob || !applied || state.repo !== repo || refsSig !== historySignature()) return;
     // Keep whatever the user picked, as long as it still exists in this window; only
     // pick for them when there is nothing selected. Doing this here rather than inside
     // loadHistoryInner matters: selectCommit used to call the inner function back, so
@@ -7351,7 +7390,7 @@ async function loadHistory(showLoad) {
     // (setView calls loadHistory without awaiting it).
     console.error('history load failed', e);
   } finally {
-    if (showLoad && ownsJob) showLoading(false);
+    if (showLoad && ownsJob && state.repo === repo) showLoading(false);
   }
 }
 let historySeq = 0;
@@ -7836,11 +7875,11 @@ async function renderSubjectHint() {
 async function loadHistoryInner(limit = 300) {
   const seq = ++historySeq;
   const forRepo = state.repo;
-  const freshness = overviewFreshness, refsSig = state.overview?.refsSig;
+  const freshness = overviewFreshness, refsSig = historySignature();
   const commits = await invoke('git:log', { repo: forRepo, limit });
   // Two loads can interleave (setView does not await). Whoever started last owns the
   // table - and a load started before a repo switch must never paint into the new one.
-  if (seq !== historySeq || state.repo !== forRepo || freshness !== overviewFreshness || refsSig !== state.overview?.refsSig) return false;
+  if (seq !== historySeq || state.repo !== forRepo || freshness !== overviewFreshness || refsSig !== historySignature()) return false;
   // A repository git cannot read yet - mid-clone, a bad path, no commits at all - answers
   // with something that is not a list. Storing it turned the next step into "commits is
   // not iterable" and left History showing the previous repository's rows.
@@ -8067,6 +8106,7 @@ function closeCommitSearch() {
 
 function commitRowEl(c, i, gw) {
   const tr = document.createElement('tr');
+  const isHead = c.refs.some(isHeadRef);
   const m = commitSearch.q ? commitSearch.byIndex.get(i) : null;
   const searching = !!commitSearch.q.trim();
   const searchCls = searching
@@ -8075,14 +8115,14 @@ function commitRowEl(c, i, gw) {
     : '';
   tr.className = (state.selectedCommit === c.sha ? 'selected' : '') +
     (c.unpushed ? ' unpushed' : '') + (c.incoming ? ' incoming' : '') + searchCls +
-    (c.refs.includes('HEAD') ? ' detached-head' : '');
-  const isHead = c.refs.some(isHeadRef);
+    (isHead ? ' current-head' : '');
+  if (isHead) tr.setAttribute('aria-current', 'true');
   const subjHtml = m ? csMark(c.subject, m.subj) : esc(c.subject);
   const authHtml = m ? csMark(c.author, m.auth) : esc(c.author);
   const shaHtml = m ? csMark(c.short, m.sha) : esc(c.short);
   tr.innerHTML =
     `<td class="c-graph">${rowGraphSVG(state.graph.rows[i], state.graph.maxLanes)}</td>` +
-    `<td class="c-msg${isHead ? ' head' : ''}">${reflabelHTML(c.refs)}<span class="c-subj">${subjHtml}</span></td>` +
+    `<td class="c-msg${isHead ? ' head' : ''}">${isHead ? `<span class="current-head-badge">${esc(t('commitView.current'))}</span>` : ''}${reflabelHTML(c.refs)}<span class="c-subj">${subjHtml}</span></td>` +
     `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}${profileEditor.nameHTML(c.author, c.email, authHtml)}</span></td>` +
     `<td class="c-sha">${syncDot(c)}${shaHtml}</td>` +
     `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
@@ -10119,6 +10159,7 @@ const teamMembers = window.createTeamMembers({ invoke, t, confirm: confirmDialog
   accountChanged: () => profileEditor.modeChanged(),
   changed: () => {
     profileEditor.refreshTeam();
+    if (handoff?.repo === state.repo) renderHandoffRecipients();
     if (state.view !== 'coord') return;
     const c = state.overview?.coordination;
     if (c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
@@ -10128,7 +10169,11 @@ const profileEditor = window.createProfileEditor({ invoke, t, toast, confirm: co
   scope: () => ({ repo: state.repo, offline: appCfg.offlineMode === true, style: appCfg.profileStyle, username: appCfg.username }),
   account: teamMembers.account, verify: teamMembers.verify,
   saved: style => { appCfg.profileStyle = style; },
-  changed: () => { const c = state.overview?.coordination; if (state.view === 'coord' && c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]); },
+  changed: () => {
+    if (handoff?.repo === state.repo) renderHandoffRecipients();
+    const c = state.overview?.coordination;
+    if (state.view === 'coord' && c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
+  },
 });
 function renderRoster(members, others) {
   teamMembers.observeOwners(members);
@@ -10214,66 +10259,102 @@ function renderRoster(members, others) {
   }
   teamMembers.renderUnconfirmed(ul, represented);
 }
-/**
- * Hand-off dialog. Anyone already queued for this file is pinned to the top of the
- * picker - handing it to someone who is actually waiting is the common case.
- */
+let handoff = null;
 function openHandoff(file, waiters) {
-  const c = (state.overview && state.overview.coordination) || {};
-  $('ho-file').value = file;
+  if (repoLoading || !state.repo) return;
+  const { name, dir } = splitPath(file);
+  handoff = { repo: state.repo, file, waiters, recipient: null };
+  $('ho-file').textContent = name;
+  $('ho-directory').textContent = dir;
+  $('ho-file').parentElement.title = file;
   $('ho-note').value = '';
-  // handoffSend always packages the exact working-copy bytes into a dedicated transfer
-  // ref. It never makes a branch commit and it never defers a dirty file, so the dialog
-  // says that one contract plainly instead of presenting obsolete alternatives.
-  $('ho-hint').textContent = t('handoff.senderHint');
-  $('ho-go').textContent = t('ui.handOff');
-  // A native <select> truncates long owner ids and can't do two lines, so this is a
-  // list: full name on top, presence underneath.
+  $('handoff-modal').classList.remove('hidden');
+  renderHandoffRecipients();
+  ($('ho-owner').querySelector(':checked') || $('ho-cancel')).focus();
+  teamMembers.observeOwners(state.overview?.coordination?.members || []);
+  teamMembers.refresh(state.repo, appCfg.offlineMode === true || repositoryAccessDenied());
+}
+
+function handoffRecipients(members, waiters, accountId) {
+  const waiting = new Set(waiters.map(w => w.owner));
+  const selfAccounts = new Set(members.filter(m => m.self).map(m => accountId(m.owner, true)).filter(Boolean));
+  const recipients = new Map();
+  const ordered = members.filter(m => m.owner && !m.self).map(member => {
+    const keys = [member.owner, ...(member.aliases || [])];
+    const waitingOwner = keys.find(key => waiting.has(key));
+    return { ...member, waitingOwner, account: accountId(member.owner, false) };
+  }).sort((a, b) => Number(!!b.waitingOwner) - Number(!!a.waitingOwner) || (b.lastSeen || 0) - (a.lastSeen || 0));
+  for (const member of ordered) {
+    if (member.account && selfAccounts.has(member.account)) continue;
+    const key = member.account ? 'account:' + member.account : 'owner:' + member.owner;
+    if (!recipients.has(key)) recipients.set(key, member);
+  }
+  return [...recipients.values()];
+}
+
+function renderHandoffRecipients() {
+  if (!handoff || handoff.repo !== state.repo) return;
+  const coordination = state.overview?.coordination;
+  const byPath = coordination?.waitersByPath;
+  const waiters = byPath ? (Object.hasOwn(byPath, handoff.file) ? byPath[handoff.file] : []) : handoff.waiters || [];
+  const ordered = appCfg.offlineMode === true || repositoryAccessDenied()
+    ? [] : handoffRecipients(coordination?.members || [], waiters, teamMembers.accountId);
   const sel = $('ho-owner');
-  sel.innerHTML = '';
-  state.handoffTo = null;
-  const waiting = new Map((waiters || []).map((w) => [w.owner, true]));
-  const members = (c.members || []).filter((m) => !m.self);
-  const ordered = [...members].sort((a, b) => (waiting.has(b.owner) ? 1 : 0) - (waiting.has(a.owner) ? 1 : 0));
+  const restoreFocus = sel.contains(document.activeElement);
+  const selectFirst = handoff.recipient === null;
+  const previous = ordered.find(m => m.owner === handoff.recipient || m.aliases?.includes(handoff.recipient));
+  handoff.recipient = previous?.owner || (selectFirst ? ordered[0]?.owner || null : undefined);
+  sel.replaceChildren();
   for (const m of ordered) {
     const li = document.createElement('li');
-    li.className = 'picker-row';
-    const when = m.lastSeen ? relTime(m.lastSeen) : 'never seen';
-    li.innerHTML =
-      `<span class="picker-name" title="${esc(m.owner)}">${esc(m.owner)}</span>` +
-      `<span class="picker-sub ${m.away ? 'away' : 'on'}">${m.away ? '⚠ away · ' : ''}${esc(when)}` +
-      `${waiting.has(m.owner) ? ' · already waiting for this file' : ''}</span>`;
-    li.onclick = () => {
-      state.handoffTo = m.owner;
-      for (const r of sel.children) r.classList.remove('selected');
-      li.classList.add('selected');
+    const name = m.ownerName || shortOwner(m.owner);
+    const when = m.lastSeen ? relTime(m.lastSeen) : t('handoff.neverSeen');
+    li.innerHTML = `<label class="handoff-person">
+      <input type="radio" name="handoff-recipient">
+      <span class="handoff-person-card"><span class="handoff-person-details">
+        <span class="lock-name">${esc(name)}</span>
+        <span class="handoff-presence${m.away ? ' away' : ''}">${esc(when)}
+          ${m.waitingOwner ? `<span class="handoff-waiting">${esc(t('handoff.waiting'))}</span>` : ''}
+        </span>
+      </span></span>
+    </label>`;
+    const radio = li.querySelector('input');
+    radio.checked = m.owner === handoff.recipient;
+    radio.onchange = () => {
+      if (!handoff || !radio.checked) return;
+      handoff.recipient = m.owner;
+      $('ho-go').disabled = false;
     };
+    teamMembers.decorate(li, m.owner, name, false, 0, { manage: false });
+    profileEditor.decorate(li, m.owner, false, m.style);
     sel.appendChild(li);
   }
   if (!ordered.length) {
-    sel.innerHTML = '<li class="picker-row empty">' + esc(t('handoff.noTeammates')) + '</li>';
-  } else {
-    sel.firstChild.click(); // preselect the most likely recipient
+    sel.innerHTML = '<li class="handoff-empty">' + esc(t('handoff.noTeammates')) + '</li>';
   }
-  $('handoff-modal').classList.remove('hidden');
+  $('ho-go').disabled = !handoff.recipient;
+  if (restoreFocus) (sel.querySelector(':checked') || sel.querySelector('input') || $('ho-cancel')).focus();
 }
-function closeHandoff() { $('handoff-modal').classList.add('hidden'); }
+function closeHandoff() {
+  handoff = null;
+  $('handoff-modal').classList.add('hidden');
+}
 async function doHandoff() {
-  const file = $('ho-file').value;
-  const toOwner = state.handoffTo;
-  if (!toOwner) return toast('Pick who gets the file', 'warn');
+  if (!handoff?.recipient || handoff.repo !== state.repo || repoLoading) return;
+  const { repo, file, recipient: toOwner } = handoff;
+  const who = shortOwner(toOwner);
   const note = $('ho-note').value.trim();
   closeHandoff();
   setBusy(true);
   try {
-    const r = await invoke('lock:handoffSend', { repo: state.repo, files: [file], toOwner, note });
+    const r = await invoke('lock:handoffSend', { repo, files: [file], toOwner, note });
     const one = r && r.sent && r.sent[0];
     const name = file.split('/').pop();
     if (one && one.ok && one.delivered) {
       const key = one.changedAfterSend
         ? 'handoff.sentNewerKept'
         : one.kept === 'sender-copy' || one.kept === 'untracked' ? 'handoff.sentSafetyCopy' : 'handoff.sent';
-      toastCompleted(t(key, { file: name, who: shortOwner(toOwner) }), r);
+      toastCompleted(t(key, { file: name, who }), r);
     } else {
       toast((one && one.error) || t('handoff.sendFailed'), 'err');
     }
@@ -10281,13 +10362,12 @@ async function doHandoff() {
     toast('Hand-off failed - will retry on next sync', 'err');
   } finally {
     setBusy(false);
-    await refreshActive();
-    if (state.view === 'coord') renderCoord();
+    if (state.repo === repo) await refreshActive();
   }
 }
 function relTime(ts) {
   const min = Math.round((Date.now() - ts) / 60000);
-  if (min < 1) return 'active now';
+  if (min < 1) return t('time.activeNow');
   if (min < 60) return t('time.activeMin', { n: min });
   const h = Math.round(min / 60);
   return h < 48 ? t('time.activeHours', { n: h }) : t('time.activeDays', { n: Math.round(h / 24) });
@@ -11095,6 +11175,11 @@ function wireOfflineStatus() {
 }
 
 function wire() {
+  document.addEventListener('keydown', event => {
+    if (!repoLoading || event.target.closest?.('#window-controls')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   wireDiffLineSelection();
   wireOfflineStatus();
   $('set-offline-mode').onchange = () => {
@@ -11112,8 +11197,10 @@ function wire() {
     const res = await window.api.pickFolder();
     if (res && res.ok && res.data) {
       const add = await invoke('repos:add', { path: res.data });
-      if (add.ok === false) toast(add.error, 'err');
+      if (add.ok === false) { toast(add.error, 'err'); return; }
       await loadRepos();
+      const added = state.repos.find(repo => repo.path === res.data);
+      if (added) await selectRepo(added);
     }
   };
   $('repo-add-clone').onclick = openCloneDialog;
@@ -11513,6 +11600,9 @@ function wire() {
   $('ho-cancel').onclick = closeHandoff;
   $('ho-go').onclick = doHandoff;
   $('handoff-modal').onclick = (e) => { if (e.target === $('handoff-modal')) closeHandoff(); };
+  $('handoff-modal').onkeydown = event => {
+    if (event.key === 'Escape') closeHandoff();
+  };
   $('receive-close').onclick = closeIncomingPreview;
   $('receive-cancel').onclick = closeIncomingPreview;
   $('receive-go').onclick = () => { receiveIncomingPreview(); };

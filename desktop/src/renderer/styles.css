@@ -1165,15 +1165,6 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .seen { display: block; font-size: calc(11px * var(--fs)); color: var(--text-faint); margin-top: 1px; }
 .seen.away { color: var(--gold); }
 /* Teammate picker: full owner id on one line, presence on the next. */
-.picker { list-style: none; margin: 0; padding: 0; max-height: 168px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); }
-.picker-row { display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
-.picker-row:last-child { border-bottom: none; }
-.picker-row:hover { background: var(--hover); }
-.picker-row.selected { background: var(--sel, rgba(88, 143, 226, .18)); box-shadow: inset 2px 0 0 var(--accent); }
-.picker-row.empty { cursor: default; color: var(--text-faint); font-size: calc(12px * var(--fs)); }
-.picker-name { font-size: calc(13px * var(--fs)); color: var(--text); word-break: break-all; }
-.picker-sub { font-size: calc(11px * var(--fs)); color: var(--text-faint); }
-.picker-sub.away { color: var(--gold); }
 /* Teammate's line ranges: informational, deliberately NOT the red "blocked" look. */
 .lockbadge.lines { color: var(--text-dim); border-color: var(--line-2); background: none; }
 /* Queue state on a file row: "#2 in line" vs "the queue just gave you this". */
@@ -2330,10 +2321,67 @@ body[data-code-theme="vs"]:where(:root[data-theme="light"] *) {
 .locked-toolbar .preview-warning { color: var(--gold); }
 #locked-body { white-space: pre; overflow: auto; }
 
-/* Detached HEAD: the row the project files currently show. */
-.commit-table tr.detached-head td { background: var(--rl-head-bg); }
-.commit-table tr.detached-head td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+/* Keep HEAD distinct from the row selected for inspection. */
+.commit-table tr.current-head { opacity: 1; background: var(--rl-head-bg); }
+.commit-table tr.current-head.selected { background: var(--sel); }
+.commit-table tr.current-head td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.current-head-badge {
+  flex: none; margin-inline-end: 6px; padding: 1px 6px;
+  color: var(--accent); border: 1px solid var(--accent); border-radius: 5px;
+  font: 600 calc(10px * var(--fs)) var(--sans);
+}
 .reflabel.head.detached { border-style: dashed; }
+
+.repo-switch-loading {
+  position: fixed; inset: 0; z-index: 1500; display: grid; place-items: center;
+  padding: 20px; background: color-mix(in srgb, var(--bg) 80%, transparent);
+  outline: none; -webkit-app-region: no-drag;
+}
+.repo-switch-card {
+  width: min(320px, 100%); min-width: 0; display: grid; justify-items: center;
+  gap: 10px; padding: 24px 20px; border: 1px solid var(--line-2);
+  border-radius: 12px; background: var(--panel); color: var(--text-dim);
+  box-shadow: 0 12px 36px #0005; text-align: center;
+}
+.repo-switch-card strong { color: var(--text); overflow-wrap: anywhere; max-width: 100%; }
+.repo-switch-card .spinner { margin-bottom: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .repo-switch-card .spinner { animation: none; }
+}
+
+#handoff-modal .handoff-dialog { width: 520px; }
+.handoff-dialog .modal-body { gap: 14px; }
+.handoff-label { font-size: calc(12px * var(--fs)); color: var(--text-dim); }
+.handoff-file {
+  display: grid; gap: 4px; padding: 10px 12px; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; user-select: text;
+}
+#ho-directory { color: var(--text-dim); font: calc(11px * var(--fs)) var(--mono); }
+#ho-directory:empty { display: none; }
+.handoff-people {
+  list-style: none; padding: 0; margin: 0; display: grid; gap: 5px;
+  max-height: 190px; overflow-y: auto;
+}
+.handoff-person { display: block; position: relative; }
+.handoff-person input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.handoff-person-card {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2);
+}
+.handoff-person input:hover + .handoff-person-card { background: var(--hover); }
+.handoff-person input:checked + .handoff-person-card { border-color: var(--accent); background: var(--sel); }
+.handoff-person input:focus-visible + .handoff-person-card { outline: 2px solid var(--accent); outline-offset: -3px; }
+.handoff-person-details { display: grid; min-width: 0; gap: 4px; }
+.handoff-person-details:has(> .profile-avatar) {
+  grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;
+}
+.handoff-person-details > .profile-avatar { grid-row: span 2; align-self: center; }
+.handoff-person-details .lock-name { display: block; white-space: normal; overflow-wrap: anywhere; }
+.handoff-presence { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: calc(11px * var(--fs)); color: var(--text-dim); }
+.handoff-presence::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.handoff-presence.away::before { background: var(--gold); }
+.handoff-waiting { color: var(--accent); }
+.handoff-empty { padding: 8px 0; color: var(--text-dim); }
 
 /* ===== Modern shell =====
    Same palettes, quieter chrome: hairlines instead of boxes, pill tabs, a mono face for

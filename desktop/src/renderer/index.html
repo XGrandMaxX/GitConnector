@@ -526,6 +526,15 @@
         </button>
       </footer>
 
+      <section id="repo-switch-loading" class="repo-switch-loading hidden" role="dialog"
+        aria-modal="true" aria-labelledby="repo-switch-title repo-switch-name" tabindex="-1">
+        <div class="repo-switch-card" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="repo-switch-title" data-i18n="repoSwitch.title">Opening repository</span>
+          <strong id="repo-switch-name"></strong>
+        </div>
+      </section>
+
       <!-- Update dialog. Centred, but "Later" always closes it - an update must never
            stand between you and your work. -->
       <div id="update-modal" class="modal-backdrop hidden">
@@ -1198,19 +1207,27 @@
       </div>
 
       <div id="handoff-modal" class="modal-backdrop hidden">
-        <div class="modal">
-          <div class="modal-head"><span data-i18n="ui.handOff">Hand off</span><span class="x" id="ho-close">✕</span></div>
+        <div class="modal handoff-dialog" role="dialog" aria-modal="true" aria-labelledby="ho-title">
+          <div class="modal-head">
+            <span id="ho-title" data-i18n="ui.handOff">Hand off</span>
+            <button class="icon-btn" id="ho-close" type="button" aria-label="Close" data-i18n-aria-label="ui.close">✕</button>
+          </div>
           <div class="modal-body">
-            <div class="set-row"><label data-i18n="ui.file">File</label><input id="ho-file" type="text" readonly /></div>
             <div class="set-row">
-              <label data-i18n="ui.giveItTo">Give it to</label>
-              <ul id="ho-owner" class="picker"></ul>
+              <span class="handoff-label" data-i18n="ui.file">File</span>
+              <div class="handoff-file">
+                <strong id="ho-file"></strong>
+                <span id="ho-directory"></span>
+              </div>
             </div>
-            <div class="set-row"><label data-i18n="ui.noteOptional">Note (optional)</label><input id="ho-note" data-i18n-placeholder="ui.phHandoffNote" type="text" placeholder="what still needs doing" /></div>
-            <div class="handoff-transfer-note" data-i18n-html="handoff.senderInfo">
-              The current file bytes are uploaded through a dedicated transfer ref. No commit is added to your branch.
+            <div class="set-row">
+              <span id="ho-owner-label" class="handoff-label" data-i18n="ui.giveItTo">Give it to</span>
+              <ul id="ho-owner" class="handoff-people" aria-labelledby="ho-owner-label"></ul>
             </div>
-            <div id="ho-hint" class="set-hint"></div>
+            <div class="set-row"><label for="ho-note" data-i18n="ui.noteOptional">Note (optional)</label><input id="ho-note" data-i18n-placeholder="ui.phHandoffNote" type="text" placeholder="what still needs doing" /></div>
+            <div class="handoff-transfer-note" data-i18n="handoff.transferSummary">
+              Sends the lock and a copy of the current file. Your local file stays in place.
+            </div>
           </div>
           <div class="modal-foot">
             <button id="ho-cancel" data-i18n="common.cancel">Cancel</button>
