@@ -39,7 +39,8 @@ tag, branch, CI log, and uploaded artifact as public information.
 
 # Tests: add only what earns its place
 
-Every test runs on every release, so each one costs release time forever.
+A suite runs again whenever something it reaches has changed, so each one keeps costing
+release time.
 
 - Add a check only for a real defect that could come back, or for a safety rule whose
   break would lose data, leak data or ship a broken update. Not for code that cannot
@@ -49,5 +50,9 @@ Every test runs on every release, so each one costs release time forever.
 - Keep a check fast: reuse the suite's fixtures, avoid real network, sleeps and large
   data. A check over 30 seconds needs a reason and must not run twice in one release.
 - When a check becomes redundant (a later one covers it, or the code is gone), delete it.
-- Small patch releases may use `npm run ship -- <version> --fast`, which runs only the
-  tests related to the changed files plus the update and packaged-app smoke checks.
+- `npm run ship -- <version>` skips a suite that already passed on exactly the same inputs
+  (receipts in `.cache/suite-receipts`, 14 days). `GC_TEST_FRESH=1` runs everything again.
+  A suite must name the project files it depends on, so that a change to them reruns it.
+- A suite must not depend on how busy the computer is or on other programs' processes:
+  give Git and network waits generous limits unless the limit itself is under test.
+- `--fast` narrows a small patch further, to the tests related to the changed files.

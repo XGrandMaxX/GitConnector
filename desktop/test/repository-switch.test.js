@@ -30,7 +30,7 @@ const check = condition => { assert(condition); checks++; };
     repoSelectionPending:false,repoLoading:null,historyStateRepo:null,commitSeq:0,
     repoModels:new Map(),repositoryAuthentication:{reconcile:inert},window:{api:{setActiveRepo:inert}},
     mayLeaveFileEditor:async()=>true,closeLockedFile:inert,cancelSymbolNavigation:inert,
-    closeHandoff:inert,closeContextMenu:inert,closeUsagePop:inert,stopCoordSync:inert,renderStatus:inert,renderReconnect:inert,setPill:inert,
+    closeHandoff:inert,closeContextMenu:inert,closeUsagePop:inert,stopCoordSync:inert,renderStatus:inert,renderReconnect:inert,setPill:inert,hideOperationBanner:inert,
     clearFilePreview:inert,clearCommitDetail:inert,clearPicked:inert,loadDraft:inert,autoInstallHook:inert,
     renderTabs:inert,showLoading:inert,setStale:inert,renderChanges:inert,
     renderSidebarBranchesFrom:inert,renderTree:inert,renderStashes:inert,renderHidden:inert,

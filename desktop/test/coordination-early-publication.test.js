@@ -44,7 +44,7 @@ try {
   const author = eng.locks.attachIndex(new Store(a, eng.config.loadConfig(a)));
   const peer = eng.locks.attachIndex(new Store(b, eng.config.loadConfig(b)));
   const foreign = claim('Assets/Foreign.asset', 'DemoPeer#2');
-  peer.write([foreign], 'Synthetic incumbent'); check(peer.push(15000).ok, 'peer publishes its existing claim');
+  peer.write([foreign], 'Synthetic incumbent'); check(peer.push(60000).ok, 'peer publishes its existing claim');
   const many = Array.from({ length: 1500 }, (_, i) => claim('Assets/Generated/File-' + i + '.asset', 'DemoAuthor#1'));
   author.write(many, 'Synthetic 1500 pending claims');
   check(!git(remote, ['ls-tree', '-r', '--name-only', peer.remotePushRef]).includes(many[0].path),
@@ -65,7 +65,7 @@ try {
   const stopped = new Error('Synthetic optional cleanup stopped');
   eng.connector.runGc = () => {
     gcCalls++;
-    check(peer.fetch(15000, { registryOnly: true }), 'independent peer reads the real server during cleanup');
+    check(peer.fetch(60000, { registryOnly: true }), 'independent peer reads the real server during cleanup');
     peer.reconcile();
     const rows = eng.locks.allLocks(peer);
     check(rows.filter(row => row.owner === 'DemoAuthor#1' && row.status === 'active').length === 1500,
@@ -84,7 +84,7 @@ try {
   const recovered = eng.util.withGitDeadline(110000, () => core.sync(a, 15000));
   check(recovered.synchronized === true && recovered.pushed.ok && !recovered.cleanupDeferred,
     'ordinary cleanup and final publication keep the successful synchronization receipt');
-  check(peer.fetch(15000, { registryOnly: true }), 'peer verifies the successful final receipt independently');
+  check(peer.fetch(60000, { registryOnly: true }), 'peer verifies the successful final receipt independently');
   peer.reconcile();
   check(eng.locks.allLocks(peer).filter(row => row.owner === 'DemoAuthor#1').length === 1500,
     'successful maintenance preserves the large claim set');

@@ -135,7 +135,13 @@ try {
     w.write([{ path: 'locks/demo.json', content: JSON.stringify({ path: 'Shared.cs', owner: 'DemoPeer#2', status: 'active' }) }], 'connector: fixture');
     git(writer, ['push', '-q', 'origin', '+' + w.localRef + ':refs/heads/claude-connector']);
     const nativeLock = path.join(reader, '.git', ref + '.lock'); fs.writeFileSync(nativeLock, oid);
-    const old = new Date(Date.now() - 120000); fs.utimesSync(nativeLock, old, old);
+    // Recovery refuses while any Git process older than the lock runs, so a long Git job of
+    // another program on this PC must not decide the result: the orphan predates them all.
+    const probe = cp.spawnSync(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', "Get-Process -Name git -ErrorAction SilentlyContinue | ForEach-Object { try { ([DateTimeOffset]$_.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch {} }; exit 0"],
+      { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+    const started = String(probe.stdout || '').split(/\s+/).map(Number).filter(value => value > 0);
+    const old = new Date(Math.min(Date.now() - 120000, ...started.map(value => value - 60000))); fs.utimesSync(nativeLock, old, old);
     let nativeResult;
     recovery.recoverRegistryRefLock = (...args) => (nativeResult = active(...args));
     const fetched = util.withGitDeadline(20000, () => r.fetch(5000, { registryOnly: true, hasRemote: true }));

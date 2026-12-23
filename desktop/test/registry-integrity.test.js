@@ -48,12 +48,12 @@ const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON
   const cfg = { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main', ttlHours: 72 };
   const store = locks.attachIndex(new GitStore(repo, cfg)); store.ensureBranch({ allowFetch: false });
   const foreign = claim('Assets/Foreign.asset', 'DemoPeer#2');
-  store.write([foreign], 'Synthetic old snapshot'); check(store.push(15000).ok, 'old synthetic registry is published');
+  store.write([foreign], 'Synthetic old snapshot'); check(store.push(60000).ok, 'old synthetic registry is published');
   const old = store.localTip();
   const owned = [claim('Assets/Owned.asset', 'DemoAuthor#1'),
     { path: 'presence/author.json', content: JSON.stringify({ owner: 'DemoAuthor#1', status: 'active', at: new Date().toISOString() }) },
     { path: 'delivery/author.json', content: JSON.stringify({ owner: 'DemoAuthor#1', path: 'Assets/Published.asset', status: 'active' }) }];
-  store.write(owned, 'Synthetic own namespaces'); check(store.push(15000).ok, 'complete namespaces start published');
+  store.write(owned, 'Synthetic own namespaces'); check(store.push(60000).ok, 'complete namespaces start published');
   const full = store.localTip(), initialEntries = store._lsTree(full);
   const initialForeign = initialEntries.get(foreign.path).sha;
   const alternate = store._writeBlobBatch([{ content: 'Synthetic changed foreign bytes' }])[0];
@@ -86,7 +86,7 @@ const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON
   }
   const stale = native('git', ['update-ref', store.localRef, old, old], { cwd: repo, encoding: 'utf8', windowsHide: true });
   check(stale.status !== 0 && store.localTip() === full, 'the delayed old writer also loses its original ref CAS');
-  check(store.push(15000).ok && owned.every(record => initialEntries.has(record.path)), 'failed writes leave every published namespace intact');
+  check(store.push(60000).ok && owned.every(record => initialEntries.has(record.path)), 'failed writes leave every published namespace intact');
 
   // A union must reject equal-cardinality corruption too, not merely count rows.
   stage = 'union integrity';
@@ -114,7 +114,7 @@ const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON
   check(store._lsTree(store.localTip()).get(foreign.path).sha === initialForeign, 'accepted edits never change an untouched foreign record');
   check(!store._lsTree(store.localTip()).has(owned[1].path) && store._lsTree(store.localTip()).has('presence/new.json'),
     'requested removals and accepted additions still work after a CAS retry');
-  check(store.push(15000).ok, 'the complete verified candidate remains publishable');
+  check(store.push(60000).ok, 'the complete verified candidate remains publishable');
   check(git(remote, ['rev-parse', store.remotePushRef]) === store.localTip(), 'native server receipt confirms the complete final snapshot');
   console.log('ALL PASS: registry integrity ' + checks + ' checks');
 })().catch(error => {

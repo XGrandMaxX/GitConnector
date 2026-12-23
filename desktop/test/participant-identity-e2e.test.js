@@ -46,10 +46,10 @@ try {
   check(guard.status === 0 && JSON.parse(guard.stdout || '{}').hookSpecificOutput?.permissionDecision === 'deny', 'renamed peer still blocks supported AI writes to its locked file');
   // Emulate a legacy owner from a previous nickname on the same saved installation.
   const cfg = eng.config.loadConfig(b), store = new eng.gitstore.GitStore(b, cfg);
-  store.fetch(15000, { registryOnly: true }); store.reconcile();
+  store.fetch(60000, { registryOnly: true }); store.reconcile();
   const legacy = 'DemoOlder#22222222', at = new Date().toISOString();
   store.write([{ path: eng.presence.presenceStorePath(legacy), content: JSON.stringify({ owner: legacy, active: true, at, updatedAt: at, verifiedAt: at }) }], 'Demo legacy presence');
-  check(store.push(15000).ok, 'legacy duplicate fixture reaches the real bare server');
+  check(store.push(60000).ok, 'legacy duplicate fixture reaches the real bare server');
   sync(b); sync(a);
   const grouped = core.summary(a).members.filter(m => m.aliases.includes(legacy));
   check(grouped.length === 1 && grouped[0].ownerName === 'Демо после' && grouped[0].aliases.includes(owner), 'legacy same-install nickname is grouped into the current peer profile');

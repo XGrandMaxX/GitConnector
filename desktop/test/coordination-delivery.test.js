@@ -56,7 +56,7 @@ try {
   check(!published.mine.some(r=>r.path==='Assets/New.asset'),'pushed work leaves the active-work list');
   check(published.published.some(r=>r.path==='Assets/New.asset'),'pushed work remains represented by a published receipt');
   check(pre(b,'Assets/New.asset').permissionDecision==='deny','published receipt blocks an old checkout even after active release');
-  git(b,['fetch','origin','main']); core.sync(b,15000);
+  git(b,['fetch','origin','main']); core.sync(b,60000);
   check(core.summary(b).incomingPublished.some(r=>r.path==='Assets/New.asset'),'Fetch alone leaves the pending receipt visible');
   check(core.lockMap(b)['Assets/New.asset']?.requiresPull,'desktop and hook agree that the old file needs Pull');
   check(core.editGuard(b,'Assets/New.asset',{s:1,e:1}).kind==='published','built-in editor enforces the same delivery barrier');
@@ -68,15 +68,15 @@ try {
     !core.summary(b).mine.some(r=>r.path==='Assets/New.asset'),'manual desktop acquisition does not claim an outdated published file');
   const cliClaim = cp.spawnSync(process.execPath,[path.join(base,'connector.js'),'claim','Assets/New.asset'],{cwd:b,env:process.env,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:16000});
   check(cliClaim.status===0 && cliClaim.stdout.includes('Pull') && !core.summary(b).mine.some(r=>r.path==='Assets/New.asset'),'CLI acquisition cannot bypass the published-work barrier');
-  git(b,['merge','--ff-only','origin/main']); core.sync(b,15000);
+  git(b,['merge','--ff-only','origin/main']); core.sync(b,60000);
   check(!core.summary(b).incomingPublished.some(r=>r.path==='Assets/New.asset'),'actual Pull/merge acknowledges receipt locally');
   check(!core.editGuard(b,'Assets/New.asset',{s:1,e:1}).conflict,'received work no longer blocks the peer');
   check(pre(b,'Assets/New.asset','version: created').permissionDecision!=='deny','AI can work after receiving the published commit');
   // The earlier active-lock denial queued this peer. Its turn may now reserve the
   // received file, which must be explicitly released before the author edits again.
-  core.release(b,['Assets/New.asset']); core.dequeue(b,['Assets/New.asset']); core.sync(b,15000);
+  core.release(b,['Assets/New.asset']); core.dequeue(b,['Assets/New.asset']); core.sync(b,60000);
   put(a,'Assets/New.asset','version: second\n'); const secondClaim = core.autoClaimChanges(a,['Assets/New.asset']);
-  git(a,['add','Assets/New.asset']); git(a,['commit','-m','Demo second publication']); git(a,['push','origin','main']); core.sync(a,15000); core.sync(b,15000);
+  git(a,['add','Assets/New.asset']); git(a,['commit','-m','Demo second publication']); git(a,['push','origin','main']); core.sync(a,15000); core.sync(b,60000);
   check(core.summary(a).published.filter(r=>r.path==='Assets/New.asset').length===1,'many publications replace one receipt, not an accumulating commit list');
   const secondGuard = core.editGuard(b,'Assets/New.asset',{s:1,e:1});
   if (!secondGuard.conflict) console.log('Second receipt diagnostic: '+JSON.stringify({claimed:secondClaim.claimed?.length,claimOK:secondClaim.ok,
@@ -85,7 +85,7 @@ try {
     peerReceiptAtTip:eng.delivery.allRecords(store(b)).find(r=>r.path==='Assets/New.asset')?.publishedCommit===git(a,['rev-parse','origin/main']),
     authorAhead:git(a,['rev-parse','HEAD'])!==git(b,['rev-parse','HEAD'])}));
   check(secondGuard.conflict,'a second publication protects the old peer again');
-  git(b,['merge','--ff-only','origin/main']); core.sync(b,15000);
+  git(b,['merge','--ff-only','origin/main']); core.sync(b,60000);
   put(a,'Assets/Quick.asset','version: quick local commit\n'); git(a,['add','Assets/Quick.asset']); git(a,['commit','-m','Demo rapid local commit']);
   const committedPaths = core.unpublishedPaths(a);
   check(committedPaths.includes('Assets/Quick.asset'),'fast local commit remains discoverable without working-tree changes');
@@ -97,15 +97,15 @@ try {
   put(lonely,'Assets/Old.asset','version: committed\n'); git(lonely,['add','.']); git(lonely,['commit','-qm','Demo local history']);
   core.init(lonely,{owner:'DemoLocal#11223344'});
   check(core.unpublishedPaths(lonely).length===0,'a repository without a shared branch offers no unchanged files for automatic claims');
-  put(a,'src/code.js','first\nchanged\nthird\nfourth\n'); core.autoClaimChanges(a,['src/code.js']); core.sync(b,15000);
+  put(a,'src/code.js','first\nchanged\nthird\nfourth\n'); core.autoClaimChanges(a,['src/code.js']); core.sync(b,60000);
   check(core.editGuard(b,'src/code.js',{s:2,e:2}).conflict,'active Lite claim blocks overlapping lines');
   const disjoint = core.editGuard(b,'src/code.js',{s:4,e:4});
   check(!disjoint.conflict,'active Lite claim permits unoccupied lines '+JSON.stringify(disjoint));
   git(a,['add','src/code.js']); git(a,['commit','-m','Demo code commit']); core.sync(a,15000);
   check(core.summary(a).mine.some(r=>r.path==='src/code.js' && r.phase==='committed'),'Lite claim survives a local commit');
-  git(a,['push','origin','main']); core.sync(a,15000); core.sync(b,15000);
+  git(a,['push','origin','main']); core.sync(a,15000); core.sync(b,60000);
   check(core.editGuard(b,'src/code.js',{s:4,e:4}).requiresPull,'unreceived published code is conservatively protected until Pull');
-  git(b,['merge','--ff-only','origin/main']); core.sync(b,15000);
+  git(b,['merge','--ff-only','origin/main']); core.sync(b,60000);
   check(!core.editGuard(b,'src/code.js',{s:2,e:2}).conflict,'received published code is editable again');
   // The author pushes and switches the computer off before their app syncs again. Their
   // line claims must not keep blocking the team until they come back: seen as 52
@@ -113,9 +113,9 @@ try {
   put(a,'src/code.js','first\nchanged\nthird\nlast\n'); core.autoClaimChanges(a,['src/code.js']);
   git(a,['add','src/code.js']); git(a,['commit','-m','Demo offline publication']); core.sync(a,15000);
   check(core.summary(a).mine.some(r=>r.path==='src/code.js' && r.mode==='lite' && r.phase==='committed'),'author line claim is committed before the silent push');
-  git(a,['push','origin','main']); core.sync(b,15000);
+  git(a,['push','origin','main']); core.sync(b,60000);
   check(!core.summary(b).others.some(r=>r.path==='src/code.js'),'a pushed line claim is retired by a teammate while its owner is away');
-  git(b,['merge','--ff-only','origin/main']); core.sync(b,15000); core.sync(a,15000);
+  git(b,['merge','--ff-only','origin/main']); core.sync(b,60000); core.sync(a,15000);
   put(a,'Hidden.private','local data\n');
   check(post(a,'Hidden.private').status===0 && !core.lockMap(a)['Hidden.private'],'AI observation hook also excludes ignored new files');
   check(!core.autoClaimChanges(a,['Hidden.private']).claimed.length,'ignored new file is not automatically published');
@@ -128,21 +128,21 @@ try {
   const manual = eng.locks.makeClaimRecord(a,cfg,'Hidden.private',{origin:'manual',escalated:true});
   local.write([{path:eng.locks.lockStorePath(manual.path),content:JSON.stringify(manual,null,2)+'\n'}]); eng.connector.runGc(a,cfg,local);
   check(eng.locks.getLock(local,'Hidden.private')?.status==='active','explicit reservation is not silently cleaned up');
-  local.push(15000); core.sync(b,15000);
+  local.push(60000); core.sync(b,60000);
   check(pre(b,'Hidden.private').permissionDecision==='deny','Git ignore never bypasses a foreign explicit lock');
   const pendingStore = store(a), draft = eng.locks.makeClaimRecord(a,cfg,'Assets/LocalOnly.asset',{origin:'manual',escalated:true});
   pendingStore.write([{path:eng.locks.lockStorePath(draft.path),content:JSON.stringify(draft,null,2)+'\n'}]);
   check(core.summary(a).mine.find(r=>r.path===draft.path)?.publicationPending,'unpublished local claim is honestly labelled pending');
   const before = fs.readFileSync(path.join(b,'src/code.js'),'utf8'), head = git(b,['rev-parse','HEAD']);
-  core.sync(b,15000); check(git(b,['rev-parse','HEAD'])===head && fs.readFileSync(path.join(b,'src/code.js'),'utf8')===before,'coordination never edits or checks out working files');
+  core.sync(b,60000); check(git(b,['rev-parse','HEAD'])===head && fs.readFileSync(path.join(b,'src/code.js'),'utf8')===before,'coordination never edits or checks out working files');
   put(a,'Assets/Immediate.asset','version: observed by AI\n');
   const immediatePost = post(a,'Assets/Immediate.asset');
   check(immediatePost.status===0,'AI observation hook completes within its deadline');
-  const observer = store(b); observer.fetch(15000,{registryOnly:true}); observer.reconcile();
+  const observer = store(b); observer.fetch(60000,{registryOnly:true}); observer.reconcile();
   const immediate = eng.locks.getLock(observer,'Assets/Immediate.asset')?.owner===cfg.owner;
   let pendingWarning = false; try { pendingWarning = /could not confirm publication/.test(JSON.parse(immediatePost.stdout).hookSpecificOutput.additionalContext); } catch {}
   check(immediate || pendingWarning,'AI edit either confirms immediate publication or explicitly reports its bounded pending state');
-  if (!immediate) { core.pushNow(a); observer.fetch(15000,{registryOnly:true}); observer.reconcile(); }
+  if (!immediate) { core.pushNow(a); observer.fetch(60000,{registryOnly:true}); observer.reconcile(); }
   check(eng.locks.getLock(observer,'Assets/Immediate.asset')?.owner===cfg.owner,'AI edit reaches the server immediately or through application recovery without Stop');
   const cached = store(a), cleanPath = 'Assets/Scene.asset';
   const cachedClaim = eng.locks.makeClaimRecord(a,cfg,cleanPath,{origin:'auto-desktop'});

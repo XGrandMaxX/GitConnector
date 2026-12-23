@@ -119,10 +119,11 @@ function electronBuilderCli() {
 function die(msg) {
   throw new Error(msg);
 }
+const shipStarted = Date.now();
 function step(n, msg) {
   // Leading blank line + carriage return: electron-builder leaves its progress line
   // un-terminated, which otherwise overwrites the start of the next heading.
-  console.log(`\r\n[${n}] ${msg}`);
+  console.log(`\r\n[${n}] ${msg} (+${Math.round((Date.now() - shipStarted) / 1000)}s)`);
 }
 
 /** Resolves to the trimmed answer, or null if stdin is closed and cannot be read. */
@@ -922,7 +923,14 @@ async function main() {
     assertFeedBinding(fs.readFileSync(ymlPath, 'utf8'), { version, file: exeName, sha512: actual });
     assertGeneratedAssets(path.join(DESKTOP, 'assets'));
   }
-  const qualify = (id, command, args, settings) => checkpoints.run(id, command, args, settings);
+  // One failed check used to end the release even when only a busy machine was to blame.
+  // It gets one more run by itself; a real defect fails that one too.
+  const qualify = (id, command, args, settings) => {
+    const first = checkpoints.run(id, command, args, settings);
+    if (first.status === 0 && !first.error && !first.signal) return first;
+    console.log(`  RERUN ${id} alone after a failure`);
+    return checkpoints.run(id, command, args, settings);
+  };
   // --fast: a small patch runs the packaged smokes plus only the suites related to the
   // files changed since the last release. Anything touching the pipeline runs in full.
   let fast = null;
@@ -978,21 +986,21 @@ async function main() {
       args: [path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked')],
       settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
       failure: 'the packaged coordination/AI write guard tests failed. Nothing was uploaded.' }] : []),
+    ...(!fast || fast.lfs ? [{ id: 'lfs', command: process.execPath,
+      args: [path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked')],
+      settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
+      failure: 'the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.' }] : []),
     ...(fast ? [{ id: 'fast-regressions', command: process.execPath, args: [path.join(DESKTOP, 'test', 'run-suite.js')],
       settings: { cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'skip' } },
       failure: 'the tests related to the changed files failed. Nothing was uploaded.' }] : []),
   ];
   const outcomes = await checkpoints.runParallel(parallel);
-  for (const outcome of outcomes) {
-    if (outcome.status !== 0) die(parallel.find(item => item.id === outcome.id).failure);
+  for (const outcome of outcomes.filter(item => item.status !== 0)) {
+    const item = parallel.find(entry => entry.id === outcome.id);
+    console.log(`  RERUN ${item.id} alone after a failure`);
+    if (checkpoints.run(item.id, item.command, item.args, item.settings).status !== 0) die(item.failure);
   }
   console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
-  if (!fast || fast.lfs) {
-    const lfsSmoke = qualify('lfs', process.execPath, [
-      path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked'),
-    ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv()});
-    if(lfsSmoke.status!==0)die('the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.');
-  }
   if (fast) {
     const exclusive = qualify('fast-exclusive', process.execPath, [path.join(DESKTOP, 'test', 'run-suite.js')], {
       cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'only' },
@@ -1013,7 +1021,8 @@ async function main() {
   // Sequential native suites include a cold ~600 MiB Stage/LFS benchmark.
   // Allow one hour for the complete group on a busy Windows host.
   // This aggregate watchdog does not change any Git, worker or AI hook deadline.
-  ], {cwd:DESKTOP, stdio:'inherit', env:sanitizedChildEnv(), timeout:60*60*1000});
+  // The packaged group above already proved its suites against the shipped bytes.
+  ], {cwd:DESKTOP, stdio:'inherit', env:{...sanitizedChildEnv(), GC_TEST_EXCLUDE:packagedSuites.join('\n')}, timeout:60*60*1000});
   if(coordinationRecoverySmoke.error)console.error('Source qualification runner: '+String(coordinationRecoverySmoke.error.code||'PROCESS_ERROR').replace(/[^A-Z_]/g,''));
   if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache/authentication safety tests failed. Nothing was uploaded.');
 

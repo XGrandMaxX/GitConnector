@@ -89,7 +89,7 @@ src/main/        главный процесс Electron
   main.js          окно, трей, фоновый поллер
 src/preload/preload.js   безопасный мост (contextBridge)
 src/renderer/            UI (index.html / styles.css / app.js), без фреймворков
-test/services.test.js    headless-тест бэкенда
+test/services*.test.js   headless-тесты бэкенда
 ```
 
 ## Уже есть

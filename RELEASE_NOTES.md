@@ -29,10 +29,14 @@ why you would restart now", not "this mentions performance".
 ## 0.45.3
 
 <!-- short
-- A Pull that stops on a conflict can now be continued or cancelled in one click, and set-aside changes come back by themselves. "My version" always keeps your edits. Amend warns when the commit is already on the server.
+- A Pull stopped by a conflict can be continued or cancelled in one click; set-aside changes come back by themselves.
+- "My version" always keeps your edits.
+- Amend warns when the commit is already on the server.
 -->
 <!-- short-ru
-- Pull, остановившийся на конфликте, можно продолжить или отменить одной кнопкой, отложенные правки вернутся сами. «Мой вариант» всегда сохраняет ваши правки. Amend предупреждает, если коммит уже на сервере.
+- Pull, остановившийся на конфликте, можно продолжить или отменить одной кнопкой, отложенные правки вернутся сами.
+- «Мой вариант» всегда сохраняет ваши правки.
+- Amend предупреждает, если коммит уже на сервере.
 -->
 <!-- ru
 - **Выход из конфликта.** Если merge или rebase остановился на конфликте, сверху появляется плашка с кнопками «Продолжить» и «Отменить». Раньше rebase после решения конфликта оставался незавершённым, и закончить его можно было только командой.

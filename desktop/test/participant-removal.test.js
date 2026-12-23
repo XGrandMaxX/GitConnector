@@ -44,9 +44,9 @@ try {
   check(core.retireParticipant(a, plan).ok, 'retry of already-written removal tombstones is idempotent');
   // Empty legacy profile is an explicit metadata-only action, not identity guessing.
   const cfg = eng.config.loadConfig(a), store = new eng.gitstore.GitStore(a, cfg), legacy = 'DemoLegacy#33333333', at = new Date().toISOString();
-  store.fetch(15000, { registryOnly: true }); store.reconcile();
+  store.fetch(60000, { registryOnly: true }); store.reconcile();
   store.write([{ path: eng.presence.presenceStorePath(legacy), content: JSON.stringify({ owner: legacy, active: true, at, updatedAt: at, verifiedAt: at }) }], 'Demo obsolete profile');
-  check(store.push(15000).ok, 'empty legacy fixture is published');
+  check(store.push(60000).ok, 'empty legacy fixture is published');
   const empty = core.participantSnapshot(a, legacy, true);
   check(empty.ok && empty.empty, 'empty legacy profile has a fresh guarded plan');
   check(core.retireParticipant(a, empty, true).ok, 'only empty legacy presence is retired');

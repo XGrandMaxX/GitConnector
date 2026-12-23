@@ -843,7 +843,7 @@ console.log('\n[renderer: translations]');
 
   // releaseNotesRu crosses three independent boundaries: YAML generation, the updater
   // event payload and renderer locale selection. Static checks complement the parser
-  // fixture in services.test so a refactor cannot silently drop it at either hand-off.
+  // fixture in services-updates.test so a refactor cannot silently drop it at either hand-off.
   check('the release pipeline writes and verifies a Russian notes field',
     /compactNotes\(md,\s*version,\s*'ru'\)/.test(SHIP) &&
     /yamlBlock\('releaseNotesRu',\s*shortNotesRu\)/.test(SHIP) &&

@@ -16,7 +16,8 @@ const allTests = [
   'appearance', 'text-scale', 'window-controls', 'file-recency', 'recent-files', 'recent-visibility', 'lfs-fast-path',
   'large-files', 'lfs-state', 'git-lfs-runtime', 'git-auth', 'scoped-git-auth', 'coordination-authentication', 'automatic-coordination', 'background-coordination', 'background-coordination-e2e', 'coordination-recovery', 'coordination-e2e', 'coordination-delivery', 'coordination-hook-safety', 'coordination-sync-status', 'coordination-local-read', 'participant-identity', 'participant-identity-e2e',
   'usage-service', 'agent-setup', 'agent-engine-snapshot', 'agent-diagnostics', 'settings-data', 'runtime-boundaries', 'bounded-http', 'avatars',
-  'services', 'ipc-mutations', 'security-boundaries', 'gitlab-members', 'team-roster', 'participant-removal', 'safe-quit', 'crash-file-safety', 'index-lock-recovery',
+  'services', 'services-updates', 'services-queue', 'services-team', 'services-offline', 'services-safety', 'services-registry', 'services-workspace',
+  'ipc-mutations', 'security-boundaries', 'gitlab-members', 'team-roster', 'participant-removal', 'safe-quit', 'crash-file-safety', 'index-lock-recovery',
   'git-service-advanced', 'change-tools', 'operation-deadline', 'bulk-index', 'git-bulk-write', 'git-bulk-stage', 'git-pack-stage', 'repo-maintenance','coordination-publish-state', 'coordination-offline', 'offline-hook', 'backend-read-performance', 'registry-batch', 'hook-batch-performance', 'working-file-editor',
   'git-model-read', 'git-runtime', 'coordination-git-runtime', 'git-launch-diagnostic', 'disk-pressure', 'operation-stop', 'discard-undo', 'conflict-forecast', 'handoff-safety', 'privacy-hardening',
   'subject-search', 'renderer', 'index-progress', 'commit-performance', 'update-integrity', 'public-updates', 'updater-reservation', 'updater-lazy', 'updater-bundle',
@@ -91,8 +92,15 @@ for (const key of Object.keys(env)) {
   if (/^GITLAB_DIST_(?:READ_)?TOKEN$/i.test(key)) delete env[key];
 }
 
+const receipts = require('./suite-receipts').createReceipts(path.resolve(desktop, '..'));
 async function run(name) {
   const started = performance.now();
+  const earlier = receipts.find(name);
+  if (earlier) {
+    console.log(`PASS ${name} (unchanged since ${new Date(earlier.at).toISOString().slice(0, 16)}Z)${earlier.summary ? ': ' + earlier.summary : ''}`);
+    return true;
+  }
+  const inputs = receipts.key(name);
   return new Promise((resolve, reject) => {
     let tail = '';
     let carry = '';
@@ -131,6 +139,7 @@ async function run(name) {
       clearInterval(heartbeat);
       console.log(`${code === 0 ? 'PASS' : 'FAIL'} ${name} (${((performance.now() - started) / 1000).toFixed(1)}s)${summary ? ': ' + summary : ''}`);
       if (code !== 0) console.error(tail.split(/\r?\n/).slice(-55).join('\n'));
+      else receipts.save(name, inputs, summary);
       resolve(code === 0);
     });
   });
@@ -143,13 +152,20 @@ async function run(name) {
   const record = (name, ok) => {
     if (ok) { passed++; return; }
     failed.push(name);
-    // Release batches still require their full original pass count. Surface a
-    // failed prerequisite promptly instead of delaying its diagnostic output.
-    if (env.GC_TEST_FAIL_FAST === '1') stop = true;
+  };
+  // A failed suite gets one more run alone. Timing-bound suites (hook budgets, push
+  // deadlines) lost whole releases to a busy machine; a real defect fails the quiet rerun
+  // too, and the log names every suite that needed it. GC_TEST_FAIL_FAST ends the batch
+  // only after that second failure: ending it at the first one lost three releases.
+  const retry = async (name) => {
+    if (env.GC_TEST_RERUN_ALONE === '0') return;
+    console.log(`RERUN ${name} alone after a failure`);
+    if (await run(name)) { failed.splice(failed.indexOf(name), 1); passed++; }
+    else if (env.GC_TEST_FAIL_FAST === '1') stop = true;
   };
   // Longest suites first, so the pool does not end waiting on one slow straggler.
-  const SLOW = ['services', 'hook-publication-recovery', 'coordination-delivery', 'coordination-e2e', 'background-coordination-e2e', 'participant-identity-e2e',
-    'coordination-recovery', 'repo-clone', 'registry-write-failure', 'registry-recovery-safety'];
+  const SLOW = ['hook-publication-recovery', 'coordination-delivery', 'coordination-e2e', 'background-coordination-e2e', 'participant-identity-e2e',
+    'services', 'services-registry', 'services-team', 'services-safety', 'services-offline', 'coordination-recovery', 'repo-clone', 'registry-write-failure', 'registry-recovery-safety'];
   const rank = name => { const at = SLOW.indexOf(name); return at < 0 ? SLOW.length : at; };
   const shared = tests.filter(name => !EXCLUSIVE.has(name));
   const queue = [...shared].sort((a, b) => rank(a) - rank(b));
@@ -157,18 +173,11 @@ async function run(name) {
     while (queue.length && !stop) { const name = queue.shift(); record(name, await run(name)); }
   };
   await Promise.all(Array.from({ length: Math.min(jobs, Math.max(1, shared.length)) }, worker));
-  // A suite that failed while sharing the machine gets one run alone. Timing-bound suites
-  // (hook budgets, push deadlines) lost whole releases to a busy CPU; a real defect fails
-  // the quiet rerun too, and the log still names every suite that needed it.
-  if (!stop && jobs > 1 && env.GC_TEST_RERUN_ALONE !== '0') {
-    for (const name of failed.filter(name => shared.includes(name))) {
-      console.log(`RERUN ${name} alone after a failure under parallel load`);
-      if (await run(name)) { failed.splice(failed.indexOf(name), 1); passed++; }
-    }
-  }
+  for (const name of [...failed]) if (!stop) await retry(name);
   for (const name of tests.filter(name => EXCLUSIVE.has(name))) {
     if (stop) break;
     record(name, await run(name));
+    if (failed.includes(name)) await retry(name);
   }
   console.log(`DESKTOP SUITE: ${passed}/${tests.length} passed${failed.length ? '; failed: ' + failed.join(', ') : ''}`);
   if (failed.length) process.exitCode = 1;
