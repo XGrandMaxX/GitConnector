@@ -3037,16 +3037,41 @@ async function lockedFileDiff(repo, { file, blob, ref } = {}) {
  * side - the one mistake in this feature that silently destroys work. The operation in
  * progress is detected and the mapping flipped, and every caller goes through sideFlag().
  */
-function rebaseInProgress(repo) {
-  const g = path.join(repo, '.git');
-  return fs.existsSync(path.join(g, 'rebase-merge')) || fs.existsSync(path.join(g, 'rebase-apply'));
+/**
+ * Where this checkout keeps its own Git state. In a linked worktree and in a submodule
+ * `.git` is a FILE naming that folder; looking for rebase-merge under it found nothing, so
+ * a rebase there passed for a merge and "keep mine" handed back the server's copy.
+ */
+function gitDirOf(repo) {
+  const dot = path.join(repo, '.git');
+  try {
+    if (fs.statSync(dot).isFile()) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dot, 'utf8'));
+      if (m) return path.resolve(repo, m[1]);
+    }
+  } catch { /* not a checkout: every probe below answers no */ }
+  return dot;
 }
+const inGitDir = (repo, name) => fs.existsSync(path.join(gitDirOf(repo), name));
+function rebaseInProgress(repo) {
+  return inGitDir(repo, 'rebase-merge') || inGitDir(repo, 'rebase-apply');
+}
+/**
+ * Conflicts left by bringing a stash back. No operation is recorded for these, and the
+ * sides are the other way round, as in a rebase: HEAD holds what was pulled and the
+ * stash holds the person's own edits.
+ */
+function stashConflictInProgress(repo) {
+  return !['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'SQUASH_MSG', 'MERGE_MSG',
+    'rebase-merge', 'rebase-apply'].some((name) => inGitDir(repo, name));
+}
+const mineIsTheirs = (repo) => rebaseInProgress(repo) || stashConflictInProgress(repo);
 
 /** Which git flag actually means "the side the user calls mine" right now. */
 function sideFlag(repo, side) {
-  const rebase = rebaseInProgress(repo);
-  if (side === 'mine') return rebase ? '--theirs' : '--ours';
-  return rebase ? '--ours' : '--theirs';
+  const swapped = mineIsTheirs(repo);
+  if (side === 'mine') return swapped ? '--theirs' : '--ours';
+  return swapped ? '--ours' : '--theirs';
 }
 
 async function conflictInfo(repo, file) {
@@ -3060,11 +3085,12 @@ async function conflictInfo(repo, file) {
     if (m) stages[m[2]] = m[1];
   }
   const rebase = rebaseInProgress(repo);
+  const swapped = mineIsTheirs(repo);
   // Map the raw stages onto the words the person actually thinks in.
-  const mineSha = rebase ? stages['3'] : stages['2'];
-  const serverSha = rebase ? stages['2'] : stages['3'];
+  const mineSha = swapped ? stages['3'] : stages['2'];
+  const serverSha = swapped ? stages['2'] : stages['3'];
   const info = {
-    ok: true, rebase, file,
+    ok: true, rebase, stash: swapped && !rebase, file,
     // A side missing means it was deleted there - a real and confusing case, so it is named.
     mineDeleted: !mineSha, serverDeleted: !serverSha,
   };
@@ -3107,8 +3133,8 @@ async function conflictStages(repo, file) {
  */
 async function insertionMerge(repo, file, stages) {
   if (!/\.cs$/i.test(file) || !stages['1'] || !stages['2'] || !stages['3']) return { ok: false, reason: 'not-applicable' };
-  const rebase = rebaseInProgress(repo);
-  const mine = rebase ? stages['3'] : stages['2'], server = rebase ? stages['2'] : stages['3'];
+  const swapped = mineIsTheirs(repo);
+  const mine = swapped ? stages['3'] : stages['2'], server = swapped ? stages['2'] : stages['3'];
   const read = async (args) => {
     const r = await runGit(repo, args, { readOnly: true, maxBuffer: LOCKED_DIFF_LIMIT });
     if (!r || !r.ok || r.tooLarge) throw new Error('unreadable');
@@ -3199,6 +3225,12 @@ async function pullBranchFor(repo, remote) {
 
 async function pull(repo, opts = {}) {
   const { stash = false } = opts;
+  // Stashing in the middle of a merge resets the index and silently ends that merge.
+  const unfinished = pendingOperation(repo);
+  if (unfinished) {
+    return { ok: false, errorCode: 'OPERATION_IN_PROGRESS', pendingOperation: unfinished,
+      stderr: `finish or cancel the ${unfinished} in progress first` };
+  }
   if (opts.remote && !opts.branch) {
     const resolved = await pullBranchFor(repo, opts.remote);
     if (resolved && resolved !== 'HEAD') opts = { ...opts, branch: resolved };
@@ -3210,7 +3242,7 @@ async function pull(repo, opts = {}) {
       'locks on - it is not project history and must never be merged into your work. Pick a ' +
       'real branch, such as the one this branch tracks.' };
   }
-  let stashed = false;
+  let stashed = '';
   if (stash) {
     const st = await status(repo);
     const dirty = st.staged.length || st.unstaged.length || st.untracked.length;
@@ -3219,13 +3251,25 @@ async function pull(repo, opts = {}) {
       // Do not continue to Pull or pop somebody's pre-existing stash when saving
       // these changes failed (including index.lock contention). Preserve recovery data.
       if (!saved.ok) return saved;
-      stashed = true;
+      if (!/No local changes to save/i.test(saved.stdout || '')) {
+        stashed = ((await out(repo, ['rev-parse', 'refs/stash'])) || '').trim();
+      }
     }
   }
   try {
     const res = await runGitMut(repo, buildPullArgs(opts), { interactive: true });
+    const stopped = res.ok ? '' : pendingOperation(repo);
+    if (stopped) {
+      // Stopped on a conflict: nothing can be put back until it is finished or cancelled.
+      if (stashed) rememberParked(repo, stashed);
+      return { ...res, pendingOperation: stopped, stashKept: !!stashed };
+    }
     if (stashed) {
       const pop = await runGitMut(repo, ['stash', 'pop']).catch((e) => ({ ok: false, error: String(e) }));
+      if (pop && pop.ok === false && !res.ok) {
+        rememberParked(repo, stashed);
+        return { ...res, stashKept: true };
+      }
       if (pop && pop.ok === false) {
         return { ...res, stashConflict: true, out: (res.stdout || '') +
           '\n\nPull succeeded, but reapplying your changes hit a conflict. They are safe in ' +
@@ -3240,9 +3284,120 @@ async function pull(repo, opts = {}) {
     return res;
   } catch (e) {
     // Never leave the user's work parked in a stash they do not know about.
-    if (stashed) await runGitMut(repo, ['stash', 'pop']).catch(() => {});
+    if (stashed) {
+      const pop = pendingOperation(repo) ? null : await runGitMut(repo, ['stash', 'pop']).catch(() => null);
+      if (!pop || !pop.ok) rememberParked(repo, stashed);
+    }
     throw e;
   }
+}
+
+// ── An operation Git stopped in the middle of ───────────────────────────────
+// A conflict leaves a merge or rebase open. Choosing sides and pressing Commit does not
+// end a rebase, so both ways out - continue and cancel - have to exist in the app.
+const PENDING_OPERATIONS = [
+  // Rebase first: a stopped rebase may also carry CHERRY_PICK_HEAD.
+  ['rebase', 'rebase-merge'], ['rebase', 'rebase-apply'], ['merge', 'MERGE_HEAD'],
+  ['cherry-pick', 'CHERRY_PICK_HEAD'], ['revert', 'REVERT_HEAD'],
+];
+/** '' or the operation this checkout is in. File probes only: it runs on every refresh. */
+function pendingOperation(repo) {
+  const dir = gitDirOf(repo);
+  // rebase-apply/applying belongs to `git am`, which rebase commands cannot finish.
+  if (fs.existsSync(path.join(dir, 'rebase-apply', 'applying'))) return 'am';
+  const found = PENDING_OPERATIONS.find(([, name]) => fs.existsSync(path.join(dir, name)));
+  return found ? found[0] : '';
+}
+const PARKED_FILE = 'gitconnector-pull-stash.json';
+function readParked(repo) {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(gitDirOf(repo), PARKED_FILE), 'utf8')).stashes;
+    return Array.isArray(list) ? list.filter((x) => /^[0-9a-f]{40,64}$/i.test(x)) : [];
+  } catch { return []; }
+}
+/** Best effort: without the record the work is still in the stash list, only not offered. */
+function writeParked(repo, stashes) {
+  const file = path.join(gitDirOf(repo), PARKED_FILE);
+  try {
+    if (stashes.length) fs.writeFileSync(file, JSON.stringify({ stashes }));
+    else fs.rmSync(file, { force: true });
+  } catch { /* see above */ }
+}
+function rememberParked(repo, sha) {
+  writeParked(repo, [sha, ...readParked(repo).filter((x) => x !== sha)]);
+}
+/** Work a stopped Pull put aside and nobody has brought back or dropped since. */
+async function parkedStashes(repo) {
+  const known = readParked(repo);
+  if (!known.length) return [];
+  const raw = await out(repo, ['stash', 'list', '--format=%H']);
+  if (raw === null) return known;
+  const listed = new Set(raw.split('\n').map((x) => x.trim()));
+  const left = known.filter((sha) => listed.has(sha));
+  if (left.length !== known.length) writeParked(repo, left);
+  return left;
+}
+async function operationState(repo) {
+  const kind = pendingOperation(repo);
+  const state = { kind, parked: (await parkedStashes(repo)).length };
+  if (kind !== 'rebase') return state;
+  const read = (...names) => {
+    for (const name of names) {
+      try { return fs.readFileSync(path.join(gitDirOf(repo), name), 'utf8').trim(); } catch { /* the other backend */ }
+    }
+    return '';
+  };
+  state.step = parseInt(read('rebase-merge/msgnum', 'rebase-apply/next'), 10) || 0;
+  state.total = parseInt(read('rebase-merge/end', 'rebase-apply/last'), 10) || 0;
+  return state;
+}
+const hasUnmerged = async (repo) => !!(await out(repo, ['ls-files', '-u']));
+/** Bring back what Pull put aside. The stash entry is dropped only after a clean apply. */
+async function restoreParked(repo) {
+  if (pendingOperation(repo)) return { ok: false, stderr: 'finish or cancel the operation in progress first' };
+  const [sha] = await parkedStashes(repo);
+  if (!sha) return { ok: true, restored: false };
+  const applied = await runGitMut(repo, ['stash', 'apply', sha]);
+  if (!applied.ok) {
+    // Conflicts in the files: the work is there to resolve and the entry stays as a copy.
+    // Anything else changed nothing, so the offer to bring it back has to stay as well.
+    if (!await hasUnmerged(repo)) return { ...applied, stashKept: true };
+    writeParked(repo, readParked(repo).filter((x) => x !== sha));
+    return { ok: true, restored: false, stashConflict: true };
+  }
+  writeParked(repo, readParked(repo).filter((x) => x !== sha));
+  const dropped = await stashDrop(repo, sha);
+  return { ok: true, restored: true, dropWarning: dropped.ok ? '' : dropped.stderr || '' };
+}
+/** The operation is over; a failure to restore is reported beside it, never instead of it. */
+async function operationFinished(repo, result) {
+  repoMaintenance.schedule(repo);
+  const back = await restoreParked(repo).catch(() => ({ ok: false, stashKept: true }));
+  return { ...result, ok: true, restored: !!back.restored, stashConflict: !!back.stashConflict, stashKept: !back.ok };
+}
+async function continueOperation(repo) {
+  const kind = pendingOperation(repo);
+  if (!kind) return { ok: false, stderr: 'there is no operation to continue' };
+  if (await hasUnmerged(repo)) return { ok: false, errorCode: 'UNRESOLVED_CONFLICTS', stderr: 'resolve every conflicted file first' };
+  const safety = await conflictChecks.checkIndex(repo);
+  if (!safety.ok) return safety;
+  // ':' is Git's own no-op editor: the prepared message is kept and no window can hang.
+  const r = await runGitMut(repo, kind === 'merge' ? ['commit', '--quiet', '--no-edit'] : [kind, '--continue'],
+    { env: { GIT_EDITOR: ':' } });
+  if (!pendingOperation(repo)) return r.ok ? operationFinished(repo, r) : r;
+  if (await hasUnmerged(repo)) return { ...r, ok: true, moreConflicts: true };
+  return { ...r, ok: false };
+}
+async function abortOperation(repo) {
+  const kind = pendingOperation(repo);
+  if (!kind) return { ok: false, stderr: 'there is no operation to cancel' };
+  const r = await runGitMut(repo, [kind, '--abort']);
+  return r.ok ? operationFinished(repo, r) : r;
+}
+/** Is the last commit already on a remote? Amending it then rewrites shared history. */
+async function headPushed(repo) {
+  const own = await out(repo, ['rev-list', '--max-count=1', 'HEAD', '--not', '--remotes']);
+  return own !== null && !own.trim();
 }
 /** Split out from push() so the argument shaping can be tested without a remote. */
 function buildPushArgs(opts = {}) {
@@ -4538,6 +4693,11 @@ module.exports = {
   checkoutRemote,
   checkoutCommit,
   returnFromCommit,
+  operationState,
+  continueOperation,
+  abortOperation,
+  restoreParked,
+  headPushed,
   commitView,
   deleteBranch,
   renameBranch,

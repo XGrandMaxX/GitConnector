@@ -4975,6 +4975,41 @@ async function main() {
       fs.readFileSync(P.join(cw, 'f.txt'), 'utf8').trim());
     try { g('rebase', '--abort'); } catch {}
 
+    // In a linked worktree .git is a file: a rebase there passed for a merge and "mine" kept
+    // the server copy. A stopped Pull also has to hand its stash back on both ways out.
+    const lw = P.join(tmp, 'conflict-worktree');
+    g('worktree', 'add', '-q', '-b', 'linked', lw, 'main~1');
+    const lg = (...a) => require('child_process').execFileSync('git', a, { cwd: lw, encoding: 'utf8' });
+    fs.writeFileSync(P.join(lw, 'f.txt'), 'MINE\n'); lg('commit', '-qam', 'linked mine');
+    const linkedHead = lg('rev-parse', 'HEAD').trim();
+    const stopPull = () => {
+      fs.writeFileSync(P.join(lw, 'parked.txt'), 'parked\n');
+      return gitSvc.pull(lw, { remote: '.', branch: 'main', rebase: true, stash: true });
+    };
+    const backAgain = () => fs.existsSync(P.join(lw, 'parked.txt')) && !lg('stash', 'list').trim();
+    let stoppedPull = await stopPull();
+    const aborted = await gitSvc.abortOperation(lw);
+    check('operation: cancelling a stopped Pull restores the branch and the set-aside work',
+      stoppedPull.pendingOperation === 'rebase' && stoppedPull.stashKept && aborted.ok && aborted.restored &&
+      lg('rev-parse', 'HEAD').trim() === linkedHead && backAgain(), JSON.stringify([stoppedPull, aborted]));
+    stoppedPull = await stopPull();
+    const early = await gitSvc.continueOperation(lw);
+    await gitSvc.resolveConflict(lw, 'f.txt', 'mine');
+    const linkedMine = fs.readFileSync(P.join(lw, 'f.txt'), 'utf8').trim();
+    const continued = await gitSvc.continueOperation(lw);
+    check('operation: "mine" stays mine in a worktree rebase, which then finishes with the work back',
+      early.errorCode === 'UNRESOLVED_CONFLICTS' && linkedMine === 'MINE' && continued.ok && continued.restored &&
+      !(await gitSvc.operationState(lw)).kind && lg('symbolic-ref', '--short', 'HEAD').trim() === 'linked' && backAgain(),
+      JSON.stringify([early, linkedMine, continued]));
+    // Bringing a stash back is the third case where the sides are swapped.
+    fs.writeFileSync(P.join(lw, 'f.txt'), 'STASHED\n'); lg('stash', '-q');
+    fs.writeFileSync(P.join(lw, 'f.txt'), 'NEWER\n'); lg('commit', '-qam', 'newer');
+    try { lg('stash', 'pop'); } catch { /* expected to conflict */ }
+    await gitSvc.resolveConflict(lw, 'f.txt', 'mine');
+    check('conflict: "mine" is the stashed edit when a stash comes back',
+      fs.readFileSync(P.join(lw, 'f.txt'), 'utf8').trim() === 'STASHED', fs.readFileSync(P.join(lw, 'f.txt'), 'utf8'));
+    g('stash', 'drop', '-q'); g('worktree', 'remove', '--force', lw);
+
     check('conflict: a file that is not conflicted says so',
       (await gitSvc.conflictInfo(cw, 'nope.txt')).ok === false, 'clean file');
     check('conflict: a nonsense side is refused rather than guessed',

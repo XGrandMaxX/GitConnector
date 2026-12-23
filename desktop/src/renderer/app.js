@@ -1656,6 +1656,7 @@ function resetToEmpty() {
   clearFilePreview();
   clearCommitDetail();
   $('commit-view-banner').classList.add('hidden');
+  hideOperationBanner();
   state.overview = null;
   state.branches = null;
   state.commits = [];
@@ -1700,7 +1701,7 @@ let repoLoading = null;
 function markRepoLoading(repo) {
   repoLoading = repo?.path || null;
   const overlay = $('repo-switch-loading');
-  for (const id of ['tabbar', 'body', 'term-panel', 'split-term', 'statusbar', 'commit-view-banner', 'reconnect-banner']) {
+  for (const id of ['tabbar', 'body', 'term-panel', 'split-term', 'statusbar', 'commit-view-banner', 'operation-banner', 'reconnect-banner']) {
     const element = $(id);
     if (element) element.inert = !!repo;
   }
@@ -1809,6 +1810,7 @@ async function openSelectedRepo(r, seq) {
   clearCommitDetail();
   $('commit-rows').replaceChildren();
   $('commit-view-banner').classList.add('hidden');
+  hideOperationBanner();
   clearPicked();
   loadDraft();
   autoInstallHook();
@@ -1969,6 +1971,7 @@ async function refreshActive(opts = {}) {
   try {
     const refreshed = await refreshActiveInner(request);
     if (typeof updateCommitViewBanner === 'function') updateCommitViewBanner(repo);
+    if (typeof updateOperationBanner === 'function') updateOperationBanner(repo);
     return refreshed;
   } finally {
     refreshJobs.delete(repo);
@@ -2147,7 +2150,7 @@ function renderStatus(ov) {
   const pullBtn = document.querySelector('[data-act="pull"]');
   if (pullBtn) {
     const word = window.i18n.plural(behind, [t('unit.commitOne'), t('unit.commitFew'), t('unit.commitMany')]);
-    pullBtn.title = detached ? t('commitView.noPull') : behind
+    pullBtn.title = pendingOp ? t('operation.noPull', { name: pendingOp }) : detached ? t('commitView.noPull') : behind
       ? t('tip.pullBehind', { n: behind, commits: word, ref: againstRef })
       : t('tip.pullLevel', { ref: againstRef || t('tip.theRemote') });
     // Not a warning, an invitation - but it has to catch the eye, because the whole
@@ -2766,6 +2769,67 @@ async function updateCommitViewBanner(repo) {
   back.textContent = t('commitView.return', { branch: view.branch || view.returnTo?.slice(0, 8) || '' });
   back.onclick = () => returnFromCommit();
   actions.appendChild(back);
+}
+
+let pendingOp = ''; // 'merge', 'rebase', ... while this checkout is stopped in one
+function hideOperationBanner() {
+  pendingOp = '';
+  $('operation-banner').classList.add('hidden');
+}
+/** A stopped merge or rebase, or work a stopped Pull still owes back. */
+async function updateOperationBanner(repo) {
+  if (repo !== state.repo) return;
+  const op = await invoke('git:pendingOperation', { repo }).catch(() => null);
+  if (repo !== state.repo || !op) return;
+  pendingOp = op.kind || '';
+  const el = $('operation-banner');
+  el.classList.toggle('hidden', !pendingOp && !op.parked);
+  if (!pendingOp && !op.parked) return;
+  const actions = el.querySelector('.rb-actions');
+  const button = (label, cls, run) => {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = label;
+    b.onclick = run;
+    actions.appendChild(b);
+    return b;
+  };
+  actions.replaceChildren();
+  if (!pendingOp) {
+    el.querySelector('.rb-title').textContent = t('operation.parkedTitle');
+    el.querySelector('.rb-urls').textContent = t('operation.parkedDetail');
+    button(t('operation.restore'), 'accent', () => runOperation('git:restoreParked', 'operation.restored'));
+    return;
+  }
+  const name = pendingOp;
+  const status = state.overview && state.overview.status;
+  const conflicts = ((status && status.conflicted) || []).length;
+  el.querySelector('.rb-title').textContent = t('operation.title', { name }) +
+    (op.total > 1 ? ' · ' + t('operation.step', { step: op.step, total: op.total }) : '');
+  el.querySelector('.rb-urls').textContent =
+    (conflicts ? t('operation.conflicts', { n: conflicts }) : t('operation.ready', { name })) +
+    (op.parked ? ' ' + t('operation.parkedNote') : '');
+  button(t('operation.continue'), 'accent', () => runOperation('git:continueOperation', 'operation.finished', { name })).disabled = !!conflicts;
+  button(t('operation.abort', { name }), 'danger', async () => {
+    if (!(await confirmDialog(t('operation.abortAsk', { name }), { danger: true, ok: t('operation.abort', { name }) }))) return;
+    if (repo === state.repo) await runOperation('git:abortOperation', 'operation.aborted', { name });
+  });
+}
+async function runOperation(channel, doneKey, params) {
+  const repo = state.repo;
+  if (!repo) return;
+  await withBusy(async () => {
+    const r = await invoke(channel, { repo });
+    if (!r || r.ok === false) showGitFailure(r, null, { repo });
+    else if (r.moreConflicts) toast(t('operation.more'), 'warn');
+    else if (r.stashConflict) toast(t('operation.restoreConflict'), 'warn');
+    else if (r.stashKept) toast(t('operation.stashKept'), 'warn');
+    else toastCompleted(t(doneKey, params) + (params && r.restored ? ' · ' + t('operation.restored') : ''), r);
+    if (state.repo !== repo) return;
+    await refreshActive({ waitForResult: true });
+    await renderSidebarBranches();
+    renderSidebarExtras().catch(() => {});
+  });
 }
 
 async function doCheckout(branch, localChanges) {
@@ -5922,7 +5986,7 @@ async function renderConflictPane(file) {
   const both = info.both ? { mine: names(info.both.mine), server: names(info.both.server) } : null;
   box.innerHTML =
     '<div class="cf-head"><b>' + esc(t('conflict.title')) + '</b>' +
-      '<span>' + esc(t(info.rebase ? 'conflict.duringRebase' : 'conflict.duringMerge')) + '</span></div>' +
+      '<span>' + esc(t(info.rebase ? 'conflict.duringRebase' : info.stash ? 'conflict.duringStash' : 'conflict.duringMerge')) + '</span></div>' +
     '<div class="cf-sides">' +
       (both ? '<button class="cf-side" data-side="both"><b>' + esc(t('conflict.both')) + '</b>' +
         '<span>' + esc(t('conflict.bothDetail', both)) + '</span></button>' : '') +
@@ -7039,6 +7103,10 @@ async function doCommit() {
   const msg = body ? `${subject}\n\n${body}` : subject;
   const amend = $('amend').checked;
   const repo = state.repo;
+  if (amend && await invoke('git:headPushed', { repo }).catch(() => false) === true) {
+    const go = await confirmDialog(t('git.amendPushedAsk'), { danger: true, ok: t('git.amendPushedOk') });
+    if (!go || state.repo !== repo) return;
+  }
   await withBusy(async () => {
     overviewFreshness++;
     let committed = false;
@@ -10636,6 +10704,7 @@ async function refreshVersionRow() {
 async function openPullDialog() {
   const ov = state.overview || {};
   const cur = (ov.branch && ov.branch.branch) || '';
+  if (pendingOp) { toast(t('operation.noPull', { name: pendingOp }), 'warn'); return; }
   if (cur === '(detached)') { toast(t('commitView.noPull'), 'warn'); return; }
   const upstream = (ov.branch && ov.branch.upstream) || '';
   $('pull-into').textContent = cur || '(no branch)';
@@ -10707,6 +10776,21 @@ async function runPullRequest(payload) {
         showGitFailure(r, () => runPullRequest(request), { repo });
         return false;
       }
+      // Stopped on a conflict, or refused because an earlier one is still open: the banner
+      // carries the way out, and work set aside before the Pull is named, never implied.
+      if (r.pendingOperation) {
+        const key = r.errorCode === 'OPERATION_IN_PROGRESS' ? 'operation.noPull'
+          : r.stashKept ? 'operation.pullStoppedParked' : 'operation.pullStopped';
+        const params = { name: r.pendingOperation };
+        termWrite([r.stdout, err].filter(Boolean).join('\n'), 'err');
+        toast(t(key, params), 'warn', null, { critical: true, messageKey: key, messageParams: params });
+        if (state.repo === repo) {
+          await refreshActive({ waitForResult: true });
+          renderSidebarExtras().catch(() => {});
+        }
+        return false;
+      }
+      if (r.stashKept) toast(t('operation.stashKept'), 'warn', null, { critical: true, messageKey: 'operation.stashKept' });
       // Local changes block the merge. The app already has a stash option; offer to
       // use it and retry rather than leaving the person with a wall of git text.
       if (!stash && /would be overwritten by merge|commit your changes or stash/i.test(err)) {

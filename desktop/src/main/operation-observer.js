@@ -2,7 +2,7 @@
 
 const disk = require('./disk-pressure');
 const CHANNELS = new Set(['git:stage','git:unstage','git:commit','git:push','git:pull','git:fetch',
-  'git:run','git:inspectLargePush','git:prepareLargePush','git:checkout','git:checkoutRemote','git:checkoutCommit','git:returnFromCommit','git:createBranch','git:deleteBranch','git:renameBranch',
+  'git:run','git:inspectLargePush','git:prepareLargePush','git:checkout','git:checkoutRemote','git:checkoutCommit','git:returnFromCommit','git:continueOperation','git:abortOperation','git:restoreParked','git:createBranch','git:deleteBranch','git:renameBranch',
   'git:stashPush','git:stashRestore','git:stashDrop','git:apply','git:applyLines','git:resolveConflict',
   'git:discard','git:undoDiscard','git:deleteRemoteBranch','git:addRemote','git:setRemoteUrl',
   'git:recoverIndexLock','git:writeWorkingFile','git:testRemote',

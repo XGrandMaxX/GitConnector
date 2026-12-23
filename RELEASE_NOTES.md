@@ -26,6 +26,26 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.45.3
+
+<!-- short
+- A Pull that stops on a conflict can now be continued or cancelled in one click, and set-aside changes come back by themselves. "My version" always keeps your edits. Amend warns when the commit is already on the server.
+-->
+<!-- short-ru
+- Pull, остановившийся на конфликте, можно продолжить или отменить одной кнопкой, отложенные правки вернутся сами. «Мой вариант» всегда сохраняет ваши правки. Amend предупреждает, если коммит уже на сервере.
+-->
+<!-- ru
+- **Выход из конфликта.** Если merge или rebase остановился на конфликте, сверху появляется плашка с кнопками «Продолжить» и «Отменить». Раньше rebase после решения конфликта оставался незавершённым, и закончить его можно было только командой.
+- **«Мой вариант» сохраняет ваши правки.** В дополнительной рабочей папке (git worktree) во время rebase и при возврате правок из stash эта кнопка оставляла серверную версию файла.
+- **Отложенные перед Pull правки не теряются из виду.** Если Pull остановился на конфликте, приложение сообщает, что правки целы, и возвращает их после «Продолжить» или «Отменить».
+- **Предупреждение перед Amend.** Если последний коммит уже на сервере, приложение спрашивает подтверждение: такая замена разводит историю с коллегами.
+-->
+
+- **A way out of a conflict.** When a merge or rebase stops on a conflict, a banner at the top offers Continue and Cancel. A rebase used to stay unfinished after its conflicts were resolved and could only be completed with a command.
+- **"My version" keeps your edits.** In a linked worktree during a rebase, and when changes came back from a stash, that button kept the server's copy of the file.
+- **Changes set aside before Pull stay in sight.** If Pull stops on a conflict, the app says the changes are safe and brings them back after Continue or Cancel.
+- **A warning before Amend.** If the last commit is already on the server, the app asks first: replacing it makes history diverge for teammates.
+
 ## 0.45.2
 
 <!-- short
