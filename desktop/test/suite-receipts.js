@@ -96,7 +96,8 @@ function createReceipts(root, options = {}) {
     }
     return [...seen].sort();
   }
-  // The version number alone changes on every release and is not a behaviour change.
+  // The version number alone changes on every release and is not a behaviour change. Nor are
+  // the line endings of the files that carry it: Git and npm write them differently.
   let version = null;
   const versionText = () => version ??= (() => {
     try { return JSON.parse(read('desktop/package.json')).version || ''; } catch { return ''; }
@@ -104,7 +105,8 @@ function createReceipts(root, options = {}) {
   function content(file) {
     const bytes = read(file);
     if (!/\.(?:json|md|txt)$/.test(file) || !versionText()) return sha(bytes);
-    return sha(bytes.toString('utf8').split(versionText()).join('<version>'));
+    const plain = bytes.toString('utf8').split(versionText()).join('<version>');
+    return sha(/(?:^|\/)(?:package|package-lock|plugin)\.json$/.test(file) ? plain.replace(/\r\n/g, '\n') : plain);
   }
   const machine = options.machine || (() => {
     const git = spawnSync('git', ['--version'], { encoding: 'utf8', windowsHide: true });

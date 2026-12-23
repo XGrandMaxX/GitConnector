@@ -4,6 +4,7 @@
 // Failure tails are retained in memory; successful per-assertion logs are discarded.
 const { spawn } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const allTests = [
@@ -67,10 +68,32 @@ const EXCLUSIVE = new Set(['workflow-performance', 'push-performance', 'backend-
   tests.splice(0, tests.length, ...keep);
 }
 const jobs = Math.max(1, Math.min(8, Math.floor(Number(process.env.GC_TEST_JOBS)) ||
-  Math.max(2, Math.min(6, require('os').cpus().length - 2))));
+  Math.max(2, Math.min(6, os.cpus().length - 2))));
 if (platformSkipped.length) console.log('WINDOWS NATIVE SUITES (run in Windows release checks): ' + platformSkipped.join(', '));
 const desktop = path.resolve(__dirname, '..');
-const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(desktop, '..', '.cache'));
+/** Git flushes every object it writes. On a hard disk that is busy or failing one flush can take
+ *  seconds, and dozens of suites then fail on Git time limits although nothing is wrong. */
+function slowToFlush(directory) {
+  const probe = path.join(directory, `flush-probe-${process.pid}`);
+  let handle;
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    handle = fs.openSync(probe, 'w');
+    const started = performance.now();
+    for (let i = 0; i < 3; i++) { fs.writeSync(handle, 'x'); fs.fsyncSync(handle); }
+    return performance.now() - started > 600;
+  } catch { return false; } finally {
+    if (handle !== undefined) { fs.closeSync(handle); fs.rmSync(probe, { force: true }); }
+  }
+}
+function cacheRoot() {
+  if (process.env.GC_TEST_CACHE_ROOT) return path.resolve(process.env.GC_TEST_CACHE_ROOT);
+  const usual = path.resolve(desktop, '..', '.cache');
+  if (!slowToFlush(usual)) return usual;
+  console.log('The project disk is responding slowly; temporary repositories go to the system temporary folder.');
+  return path.resolve(os.tmpdir());
+}
+const cache = cacheRoot();
 fs.mkdirSync(cache, { recursive: true });
 // A failed run keeps its directory for diagnosis, and nothing ever removed it: a test cache
 // that grew run after run. Keep the three newest failures; anything older than a day goes.
