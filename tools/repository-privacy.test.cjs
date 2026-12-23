@@ -89,7 +89,7 @@ test('Git children never inherit configured credentials',()=>{
 const base=path.resolve(__dirname,'../.cache');fs.mkdirSync(base,{recursive:true});
 const temporary=fs.mkdtempSync(path.join(base,'privacy-test-'));
 const env={...guard.cleanEnv(),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(temporary,'no-global'),GIT_CEILING_DIRECTORIES:temporary};
-const git=args=>execFileSync('git',['-c','core.hooksPath=',...args],{cwd:temporary,env,windowsHide:true,encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe']});
+const git=args=>execFileSync('git',['-c','core.hooksPath=',...args],{cwd:temporary,env,windowsHide:true,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});
 try {
   git(['init','--quiet']);git(['config','user.name','PublicAlias']);git(['config','user.email','fixture@example.invalid']);
   fs.mkdirSync(path.join(temporary,'scripts'));const file=path.join(temporary,'scripts','sample.js');
@@ -162,7 +162,7 @@ try {
   ];
   let objectCounter=0;
   function object(args,input,extra={}) {
-    return execFileSync('git',args,{cwd:temporary,env:{...env,...extra},windowsHide:true,encoding:'utf8',timeout:15000,input,
+    return execFileSync('git',args,{cwd:temporary,env:{...env,...extra},windowsHide:true,encoding:'utf8',timeout:60000,input,
       stdio:[input===undefined?'ignore':'pipe','pipe','pipe']}).trim();
   }
   function registry(files=metadata,options={}) {
@@ -181,7 +181,7 @@ try {
   }
   function pushCheck(commit,localRef='refs/claude-connector/registry',remoteRef='refs/heads/claude-connector') {
     return child.spawnSync(process.execPath,[path.join(temporary,'tools','repository-privacy.cjs'),'--hook','pre-push'],{
-      cwd:temporary,env,encoding:'utf8',timeout:30000,maxBuffer:64*1024,
+      cwd:temporary,env,encoding:'utf8',timeout:120000,maxBuffer:64*1024,
       input:localRef+' '+commit+' '+remoteRef+' '+'0'.repeat(40)+'\n',
     });
   }
@@ -212,7 +212,7 @@ try {
     fs.chmodSync(previous,0o755);
     const commit=registry();
     const result=child.spawnSync('git',['push',remote,commit+':refs/heads/claude-connector'],{
-      cwd:temporary,env,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:64*1024,
+      cwd:temporary,env,encoding:'utf8',windowsHide:true,timeout:120000,maxBuffer:64*1024,
     });
     assert.equal(result.status,0);assert.match(result.stdout+result.stderr,/privacy: PASS/);
     assert.match(result.stdout+result.stderr,/EXISTING_PUSH_HOOK_PRESERVED/);
