@@ -1,0 +1,18 @@
+{
+  "path": "desktop/build/bump.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T15:13:28.732Z",
+  "updatedAt": "2026-07-20T08:54:06.690Z",
+  "ttlHours": 72
+}

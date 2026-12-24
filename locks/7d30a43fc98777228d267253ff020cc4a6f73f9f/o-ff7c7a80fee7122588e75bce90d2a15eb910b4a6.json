@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/gitlab-identity.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 8,
+      "e": 8
+    },
+    {
+      "s": 14,
+      "e": 14
+    },
+    {
+      "s": 85,
+      "e": 85
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4148810f71728500b45abd435895103d315c1480",
+  "baselineBlob": "7cc8c08de29018579955526f2771495c5234bb0c",
+  "baseBlob": "7cc8c08de29018579955526f2771495c5234bb0c",
+  "workingHash": "d4b5bac1a4c1bcf37c64102e6999df1c9cb9a5a5",
+  "divergedBlob": "d4b5bac1a4c1bcf37c64102e6999df1c9cb9a5a5",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-16T11:03:40.564Z",
+  "updatedAt": "2026-12-16T11:03:40.564Z",
+  "ttlHours": 72
+}

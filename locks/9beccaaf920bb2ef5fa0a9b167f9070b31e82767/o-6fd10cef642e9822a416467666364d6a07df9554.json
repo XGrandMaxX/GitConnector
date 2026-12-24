@@ -1,0 +1,33 @@
+{
+  "path": "desktop/src/main/ipc-security.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 46,
+      "e": 46
+    },
+    {
+      "s": 70,
+      "e": 70
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": "d925385029e5e0cf742da9d20cdb977285b38e71",
+  "baseBlob": "d925385029e5e0cf742da9d20cdb977285b38e71",
+  "workingHash": "477b54c890e8334cc1e98df48dc8d7a18fd7eed3",
+  "divergedBlob": "477b54c890e8334cc1e98df48dc8d7a18fd7eed3",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T00:07:34.988Z",
+  "updatedAt": "2026-11-02T01:34:25.191Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

@@ -1,0 +1,21 @@
+{
+  "path": ".cache/coordination-read-diagnostic.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "dd25be1d4375f3150fb4711457adab1d9ac83c09",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "dd25be1d4375f3150fb4711457adab1d9ac83c09",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T02:37:27.932Z",
+  "updatedAt": "2026-10-24T02:37:27.932Z",
+  "ttlHours": 72
+}

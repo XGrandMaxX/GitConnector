@@ -1,0 +1,21 @@
+{
+  "path": ".gitlab-ci.yml",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": null,
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "headBlob": "77d3320a79b169287da597ce21505aab3dc6c301",
+  "baseBlob": "77d3320a79b169287da597ce21505aab3dc6c301",
+  "workingHash": "2653d61af29376256545433adc47e4f304641229",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "divergedBlob": "2653d61af29376256545433adc47e4f304641229",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-11-02T08:27:48.211Z",
+  "updatedAt": "2026-11-02T09:09:04.044Z",
+  "ttlHours": 72
+}

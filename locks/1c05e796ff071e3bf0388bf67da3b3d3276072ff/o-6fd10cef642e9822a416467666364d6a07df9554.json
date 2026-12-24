@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/repository-display.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "755d0f52b379401c17837433a9d8a65bf812f32a",
+  "divergedBlob": "755d0f52b379401c17837433a9d8a65bf812f32a",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T00:20:05.183Z",
+  "updatedAt": "2026-11-02T01:34:10.924Z",
+  "ttlHours": 72
+}

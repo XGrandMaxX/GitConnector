@@ -1,0 +1,33 @@
+{
+  "path": "desktop/test/renderer-recent-performance-fixture.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 54,
+      "e": 56
+    },
+    {
+      "s": 70,
+      "e": 70
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "a0eab3f5f67b6ded8b6376186aaf20cd16a1feda",
+  "baselineBlob": "3b32ab3a3351047948c2532e636b2685bc53d088",
+  "baseBlob": "3b32ab3a3351047948c2532e636b2685bc53d088",
+  "workingHash": "6af56fea005559a85225d4e9278e30d4d6af6b60",
+  "divergedBlob": "6af56fea005559a85225d4e9278e30d4d6af6b60",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T04:28:49.710Z",
+  "updatedAt": "2026-11-02T09:09:08.301Z",
+  "ttlHours": 72,
+  "checkedHead": "a0eab3f5f67b6ded8b6376186aaf20cd16a1feda",
+  "phase": "working"
+}

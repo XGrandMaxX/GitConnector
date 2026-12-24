@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/preload/preload.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "9ce8ebdf3875aa10a74f38d54caaa89f3155aaeb",
+  "baseBlob": "9ce8ebdf3875aa10a74f38d54caaa89f3155aaeb",
+  "workingHash": "9ce8ebdf3875aa10a74f38d54caaa89f3155aaeb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "9421e6222e39d8f6b5ad4eab3be2bb8777818816",
+  "note": "Add clone-by-link repository workflow",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-07-18T08:57:14.340Z",
+  "updatedAt": "2026-10-29T07:42:13.100Z",
+  "ttlHours": 72
+}

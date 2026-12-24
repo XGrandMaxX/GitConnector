@@ -1,0 +1,29 @@
+{
+  "path": "scripts/hook-posttooluse.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 78,
+      "e": 78
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "64a800fb598b2fac907f5da0224b7e7f4f6156d4",
+  "baselineBlob": "d1162af30e036f480668d8ebf403bf59b54a52e8",
+  "baseBlob": "d1162af30e036f480668d8ebf403bf59b54a52e8",
+  "workingHash": "fbe9e876a38a4598570cd92afeed69f3fa9b6684",
+  "divergedBlob": "fbe9e876a38a4598570cd92afeed69f3fa9b6684",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T05:49:12.174Z",
+  "updatedAt": "2026-11-02T04:27:42.435Z",
+  "ttlHours": 72,
+  "checkedHead": "64a800fb598b2fac907f5da0224b7e7f4f6156d4",
+  "phase": "working"
+}

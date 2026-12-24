@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/locked-preview.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "DETACHED",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "78c653216e16763870d34222f88ce00f4965da6c",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "c2df573b0b67186a379e4891364cbdbbde8e0b5b",
+  "divergedBlob": "c2df573b0b67186a379e4891364cbdbbde8e0b5b",
+  "everDiverged": true,
+  "workBranch": "DETACHED",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:36:16.717Z",
+  "updatedAt": "2026-10-29T08:42:10.645Z",
+  "ttlHours": 72
+}

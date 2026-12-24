@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/hook-preflight-recovery.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 18,
+      "e": 18
+    },
+    {
+      "s": 38,
+      "e": 38
+    },
+    {
+      "s": 39,
+      "e": 39
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "36d2b0200db3af08aa0de24c1128d9ef58c5580e",
+  "baselineBlob": "4135357786af3143f964ce6b4de80c993f33a6e3",
+  "baseBlob": "4135357786af3143f964ce6b4de80c993f33a6e3",
+  "workingHash": "f9f3354bff4b889babcc57a6ac3289cc8571153d",
+  "divergedBlob": "f9f3354bff4b889babcc57a6ac3289cc8571153d",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T02:05:24.403Z",
+  "updatedAt": "2026-10-25T06:32:52.520Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,24 @@
+{
+  "path": "desktop/test/main-smoke.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": "01a01c82-7e5b-7f81-b2a6-1f90d9363616",
+  "branch": "codex/stage-coordination-warning",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 399,
+      "e": 476
+    }
+  ],
+  "baselineRef": null,
+  "baselineSha": null,
+  "baselineBlob": null,
+  "note": "blocked edit",
+  "waitingOn": "GrandMax#21ca0a9f",
+  "origin": "auto-defer",
+  "status": "released",
+  "attempts": 1,
+  "createdAt": "2026-10-30T04:28:25.161Z",
+  "updatedAt": "2026-10-30T04:31:28.058Z",
+  "ttlHours": 24
+}

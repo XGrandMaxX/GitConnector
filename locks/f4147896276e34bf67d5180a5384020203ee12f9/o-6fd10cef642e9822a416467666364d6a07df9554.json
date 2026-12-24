@@ -1,0 +1,31 @@
+{
+  "path": "desktop/test/coordination-recovery.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 69,
+      "e": 69
+    },
+    {
+      "s": 70,
+      "e": 70
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "06d81f3e4246a70d25293e3196d719a32a855490",
+  "baselineBlob": "6c0c6f7ba755baf0474f08f99230c59e59980346",
+  "baseBlob": "6c0c6f7ba755baf0474f08f99230c59e59980346",
+  "workingHash": "4746bb449f11af649e8f160ba33509cab96e6087",
+  "divergedBlob": "4746bb449f11af649e8f160ba33509cab96e6087",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T17:00:43.810Z",
+  "updatedAt": "2026-10-30T18:17:30.766Z",
+  "ttlHours": 72
+}

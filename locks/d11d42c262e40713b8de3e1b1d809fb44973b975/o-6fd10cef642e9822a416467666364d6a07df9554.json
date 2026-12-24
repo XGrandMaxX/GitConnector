@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/agent-engine-snapshot.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "d7a8dfb68bb352a79056877c29ac176b6fb2b17b",
+  "divergedBlob": "d7a8dfb68bb352a79056877c29ac176b6fb2b17b",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T05:52:15.627Z",
+  "updatedAt": "2026-11-02T09:09:08.600Z",
+  "ttlHours": 72
+}

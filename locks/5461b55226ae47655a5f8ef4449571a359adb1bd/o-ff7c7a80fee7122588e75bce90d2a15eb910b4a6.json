@@ -1,0 +1,31 @@
+{
+  "path": "scripts/deferred.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 20,
+      "e": 20
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5c5ce25d65a389dd2a7c74ed61f5caa2ecbb3a10",
+  "baselineBlob": "9352b8a056f61155103dd124dc39f0eb29de8dfb",
+  "baseBlob": "9352b8a056f61155103dd124dc39f0eb29de8dfb",
+  "workingHash": "e7d0fe9b699777359be105379c8529c22f4cf133",
+  "divergedBlob": "e7d0fe9b699777359be105379c8529c22f4cf133",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-16T05:52:57.012Z",
+  "updatedAt": "2026-12-16T05:52:57.012Z",
+  "ttlHours": 72
+}

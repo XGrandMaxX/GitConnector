@@ -1,0 +1,47 @@
+{
+  "path": "desktop/build/stage.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 17,
+      "e": 18
+    },
+    {
+      "s": 164,
+      "e": 167
+    },
+    {
+      "s": 169,
+      "e": 170
+    },
+    {
+      "s": 177,
+      "e": 177
+    },
+    {
+      "s": 179,
+      "e": 180
+    },
+    {
+      "s": 313,
+      "e": 313
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "da6cd35de2b99ac92b9033602683533203f62ff5",
+  "baseBlob": "da6cd35de2b99ac92b9033602683533203f62ff5",
+  "workingHash": "02e264325c74d8b9acb70156ad71be489d79cca1",
+  "divergedBlob": "02e264325c74d8b9acb70156ad71be489d79cca1",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:34:39.128Z",
+  "updatedAt": "2026-11-02T09:09:10.176Z",
+  "ttlHours": 72
+}

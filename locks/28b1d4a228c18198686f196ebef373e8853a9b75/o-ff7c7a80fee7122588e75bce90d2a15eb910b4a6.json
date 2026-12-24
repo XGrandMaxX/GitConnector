@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/claude-setup.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 4,
+      "e": 7
+    },
+    {
+      "s": 9,
+      "e": 10
+    },
+    {
+      "s": 13,
+      "e": 15
+    },
+    {
+      "s": 17,
+      "e": 163
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-20T09:02:21.291Z",
+  "updatedAt": "2026-07-30T20:49:44.657Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,19 @@
+{
+  "path": "desktop/test/xversion.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-24T10:39:15.724Z",
+  "updatedAt": "2026-07-24T11:08:39.118Z",
+  "ttlHours": 72
+}

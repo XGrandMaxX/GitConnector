@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/updater-bundle.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 93,
+      "e": 93
+    },
+    {
+      "s": 95,
+      "e": 95
+    },
+    {
+      "s": 119,
+      "e": 119
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "96e13562c4ec0f4b185dabb3cbbda73ceb655a14",
+  "baseBlob": "96e13562c4ec0f4b185dabb3cbbda73ceb655a14",
+  "workingHash": "65ef4c1a38d052c4042337848822f3495c5a0fe4",
+  "divergedBlob": "65ef4c1a38d052c4042337848822f3495c5a0fe4",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:47:59.767Z",
+  "updatedAt": "2026-11-02T09:08:56.804Z",
+  "ttlHours": 72
+}

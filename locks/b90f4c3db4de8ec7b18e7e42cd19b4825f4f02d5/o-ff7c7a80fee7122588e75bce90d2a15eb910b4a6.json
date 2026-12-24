@@ -1,0 +1,30 @@
+{
+  "path": "scripts/delivery.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 19,
+      "e": 19
+    },
+    {
+      "s": 85,
+      "e": 85
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "c42bf5c2e046223cceaa18f7d5459e20b3d984c7",
+  "baselineBlob": "41353dabdaa24c1ce07ebeb9a88eee68109183e1",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T15:48:30.157Z",
+  "updatedAt": "2026-10-24T16:40:28.140Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/registry-integrity.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/sync-stability-0-42-1",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "433c9dad50762f30876cef044a178601e9ded986",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "8b19c57f0f2a54989e102dbb39ed65eed8efc327",
+  "divergedBlob": "8b19c57f0f2a54989e102dbb39ed65eed8efc327",
+  "everDiverged": true,
+  "workBranch": "codex/sync-stability-0-42-1",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T12:22:50.983Z",
+  "updatedAt": "2026-10-30T13:35:31.431Z",
+  "ttlHours": 72
+}

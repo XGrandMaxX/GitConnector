@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/public-updates.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "3beaee01f0cbb025c3ac28749193518c110baeaf",
+  "divergedBlob": "3beaee01f0cbb025c3ac28749193518c110baeaf",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:38:15.057Z",
+  "updatedAt": "2026-11-02T09:09:05.957Z",
+  "ttlHours": 72
+}

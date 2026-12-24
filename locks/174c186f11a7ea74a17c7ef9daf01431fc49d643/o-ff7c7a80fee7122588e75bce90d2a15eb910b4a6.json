@@ -1,0 +1,22 @@
+{
+  "path": "desktop/test/coordination-sync-status.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 51,
+      "e": 69
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "bf0bcccc88efb895781f16ec8c6afd44ced481ab",
+  "baselineBlob": "eaf8cb14bdcb190f398ec856b5f64f62f2b799ab",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T18:55:52.013Z",
+  "updatedAt": "2026-10-23T21:39:13.127Z",
+  "ttlHours": 72
+}

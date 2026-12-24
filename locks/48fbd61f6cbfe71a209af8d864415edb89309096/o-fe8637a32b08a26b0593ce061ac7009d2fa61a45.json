@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/main.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 217,
+      "e": 217
+    },
+    {
+      "s": 220,
+      "e": 220
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-20T08:40:29.401Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

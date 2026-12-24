@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/automatic-coordination.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 27,
+      "e": 27
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "84512d9a071e1e2d27fa1f07d74632801067ed45",
+  "baselineBlob": "c8c4e4c4dfe0f63e50137fb62e2b89cb351fba9d",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T21:31:48.475Z",
+  "updatedAt": "2026-10-24T16:10:53.339Z",
+  "ttlHours": 72
+}

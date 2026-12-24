@@ -1,0 +1,19 @@
+{
+  "path": "desktop/build/third-party-notices.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-22T13:25:10.358Z",
+  "updatedAt": "2026-07-22T13:33:42.053Z",
+  "ttlHours": 72
+}

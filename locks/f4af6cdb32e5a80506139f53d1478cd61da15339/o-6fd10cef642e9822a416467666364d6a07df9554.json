@@ -1,0 +1,35 @@
+{
+  "path": "desktop/test/run-suite.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 14,
+      "e": 14
+    },
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 21,
+      "e": 21
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "ad969fff753585a71abece232d75978bc497efd1",
+  "baseBlob": "ad969fff753585a71abece232d75978bc497efd1",
+  "workingHash": "42f784354b6586c19427a165f52b2e8d43e0223e",
+  "divergedBlob": "42f784354b6586c19427a165f52b2e8d43e0223e",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T07:44:32.367Z",
+  "updatedAt": "2026-11-02T09:09:09.580Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,22 @@
+{
+  "path": "desktop/src/main/engine.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 42,
+      "e": 42
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "84512d9a071e1e2d27fa1f07d74632801067ed45",
+  "baselineBlob": "73107491d46ebde8c95111a8525aeb23bf5a4a72",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T15:00:04.977Z",
+  "updatedAt": "2026-10-24T15:49:49.146Z",
+  "ttlHours": 72
+}

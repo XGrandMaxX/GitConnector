@@ -1,0 +1,47 @@
+{
+  "path": "desktop/src/main/hidden.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 70,
+      "e": 70
+    },
+    {
+      "s": 72,
+      "e": 73
+    },
+    {
+      "s": 85,
+      "e": 87
+    },
+    {
+      "s": 149,
+      "e": 149
+    },
+    {
+      "s": 152,
+      "e": 154
+    },
+    {
+      "s": 293,
+      "e": 293
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": "8f243ed662c36fcf4438d02f3ba8038ffd061438",
+  "baseBlob": "8f243ed662c36fcf4438d02f3ba8038ffd061438",
+  "workingHash": "687d2d6be8688d3f1b9b47c0ead3fbca5beaeec3",
+  "divergedBlob": "687d2d6be8688d3f1b9b47c0ead3fbca5beaeec3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-08-14T22:13:45.940Z",
+  "updatedAt": "2026-10-25T18:37:04.900Z",
+  "ttlHours": 72
+}

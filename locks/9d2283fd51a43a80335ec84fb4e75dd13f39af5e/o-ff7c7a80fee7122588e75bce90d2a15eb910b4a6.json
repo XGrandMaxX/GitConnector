@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/atomic-file-replace.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "b76cf08a7b3e034dd64e1e7d68afb806b22aa95a",
+  "divergedBlob": "b76cf08a7b3e034dd64e1e7d68afb806b22aa95a",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T18:50:33.302Z",
+  "updatedAt": "2026-10-25T18:52:53.011Z",
+  "ttlHours": 72
+}

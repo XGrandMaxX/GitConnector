@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/git-large-files.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "bba088dd100232e3bd6689ac689dcd9eef81f457",
+  "baseBlob": "bba088dd100232e3bd6689ac689dcd9eef81f457",
+  "workingHash": "bba088dd100232e3bd6689ac689dcd9eef81f457",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Large LFS Push budget and verified upload performance",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "released",
+  "createdAt": "2026-10-28T19:46:02.869Z",
+  "updatedAt": "2026-10-30T04:22:03.941Z",
+  "ttlHours": 72
+}

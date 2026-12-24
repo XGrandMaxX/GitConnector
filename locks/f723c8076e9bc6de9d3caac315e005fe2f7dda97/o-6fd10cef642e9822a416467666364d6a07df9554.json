@@ -1,0 +1,33 @@
+{
+  "path": "desktop/src/main/git-model-read.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 5,
+      "e": 5
+    },
+    {
+      "s": 15,
+      "e": 15
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": "4bb3b0bf5ec6ccb151c6c5f2eacb92db6e95ac41",
+  "baseBlob": "4bb3b0bf5ec6ccb151c6c5f2eacb92db6e95ac41",
+  "workingHash": "509008d0bb80dd0a62ebdfd8c97cc8d45f0e978f",
+  "divergedBlob": "509008d0bb80dd0a62ebdfd8c97cc8d45f0e978f",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-01T23:39:55.247Z",
+  "updatedAt": "2026-11-02T01:34:45.377Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

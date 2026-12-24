@@ -1,0 +1,27 @@
+{
+  "path": "scripts/hook-codex.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 503,
+      "e": 503
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5c5ce25d65a389dd2a7c74ed61f5caa2ecbb3a10",
+  "baselineBlob": "4d17ad50e138d31933614cbbd0b5daba2fe2fa8e",
+  "baseBlob": "4d17ad50e138d31933614cbbd0b5daba2fe2fa8e",
+  "workingHash": "1e977aeaf26e19ce6f0098e0e93fce474d7cc404",
+  "divergedBlob": "1e977aeaf26e19ce6f0098e0e93fce474d7cc404",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T21:35:06.227Z",
+  "updatedAt": "2026-12-16T05:47:55.384Z",
+  "ttlHours": 72
+}

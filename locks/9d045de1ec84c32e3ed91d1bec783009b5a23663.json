@@ -1,0 +1,21 @@
+{
+  "path": ".cache/prepare-release-0.39.11.cjs",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "e2f36f62fc0fda8c9d6c36118ee71406a690ffeb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "e2f36f62fc0fda8c9d6c36118ee71406a690ffeb",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-10-24T03:46:00.034Z",
+  "updatedAt": "2026-10-24T03:46:00.034Z",
+  "ttlHours": 72
+}

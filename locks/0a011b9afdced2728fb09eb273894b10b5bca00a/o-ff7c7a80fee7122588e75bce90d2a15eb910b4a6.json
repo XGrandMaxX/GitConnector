@@ -1,0 +1,39 @@
+{
+  "path": "desktop/test/registry-batch.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 93,
+      "e": 93
+    },
+    {
+      "s": 99,
+      "e": 99
+    },
+    {
+      "s": 109,
+      "e": 109
+    },
+    {
+      "s": 144,
+      "e": 144
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "15594e5f07b1e3be383eb1f178c46d4e61fa7f8f",
+  "baselineBlob": "05eeabb6b2b93538309a74b318dc722e30cd0334",
+  "baseBlob": "05eeabb6b2b93538309a74b318dc722e30cd0334",
+  "workingHash": "4d88296bdd8f01a105890d7013c8f93a900aa65b",
+  "divergedBlob": "4d88296bdd8f01a105890d7013c8f93a900aa65b",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T16:51:05.391Z",
+  "updatedAt": "2026-10-25T02:16:37.470Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/renderer-discard-safety-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "101a4dd595c6d357e94181a8f72ea25b6e7cafce",
+  "divergedBlob": "101a4dd595c6d357e94181a8f72ea25b6e7cafce",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-25T19:03:33.378Z",
+  "updatedAt": "2026-10-25T19:03:33.378Z",
+  "ttlHours": 72
+}

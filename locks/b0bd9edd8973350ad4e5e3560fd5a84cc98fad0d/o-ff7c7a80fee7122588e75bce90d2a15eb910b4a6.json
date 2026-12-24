@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/operation-observer.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 5,
+      "e": 5
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4148810f71728500b45abd435895103d315c1480",
+  "baselineBlob": "ae008580fc85a0e990265f97d53c207b7a043fe9",
+  "baseBlob": "ae008580fc85a0e990265f97d53c207b7a043fe9",
+  "workingHash": "c98af64c4118b55ccf8e52a9ef32b898f8faadb3",
+  "divergedBlob": "c98af64c4118b55ccf8e52a9ef32b898f8faadb3",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-16T11:07:31.076Z",
+  "updatedAt": "2026-12-16T11:07:31.076Z",
+  "ttlHours": 72
+}

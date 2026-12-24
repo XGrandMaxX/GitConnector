@@ -1,0 +1,27 @@
+{
+  "path": "desktop/build/prune-packages.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 160,
+      "e": 160
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "21da39760dde3019e29b82af57188f26a1b819dc",
+  "baselineBlob": "4ae709e1dd1d2d8828d47852b9afa31d7e27307f",
+  "baseBlob": "4ae709e1dd1d2d8828d47852b9afa31d7e27307f",
+  "workingHash": "4c700eadf432c9b55b155430a5f08786accd79c2",
+  "divergedBlob": "4c700eadf432c9b55b155430a5f08786accd79c2",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-22T11:52:59.602Z",
+  "updatedAt": "2026-12-02T23:14:58.218Z",
+  "ttlHours": 72
+}

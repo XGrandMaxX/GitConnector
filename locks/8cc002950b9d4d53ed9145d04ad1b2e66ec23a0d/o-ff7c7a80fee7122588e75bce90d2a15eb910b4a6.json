@@ -1,0 +1,26 @@
+{
+  "path": "desktop/test/recent-visibility.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 6,
+      "e": 6
+    },
+    {
+      "s": 11,
+      "e": 11
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "e44a2ec525c3870c92310192ea459dddb1a5cd93",
+  "baselineBlob": "4459d112e29103f60ae82c36c10caaa0b7489d12",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T23:12:17.703Z",
+  "updatedAt": "2026-10-23T23:12:17.703Z",
+  "ttlHours": 72
+}

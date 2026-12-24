@@ -1,0 +1,99 @@
+{
+  "path": "desktop/build/ship.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 57,
+      "e": 57
+    },
+    {
+      "s": 63,
+      "e": 67
+    },
+    {
+      "s": 71,
+      "e": 71
+    },
+    {
+      "s": 114,
+      "e": 114
+    },
+    {
+      "s": 366,
+      "e": 366
+    },
+    {
+      "s": 460,
+      "e": 460
+    },
+    {
+      "s": 463,
+      "e": 463
+    },
+    {
+      "s": 473,
+      "e": 473
+    },
+    {
+      "s": 475,
+      "e": 475
+    },
+    {
+      "s": 481,
+      "e": 482
+    },
+    {
+      "s": 495,
+      "e": 497
+    },
+    {
+      "s": 633,
+      "e": 634
+    },
+    {
+      "s": 822,
+      "e": 822
+    },
+    {
+      "s": 833,
+      "e": 833
+    },
+    {
+      "s": 863,
+      "e": 871
+    },
+    {
+      "s": 916,
+      "e": 918
+    },
+    {
+      "s": 921,
+      "e": 921
+    },
+    {
+      "s": 995,
+      "e": 995
+    },
+    {
+      "s": 1106,
+      "e": 1106
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "cf9afaa5a4957b9d4b55112618c4cd4cc4d2329e",
+  "baselineBlob": "c1fdaab4cf71a399f5ebe76f70953542d6920c9c",
+  "baseBlob": "c1fdaab4cf71a399f5ebe76f70953542d6920c9c",
+  "workingHash": "bf2eda587823d3b7506c53d4df2704748cda4826",
+  "divergedBlob": "bf2eda587823d3b7506c53d4df2704748cda4826",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-07-19T15:14:41.462Z",
+  "updatedAt": "2026-12-10T15:13:20.421Z",
+  "ttlHours": 72
+}

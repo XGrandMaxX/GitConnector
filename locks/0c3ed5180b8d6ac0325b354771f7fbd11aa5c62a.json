@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/git-runtime.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "a71f4ab6d74120b10ae40051babca6d9432194e3",
+  "baseBlob": "a71f4ab6d74120b10ae40051babca6d9432194e3",
+  "workingHash": "a71f4ab6d74120b10ae40051babca6d9432194e3",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Use the verified bundled Git path independently of PATH",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-28T20:04:04.093Z",
+  "updatedAt": "2026-10-28T20:04:04.093Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,21 @@
+{
+  "path": "docs/images/desktop-overview.svg",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "sessionId": null,
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "headBlob": "f9761f33b88c4cbeedaec003dd1a7d3dd5b35de1",
+  "baseBlob": "f9761f33b88c4cbeedaec003dd1a7d3dd5b35de1",
+  "workingHash": "00b89b8a5e023a02e6677c1cf106917d7d70eb8b",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "divergedBlob": "00b89b8a5e023a02e6677c1cf106917d7d70eb8b",
+  "note": "",
+  "origin": "auto-edit",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-11-02T07:26:35.411Z",
+  "updatedAt": "2026-11-02T09:09:05.008Z",
+  "ttlHours": 72
+}

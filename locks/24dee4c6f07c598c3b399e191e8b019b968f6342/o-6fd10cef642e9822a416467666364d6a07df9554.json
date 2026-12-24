@@ -1,0 +1,39 @@
+{
+  "path": "desktop/test/updater-lazy.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 9,
+      "e": 9
+    },
+    {
+      "s": 16,
+      "e": 16
+    },
+    {
+      "s": 51,
+      "e": 51
+    },
+    {
+      "s": 117,
+      "e": 117
+    }
+  ],
+  "branch": "public-project-refresh",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "96c269ef43b6301e5b8c83ebc24d41617c7c2274",
+  "baseBlob": "96c269ef43b6301e5b8c83ebc24d41617c7c2274",
+  "workingHash": "876d507011e52e18c053e95814ed35a3f58b65d6",
+  "divergedBlob": "876d507011e52e18c053e95814ed35a3f58b65d6",
+  "everDiverged": true,
+  "workBranch": "public-project-refresh",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T07:38:14.254Z",
+  "updatedAt": "2026-11-02T09:09:03.115Z",
+  "ttlHours": 72
+}

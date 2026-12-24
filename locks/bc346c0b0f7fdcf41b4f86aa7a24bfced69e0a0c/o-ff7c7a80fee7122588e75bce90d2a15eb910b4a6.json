@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/services.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 521,
+      "e": 523
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "d7a16c6e4635003d74bed6425cce7ec1447f0670",
+  "baselineBlob": "e0948de48cb5397a13d1423067ec1b8fff2cdc52",
+  "baseBlob": "e0948de48cb5397a13d1423067ec1b8fff2cdc52",
+  "workingHash": "5b5905942fb108eaa140cfc25425ef5a43aaa5ee",
+  "divergedBlob": "5b5905942fb108eaa140cfc25425ef5a43aaa5ee",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-07-19T12:26:37.530Z",
+  "updatedAt": "2026-12-16T23:04:57.610Z",
+  "ttlHours": 72
+}

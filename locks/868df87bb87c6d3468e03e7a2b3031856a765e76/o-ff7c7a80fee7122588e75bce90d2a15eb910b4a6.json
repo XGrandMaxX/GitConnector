@@ -1,0 +1,47 @@
+{
+  "path": "desktop/test/crash-file-safety.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 68,
+      "e": 68
+    },
+    {
+      "s": 71,
+      "e": 71
+    },
+    {
+      "s": 73,
+      "e": 73
+    },
+    {
+      "s": 115,
+      "e": 115
+    },
+    {
+      "s": 119,
+      "e": 119
+    },
+    {
+      "s": 229,
+      "e": 229
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "f91253ecaf239ad614d984570650bac5e61a89b7",
+  "baselineBlob": "32b7573d31375e8ff4673f8a58888778d7516f36",
+  "baseBlob": "32b7573d31375e8ff4673f8a58888778d7516f36",
+  "workingHash": "0a56f4e22448ab895b385d1fe7bba4e9ad2004eb",
+  "divergedBlob": "0a56f4e22448ab895b385d1fe7bba4e9ad2004eb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T22:28:06.945Z",
+  "updatedAt": "2026-10-25T18:57:41.513Z",
+  "ttlHours": 72
+}

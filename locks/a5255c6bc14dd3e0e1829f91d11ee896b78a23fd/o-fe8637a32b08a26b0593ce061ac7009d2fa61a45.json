@@ -1,0 +1,18 @@
+{
+  "path": "scripts/selftest.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 162,
+      "e": 162
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T15:38:12.482Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

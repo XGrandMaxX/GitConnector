@@ -1,0 +1,31 @@
+{
+  "path": "hooks/hooks.json",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 21,
+      "e": 21
+    },
+    {
+      "s": 33,
+      "e": 33
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "1e05fc1f52a57fa0b7b2c91285b650d0c95f8232",
+  "baseBlob": "1e05fc1f52a57fa0b7b2c91285b650d0c95f8232",
+  "workingHash": "01d5b9240d070ab654949682822e2bf6bc97ed96",
+  "divergedBlob": "01d5b9240d070ab654949682822e2bf6bc97ed96",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T06:09:46.966Z",
+  "updatedAt": "2026-11-02T09:09:09.251Z",
+  "ttlHours": 72
+}

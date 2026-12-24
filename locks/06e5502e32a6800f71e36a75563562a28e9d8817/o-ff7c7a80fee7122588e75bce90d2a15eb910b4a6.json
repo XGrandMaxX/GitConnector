@@ -1,0 +1,38 @@
+{
+  "path": "scripts/presence.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 42,
+      "e": 42
+    },
+    {
+      "s": 80,
+      "e": 80
+    },
+    {
+      "s": 84,
+      "e": 84
+    },
+    {
+      "s": 88,
+      "e": 88
+    },
+    {
+      "s": 120,
+      "e": 120
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4a63d81699455c99454a74d3ed60dfda6e9cb5b8",
+  "baselineBlob": "7fad4da199eb972d273312f9d9faba19734570f0",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-08-14T14:52:36.843Z",
+  "updatedAt": "2026-10-23T20:13:37.923Z",
+  "ttlHours": 72
+}

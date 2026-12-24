@@ -1,0 +1,39 @@
+{
+  "path": "scripts/hook-stop.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 16,
+      "e": 16
+    },
+    {
+      "s": 18,
+      "e": 18
+    },
+    {
+      "s": 21,
+      "e": 21
+    },
+    {
+      "s": 38,
+      "e": 38
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "075b1287888ea932d3dff8182cc412d65719935e",
+  "baselineBlob": "b373248269eed37236270ff1ebc26873cb3eeab8",
+  "baseBlob": "b373248269eed37236270ff1ebc26873cb3eeab8",
+  "workingHash": "92ca676500e6b43504f9ff624d94016c6e1af174",
+  "divergedBlob": "92ca676500e6b43504f9ff624d94016c6e1af174",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T16:41:00.156Z",
+  "updatedAt": "2026-12-15T22:17:46.793Z",
+  "ttlHours": 72
+}

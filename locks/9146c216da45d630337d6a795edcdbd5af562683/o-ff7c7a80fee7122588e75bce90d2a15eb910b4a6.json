@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/scoped-git-auth.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 102,
+      "e": 102
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "91051c10c05cdc746e0c0b273114a688026aec30",
+  "baselineBlob": "97d3b101d9312f24204f2ebdcc74334c977230fa",
+  "baseBlob": "97d3b101d9312f24204f2ebdcc74334c977230fa",
+  "workingHash": "ea772aeb8585b5272616e7f78b5a85dde32bb146",
+  "divergedBlob": "ea772aeb8585b5272616e7f78b5a85dde32bb146",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-11-28T11:22:08.575Z",
+  "updatedAt": "2026-11-28T11:22:08.575Z",
+  "ttlHours": 72
+}

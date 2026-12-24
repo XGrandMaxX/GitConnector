@@ -1,0 +1,39 @@
+{
+  "path": "desktop/src/main/git-large-files.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 251,
+      "e": 251
+    },
+    {
+      "s": 308,
+      "e": 308
+    },
+    {
+      "s": 309,
+      "e": 309
+    },
+    {
+      "s": 337,
+      "e": 337
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4cba8f6da7ab68a86437ec6c46d43eb8a8f8ac4d",
+  "baselineBlob": "f7fe5eda99db812ac7ff3f0a793e844d22378718",
+  "baseBlob": "f7fe5eda99db812ac7ff3f0a793e844d22378718",
+  "workingHash": "58cebbaa996864f6560c60f26d9a3642406e2c77",
+  "divergedBlob": "58cebbaa996864f6560c60f26d9a3642406e2c77",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-10-28T19:59:07.473Z",
+  "updatedAt": "2026-12-16T23:34:01.203Z",
+  "ttlHours": 72
+}

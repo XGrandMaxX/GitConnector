@@ -1,0 +1,50 @@
+{
+  "path": "desktop/src/main/git-hooks.js",
+  "owner": "alex.max5568@DESKTOP-9KM240G#00cac361",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 10,
+      "e": 12
+    },
+    {
+      "s": 36,
+      "e": 36
+    },
+    {
+      "s": 38,
+      "e": 41
+    },
+    {
+      "s": 45,
+      "e": 45
+    },
+    {
+      "s": 47,
+      "e": 48
+    },
+    {
+      "s": 51,
+      "e": 51
+    },
+    {
+      "s": 53,
+      "e": 54
+    },
+    {
+      "s": 69,
+      "e": 69
+    },
+    {
+      "s": 99,
+      "e": 99
+    }
+  ],
+  "branch": "master",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-07-19T18:17:26.182Z",
+  "updatedAt": "2026-07-20T08:53:21.475Z",
+  "ttlHours": 72
+}

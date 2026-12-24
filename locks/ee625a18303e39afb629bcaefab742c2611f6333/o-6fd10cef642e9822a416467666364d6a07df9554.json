@@ -1,0 +1,31 @@
+{
+  "path": "desktop/src/main/git-large-files.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 181,
+      "e": 181
+    },
+    {
+      "s": 190,
+      "e": 190
+    }
+  ],
+  "branch": "codex/stage-coordination-warning",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "428c9e6f8c0b8cd22f0335829a9a44b693524dd6",
+  "baselineBlob": "6dc68b7dbec072d5c462c300d95b486c9ead3339",
+  "baseBlob": "6dc68b7dbec072d5c462c300d95b486c9ead3339",
+  "workingHash": "6f06bdae8494b87814b401afbde4531e5e543d2b",
+  "divergedBlob": "6f06bdae8494b87814b401afbde4531e5e543d2b",
+  "everDiverged": true,
+  "workBranch": "codex/stage-coordination-warning",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-30T04:24:45.288Z",
+  "updatedAt": "2026-10-30T07:36:25.688Z",
+  "ttlHours": 72
+}

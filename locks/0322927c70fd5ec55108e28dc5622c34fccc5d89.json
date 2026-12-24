@@ -1,0 +1,21 @@
+{
+  "path": "desktop/build/smoke-electron-lHBl7k/session-data/GPUCache/data_1",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": null,
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "local change",
+  "origin": "auto-desktop",
+  "mode": "file",
+  "escalated": false,
+  "status": "released",
+  "createdAt": "2026-09-02T18:20:40.837Z",
+  "updatedAt": "2026-09-02T18:21:29.572Z",
+  "ttlHours": 72
+}

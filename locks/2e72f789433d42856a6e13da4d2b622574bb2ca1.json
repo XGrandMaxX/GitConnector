@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/renderer/index.html",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "ab4ada3c58366588edcc2af5cbc9077427ce7327",
+  "baseBlob": "ab4ada3c58366588edcc2af5cbc9077427ce7327",
+  "workingHash": "91616799e905e7462485e17f70b815cefd34d0ce",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "91616799e905e7462485e17f70b815cefd34d0ce",
+  "note": "local change",
+  "origin": "auto-desktop",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2026-12-16T11:07:31.731Z",
+  "updatedAt": "2026-12-16T11:07:31.731Z",
+  "ttlHours": 72
+}

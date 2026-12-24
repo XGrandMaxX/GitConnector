@@ -1,0 +1,19 @@
+{
+  "path": "desktop/build/smoke-electron-xDr2UA/preload.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "released",
+  "createdAt": "2026-09-02T18:17:05.397Z",
+  "updatedAt": "2026-09-02T18:22:08.421Z",
+  "ttlHours": 72
+}

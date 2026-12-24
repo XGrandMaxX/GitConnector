@@ -1,0 +1,27 @@
+{
+  "path": "scripts/hook-common.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 244,
+      "e": 244
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "5c5ce25d65a389dd2a7c74ed61f5caa2ecbb3a10",
+  "baselineBlob": "22da9dca8143b9add38f874743d5be87c70e49fc",
+  "baseBlob": "22da9dca8143b9add38f874743d5be87c70e49fc",
+  "workingHash": "047accd6a5c1efe16a165243105da0049f17a581",
+  "divergedBlob": "047accd6a5c1efe16a165243105da0049f17a581",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-10-23T16:52:40.014Z",
+  "updatedAt": "2026-12-16T05:49:24.742Z",
+  "ttlHours": 72
+}

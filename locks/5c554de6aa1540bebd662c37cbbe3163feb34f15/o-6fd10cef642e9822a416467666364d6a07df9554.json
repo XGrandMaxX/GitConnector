@@ -1,0 +1,43 @@
+{
+  "path": "scripts/gitstore.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 230,
+      "e": 231
+    },
+    {
+      "s": 398,
+      "e": 398
+    },
+    {
+      "s": 440,
+      "e": 440
+    },
+    {
+      "s": 448,
+      "e": 448
+    },
+    {
+      "s": 847,
+      "e": 847
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "79df7a659bbd22c754833915045180de25a5565b",
+  "baselineBlob": "9e26babee4d8ee0c32c9fb6724091641ca949ae7",
+  "baseBlob": "9e26babee4d8ee0c32c9fb6724091641ca949ae7",
+  "workingHash": "396206b416ce3ad734470a32a8da0c9080d0fcda",
+  "divergedBlob": "396206b416ce3ad734470a32a8da0c9080d0fcda",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-10-29T23:02:50.819Z",
+  "updatedAt": "2026-11-02T09:09:04.659Z",
+  "ttlHours": 72
+}

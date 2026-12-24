@@ -1,0 +1,29 @@
+{
+  "path": "desktop/test/repository-switch.test.js",
+  "owner": "29197975-XGrandMaxX@DESKTOP-9KM240G#fd0bfcff",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "codex/registry-recovery-0-42-2",
+  "integrationBranch": "master",
+  "baselineRef": "origin/master",
+  "baselineSha": "6f2325a902d1a8c0f26845144036a133532446d5",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "39667b71e7a9908e7f57f4b170b5fe9c970c90de",
+  "divergedBlob": "39667b71e7a9908e7f57f4b170b5fe9c970c90de",
+  "everDiverged": true,
+  "workBranch": "codex/registry-recovery-0-42-2",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "released",
+  "createdAt": "2026-11-02T00:10:58.654Z",
+  "updatedAt": "2026-11-02T01:34:32.252Z",
+  "ttlHours": 72,
+  "checkedHead": "18450b4c60958f659a0407c2848627430841a611",
+  "phase": "committed"
+}

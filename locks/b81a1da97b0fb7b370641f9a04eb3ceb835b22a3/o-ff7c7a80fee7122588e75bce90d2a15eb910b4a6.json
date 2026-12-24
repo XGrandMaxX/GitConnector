@@ -1,0 +1,34 @@
+{
+  "path": "desktop/test/renderer-caption-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 7,
+      "e": 7
+    },
+    {
+      "s": 15,
+      "e": 15
+    },
+    {
+      "s": 17,
+      "e": 17
+    },
+    {
+      "s": 20,
+      "e": 20
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "0e4ef96e4b8544f3077929b71f18cbcd19e83280",
+  "baselineBlob": "d733025811631306caeee39b58b657349e7065ba",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-24T00:27:31.875Z",
+  "updatedAt": "2026-10-24T00:42:26.509Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,34 @@
+{
+  "path": "desktop/test/renderer-status-ux-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 4,
+      "e": 4
+    },
+    {
+      "s": 64,
+      "e": 64
+    },
+    {
+      "s": 66,
+      "e": 66
+    },
+    {
+      "s": 82,
+      "e": 82
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "4a63d81699455c99454a74d3ed60dfda6e9cb5b8",
+  "baselineBlob": "ab2c6f0888c6f6b475aa410a374ffa29d9ff3c74",
+  "note": "",
+  "origin": "auto-edit",
+  "status": "active",
+  "createdAt": "2026-10-23T20:23:29.070Z",
+  "updatedAt": "2026-10-23T20:23:29.070Z",
+  "ttlHours": 72
+}

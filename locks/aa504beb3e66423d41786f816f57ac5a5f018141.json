@@ -1,0 +1,21 @@
+{
+  "path": "desktop/test/git-auth.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "8d34483427a7b183fbed189499ead494d76781d7",
+  "baseBlob": "8d34483427a7b183fbed189499ead494d76781d7",
+  "workingHash": "8d34483427a7b183fbed189499ead494d76781d7",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Recover saved authentication before requesting browser sign-in",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-24T14:57:15.661Z",
+  "updatedAt": "2026-10-26T22:01:10.458Z",
+  "ttlHours": 72
+}

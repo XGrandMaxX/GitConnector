@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/main/discard-undo.js",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": "714344e2f04d7c797508d719881593655ecdb29b",
+  "baseBlob": "714344e2f04d7c797508d719881593655ecdb29b",
+  "workingHash": "714344e2f04d7c797508d719881593655ecdb29b",
+  "everDiverged": false,
+  "workBranch": null,
+  "divergedBlob": null,
+  "note": "Serialize overlapping recovery retention cleanup before release",
+  "origin": "manual",
+  "mode": "file",
+  "escalated": true,
+  "status": "active",
+  "createdAt": "2026-10-25T18:36:50.915Z",
+  "updatedAt": "2026-10-28T19:33:03.513Z",
+  "ttlHours": 72
+}
