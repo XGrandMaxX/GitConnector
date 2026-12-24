@@ -84,7 +84,7 @@ try{
  git(['commit','--allow-empty','-qm','Demo reference fixture']);
  const a=git(['rev-parse','HEAD']),b=git(['commit-tree',git(['rev-parse','HEAD^{tree}']),'-m','Demo second revision']);
  const cfg={remote:'origin',syncBranch:'claude-connector',integrationBranch:'main'};
- const store=new(require(path.join(engine,'gitstore')).GitStore)(fixtureRoot,cfg);store.enablePreflightRefReads();
+ const store=new(require(path.join(engine,'gitstore')).GitStore)(fixtureRoot,cfg);
  git(['update-ref',store.localRef,a]);git(['update-ref',store.remoteRef,a]);
  observed=[];
  check(store.localTip()===a&&store.remoteTip()===a,'preflight resolves live local and remote registry pointers');
@@ -94,7 +94,7 @@ try{
  check(!observed.some(args=>args.some(x=>x===a+'^{tree}')),'equal registry tips need no tree-id subprocesses');
  observed=[];store.healBrokenRefs();
  check(observed.some(args=>args.includes('cat-file')&&args.includes('-e')),'the next repair pass rechecks object availability');
- const local=store._preflightRefPath(store.localRef),remote=store._preflightRefPath(store.remoteRef),stamp=fs.statSync(local);
+ const local=store._looseRefPath(store.localRef),remote=store._looseRefPath(store.remoteRef),stamp=fs.statSync(local);
  const previousPath=process.env.PATH;
  try{
   process.env.PATH='';
@@ -112,9 +112,9 @@ try{
  fs.writeFileSync(local,'a'.repeat(39));assert.throws(()=>store.localTip(),{code:'COORDINATION_READ_UNVERIFIED'});check(true,'truncated loose pointers remain unknown instead of an empty registry');
  fs.writeFileSync(local,b+'\n');
  const linked=path.join(fixtureRoot,'linked');git(['worktree','add','--quiet','--detach',linked,'HEAD']);
- const shared=new(require(path.join(engine,'gitstore')).GitStore)(linked,cfg);shared.enablePreflightRefReads();
+ const shared=new(require(path.join(engine,'gitstore')).GitStore)(linked,cfg);
  check(shared.localTip()===b&&shared.remoteTip()===b,'linked worktrees read registry pointers in the common Git directory');
- check(fs.realpathSync(shared._preflightRefPath(shared.localRef))===fs.realpathSync(local),'Git determines the reference path; worktree .git layouts are not guessed');
+ check(fs.realpathSync(shared._looseRefPath(shared.localRef))===fs.realpathSync(local),'Git determines the reference path; worktree .git layouts are not guessed');
 }finally{
  cp.spawnSync=nativeSpawn;
  if(path.dirname(fixtureRoot)!==scratch||fs.lstatSync(fixtureRoot).isSymbolicLink())throw Error('Unsafe preflight fixture cleanup');

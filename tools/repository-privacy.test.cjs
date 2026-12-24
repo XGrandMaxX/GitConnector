@@ -333,6 +333,12 @@ try {
     const history=guard.scanHistory(temporary,['HEAD']);
     assert(history.findings.some(x=>x.rule==='private-identifier'));
     const result=JSON.stringify(history.findings).toLowerCase();assert(!result.includes(projectTerm));assert(!result.includes(nicknameTerm));
+    assert.equal(guard.scanHistory(temporary,['HEAD~1..HEAD']).findings.length,0,'a commit that removes published content stays publishable');
+    // The leak lives only in a side branch and the merge result does not contain it.
+    const head=String(git(['rev-parse','HEAD'])).trim(),leak=String(git(['rev-parse','HEAD~1'])).trim(),tree=String(git(['rev-parse','HEAD^{tree}'])).trim();
+    const side=String(git(['commit-tree',leak+'^{tree}','-p',head,'-m','Side fixture'])).trim();
+    const merge=String(git(['commit-tree',tree,'-p',head,'-p',side,'-m','Merge fixture'])).trim();
+    assert(guard.scanHistory(temporary,[head+'..'+merge]).findings.some(x=>x.rule==='private-identifier'),'content dropped by a merge is still scanned');
   });
   test('private identifier policy rejects credentials and malformed configuration without exposing values',()=>{
     assert.throws(()=>guard.mergePrivateTerms(temporary,[secret]),/PRIVATE_IDENTIFIER_CREDENTIAL/);

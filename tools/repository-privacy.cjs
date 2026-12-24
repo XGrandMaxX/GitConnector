@@ -386,15 +386,37 @@ function scanCommits(root,revisions,policy={privateTerms:loadPrivateTerms(root)}
   }
   return {commits,findings};
 }
+/** Every (mode, blob, path) held by any commit in the revisions, without one process per commit.
+ *  A file held by a commit is still in the newest tree, or some later listed commit changed or
+ *  removed it: that change names it on its old side. Where a commit also has a parent outside the
+ *  revisions, its listed parents are read in full instead: content published earlier is not in
+ *  question, and a commit that removes it must stay publishable. */
+function historyEntries(root,revisions) {
+  const rows=String(git(root,['rev-list','--parents',...revisions])).trim().split('\n').filter(Boolean).map(row=>row.split(' '));
+  const listed=new Set(rows.map(row=>row[0])),older=new Set(rows.flatMap(row=>row.slice(1)));
+  const trees=new Set([...listed].filter(commit=>!older.has(commit))),inner=[];
+  for(const [commit,...parents] of rows)
+    if(parents.every(parent=>listed.has(parent)))inner.push(commit);else for(const parent of parents)if(listed.has(parent))trees.add(parent);
+  const entries=new Map(),add=(mode,id,file)=>{const key=id+':'+file;if(!/^0+$/.test(id)&&!entries.has(key))entries.set(key,{mode,id,file});};
+  for(const commit of trees)for(const row of String(git(root,['ls-tree','-r','-z',commit])).split('\0').filter(Boolean)) {
+    const tab=row.indexOf('\t'),[mode,,id]=row.slice(0,tab).split(' ');add(mode,id,row.slice(tab+1));
+  }
+  if(!inner.length)return [...entries.values()];
+  const fields=String(git(root,['diff-tree','--stdin','-r','-m','--root','--raw','-z','--no-renames','--no-abbrev','--ignore-submodules=none','--no-commit-id'],
+    inner.join('\n')+'\n')).split('\0');
+  if(fields.pop()!==''||fields.length%2)throw new Error('Incomplete history stream');
+  for(let i=0;i<fields.length;i+=2) {
+    const change=/^:(\d{6}) (\d{6}) ([a-f0-9]{40,64}) ([a-f0-9]{40,64}) [ADMT]$/.exec(fields[i]);
+    if(!change||!fields[i+1])throw new Error('Malformed history stream');
+    add(change[1],change[3],fields[i+1]);add(change[2],change[4],fields[i+1]);
+  }
+  return [...entries.values()];
+}
 function scanHistory(root,revisions) {
   const policy={privateTerms:loadPrivateTerms(root)};
-  const result=scanCommits(root,revisions,policy);const entries=[];const seen=new Set();
-  for(const commit of String(git(root,['rev-list',...revisions])).trim().split('\n').filter(Boolean))
-    for(const row of String(git(root,['ls-tree','-r','-z',commit])).split('\0').filter(Boolean)) {
-      const tab=row.indexOf('\t');const [mode,type,id]=row.slice(0,tab).split(' ');const file=row.slice(tab+1);const key=id+':'+file;
-      if(seen.has(key))continue;seen.add(key);
-      if(type!=='blob'){result.findings.push({rule:'symlink-or-submodule',file:safeLocation(file,policy)});continue;}entries.push({file,id,mode});
-    }
+  const result=scanCommits(root,revisions,policy);const entries=[];
+  for(const entry of historyEntries(root,revisions))
+    if(entry.mode==='160000')result.findings.push({rule:'symlink-or-submodule',file:safeLocation(entry.file,policy)});else entries.push(entry);
   const contents=scanEntries(root,entries,false,policy);result.files=contents.files;result.findings.push(...contents.findings);return result;
 }
 function print(result) {
@@ -472,5 +494,5 @@ function main(args=process.argv.slice(2)) {
   return hook?previousHook(root,hook,args.slice(hookAt+2),input):0;
 }
 if(require.main===module)try{process.exitCode=main();}catch(error){console.error('Repository privacy check could not complete ('+error.name+(/^[A-Z_]{3,32}$/.test(String(error.code||''))?' '+error.code:'')+'). Nothing is approved for publication.');process.exitCode=2;}
-module.exports={fileRule,scanText,scanFile,identityFindings,scanIndex,scanCommits,scanHistory,cleanEnv,safeLocation,install,main,
+module.exports={fileRule,scanText,scanFile,identityFindings,scanIndex,scanCommits,scanHistory,historyEntries,cleanEnv,safeLocation,install,main,
   PRIVATE_TERMS_BASENAME,privateTermsPath,loadPrivateTerms,mergePrivateTerms,copyPrivateTerms};

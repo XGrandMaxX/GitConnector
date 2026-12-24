@@ -105,7 +105,8 @@ What it does, aborting on any failure:
 
 1. Preflight — clean tree on the freshly fetched canonical `origin/master`, pinned public
    feed, publisher credential, anonymous reads, and a matching release-notes section.
-   `npm ci` runs with both release credentials removed from the child environment.
+   `npm ci` runs with both release credentials removed from the child environment, unless
+   the installed packages are still exactly the ones the last release was built from.
 2. Writes the version into every manifest at once.
 3. Regenerates third-party notices, commits the exact source snapshot, and records its SHA
    **before** the build. Late edits abort publishing instead of being swept into the tag.
@@ -113,10 +114,11 @@ What it does, aborting on any failure:
 5. Copies only Git-tracked files from `src` + `scripts` into `build/stage` and
    **obfuscates them**. Ignored leftovers cannot enter a tagged installer. Any failure
    here is fatal — a half-obfuscated build would now reach every install at once.
-6. Builds the NSIS installer.
+6. Builds the NSIS installer. The source suites run beside it, and a failure ends the
+   release here. Suites whose inputs did not change since they last passed are skipped.
 7. Verifies `latest.yml`'s version and sha512 against the actual file on disk.
 8. Runs automated smoke tests against the staged, obfuscated app, including the packaged
-   worker boundary. For a visual change, run `npm run ship -- <version> --ask` as well: it
+   worker boundary, then the timing and native lock suites alone. For a visual change, run `npm run ship -- <version> --ask` as well: it
    launches the installer and waits for `y` before publishing.
 9. Acquires a remote compare-and-swap release lease, then proves `HEAD` and the working tree
    still match the frozen SHA and pushes that exact `master` commit without force.

@@ -155,33 +155,43 @@ function statusPath(line) {
   return (arrow >= 0 ? p.slice(arrow + 4) : p).replace(/^"|"$/g, '');
 }
 
-// Paths whose change always needs the full qualification: the release pipeline itself,
-// dependencies, the preload bridge, and the privacy/build tools.
-const FULL_QUALIFICATION_PATHS = /^(?:desktop\/build\/|desktop\/src\/preload\/|tools\/|(?:desktop\/)?package(?:-lock)?\.json$)/;
-
 /**
- * Decide whether `--fast` may qualify this release by the files changed since the last
- * release tag. Returns { fast: false, reason } whenever the full check is required.
+ * Identity of the installed packages: what the lock file asks for plus the size and time of
+ * every installed file. `npm ci` takes two minutes and produces the same tree each time, so it
+ * runs only when this differs from the tree the last release was built from.
  */
-function fastQualificationPlan(version, root = ROOT, release = RELEASE_COMMIT_PATHS) {
-  let tag = '';
-  try {
-    tag = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*', '--exclude', `v${version}`, 'HEAD'], {
-      cwd: root, encoding: 'utf8', env: sanitizedChildEnv(), stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch { return { fast: false, reason: 'no earlier release tag' }; }
-  const minor = (v) => String(v).replace(/^v/, '').split(/[.-]/).slice(0, 2).join('.');
-  if (minor(tag) !== minor(version)) return { fast: false, reason: `${tag} -> ${version} is not a patch release` };
-  const releaseOnly = new Set(release);
-  const changed = capture('git', ['diff', '--name-only', '--no-renames', tag, 'HEAD'], root)
-    .split(/\r?\n/).filter(Boolean).filter((file) => !releaseOnly.has(file) && file !== 'RELEASE_NOTES.md');
-  const blocking = changed.filter((file) => FULL_QUALIFICATION_PATHS.test(file));
-  if (blocking.length) return { fast: false, reason: `pipeline/dependency files changed: ${blocking.slice(0, 3).join(', ')}` };
-  return {
-    fast: true, since: tag, changed,
-    coordination: changed.some((file) => file.startsWith('scripts/') || /coordinat|lock|registry|hook/i.test(file)),
-    lfs: changed.some((file) => /lfs|large-file/i.test(file)),
+function dependencyState(desktop = DESKTOP) {
+  const sha = value => require('crypto').createHash('sha256').update(value).digest('hex');
+  const lock = JSON.parse(fs.readFileSync(path.join(desktop, 'package-lock.json'), 'utf8'));
+  delete lock.version; delete lock.packages?.['']?.version;
+  const tree = path.join(desktop, 'node_modules'), rows = [];
+  const visit = (relative) => {
+    for (const entry of fs.readdirSync(path.join(tree, relative), { withFileTypes: true })) {
+      const name = relative ? relative + '/' + entry.name : entry.name;
+      if (entry.isDirectory()) { if (entry.name !== '.cache') visit(name); continue; }
+      if (name === '.package-lock.json') { rows.push([name, sha(fs.readFileSync(path.join(tree, name)))]); continue; }
+      const stat = fs.lstatSync(path.join(tree, name));
+      rows.push([name, stat.size, stat.mtimeMs]);
+    }
   };
+  try { visit(''); } catch { return null; }
+  return sha(JSON.stringify([process.version, lock, rows.sort((a, b) => (a[0] < b[0] ? -1 : 1))]));
+}
+const DEPENDENCY_STATE = path.join(ROOT, '.cache', 'release-dependencies.json');
+function dependenciesInstalled() {
+  try { return JSON.parse(fs.readFileSync(DEPENDENCY_STATE, 'utf8')).state === dependencyState(); } catch { return false; }
+}
+
+/** Run children side by side; every output line carries its name. Resolves to their exit codes. */
+function runTogether(list) {
+  return Promise.all(list.map(({ id, command, args, env }) => new Promise((resolve) => {
+    const child = spawn(command, args, { cwd: DESKTOP, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+      readline.createInterface({ input: stream }).on('line', line => target.write('[' + id + '] ' + line + '\n'));
+    }
+    child.on('error', (error) => { console.error('[' + id + '] ' + error.code); resolve(1); });
+    child.on('close', (code) => resolve(code === null ? 1 : code));
+  })));
 }
 
 /** The last shipped version, from git tags - what clients will be diffing against. */
@@ -682,6 +692,16 @@ async function archiveLegacyManifest({
   throw new Error('legacy history archive failed client-path readback; update feed was not changed');
 }
 
+/** Every suite runs once per release: here, unless a packaged group proves it on the shipped bytes. */
+function sourceSuites(mode) {
+  const packaged = ['packaged-coordination', 'packaged-lfs'].flatMap(name =>
+    [...fs.readFileSync(path.join(DESKTOP, 'test', name + '.test.js'), 'utf8').matchAll(/'run-suite\.js'\),((?:'[a-z0-9-]+',?)+)\]/g)]
+      .flatMap(match => match[1].match(/[a-z0-9-]+/g)));
+  if (packaged.length < 40) die('the packaged suite lists could not be read');
+  return { command: process.execPath, args: [path.join(DESKTOP, 'test', 'run-suite.js')],
+    env: { ...sanitizedChildEnv(), GC_TEST_EXCLUSIVE_MODE: mode, GC_TEST_EXCLUDE: [...new Set(packaged)].join('\n') } };
+}
+
 async function main() {
   const version = process.argv[2];
   if (!version) die('usage: npm run ship -- <version>    e.g. npm run ship -- 0.12.0');
@@ -739,11 +759,17 @@ async function main() {
   if (!resuming && (!npmCli || !fs.existsSync(npmCli))) {
     die('could not locate npm safely; invoke this command through `npm run ship -- <version>`');
   }
-  if (!resuming) run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund', '--prefer-offline'], {
-    cwd: DESKTOP,
-    env: sanitizedChildEnv(),
-  });
-  console.log(resuming ? '  ok: frozen installer and qualification inputs reverified' : '  ok: dependencies installed without release credentials');
+  const installed = !resuming && dependenciesInstalled();
+  if (!resuming && !installed) {
+    fs.rmSync(DEPENDENCY_STATE, { force: true });
+    run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund', '--prefer-offline'], {
+      cwd: DESKTOP,
+      env: sanitizedChildEnv(),
+    });
+  }
+  console.log(resuming ? '  ok: frozen installer and qualification inputs reverified'
+    : installed ? '  ok: the installed dependencies are the ones the last release was built from'
+    : '  ok: dependencies installed without release credentials');
 
   // Prove publisher access and anonymous downloads before spending time on a build.
   const probeUrl = (url.endsWith('/') ? url : url + '/') + 'ship-preflight.txt';
@@ -837,7 +863,14 @@ async function main() {
 
     step(6, 'Build installer');
     fs.rmSync(OUT, { recursive: true, force: true });
-    run(process.execPath, [electronBuilderCli(), '--win', 'nsis', '--publish', 'never']);
+    // Compressing the installer takes minutes and most suites do not need it. A failure here
+    // ends the release before the packaged checks; step 8 is still the gate that counts.
+    const [built, tested] = await runTogether([
+      { id: 'installer', command: process.execPath, args: [electronBuilderCli(), '--win', 'nsis', '--publish', 'never'], env: sanitizedChildEnv() },
+      ...(process.env.GC_TEST_FRESH === '1' ? [] : [{ id: 'tests', ...sourceSuites('skip') }]),
+    ]);
+    if (built !== 0) die('the installer could not be built. Nothing was uploaded.');
+    if (tested) die('the source tests failed; the failing suites are named above. Nothing was uploaded.');
 
     step(7, 'Verify the feed manifest against the artifact on disk');
     // The build config pins publish.channel to "latest", so electron-builder always writes
@@ -931,14 +964,6 @@ async function main() {
     console.log(`  RERUN ${id} alone after a failure`);
     return checkpoints.run(id, command, args, settings);
   };
-  // --fast: a small patch runs the packaged smokes plus only the suites related to the
-  // files changed since the last release. Anything touching the pipeline runs in full.
-  let fast = null;
-  if (process.argv.includes('--fast')) {
-    fast = fastQualificationPlan(version);
-    if (!fast.fast) { console.log(`  --fast declined (${fast.reason}); running the full qualification`); fast = null; }
-    else console.log(`  fast qualification: ${fast.changed.length} file(s) changed since ${fast.since}`);
-  }
   step(8, 'Smoke test the built app (completed checks survive an interrupted release)');
   // This replaces "install it and click around", and it replaces it because that step
   // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever
@@ -953,20 +978,13 @@ async function main() {
   if (usageSmoke.status !== 0) {
     die('the staged AI usage worker failed its smoke test. Nothing was uploaded.');
   }
-  // The packaged smokes and the related-suite group are independent of each other and
-  // used to run one after another: about 24 minutes, most of it one CPU at a time. They
-  // now run side by side, each with its own receipt. Suites the packaged coordination
-  // group already proves are not run a second time, and the machine-judging (timing,
-  // native lock) suites of the related group run afterwards, alone.
-  const runCoordination = !fast || fast.coordination;
-  const packagedSuites = runCoordination ? [...new Set([...fs.readFileSync(path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), 'utf8')
-    .matchAll(/'run-suite\.js'\),((?:'[a-z0-9-]+',?)+)\]/g)].flatMap(m => m[1].match(/[a-z0-9-]+/g)))] : [];
-  const relatedEnv = fast ? { ...sanitizedChildEnv(), GC_TEST_RELATED: fast.changed.join('\n'), GC_TEST_EXCLUDE: packagedSuites.join('\n') } : null;
   // Electron unpacks its runtime on the first require after `npm ci`. Two checks starting
   // at once both tried to, and one failed on the other's half-written directory.
   const electronReady = require('child_process').spawnSync(process.execPath, ['-e', "require('electron')"],
     { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(), windowsHide: true, timeout: 10 * 60 * 1000 });
   if (electronReady.status !== 0) die('the Electron runtime could not be prepared for the smoke tests. Nothing was uploaded.');
+  const installedState = dependencyState();
+  if (installedState) fs.writeFileSync(DEPENDENCY_STATE, JSON.stringify({ state: installedState }));
   // The renderer smoke counts animation frames, so it runs first and alone.
   const smoke = qualify('renderer', process.execPath, [path.join(DESKTOP, 'test', 'smoke.js')], {
     cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv(),
@@ -982,17 +1000,14 @@ async function main() {
       args: [path.join(DESKTOP, 'test', 'main-smoke.test.js'), '--packaged-dir', path.join(OUT, 'win-unpacked')],
       settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
       failure: 'the packaged main/IPC/Git smoke test failed. Nothing was uploaded.' },
-    ...(runCoordination ? [{ id: 'coordination-safety', command: process.execPath,
+    { id: 'coordination-safety', command: process.execPath,
       args: [path.join(DESKTOP, 'test', 'packaged-coordination.test.js'), path.join(OUT, 'win-unpacked')],
       settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
-      failure: 'the packaged coordination/AI write guard tests failed. Nothing was uploaded.' }] : []),
-    ...(!fast || fast.lfs ? [{ id: 'lfs', command: process.execPath,
+      failure: 'the packaged coordination/AI write guard tests failed. Nothing was uploaded.' },
+    { id: 'lfs', command: process.execPath,
       args: [path.join(DESKTOP, 'test', 'packaged-lfs.test.js'), path.join(OUT, 'win-unpacked')],
       settings: { cwd: DESKTOP, stdio: 'inherit', env: sanitizedChildEnv() },
-      failure: 'the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.' }] : []),
-    ...(fast ? [{ id: 'fast-regressions', command: process.execPath, args: [path.join(DESKTOP, 'test', 'run-suite.js')],
-      settings: { cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'skip' } },
-      failure: 'the tests related to the changed files failed. Nothing was uploaded.' }] : []),
+      failure: 'the packaged LFS transfer/progress/state tests failed. Nothing was uploaded.' },
   ];
   const outcomes = await checkpoints.runParallel(parallel);
   for (const outcome of outcomes.filter(item => item.status !== 0)) {
@@ -1001,30 +1016,14 @@ async function main() {
     if (checkpoints.run(item.id, item.command, item.args, item.settings).status !== 0) die(item.failure);
   }
   console.log('  ok: packaged main, IPC and bulk Stage/Unstage smoke passed');
-  if (fast) {
-    const exclusive = qualify('fast-exclusive', process.execPath, [path.join(DESKTOP, 'test', 'run-suite.js')], {
-      cwd: DESKTOP, stdio: 'inherit', timeout: 60 * 60 * 1000, env: { ...relatedEnv, GC_TEST_EXCLUSIVE_MODE: 'only' },
-    });
-    if (exclusive.status !== 0) die('the timing and native lock suites related to the changed files failed. Nothing was uploaded.');
+  // Everything the packaged groups do not prove. The suites that passed beside the installer
+  // are recognised by their receipts; the ones that judge the machine itself run here, alone.
+  for (const [id, mode] of [['source-regressions', 'skip'], ['source-exclusive', 'only']]) {
+    const { command, args, env } = sourceSuites(mode);
+    if (qualify(id, command, args, { cwd: DESKTOP, stdio: 'inherit', env, timeout: 60 * 60 * 1000 }).status !== 0) {
+      die('the source tests failed; the failing suites are named above. Nothing was uploaded.');
+    }
   }
-  const coordinationRecoverySmoke = fast ? { status: 0 } : qualify('source-regressions', process.execPath, [
-    path.join(DESKTOP, 'test', 'run-suite.js'), 'coordination-recovery', 'coordination-local-read', 'backend-read-performance', 'git-auth', 'repo-clone', 'repo-connect', 'repo-connect-review',
-    'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'update-integrity', 'release-manifest', 'release-checkpoints', 'build-compatibility', 'runtime-boundaries',
-    'operation-deadline', 'lfs-fast-path', 'git-runtime', 'git-model-read',
-    'live-preview', 'live-preview-ipc', 'locked-preview',
-    'registry-publication', 'registry-batch', 'registry-integrity', 'registry-recovery-safety', 'registry-write-failure', 'registry-blob-cache', 'registry-append-protocol', 'coordination-sync-coalescing', 'coordination-snapshot-cache', 'coordination-git-runtime', 'git-launch-diagnostic',
-    'repository-switch', 'repository-ipc', 'repository-read-errors', 'repository-display', 'startup-engine',
-    'coordination-worker-deadline', 'coordination-early-publication', 'registered-repo-async',
-    'lfs-progress', 'atomic-file-replace',
-    'git-bulk-stage', 'git-stage-plan', 'change-sizes', 'change-size-ui', 'git-push-plan',
-    'push-performance', 'workflow-performance',
-  // Sequential native suites include a cold ~600 MiB Stage/LFS benchmark.
-  // Allow one hour for the complete group on a busy Windows host.
-  // This aggregate watchdog does not change any Git, worker or AI hook deadline.
-  // The packaged group above already proved its suites against the shipped bytes.
-  ], {cwd:DESKTOP, stdio:'inherit', env:{...sanitizedChildEnv(), GC_TEST_EXCLUDE:packagedSuites.join('\n')}, timeout:60*60*1000});
-  if(coordinationRecoverySmoke.error)console.error('Source qualification runner: '+String(coordinationRecoverySmoke.error.code||'PROCESS_ERROR').replace(/[^A-Z_]/g,''));
-  if(coordinationRecoverySmoke.status!==0)die('the coordination recovery/cache/authentication safety tests failed. Nothing was uploaded.');
 
   // --ask keeps the old behaviour on top: useful when the change is visual and no
   // assertion can judge it.
@@ -1243,6 +1242,6 @@ module.exports = {
   assertVersionOnlyMetadata, assertReleaseLicense,
   prepareSourceProvenance, publishSourceBranch, publishSourceTag, publishSourceProvenance,
   acquireReleaseLease, assertReleaseLease, releaseReleaseLease, assertRemoteReleaseHead,
-  archiveLegacyManifest, isNetworkFailure, isRetryableGit, fastQualificationPlan,
+  archiveLegacyManifest, isNetworkFailure, isRetryableGit, dependencyState, sourceSuites,
   RELEASE_COMMIT_PATHS, RELEASE_BRANCH, RELEASE_SOURCE_ID, RELEASE_FEED, RELEASE_LEASE_REF,
 };

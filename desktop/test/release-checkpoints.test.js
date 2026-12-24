@@ -89,30 +89,37 @@ try {
   // Suite receipts: a suite is skipped only while everything it reaches stays the same.
   // A receipt that outlives a change would ship untested code.
   const { createReceipts } = require('./suite-receipts');
-  const repo = path.join(root, 'repo'), put = (file, value) => {
+  const repo = path.join(root, 'repo'), trace = path.join(root, 'reads'), put = (file, value) => {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), value);
   };
   put('desktop/package.json', '{"version":"1.2.3"}'); put('desktop/package-lock.json', '{"version":"1.2.3",\r\n"deps":1}');
-  put('desktop/test/demo.test.js', "require('../src/main/one')"); put('desktop/src/main/one.js', "require('./two');'NOTES.md'"); put('NOTES.md', '1');
-  put('desktop/src/main/two.js', '1'); put('desktop/src/main/other.js', '1');
-  put('desktop/test/engine.test.js', "require('../../scripts/a')"); put('scripts/a.js', '1'); put('scripts/b.js', '1');
+  put('desktop/test/demo.test.js', "require('../src/main/one')"); put('desktop/src/main/one.js', "if(rare)require('./two');'NOTES.md'"); put('NOTES.md', '1');
+  put('desktop/src/main/two.js', '1'); put('desktop/src/main/other.js', '1'); put('desktop/src/main/data.json', '1');
   const suites = (env = {}) => createReceipts(repo, { env, machine: 'test' });
-  const pass = (name, env) => { const r = suites(env); return r.save(name, r.key(name), 'ok'); };
-  const reused = (name, env) => !!suites(env).find(name);
-  check(!reused('demo') && pass('demo') && pass('engine') && reused('demo') && reused('engine'), 'a passed suite is reused while nothing changed');
+  const reads = { demo: ['R desktop/test/demo.test.js', 'R desktop/src/main/one.js', 'R desktop/src/main/data.json', 'D desktop/src/main'] };
+  const pass = (lines = reads.demo, env, during = () => {}) => {
+    const r = suites(env), started = r.begin(); during();
+    fs.writeFileSync(trace, lines.map(line => line.slice(0, 2) + (path.isAbsolute(line.slice(2)) ? line.slice(2) : path.join(repo, line.slice(2)))).join('\n') + '\n');
+    return r.save('demo', started, trace, 'ok');
+  };
+  const reused = env => !!suites(env).find('demo');
+  check(!reused() && pass() && reused(), 'a passed suite is reused while nothing changed');
   put('desktop/package.json', '{"version":"1.2.4"}'); put('desktop/package-lock.json', '{"version":"1.2.4",\n"deps":1}');
   put('desktop/src/main/other.js', '2'); put('NOTES.md', '2');
-  check(reused('demo'), 'a version bump, rewritten line endings, new release notes and an unrelated module keep the receipt');
-  put('desktop/src/main/two.js', '2');
-  check(!reused('demo') && reused('engine'), 'a change two modules away reruns exactly the suite that reaches it');
-  check(!reused('engine', { GC_TEST_COORDINATION_ENGINE: 'x' }) && !reused('engine', { GC_TEST_FRESH: '1' }),
+  check(reused(), 'a version bump, rewritten line endings, new release notes and an unrelated module keep the receipt');
+  for (const [file, label] of [['desktop/src/main/two.js', 'a module only another branch loads'], ['desktop/src/main/data.json', 'a file that was read but never named'],
+    ['desktop/test/demo.test.js', 'the suite itself'], ['desktop/package-lock.json', 'a dependency change'], ['desktop/src/main/added.js', 'a new file in a listed folder']]) {
+    put(file, file.endsWith('demo.test.js') ? "require('../src/main/one');2" : '{"deps":2}');
+    check(!reused() && pass() && reused(), label + ' reruns the suite');
+  }
+  check(!reused({ GC_TEST_COORDINATION_ENGINE: repo }) && !reused({ GC_TEST_FRESH: '1' }),
     'a source pass never stands in for the packaged build, and a fresh run can be forced');
-  put('scripts/b.js', '2');
-  check(!reused('engine'), 'the coordination engine counts as one unit');
-  const running = suites(), startedKey = running.key('demo'); put('desktop/src/main/one.js', "require('./two');1");
-  check(!running.save('demo', startedKey, 'ok') && !reused('demo'), 'an edit made while a suite runs leaves no receipt');
-  check(pass('demo'), 'the edited suite can earn a new receipt'); put('desktop/package-lock.json', '{"version":"1.2.4","deps":2}');
-  check(!reused('demo'), 'a dependency change reruns every suite');
+  const build = path.join(root, 'build'), packaged = { GC_TEST_SAFETY_MAIN_DIR: build };
+  check(pass(['R desktop/test/demo.test.js', 'R ' + path.join(build, 'other.js')], packaged) && reused(packaged), 'a packaged pass is reused');
+  put('desktop/src/main/other.js', '3');
+  check(!reused(packaged), 'a packaged copy counts as its source');
+  check(!pass(reads.demo, {}, () => put('desktop/src/main/one.js', "require('./two');1")) && !reused(), 'an edit made while a suite runs leaves no receipt');
+  check(!pass([]) && !reused(), 'a suite whose reads were not traced leaves no receipt');
   console.log('ALL PASS: release checkpoints ' + checks + ' checks; exact-input reuse, failures, tampering and real child resume');
 } finally {
   if (path.dirname(root) !== fs.realpathSync(os.tmpdir()) || !path.basename(root).startsWith('gc-release-checkpoints-')) throw Error('Unsafe checkpoint fixture cleanup');

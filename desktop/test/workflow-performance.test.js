@@ -9,11 +9,12 @@ const git=(repo,args)=>{const r=cp.spawnSync('git',args,{cwd:repo,encoding:'utf8
   let checks=0;const check=(ok,label)=>{assert(ok,label);checks++;};
   const source=path.join(directory,'input');fs.mkdirSync(source);
   const files=[];let bytes=0;
-  const data=crypto.randomBytes(16*1024*1024);
-  for(let i=0;i<2444;i++){
+  // Above the 64 MiB plan limit in total; five times more data took a minute and proved nothing else.
+  const data=crypto.randomBytes(3*1024*1024);
+  for(let i=0;i<600;i++){
     const name=i<32?'Large-'+i+'.bin':i<60?'Lfs-'+i+'.lfs':'Small-'+i+(i%2?'.meta':'.cs');
     let body;
-    if(i<60){data.writeUInt32LE(i,0);body=i<32?data:data.subarray(0,3*1024*1024);}
+    if(i<60){data.writeUInt32LE(i,0);body=i<32?data:data.subarray(0,512*1024);}
     else body=Buffer.from('fixture '+i+'\n'+('  value: 123456789\n').repeat(60));
     fs.writeFileSync(path.join(source,name),body);files.push(name);bytes+=body.length;
   }

@@ -138,6 +138,7 @@ function configReads(repo) {
   const first = registryCommit(repo, 'team-one', 'one');
   const second = registryCommit(repo, 'team-two', 'two');
   git(repo, ['update-ref', 'refs/claude-connector/registry', first]);
+  git(repo, ['pack-refs', '--all']); // Git itself resolves a packed tip; a loose one is read directly
   syncCalls = [];
   const initial = config.loadConfig(repo);
   assert.strictEqual(syncCalls.length, 3, 'one tip plus the two shared files on a cold config load');
@@ -165,6 +166,9 @@ function configReads(repo) {
   assert.strictEqual(updated.integrationBranch, 'team-two');
   assert.strictEqual(updated.remoteMoveOwnerId, 'two');
   assert.strictEqual(config.sharedOwner(repo).ownerId, 'two');
+  config.invalidateConfig(repo); syncCalls = [];
+  assert.strictEqual(config.loadConfig(repo).integrationBranch, 'team-two');
+  assert.strictEqual(syncCalls.length, 0, 'an unmoved registry with a loose reference needs no Git process');
   const oversized = registryCommit(repo, 'bounded-team', 'oversized-owner', 300 * 1024);
   git(repo, ['update-ref', 'refs/claude-connector/registry', oversized]);
   config.invalidateConfig(repo);
@@ -176,7 +180,7 @@ function configReads(repo) {
   git(repo, ['update-ref', 'refs/claude-connector/registry', guardTip]);
   config.invalidateConfig(repo); syncCalls = [];
   const guard = config.loadGuardConfig(repo);
-  assert.strictEqual(syncCalls.length, 2, 'cold edit preflight only reads its registry tip and shared settings');
+  assert.strictEqual(syncCalls.length, 1, 'cold edit preflight only reads the shared settings');
   assert.strictEqual(guard.integrationBranch, 'guard-team');
   assert.strictEqual(guard.owner, 'one');
   assert.strictEqual(guard.policy, 'defer');

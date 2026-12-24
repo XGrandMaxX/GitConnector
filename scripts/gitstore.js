@@ -20,7 +20,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { runGit, gitOut, runGitBuffer } = require('./util');
+const { runGit, gitOut, runGitBuffer, loosePointer } = require('./util');
 const registryPush = require('./registry-push');
 const { needsSignIn } = require('./auth-status');
 const refLockRecovery = require('./ref-lock-recovery');
@@ -231,53 +231,40 @@ class GitStore {
     this._treeReads = new Map();
     this._treeReadEntries = 0;
     this._treeReadBytes = 0;
+    this._commitFacts = new Map();
+    this._looseRefPaths = new Map();
   }
 
   // ---- ref helpers -------------------------------------------------------
 
-  enablePreflightRefReads() { this._preflightRefReads = true; }
-
-  _preflightRefPath(ref) {
-    if (!this._preflightRefPaths) this._preflightRefPaths = new Map();
-    if (!this._preflightRefPaths.has(ref)) {
+  _looseRefPath(ref) {
+    if (!this._looseRefPaths.has(ref)) {
       // Ask Git once: linked worktrees, common dirs and repository environment
       // overrides must use Git's actual path, not an assumed root/.git layout.
       const refs = [this.localRef, this.remoteRef];
       if (refs.includes(ref) && refs.every(validRefName)) {
         const resolved = gitOut(['rev-parse', ...refs.flatMap(name => ['--git-path', name])], { cwd: this.root });
-        const paths = resolved.split(/\r?\n/);
+        const paths = String(resolved || '').split(/\r?\n/);
         if (paths.length === refs.length && paths.every(Boolean)) {
-          refs.forEach((name, index) => this._preflightRefPaths.set(name, path.resolve(this.root, paths[index])));
+          refs.forEach((name, index) => this._looseRefPaths.set(name, path.resolve(this.root, paths[index])));
         }
       }
-      if (!this._preflightRefPaths.has(ref)) {
+      if (!this._looseRefPaths.has(ref)) {
         const resolved = gitOut(['rev-parse', '--git-path', ref], { cwd: this.root });
-        this._preflightRefPaths.set(ref, resolved ? path.resolve(this.root, resolved) : null);
+        // A failed answer is not remembered: a store lives as long as the repository is open.
+        if (!resolved) return null;
+        this._looseRefPaths.set(ref, path.resolve(this.root, resolved));
       }
     }
-    return this._preflightRefPaths.get(ref);
+    return this._looseRefPaths.get(ref);
   }
 
   _rev(ref) {
-    if (this._preflightRefReads && !process.env.GIT_NAMESPACE &&
-        (ref === this.localRef || ref === this.remoteRef) && validRefName(ref)) {
-      const file = this._preflightRefPath(ref);
-      let fd;
-      try {
-        // Read the live pointer EVERY time, never an mtime hint or a cached SHA.
-        // Symbolic/packed/reftable refs and unusual files retain Git's parser.
-        if (file && fs.lstatSync(file).isFile()) {
-          fd = fs.openSync(file, 'r');
-          const stat = fs.fstatSync(fd);
-          if (stat.isFile() && stat.size >= 40 && stat.size <= 66) {
-            const buffer = Buffer.alloc(67);
-            const size = fs.readSync(fd, buffer, 0, buffer.length, 0);
-            const raw = buffer.subarray(0, size).toString('utf8');
-            if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n)?$/.test(raw)) return raw.trim();
-          }
-        }
-      } catch { /* missing/changing loose pointer: let Git resolve it */ }
-      finally { if (fd !== undefined) fs.closeSync(fd); }
+    if (!process.env.GIT_NAMESPACE && (ref === this.localRef || ref === this.remoteRef) && validRefName(ref)) {
+      // Read the live pointer EVERY time, never an mtime hint or a cached SHA.
+      // Symbolic/packed/reftable refs and unusual files retain Git's parser.
+      const loose = loosePointer(this._looseRefPath(ref));
+      if (loose) return loose;
     }
     const resolved = runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: this.root });
     if (resolved.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolved.stdout)) return resolved.stdout;
@@ -424,9 +411,7 @@ class GitStore {
     // The two refs normally name the same immutable commit. Verify its object
     // once per repair pass; never retain this proof across subsequent passes.
     const verifiedCommits = new Set();
-    const gitDir = (this._preflightRefReads && this._preflightGitDir) ||
-      gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
-    if (this._preflightRefReads && gitDir) this._preflightGitDir = gitDir;
+    const gitDir = this._absoluteGitDir();
     // First: while this file is malformed git cannot answer any question at all, so every
     // check below would fail for the wrong reason.
     if (gitDir && this._packedRefsMoved(gitDir)) {
@@ -496,7 +481,6 @@ class GitStore {
       // A corrupt reflog outlives the ref it belonged to, and git reads it during gc - their
       // second error named this file directly.
       try {
-        const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
         if (gitDir) fs.rmSync(path.join(gitDir, 'logs', ...ref.split('/')), { force: true });
       } catch { /* best effort - the ref itself is already gone */ }
       if (!healed.includes(ref)) healed.push(ref);
@@ -873,9 +857,21 @@ class GitStore {
 
   // ---- reconciliation ----------------------------------------------------
 
+  /** An answer about one exact commit id never changes; failures and symbolic names are not kept. */
+  _immutable(kind, commit, value) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit || '')) return value;
+    const key = `${kind} ${commit}`;
+    if (value === undefined) return this._commitFacts.get(key);
+    this._commitFacts.set(key, value);
+    while (this._commitFacts.size > 256) this._commitFacts.delete(this._commitFacts.keys().next().value);
+    return value;
+  }
+
   _treeOf(commit) {
+    const known = this._immutable('tree', commit);
+    if (known) return known;
     const resolved = runGit(['rev-parse', `${commit}^{tree}`], { cwd: this.root });
-    if (resolved.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolved.stdout)) return resolved.stdout;
+    if (resolved.ok && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolved.stdout)) return this._immutable('tree', commit, resolved.stdout);
     // Two failed reads must never compare equal and adopt an incomplete remote.
     const error = new Error('GitStore: registry tree could not be read; its state was preserved');
     error.code = 'COORDINATION_READ_UNVERIFIED';
@@ -1009,8 +1005,10 @@ class GitStore {
   }
 
   _commitTime(commit) {
+    const known = this._immutable('time', commit);
+    if (known) return known;
     const t = gitOut(['show', '-s', '--format=%ct', commit], { cwd: this.root });
-    return t ? parseInt(t, 10) : 0;
+    return t ? this._immutable('time', commit, parseInt(t, 10)) : 0;
   }
 
   /**
@@ -1418,9 +1416,11 @@ class GitStore {
     }, 0);
     const logical = Math.max(wall, newest + 1);
     const date = `${logical} +0000`;
-    return this._writeObject(args, {
+    const commit = this._writeObject(args, {
       env: { ...COMMIT_IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
     });
+    this._immutable('time', commit, logical);
+    return commit;
   }
 
   // ---- reads -------------------------------------------------------------
@@ -1440,13 +1440,13 @@ class GitStore {
    */
   /** Path of the loose ref file backing the registry, resolved once per store. */
   _refFile() {
-    if (this._preflightRefReads && !process.env.GIT_NAMESPACE) return this._preflightRefPath(this.localRef);
-    if (this._refPath === undefined) {
-      const gitDir = gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root });
-      this._gitDir = gitDir || null;
-      this._refPath = gitDir ? path.join(gitDir, ...this.localRef.split('/')) : null;
-    }
-    return this._refPath;
+    if (!process.env.GIT_NAMESPACE) return this._looseRefPath(this.localRef);
+    const gitDir = this._absoluteGitDir();
+    return gitDir ? path.join(gitDir, ...this.localRef.split('/')) : null;
+  }
+
+  _absoluteGitDir() {
+    return this._gitDir ||= gitOut(['rev-parse', '--absolute-git-dir'], { cwd: this.root }) || null;
   }
 
   /**

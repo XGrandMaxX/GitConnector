@@ -50,9 +50,13 @@ release time.
 - Keep a check fast: reuse the suite's fixtures, avoid real network, sleeps and large
   data. A check over 30 seconds needs a reason and must not run twice in one release.
 - When a check becomes redundant (a later one covers it, or the code is gone), delete it.
-- `npm run ship -- <version>` skips a suite that already passed on exactly the same inputs
-  (receipts in `.cache/suite-receipts`, 14 days). `GC_TEST_FRESH=1` runs everything again.
-  A suite must name the project files it depends on, so that a change to them reruns it.
+- `npm run ship -- <version>` runs every suite itself, once. A full run beforehand only
+  repeats it: while working, run the suites of the files being changed.
+- A suite that already passed is skipped until a file it really read, or one those files
+  can load, changes (receipts in `.cache/suite-receipts`, 14 days). `GC_TEST_FRESH=1` runs
+  everything again. Start child processes with the inherited environment: that is how
+  `suite-trace.cjs` sees what they read. Otherwise name the file in the suite.
+- Starting Git costs 50-90 ms on Windows and is nearly all of the suites' time. Before
+  adding a check, and in the engine itself, count the processes it starts.
 - A suite must not depend on how busy the computer is or on other programs' processes:
   give Git and network waits generous limits unless the limit itself is under test.
-- `--fast` narrows a small patch further, to the tests related to the changed files.

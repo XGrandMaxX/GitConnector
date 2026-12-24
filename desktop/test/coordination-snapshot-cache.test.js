@@ -33,6 +33,7 @@ try {
   const key = changes[0].path, oldOid = store.readVersioned(key).oid;
   const b = store.write([{path:key, content:JSON.stringify({path:'src/File0.cs', owner:cfg.owner, mode:'file', status:'active', generation:1})}], 'Synthetic changed snapshot');
   git(['update-ref', store.localRef, a]);
+  git(['pack-refs', '--all']); // a loose reference would be read without a Git process
 
   const initial = new GitStore(root, cfg), beforeInitial = Date.now();
   delay = 'blob';

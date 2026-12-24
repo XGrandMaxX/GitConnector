@@ -8,7 +8,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const { readJson, writeJson, gitOut, machineId } = require('./util');
+const { readJson, writeJson, gitOut, loosePointer, machineId } = require('./util');
 
 const DATA_DIR = '.claude-connector';
 // Where the team's shared coordination settings live inside the registry branch.
@@ -224,7 +224,18 @@ function rememberBounded(cache, key, value, limit) {
 }
 
 function sharedRegistryTip(root) {
+  // An ordinary checkout keeps the pointer in its own .git. Linked worktrees, redirected
+  // repositories and everything loosePointer() declines are resolved by Git itself.
+  const gitDir = path.join(root, '.git');
+  let ordinary = false;
+  try {
+    ordinary = fs.lstatSync(gitDir).isDirectory() && fs.existsSync(path.join(gitDir, 'HEAD')) &&
+      !fs.existsSync(path.join(gitDir, 'commondir')) &&
+      !['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'].some(name => process.env[name]);
+  } catch { /* let Git answer */ }
   for (const ref of ['refs/claude-connector/registry', 'refs/remotes/origin/claude-connector']) {
+    const loose = ordinary && loosePointer(path.join(gitDir, ...ref.split('/')));
+    if (loose) return loose;
     const sha = gitOut(['rev-parse', '--verify', '--quiet', ref], { cwd: root });
     if (sha) return sha;
   }

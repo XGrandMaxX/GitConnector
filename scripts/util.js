@@ -290,6 +290,25 @@ function gitOut(args, opts = {}) {
   return r.ok ? r.stdout : null;
 }
 
+/**
+ * The object id in one loose ref file, or null when only Git may answer: a missing, packed,
+ * symbolic, reftable or damaged ref. Always reads the live file; starting a Git process for
+ * these 40 characters was a third of all the time coordination took on Windows.
+ */
+function loosePointer(file) {
+  let fd;
+  try {
+    if (!file || !fs.lstatSync(file).isFile()) return null;
+    fd = fs.openSync(file, 'r');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size < 40 || stat.size > 66) return null;
+    const buffer = Buffer.alloc(67);
+    const raw = buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8');
+    return /^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n)?$/.test(raw) ? raw.trim() : null;
+  } catch { return null; } // missing or changing: let Git resolve it
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
 /** Resolve the top-level directory of the repo containing `cwd`, or null. */
 function repoRoot(cwd) {
   const top = gitOut(['rev-parse', '--show-toplevel'], { cwd });
@@ -526,6 +545,7 @@ module.exports = {
   runGit,
   runGitBuffer,
   gitOut,
+  loosePointer,
   repoRoot,
   nowIso,
   randomId,

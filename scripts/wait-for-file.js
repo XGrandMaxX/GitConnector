@@ -70,7 +70,6 @@ if (require.main === module) (async () => {
     if (require('./coordination-mode').isOffline()) return false;
     return util.withGitDeadline(budget, () => {
       const store = locks.attachIndex(new GitStore(root, cfg));
-      store.enablePreflightRefReads();
       store.ensureBranch({ allowFetch: false });
       const ctx = { root, cfg, store, _preflightDeadline: Date.now() + budget };
       // Use the editor's existing bounded verification and authenticated desktop

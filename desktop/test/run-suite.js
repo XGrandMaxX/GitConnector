@@ -34,23 +34,7 @@ const platformSkipped = !selected.length && process.platform !== 'win32'
   ? allTests.filter(name => windowsOnly.has(name)) : [];
 const requested = selected.length ? [...new Set(selected)]
   : allTests.filter(name => !platformSkipped.includes(name));
-// Fast patch releases: GC_TEST_RELATED lists the files changed since the last release.
-// Only suites that load one of those modules (or were themselves edited) run, plus the
-// update path, which must never break: a broken updater cannot ship its own fix.
-const ALWAYS = new Set(['update-integrity', 'public-updates', 'updater-lazy', 'updater-bundle', 'updater-reservation', 'release-manifest']);
-function relatedTests(names, changed) {
-  const modules = [...new Set(changed.filter(file => /\.(?:c?js)$/.test(file) && /^(?:scripts|desktop\/src)\//.test(file))
-    .map(file => path.basename(file).replace(/\.c?js$/, '')))];
-  const pattern = modules.length ? new RegExp(`['"/\\\\](?:${modules.map(m => m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?:\\.c?js)?['"]`) : null;
-  return names.filter(name => {
-    if (ALWAYS.has(name) || changed.includes(`desktop/test/${name}.test.js`)) return true;
-    if (!pattern) return false;
-    try { return pattern.test(fs.readFileSync(path.join(__dirname, `${name}.test.js`), 'utf8')); } catch { return true; }
-  });
-}
-const relatedList = String(process.env.GC_TEST_RELATED || '').split(/\r?\n/).map(s => s.trim().replace(/\\/g, '/')).filter(Boolean);
-const tests = relatedList.length ? relatedTests(requested, relatedList) : requested;
-if (relatedList.length) console.log(`FAST SELECTION: ${tests.length}/${requested.length} suites related to ${relatedList.length} changed files`);
+const tests = requested;
 // Timing benchmarks and native process/lock probes judge the machine itself; running
 // them beside other suites would measure the neighbours. They run alone, after the rest.
 const EXCLUSIVE = new Set(['workflow-performance', 'push-performance', 'backend-read-performance', 'commit-performance',
@@ -123,7 +107,7 @@ async function run(name) {
     console.log(`PASS ${name} (unchanged since ${new Date(earlier.at).toISOString().slice(0, 16)}Z)${earlier.summary ? ': ' + earlier.summary : ''}`);
     return true;
   }
-  const inputs = receipts.key(name);
+  const inputs = receipts.begin();
   return new Promise((resolve, reject) => {
     let tail = '';
     let carry = '';
@@ -132,13 +116,16 @@ async function run(name) {
     // Suites run side by side, so each gets its own temporary directory and home:
     // nothing one suite leaves in TEMP or ~ can be seen by its neighbour.
     const own = path.join(temporary, name), home = path.join(own, 'home');
+    const traceFile = path.join(temporary, `${name}.reads`);
     fs.mkdirSync(home, { recursive: true });
+    fs.rmSync(traceFile, { force: true });
     const child = spawn(process.execPath, [path.join(__dirname, `${name}.test.js`)], {
       // The suite's own directory is also its cache root, so whatever a suite leaves behind -
 // on failure, or when Windows refuses a delete - is removed with this run, not kept forever.
       // PowerShell started by a suite wrote its module-analysis cache into the checkout
       // (desktop/Microsoft/...), which a release rightly refuses as a changed source tree.
-      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home, GC_TEST_CACHE_ROOT: own,
+      cwd: desktop, env: { ...env, TEMP: own, TMP: own, TMPDIR: own, HOME: home, USERPROFILE: home, GC_TEST_CACHE_ROOT: own, GC_TEST_TRACE_FILE: traceFile,
+        NODE_OPTIONS: `${env.NODE_OPTIONS || ''} --require ${JSON.stringify(path.join(__dirname, 'suite-trace.cjs').replace(/\\/g, '/'))}`.trim(),
         PSModuleAnalysisCachePath: path.join(own, 'ps-module-analysis-cache') },
       windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -162,7 +149,7 @@ async function run(name) {
       clearInterval(heartbeat);
       console.log(`${code === 0 ? 'PASS' : 'FAIL'} ${name} (${((performance.now() - started) / 1000).toFixed(1)}s)${summary ? ': ' + summary : ''}`);
       if (code !== 0) console.error(tail.split(/\r?\n/).slice(-55).join('\n'));
-      else receipts.save(name, inputs, summary);
+      else receipts.save(name, inputs, traceFile, summary);
       resolve(code === 0);
     });
   });
