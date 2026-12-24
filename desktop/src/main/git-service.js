@@ -136,13 +136,7 @@ function cancelledResult(reason, timeoutMs, raw = false) {
  */
 function killTree(pid, child) {
   if (!pid) return Promise.resolve();
-  if (process.platform !== 'win32') {
-    try { process.kill(-pid, 'SIGKILL'); }
-    catch {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
-    }
-    return Promise.resolve();
-  }
+  if (process.platform !== 'win32') return killPosixTree(pid, child);
   return new Promise((resolve) => {
     let done = false;
     let killer = null;
@@ -170,6 +164,21 @@ function killTree(pid, child) {
       finish();
     }
   });
+}
+
+async function killPosixTree(pid, child) {
+  try { process.kill(-pid, 'SIGKILL'); return; } catch { /* execFile drops `detached`: no group of its own */ }
+  const listed = await new Promise((resolve) => {
+    execFile('ps', ['-A', '-o', 'pid=,ppid='], { timeout: 5000 }, (err, text) => resolve(err ? '' : text));
+  });
+  const rows = listed.trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (const above of tree) for (const [id, parent] of rows) if (parent === above) tree.push(id);
+  // Once the child has been reaped its number may belong to another program.
+  if (child && (child.exitCode != null || child.signalCode != null)) tree.shift();
+  const send = (id, name) => { try { process.kill(id, name); return true; } catch { return false; } };
+  for (const id of tree) send(id, 'SIGKILL');
+  for (let i = 0; i < 100 && tree.some((id) => send(id, 0)); i++) await sleep(20);
 }
 
 /** Attach an AbortSignal and a real tree-killing deadline to a child process. */
@@ -352,8 +361,6 @@ function runGit(repo, args, {
         maxBuffer: Number.isFinite(maxBuffer) && maxBuffer > 0
           ? Math.floor(maxBuffer) : 128 * 1024 * 1024,
         windowsHide: true,
-        // A process group lets POSIX kill the descendants too. Windows uses taskkill /T.
-        detached: process.platform !== 'win32',
       },
       async (err, stdout, stderr) => {
         if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -845,7 +852,6 @@ function runGitRaw(repo, args, {
       cwd: repo,
       env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...(envOverride || {}) }),
       encoding: 'buffer', maxBuffer, windowsHide: true,
-      detached: process.platform !== 'win32',
     }, async (err, stdout, stderr) => {
       if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
         await control.stop('maxBuffer');
@@ -3757,7 +3763,6 @@ function runUserGit(repo, argv, timeoutOrOptions) {
         env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' }),
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,
-        detached: process.platform !== 'win32',
       },
       async (err, stdout, stderr) => {
         if (err && String(err.code) === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {

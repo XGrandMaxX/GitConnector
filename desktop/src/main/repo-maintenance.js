@@ -308,7 +308,9 @@ function createRepoMaintenance({
     if (stopped) return {ok: false, aborted: true};
     // Large packs stay as they are: only the small recent ones are folded together. Without
     // this, Git answered "more than 50 packs" by rewriting the whole history every time.
-    const result = await runGit(repo, ['-c', 'gc.bigPackThreshold=64m', 'maintenance', 'run', '--auto', '--quiet'], {
+    // Outside Windows Git would detach the repack and return at once, out of reach of the
+    // one-at-a-time queue, the timeout and stop().
+    const result = await runGit(repo, ['-c', 'gc.bigPackThreshold=64m', '-c', 'gc.autoDetach=false', 'maintenance', 'run', '--auto', '--quiet'], {
       timeoutMs: RUN_TIMEOUT_MS, signal, background: true,
       autoMaintenance: true, lowPriority: true, maxBuffer: 1024 * 1024,
     });

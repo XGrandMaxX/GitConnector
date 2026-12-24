@@ -188,4 +188,4 @@ process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
     fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   }
 }
-(async () => { await backend(); await renderer(); await credentialProtocol(); console.log('ALL PASS: GitLab authentication ' + checks + ' checks'); })().catch(() => { console.error('GitLab authentication test failed; credential details withheld'); process.exitCode = 1; });
+(async () => { await backend(); await renderer(); await credentialProtocol(); console.log('ALL PASS: GitLab authentication ' + checks + ' checks'); })().catch(error => { console.error('GitLab authentication test failed; credential details withheld: ' + (error?.code === 'ERR_ASSERTION' ? error.message : error?.name)); process.exitCode = 1; });
