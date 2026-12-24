@@ -373,9 +373,20 @@ async function main() {
     !git(repo, ['log', '-1', '--format=%B', frozen.commit]).includes('[skip ci]') &&
     !git(repo, ['diff', '--name-only', frozen.commit, lease.commit]));
   const ci = fs.readFileSync(path.resolve(__dirname, '../../.gitlab-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
-  check('CI workflow excludes the exact mutex branch while keeping branch and tag checks',
-    ci.includes("- if: '$CI_COMMIT_BRANCH == \"gitconnector-release-lock\"'\n      when: never") &&
-    ci.includes("- if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'\n      when: always"));
+  const ciRules = [...ci.slice(ci.indexOf('workflow:'), ci.indexOf('\ndefault:')).matchAll(/- if: '(.*)'\n\s+(.*(?:\n\s+on_new_commit.*)?)/g)]
+    .map(rule => rule[1] + ' => ' + rule[2].replace(/\s+/g, ' '));
+  check('CI skips only the mutex branch and the tag of a release commit its branch already checks, uninterrupted',
+    JSON.stringify(ciRules) === JSON.stringify([
+      '$CI_COMMIT_BRANCH == "gitconnector-release-lock" => when: never',
+      '$CI_COMMIT_TAG =~ /^v\\d+\\.\\d+\\.\\d+/ && $CI_COMMIT_TITLE =~ /^release \\d+\\.\\d+\\.\\d+/ => when: never',
+      '$CI_COMMIT_BRANCH && $CI_COMMIT_TITLE =~ /^release \\d+\\.\\d+\\.\\d+/ => auto_cancel: on_new_commit: none',
+      '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG => when: always',
+    ]) && /^release 1\.2\.3/.test(git(repo, ['log', '-1', '--format=%s', frozen.commit])), JSON.stringify(ciRules));
+  const tested = new RegExp(ci.match(/regexp: '(.*)'/)[1].replace('\\A', '^').replace(/\\z/g, '$'));
+  check('CI leaves the tests out for documentation only, never for a file the product or a test uses',
+    ['README.md', 'RELEASE.md', '\u0413\u0410\u0419\u0414.md', 'docs/a/b.md'].every(file => !tested.test(file)) &&
+    ['RELEASE_NOTES.md', 'NEW.md', 'commands/claim.md', 'skills/git-connector/SKILL.md', 'desktop/README.md', 'docs/x.svg',
+      'docs/x.md.js', '.gitlab-ci.yml', 'package.json', 'scripts/README.md', 'desktop/src/main/ipc.js'].every(file => tested.test(file)));
   const contender = path.join(tmp, 'contender');
   git(tmp, ['clone', '-q', bare, contender]);
   git(contender, ['config', 'user.email', 'contender@test']);

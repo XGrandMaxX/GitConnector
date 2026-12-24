@@ -1,23 +1,36 @@
 image: node:24-bookworm
 
-# The release mutex contains the already-tested source, not a new code change.
-# Preserve normal branch/tag checks without creating a duplicate lease pipeline.
+# A new push to a branch cancels the branch's older pipeline, except the check of a release
+# commit. Nothing in a release waits for CI: ship.js runs every suite itself before publishing.
 workflow:
+  auto_cancel:
+    on_new_commit: interruptible
   rules:
+    # The release mutex contains the already-tested source, not a new code change.
     - if: '$CI_COMMIT_BRANCH == "gitconnector-release-lock"'
       when: never
+    # ship.js pushes the release commit to its branch before the tag, so the branch pipeline
+    # already checks this very commit. A tag on any other commit is still checked in full.
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/ && $CI_COMMIT_TITLE =~ /^release \d+\.\d+\.\d+/'
+      when: never
+    - if: '$CI_COMMIT_BRANCH && $CI_COMMIT_TITLE =~ /^release \d+\.\d+\.\d+/'
+      auto_cancel:
+        on_new_commit: none
     - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
       when: always
     - when: never
 
+default:
+  interruptible: true
+
 stages:
   - test
 
+# These two have no rules on purpose: they check every push, documentation included.
 privacy-guard:
   stage: test
   variables:
     GIT_DEPTH: "0"
-  before_script: []
   script:
     - node tools/repository-privacy.test.cjs
     - node tools/repository-privacy.cjs --tracked --history HEAD
@@ -29,31 +42,24 @@ secret-history:
     entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
-  before_script: []
-  cache: []
   script:
     - gitleaks git --redact=100 --no-banner --no-color --ignore-gitleaks-allow --log-opts="--all" .
 
-default:
-  interruptible: true
-  cache:
-    key:
-      files:
-        - package-lock.json
-        - desktop/package-lock.json
-    paths:
-      - .npm/
-  before_script:
-    - npm config set cache "$CI_PROJECT_DIR/.npm" --global
-
+# Everything is tested except the documentation named here: the root guides ([^ -~]+ is the
+# one with a non-Latin name) and docs/**/*.md. RELEASE_NOTES.md, commands/ and skills/ are
+# part of the product, so they are not on the list; neither is any new file.
 coordination-engine:
   stage: test
+  rules:
+    - changes: &tested-files
+        regexp: '\A(?!(AGENTS|CONTRIBUTING|INSTALL|README|RELEASE|SECURITY|[^ -~]+)\.md\z|docs/.+\.md\z)'
   script:
-    - npm ci --ignore-scripts --no-audit --no-fund
     - npm test
 
 desktop-headless:
   stage: test
+  rules:
+    - changes: *tested-files
   script:
     # Match the runtime shipped in the Windows client; Bookworm's older template
     # correctly takes the native fallback instead of the verified fast path.
@@ -68,3 +74,22 @@ desktop-headless:
     - npm test --prefix desktop
     - node desktop/test/prune.test.js
     - node desktop/test/xversion.test.js 1
+
+# A push of documentation alone may have just cancelled the tests of the code before it.
+# So it relies on that commit's result, and runs the tests itself when there is none.
+docs-only-tests:
+  stage: test
+  rules:
+    - changes: *tested-files
+      when: never
+    - when: on_success
+  script:
+    - |
+      previous() {
+        curl --fail --silent --show-error --retry 3 "$CI_API_V4_URL/projects/$CI_PROJECT_ID/pipelines?sha=$CI_COMMIT_BEFORE_SHA&status=$1" | grep '"id"' > /dev/null
+      }
+      if previous success; then echo "Only documentation changed; the commit before it passed."; exit 0; fi
+      if previous failed; then echo "Only documentation changed; the commit before it failed."; exit 1; fi
+      echo "Only documentation changed, but the commit before it has no finished check."
+    - !reference [coordination-engine, script]
+    - !reference [desktop-headless, script]

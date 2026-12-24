@@ -185,6 +185,13 @@ as administrator.
 dependencies, ASAR integrity and Electron fuses as the installer. Distribute the whole
 folder; the regular NSIS installer remains the supported auto-update installation path.
 
+**GitLab CI.** A release does not wait for CI and does not read its status: every suite runs on
+the release computer before anything is published. CI checks the same commit once more, on its
+branch only; the tag of a `release X.Y.Z` commit starts no second pipeline, and a later push does
+not cancel the release commit's check. A push of documentation alone (the root guides and
+`docs/**/*.md`, but not `RELEASE_NOTES.md`) skips the two long test jobs if the commit before it
+passed; the privacy and secret checks run on every push.
+
 **Build runtime and cache.** Use Node.js 24 LTS (minimum 22.12); CI uses Node 24 too.
 Set `ELECTRON_BUILDER_CACHE` to an absolute directory on D: to keep builder downloads and
 legacy winCodeSign cache checks there instead of the default cache under LocalAppData.
