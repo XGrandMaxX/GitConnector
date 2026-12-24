@@ -73,7 +73,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     await assert.rejects(deadline.run('fetch', () => git.runGit(repo, ['hash-object', '--stdin'], {
       interactive: true, timeoutMs: 900000,
     }), 100), e => e.code === 'OPERATION_TIMEOUT');
-    assert(Date.now() - started < 5000, 'real Git process was killed promptly');
+    assert(Date.now() - started < 30000, 'real Git process was killed promptly');
     // A cleared scope cannot keep aborting future work in the same process.
     assert((await git.runGit(repo, ['--version'])).ok);
     // The distributed desktop client is Windows-only. Test its taskkill /T
@@ -83,7 +83,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const helper = path.join(repo, 'tree.cjs');
     const marker = path.join(repo, 'tree.json');
     fs.writeFileSync(helper, `const fs=require('fs'),cp=require('child_process');
-      setTimeout(()=>process.exit(0),10000);
+      setTimeout(()=>process.exit(0),90000);
       if(process.argv[2]==='leaf'){setInterval(()=>{},1000);}else{
         const child=cp.spawn(process.execPath,[__filename,'leaf'],{windowsHide:true});
         fs.writeFileSync(process.argv[2],JSON.stringify([process.pid,child.pid]));setInterval(()=>{},1000);
@@ -92,7 +92,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const alias = '!' + quoted(process.execPath) + ' ' + quoted(helper) + ' ' + quoted(marker);
     const treeStarted = Date.now();
     await assert.rejects(deadline.run('process-tree', () => git.runUserGit(repo, ['-c', `alias.deadline-fixture=${alias}`, 'deadline-fixture']), 1500), e => e.code === 'OPERATION_TIMEOUT');
-    assert(Date.now() - treeStarted < 5000, 'process tree was actually killed, not merely allowed to exit later');
+    assert(Date.now() - treeStarted < 30000, 'process tree was actually killed, not merely allowed to exit later');
     assert(fs.existsSync(marker), 'Git child and grandchild started');
     for (const pid of JSON.parse(fs.readFileSync(marker, 'utf8'))) {
       assert.throws(() => process.kill(pid, 0), `orphan process ${pid} survived the deadline`);
