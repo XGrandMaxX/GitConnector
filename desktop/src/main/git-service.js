@@ -30,6 +30,7 @@ const repoMaintenance = require('./repo-maintenance').createRepoMaintenance({
   enabled: !!process.versions.electron && process.env.GITCONNECTOR_BACKGROUND_MAINTENANCE !== '0',
   processProbe: lockMtimeMs => activeGitProcess({}, lockMtimeMs),
   isBusy: repo => repoWriteActive(repo),
+  userIdleMs: () => require('electron').powerMonitor.getSystemIdleTime() * 1000,
   keyOf: repo => repoReadKey(repo),
   outside: work => operationDeadline.outside(work),
 });

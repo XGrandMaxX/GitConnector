@@ -54,6 +54,24 @@ function guard(repo,file,codex){
  const taken=core.forceRelease(a,[files[2]],{takeOver:true});assert(taken.taken.includes(files[2]));
  assert.notEqual(guard(a,files[2],true).permissionDecision,'deny','Explicit fixture takeover passes normal guard');
  assert.equal(guard(b,files[2],true).permissionDecision,'deny','Former owner sees the new owner');
+ // A script is held by lines, in a record of its own per person. "Force unlock" used to look for
+ // the whole-file lock only: it changed nothing, said "ok", and the owner's app took everything
+ // else back within seconds because the change was still in their working copy.
+ const script='src/shared.cs';put(b,script,'line\nowner B\n');
+ assert(core.autoClaimChanges(b,[script]).regioned.includes(script));core.sync(a,15000);
+ assert(core.summary(a).others.some(x=>x.path===script&&x.mode==='lite'));
+ const forced=core.forceRelease(a,[script]);
+ assert(forced.ok&&forced.released.includes(script)&&!core.summary(a).others.some(x=>x.path===script),'a line lock is really released');
+ const told=core.sync(b,15000).takenAway;
+ assert(told.some(x=>x.path===script&&x.by==='DemoA#12345678'&&!x.taken)&&told.some(x=>x.path===files[2]&&x.taken),'the owner learns who unlocked and who took which file');
+ assert.equal(core.sync(b,15000).takenAway.length,0,'and is told once');
+ assert.equal(core.autoClaimChanges(b,[script]).regioned.length,0,'an untouched file is not taken back');
+ put(b,script,'line\nowner B keeps working\n');
+ assert(core.autoClaimChanges(b,[script]).regioned.includes(script),'the next edit claims it again');
+ git(a,['remote','set-url','origin',path.join(temp,'gone.git')]);core.sync(a,15000);
+ const before=git(a,['rev-parse','refs/claude-connector/registry']),unreachable=core.forceRelease(a,[script]);
+ assert(!unreachable.ok&&unreachable.errorCode==='COORDINATION_UNAVAILABLE'&&git(a,['rev-parse','refs/claude-connector/registry'])===before,'without the server nothing is released, and that is what the answer says');
+ git(a,['remote','set-url','origin',remote]);
  let clock=realNow();Date.now=()=>clock;
  const timeout=await waitForFile(b,files[0],{now:()=>clock,sleep:async ms=>{clock+=ms;},probe:()=>false});
  assert.equal(timeout.status,'timed-out');assert(!deferred.pending(b).some(x=>x.path===files[0]));

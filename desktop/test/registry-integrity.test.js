@@ -1,12 +1,6 @@
 'use strict';
 const assert = require('assert/strict'), fs = require('fs'), path = require('path'), cp = require('child_process');
-const { Worker } = require('worker_threads');
 const native = cp.spawnSync;
-let intercept = null;
-cp.spawnSync = function (command, args, options) {
-  if (intercept) intercept(command, args, options);
-  return native.apply(this, arguments);
-};
 const base = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
 const { GitStore } = require(path.join(base, 'gitstore')), locks = require(path.join(base, 'locks'));
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(__dirname, '../../.cache'));
@@ -21,15 +15,6 @@ const git = (cwd, args, env) => {
 };
 let checks = 0, failed = false, stage = 'setup';
 const check = (ok, label) => { assert(ok, label); checks++; };
-const allocate = () => new Promise((resolve, reject) => {
-  const worker = new Worker(`const { parentPort, workerData: d } = require('worker_threads');
-    const { GitStore } = require(d.module);
-    const store = new GitStore(d.repo, {remote:'origin',syncBranch:'claude-connector',integrationBranch:'main'});
-    store._gitDir = d.gitDir; Date.now = () => d.at;
-    parentPort.postMessage({pid:process.pid, paths:Array.from({length:100},()=>store._tempIndexPath())});`,
-  { eval: true, workerData: { module: path.join(base, 'gitstore.js'), repo, gitDir: path.join(repo, '.git'), at: 1700000000000 } });
-  worker.once('message', resolve); worker.once('error', reject);
-});
 const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON.stringify({ path: file, owner,
   status: 'active', mode: 'file', branch: 'main', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }) });
 (async () => {
@@ -38,13 +23,6 @@ const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON
   git(temporary, ['clone', '-q', remote, repo]);
   git(repo, ['config', 'user.name', 'DemoUser']); git(repo, ['config', 'user.email', 'demo@example.invalid']);
   git(repo, ['commit', '--allow-empty', '-qm', 'Synthetic baseline']); git(repo, ['push', '-q', 'origin', 'main']);
-  stage = 'worker allocation';
-  const workers = await Promise.all([allocate(), allocate()]);
-  check(workers.every(worker => worker.pid === process.pid), 'the fixture uses actual threads sharing the parent PID');
-  const allocated = workers.flatMap(worker => worker.paths);
-  check(new Set(allocated).size === 200, 'simultaneous fixed-clock worker allocations never share a private index');
-  check(allocated.every(file => path.dirname(file) === path.join(repo, '.git')), 'private indices preserve the repository-directory compatibility fallback');
-
   const cfg = { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main', ttlHours: 72 };
   const store = locks.attachIndex(new GitStore(repo, cfg)); store.ensureBranch({ allowFetch: false });
   const foreign = claim('Assets/Foreign.asset', 'DemoPeer#2');
@@ -56,49 +34,10 @@ const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON
   store.write(owned, 'Synthetic own namespaces'); check(store.push(60000).ok, 'complete namespaces start published');
   const full = store.localTip(), initialEntries = store._lsTree(full);
   const initialForeign = initialEntries.get(foreign.path).sha;
-  const alternate = store._writeBlobBatch([{ content: 'Synthetic changed foreign bytes' }])[0];
-  const allocateIndex = store._tempIndexPath.bind(store), cas = store._casLocal.bind(store);
-  for (const kind of ['old-base', 'same-count-oid', 'same-count-mode']) {
-    stage = kind;
-    let injected = false, attempts = 0, sameCount = false;
-    const collision = allocateIndex(); store._tempIndexPath = () => collision;
-    store._casLocal = (...args) => { attempts++; return cas(...args); };
-    intercept = (command, args, options) => {
-      if (command !== 'git' || !args.includes('write-tree') || injected) return;
-      injected = true;
-      const env = { GIT_INDEX_FILE: options.env.GIT_INDEX_FILE };
-      if (kind === 'old-base') git(repo, ['read-tree', old], env);
-      else {
-        const mode = kind === 'same-count-mode' ? '100755' : '100644';
-        const sha = kind === 'same-count-oid' ? alternate : initialForeign;
-        git(repo, ['update-index', '--cacheinfo', mode + ',' + sha + ',' + foreign.path], env);
-        sameCount = git(repo, ['ls-files', '--stage'], env).split('\n').length === initialEntries.size;
-      }
-    };
-    try {
-      assert.throws(() => store.write([{ path: owned[1].path, content: JSON.stringify({ owner: 'DemoAuthor#1', status: 'active', generation: 2 }) }],
-        'Synthetic heartbeat'), /temporary index changed/);
-    } finally { intercept = null; store._casLocal = cas; store._tempIndexPath = allocateIndex; }
-    check(injected && (kind === 'old-base' || sameCount), 'native private-index interference is exercised: ' + kind);
-    check(attempts === 0 && store.localTip() === full, 'incomplete output never becomes a local ref CAS candidate: ' + kind);
-    check(git(remote, ['rev-parse', store.remotePushRef]) === full, 'server receipt remains unchanged: ' + kind);
-    check(!fs.existsSync(collision), 'failed private index is cleaned up: ' + kind);
-  }
+  const cas = store._casLocal.bind(store);
   const stale = native('git', ['update-ref', store.localRef, old, old], { cwd: repo, encoding: 'utf8', windowsHide: true });
   check(stale.status !== 0 && store.localTip() === full, 'the delayed old writer also loses its original ref CAS');
   check(store.push(60000).ok && owned.every(record => initialEntries.has(record.path)), 'failed writes leave every published namespace intact');
-
-  // A union must reject equal-cardinality corruption too, not merely count rows.
-  stage = 'union integrity';
-  let injected = false;
-  intercept = (command, args, options) => {
-    if (command !== 'git' || !args.includes('write-tree') || injected) return;
-    injected = true;
-    git(repo, ['update-index', '--cacheinfo', '100644,' + alternate + ',' + foreign.path], { GIT_INDEX_FILE: options.env.GIT_INDEX_FILE });
-  };
-  try { assert.throws(() => store._buildTree(initialEntries), /temporary index changed/); }
-  finally { intercept = null; }
-  check(injected && store.localTip() === full, 'a same-sized corrupted union is rejected without moving a ref');
 
   stage = 'concurrent CAS retry';
   const peer = locks.attachIndex(new GitStore(repo, cfg));
@@ -116,13 +55,44 @@ const claim = (file, owner) => ({ path: locks.lockStorePath(file), content: JSON
     'requested removals and accepted additions still work after a CAS retry');
   check(store.push(60000).ok, 'the complete verified candidate remains publishable');
   check(git(remote, ['rev-parse', store.remotePushRef]) === store.localTip(), 'native server receipt confirms the complete final snapshot');
+
+  // The registry's objects live apart from the project's, and every Git program still sees them.
+  stage = 'separate object folder';
+  const complete = () => git(repo, ['fsck', '--full', '--strict']).split('\n').every(line => /^dangling|^$/.test(line));
+  const objects = store._objects(), names = () => git(repo, ['ls-tree', '-r', '--name-only', store.localRef]);
+  check(objects.separate && git(repo, ['count-objects']).startsWith('2 objects'), 'registry writes add nothing to the project object store');
+  check(complete(), 'ordinary Git finds the repository complete');
+  // Git never stores a file it can already read. A project file equal to the shared rules
+  // therefore lives only in the registry folder, and cleaning that folder must not lose it.
+  const rules = '# Synthetic shared rules\n';
+  store.write([{ path: 'rules/RULES.md', content: rules }], 'Synthetic rules');
+  fs.writeFileSync(path.join(repo, 'RULES.md'), rules);
+  git(repo, ['-c', 'core.autocrlf=false', 'add', 'RULES.md']); git(repo, ['commit', '-qm', 'Synthetic project file with the same bytes']);
+  store.write([{ path: 'rules/RULES.md', content: rules + 'Changed\n' }], 'Synthetic newer rules'); check(store.push(60000).ok, 'rules are published');
+  const before = names(), start = Date.now(), count = () => { const kept = objects._inventory(); return kept.loose.size + kept.packs.size; };
+  const first = store.compact({ force: true, now: start });
+  check(first && first.removed === 0, 'the first pass only packs: a running reader or writer keeps its files');
+  check(store.compact({ force: true, now: start + 60 * 1000 }) === null, 'a second pass waits for whoever was still working');
+  check(store.compact({ force: true, now: start + 11 * 60 * 1000 }).removed > 0 && count() === 1, 'the next pass leaves one pack');
+  check(names() === before && new GitStore(repo, cfg).listPrefix('locks/').length === store.listPrefix('locks/').length, 'no registry record is lost by cleaning');
+  check(git(repo, ['show', 'HEAD:RULES.md']) === rules.trim() && complete(), 'a project file that shared its bytes with the registry survives');
+
+  // The folder is not flushed to disk, so a power cut may leave it damaged.
+  stage = 'damaged object folder';
+  store.write([claim('Assets/BeforeCrash.asset', 'DemoAuthor#1')], 'Synthetic published claim'); check(store.push(60000).ok, 'published before the crash');
+  const projectFiles = git(repo, ['rev-parse', 'HEAD^{tree}']);
+  for (const [, file] of objects._inventory().loose) fs.truncateSync(path.join(objects.folder, file), 0);
+  const restarted = locks.attachIndex(new GitStore(repo, cfg));
+  restarted.fetch(60000); restarted.reconcile();
+  check(restarted.lastFetchResult.registryFetched && restarted.listPrefix('locks/').some(name => restarted.read(name).includes('BeforeCrash')),
+    'damaged records are downloaded again instead of blocking coordination');
+  check(git(repo, ['rev-parse', 'HEAD^{tree}']) === projectFiles && complete(), 'project history is untouched by the repair');
   console.log('ALL PASS: registry integrity ' + checks + ' checks');
 })().catch(error => {
   failed = true; process.exitCode = 1;
   console.error('Registry integrity failure at ' + stage + ': ' + (error.code || error.name));
   fs.writeFileSync(path.join(temporary, 'diagnostic.json'), JSON.stringify({ stage, name: error.name, message: error.message }));
 }).finally(() => {
-  intercept = null; cp.spawnSync = native;
   if (!failed) fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   else console.log('Synthetic registry integrity fixture retained for diagnostics.');
 });

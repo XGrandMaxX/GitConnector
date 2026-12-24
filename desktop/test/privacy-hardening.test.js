@@ -41,8 +41,14 @@ function write(file, content) {
   check('eligible new files are coordinated by default without an opt-in', defaults.autoClaimNewFiles === true && !('autoClaimNewFilesConsent' in defaults));
   check('working-copy preview sharing defaults off', defaults.publishWorkingCopy === false);
   check('sharing file contents still requires explicit consent', defaults.publishWorkingCopyConsent === false);
-  appSettings.init(path.join(tmp, 'user-data'));
+  // An account key saved by an old version must leave the disk, not only the settings screen.
+  const settingsDir = path.join(tmp, 'user-data');
+  fs.mkdirSync(settingsDir, { recursive: true });
+  fs.writeFileSync(path.join(settingsDir, 'app-settings.json'), JSON.stringify({ gitlabTokens: { 'gitlab.example': 'demo' }, language: 'ru' }));
+  appSettings.init(settingsDir);
   check('commit-email avatar lookup defaults off', appSettings.get().avatarsEnabled === false);
+  check('a key stored by an old version is deleted from the settings file', appSettings.get().language === 'ru' &&
+    !fs.readdirSync(settingsDir).some(name => fs.readFileSync(path.join(settingsDir, name), 'utf8').includes('gitlabTokens')));
 
   check('HTTP remotes with inline credentials are rejected',
     /credentials/i.test(config.urlProblem('https://oauth2:glpat-not-a-real-token@gitlab.example/team/repo.git')));

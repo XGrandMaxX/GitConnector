@@ -61,6 +61,16 @@ const old = file => {const at = new Date(Date.now() - 2 * 60 * 60 * 1000); fs.ut
       await gitTempsWith({ok: true, active: false}).removeDeadTemporaryPacks(objects) === 1 &&
       !fs.existsSync(temp('tmp_pack_Dead01')) && fs.existsSync(temp('tmp_idx_Young1')) && fs.existsSync(temp('pack-keep.pack')));
 
+    // Our own registry downloads used to leave a "keep" mark behind, and a kept pack is never
+    // repacked: hundreds piled up. Only a dead download's mark on this computer may go.
+    const mark = (name, text) => {fs.writeFileSync(temp(name), text); old(temp(name));};
+    mark('pack-01.keep', 'fetch-pack 999999 on DEMO-PC\n'); mark('pack-02.keep', 'fetch-pack ' + process.pid + ' on DEMO-PC\n');
+    mark('pack-03.keep', 'fetch-pack 999999 on OTHER-PC\n'); mark('pack-04.keep', ''); mark('pack-05.keep', 'release archive\n');
+    fs.writeFileSync(temp('pack-06.keep'), 'fetch-pack 999999 on DEMO-PC\n');
+    await createRepoMaintenance({runGit: async () => ({ok: false}), enabled: false, hostname: 'demo-pc', pidAlive: pid => pid === process.pid}).removeDeadTemporaryPacks(objects);
+    check('only the mark of a finished download on this computer is removed',
+      fs.readdirSync(path.join(objects, 'pack')).filter(name => name.endsWith('.keep')).join() === 'pack-02.keep,pack-03.keep,pack-04.keep,pack-05.keep,pack-06.keep');
+
     // ---- scheduling ------------------------------------------------------------
     let clock = 1000000; const timers = new Map(); let nextTimer = 1;
     const setTimer = (fn, ms) => {const id = nextTimer++; timers.set(id, {fn, at: clock + ms}); return id;};
@@ -71,8 +81,8 @@ const old = file => {const at = new Date(Date.now() - 2 * 60 * 60 * 1000); fs.ut
       // The run performs a few real filesystem reads before it reaches the mocked Git.
       await new Promise(resolve => setTimeout(resolve, 80));
     };
-    const runs = []; let busy = false; let release;
-    const scheduled = createRepoMaintenance({enabled: true, now: () => clock, setTimer, clearTimer, isBusy: () => busy,
+    const runs = []; let busy = false, idleMs = Infinity; let release;
+    const scheduled = createRepoMaintenance({enabled: true, now: () => clock, setTimer, clearTimer, isBusy: () => busy, userIdleMs: () => idleMs,
       runGit: async (repo, args) => {
         if (args[0] === 'rev-parse') return {ok: true, stdout: objects};
         if (args.includes('status')) return {ok: true, stdout: ''};
@@ -98,10 +108,15 @@ const old = file => {const at = new Date(Date.now() - 2 * 60 * 60 * 1000); fs.ut
     busy = false; await advance(30000);
     check('maintenance starts once the writer is done', runs.join() === 'B,A,A,C');
     release(); await advance(0);
+    idleMs = 5000; scheduled.schedule('E'); await advance(WRITE_DELAY_MS);
+    check('nothing starts while somebody is using the computer', runs.join() === 'B,A,A,C');
+    idleMs = Infinity; await advance(60000);
+    check('it starts once they step away', runs.join() === 'B,A,A,C,E');
+    release(); await advance(0);
     scheduled.schedule('D'); scheduled.stop();
     check('stop cancels pending checks', timers.size === 0 && !scheduled.enabled);
     await advance(WRITE_DELAY_MS * 2);
-    check('nothing runs after stop', runs.join() === 'B,A,A,C');
+    check('nothing runs after stop', runs.join() === 'B,A,A,C,E');
 
     // ---- real Git: commit no longer repacks in the foreground --------------------
     const repo = path.join(scratch, 'repo');

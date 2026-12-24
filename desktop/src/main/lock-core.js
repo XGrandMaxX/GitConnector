@@ -22,7 +22,7 @@ function currentRemoteUrl(repo, remote) {
   // Keep this on the shared git runner: the read worker's per-process and aggregate
   // deadlines must cover every git.exe reachable from coordination code.  Direct
   // execFileSync here used to be the sole unbounded escape hatch.
-  return eng.util.gitOut(['remote', 'get-url', remote || 'origin'], { cwd: repo }) || '';
+  return eng.util.remoteUrl(repo, remote || 'origin') || '';
 }
 function participantTransport(repo, cfg) {
   const remote = cfg.remote || 'origin';
@@ -103,19 +103,22 @@ function exceptionsFile(repo) {
  * So it lasts only while the file is untouched. Edit it again and you have plainly said
  * you are working on it, so the exception is spent and the claim comes back.
  */
-function readExceptions(repo) {
+function readUnlocked(repo) {
   try {
     const raw = JSON.parse(fs.readFileSync(exceptionsFile(repo), 'utf8'));
-    if (raw && raw.at && typeof raw.at === 'object') return raw.at;
+    // `taken`: which releases made by a teammate have been noticed (see noteTakenAway).
+    const taken = raw && raw.taken && typeof raw.taken === 'object' ? raw.taken : {};
+    if (raw && raw.at && typeof raw.at === 'object') return { at: raw.at, taken };
     // Older file: a bare list, with no version to compare against. Honour it once more
     // and let the first edit clear it.
-    const out = {};
-    for (const p of raw.paths || []) out[p] = null;
-    return out;
+    const at = {};
+    for (const p of raw.paths || []) at[p] = null;
+    return { at, taken };
   } catch {
-    return {};
+    return { at: {}, taken: {} };
   }
 }
+const readExceptions = repo => readUnlocked(repo).at;
 
 /** True if `rel` should still be skipped: it has not changed since it was excepted. */
 function exceptionHolds(repo, at, rel) {
@@ -128,24 +131,55 @@ function exceptionHolds(repo, at, rel) {
 /** Locking a file by hand is the clearest possible "claim this one" - the exception goes. */
 function dropExceptions(repo, paths) {
   try {
-    const at = readExceptions(repo);
+    const { at, taken } = readUnlocked(repo);
     for (const p of paths) delete at[p];
-    fs.mkdirSync(dataDir(repo), { recursive: true });
-    fs.writeFileSync(exceptionsFile(repo), JSON.stringify({ at }, null, 2));
+    eng.util.writeJson(exceptionsFile(repo), { at, taken });
   } catch {
     /* best effort */
   }
 }
 
-function writeExceptions(repo, paths) {
+function writeExceptions(repo, paths, noticed = null) {
   try {
-    fs.mkdirSync(dataDir(repo), { recursive: true });
-    const at = readExceptions(repo);
+    const { at, taken } = readUnlocked(repo);
     for (const p of paths) at[p] = eng.util.workingBlobHash(repo, p);
-    fs.writeFileSync(exceptionsFile(repo), JSON.stringify({ at }, null, 2));
+    eng.util.writeJson(exceptionsFile(repo), { at, taken: noticed || taken });
   } catch {
     /* best effort */
   }
+}
+
+/**
+ * Our files that a teammate unlocked or took over: { path, by, taken, key, mark }.
+ *
+ * The change is still in this working copy, so without this the next automatic pass claimed
+ * such a file back within seconds - and to the person who pressed "Force unlock" it looked as
+ * if the button did nothing.
+ */
+function takenAway(cfg, store) {
+  const mine = new Set([cfg.owner, ...(Array.isArray(cfg.formerOwners) ? cfg.formerOwners : [])]);
+  const out = [];
+  for (const rec of locks.allLocks(store)) {
+    const by = rec.status === 'released'
+      ? rec.releaseReason === 'forced' && mine.has(rec.owner) && rec.forcedBy
+      : rec.status === 'active' && rec.origin === 'override' && rec.displaced && mine.has(rec.displaced.owner) && rec.owner;
+    if (!by || mine.has(by)) continue;
+    out.push({ path: rec.path, by, taken: rec.status === 'active', key: queue.storePathFor(rec), mark: rec.createdAt + ' ' + (rec.status === 'released' ? rec.updatedAt : '') });
+  }
+  return out;
+}
+/**
+ * Notice each of them once: leave the file alone until it is edited again, and return the new
+ * ones so the person can be told who did it.
+ */
+function noteTakenAway(repo, cfg, store) {
+  const seen = readUnlocked(repo).taken, now = takenAway(cfg, store);
+  const news = now.filter(row => seen[row.key] !== row.mark);
+  const live = Object.fromEntries(now.map(row => [row.key, row.mark]));
+  if (news.length || Object.keys(seen).length !== now.length) {
+    writeExceptions(repo, news.filter(row => !row.taken).map(row => row.path), live);
+  }
+  return news.map(({ path: file, by, taken }) => ({ path: file, by, byName: core._nameOf(store, cfg, by), taken }));
 }
 
 /**
@@ -158,6 +192,8 @@ function writeExceptions(repo, paths) {
  * twice). The store is rebuilt if the identity or the branch/remote it points at changes.
  */
 const storeCache = new Map();
+// When each project last had its claims compared with the working tree (see sync).
+const fullPassAt = new Map(), FULL_PASS_MS = 20000;
 const MAX_STORE_CACHE_REPOS = 48;
 const unpublishedCache = new Map();
 /**
@@ -510,6 +546,11 @@ const core = {
     // lines - while the whole-file one contributes anything the other lacks.
     const byPath = new Map();
     const publishedRecords = store.publishedRecords();
+    const presenceOf = new Map();
+    const seenOf = l => {
+      if (!presenceOf.has(l.owner)) presenceOf.set(l.owner, eng.presence.seenAt(store, l.owner));
+      return Math.max(Date.parse(l.updatedAt || 0) || 0, presenceOf.get(l.owner));
+    };
     for (const l of all) {
       if (l.owner !== cfg.owner) continue;
       const publicationPending = !publishedRecords.has(locks.recordStorePath(l));
@@ -597,10 +638,10 @@ const core = {
           phase: l.phase || 'working',
           regions: l.regions || null,
           stale: locks.isExpired(l, cfg.ttlHours),
-          away: Date.now() - Date.parse(l.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000,
+          away: Date.now() - seenOf(l) > (cfg.awayMinutes || 12) * 60000,
           // How long since their app last said anything, so the interface can name the gap
           // instead of only flagging it.
-          lastSeen: l.updatedAt || '',
+          lastSeen: seenOf(l) ? new Date(seenOf(l)).toISOString() : '',
           // What their work produced, and where it lives. Carried so the file can be READ
           // from here when they have pushed it somewhere - a claim you can look inside is
           // the difference between "wait for it" and knowing whether you need to.
@@ -940,6 +981,9 @@ const core = {
     }
     const decisionTip = store.captureSnapshotTip();
     const incoming = eng.delivery.pendingByPath(repo, cfg, store, changedPaths);
+    // Taken from us in the very list that has just arrived: the next sync records it and says so.
+    const seenTaken = readUnlocked(repo).taken;
+    for (const row of takenAway(cfg, store)) if (!row.taken && seenTaken[row.key] !== row.mark) incoming.set(row.path, null);
     // All ownership decisions use this verified, guarded snapshot.
     const final = [];
     const kept = [];
@@ -985,11 +1029,18 @@ const core = {
       hasRemote: store.hasRemote(), synchronized: finalFetchVerified && pushed?.ok === true, pushed };
   },
 
-  /** Has the holder of `rel` stopped heartbeating? (surfaced, never acted on automatically) */
+  /** Has the holder of `rel` stopped giving signs of life? (surfaced, never acted on automatically) */
   _isAway(store, cfg, rel) {
     const rec = queue.lockRecordFor(store, rel, null);
     if (!rec || rec.status !== 'active') return false;
-    return Date.now() - Date.parse(rec.updatedAt || 0) > (cfg.awayMinutes || 12) * 60000;
+    const seen = Math.max(Date.parse(rec.updatedAt || 0) || 0, eng.presence.seenAt(store, rec.owner));
+    return Date.now() - seen > (cfg.awayMinutes || 12) * 60000;
+  },
+
+  /** The name a person chose, for a message; falls back to what their key says. */
+  _nameOf(store, cfg, owner) {
+    const member = core._members(store, cfg).find(m => m.owner === owner || m.aliases?.includes(owner));
+    return member?.ownerName || displayName(owner);
   },
 
   /**
@@ -1246,7 +1297,12 @@ const core = {
     return core._retireOwners(store, cfg, expired, 'access-lease-expired', { expectedTip });
   },
 
-  /** Join the shared line for files someone else holds. */
+  /** Fold the lock-list folder when it has grown (local work, no network). */
+  compact(repo) {
+    if (isInitialized(repo)) ctx(repo).store.compact();
+    return { ok: true };
+  },
+
   /**
    * Publish whatever is in the local registry. Split out so the interactive write ops
    * can return the moment the LOCAL write lands and let the push happen on the network
@@ -1258,6 +1314,7 @@ const core = {
     return { ok: true, pushed: store.push(interactiveNetTimeout(cfg)) };
   },
 
+  /** Join the shared line for files someone else holds. */
   enqueue(repo, files, note, opts) {
     const publish = !opts || opts.push !== false;
     if (!isInitialized(repo)) {
@@ -1737,79 +1794,86 @@ const core = {
   },
 
   /**
-   * ADMIN: force-release specific locks regardless of owner (cleanup after someone who
-   * left or lost access). Advisory only - it clears their lock so files aren't blocked;
-   * real access removal is done on the git host.
-   */
-  /**
    * Clear somebody else's lock, and optionally take the file in the same breath.
    *
    * `takeOver` exists because forcing a lock open and then waiting for the file is not a
    * sequence anybody wants: the person forcing it wants to work on it now, and until this the
    * claim only came back round on the next sync - if a teammate's machine did not take it
    * first. Releasing and claiming are written as ONE registry commit, so there is no moment
-   * in between for anyone to slip into.
-   *
-   * Their queue entry for the path goes too: they are no longer waiting, they are holding it.
+   * in between for anyone to slip into. Their queue entry for the path goes too: they are no
+   * longer waiting, they are holding it.
    */
   forceRelease(repo, paths, opts) {
-    if (!isInitialized(repo)) return { ok: true, released: [] };
+    const wanted = new Set((paths || []).flatMap(rel => locks.coordinationUnitPaths(rel)));
+    return core._forceRelease(repo, rec => wanted.has(rec.path), opts && opts.takeOver ? paths : []);
+  },
+
+  /** ADMIN: force-release every active lock held by `owner` (e.g. a departed member). */
+  forceReleaseOwner(repo, owner) {
+    return { ...core._forceRelease(repo, (rec, sameOwner) => sameOwner(owner, rec.owner), []), owner };
+  },
+
+  /**
+   * The answer is what the SERVER holds afterwards, never what this computer wrote. The old
+   * version wrote a local release, ignored whether it had been delivered and always said "ok":
+   * the file then came back as locked with the next sync, and nothing explained why.
+   */
+  _forceRelease(repo, matches, take) {
+    if (!isInitialized(repo)) return { ok: true, released: [], taken: [], still: [] };
     const { cfg, store } = ctx(repo);
-    // No pre-fetch (see release): push() reconciles on conflict; keeps it snappy.
-    const changes = [];
-    const released = [];
-    const taken = [];
-    const takeOver = !!(opts && opts.takeOver);
-    for (const rel of paths) {
-      const l = locks.getLock(store, rel);
-      if (l && l.status === 'active') {
-        changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
-        released.push(rel);
-      }
-      if (!takeOver) continue;
+    const hasRemote = store.hasRemote(), timeout = interactiveNetTimeout(cfg);
+    const refresh = () => {
+      store.fetch(timeout, { hasRemote, registryOnly: true });
+      const known = require(path.join(eng.base, 'coordination-safety')).freshness(store).registry;
+      if (known) store.reconcile();
+      return known;
+    };
+    // Nothing is written without the current list: a release nobody receives only makes the
+    // file look free here while its holder keeps working on it.
+    if (hasRemote && !refresh()) {
+      return { ok: false, released: [], taken: [], still: [], errorCode: 'COORDINATION_UNAVAILABLE',
+        authenticationRequired: store.lastFetchResult?.authenticationRequired === true };
+    }
+    const member = owner => core._members(store, cfg).find(m => m.owner === owner || m.aliases?.includes(owner));
+    const sameOwner = (a, b) => a === b || !!member(a)?.aliases?.includes(b);
+    // Every record of the file, not only the whole-file one: a script is held by LINES, in a
+    // record of its own per person, and looking up "the lock of this path" never found it.
+    const held = () => locks.allLocks(store).filter(rec => rec.status === 'active' && rec.owner !== cfg.owner && matches(rec, sameOwner));
+    const targets = held(), changes = [];
+    for (const rec of targets) {
+      changes.push({ path: queue.storePathFor(rec), content: JSON.stringify({
+        ...locks.tombstoneRecord(rec), releaseReason: 'forced', forcedBy: cfg.owner }, null, 2) + '\n' });
+    }
+    for (const rel of take) {
+      const holder = targets.find(rec => rec.path === rel);
       const rec = locks.makeClaimRecord(repo, cfg, rel, {
         note: 'taken over',
         origin: 'override',
         escalated: locks.lockModeFor(rel, cfg) === 'file',
       });
-      changes.push({ path: queue.storePathFor(rec), content: JSON.stringify(rec, null, 2) + '\n' });
-      taken.push(rel);
-      // No longer waiting for what is now held. dequeue returns the record to write, so it
-      // rides in the same commit rather than needing a second one.
-      for (const c of queue.dequeue(cfg, store, rel)) changes.push(c);
+      if (holder) rec.displaced = { owner: holder.owner, branch: holder.branch || null };
+      const at = queue.storePathFor(rec), same = changes.findIndex(change => change.path === at);
+      if (same >= 0) changes.splice(same, 1);
+      // No longer waiting for what is now held; rides in the same commit.
+      changes.push({ path: at, content: JSON.stringify(rec, null, 2) + '\n' }, ...queue.dequeue(cfg, store, rel));
     }
-    if (changes.length) {
-      store.write(changes,
-        `connector: force-release ${released.length} lock(s)` +
-        (taken.length ? ` and take ${taken.length}` : '') + ` by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
+    const released = [...new Set(targets.map(rec => rec.path))];
+    if (!changes.length) return { ok: true, released, taken: [], still: [] };
+    store.write(changes, `connector: force-release ${targets.length} lock(s)` +
+      (take.length ? ` and take ${take.length}` : '') + ` by ${cfg.owner}`);
+    let pushed = { ok: true, localOnly: true };
+    if (hasRemote) {
+      pushed = store.push(timeout, { hasRemote });
+      // A slow answer may hide a delivery that succeeded: look once, and send again if it did not.
+      if (pushed?.ok !== true && refresh()) pushed = store.push(timeout, { hasRemote });
     }
-    return { ok: true, released, taken };
-  },
-
-  /** ADMIN: force-release every active lock held by `owner` (e.g. a departed member). */
-  forceReleaseOwner(repo, owner) {
-    if (!isInitialized(repo)) return { ok: true, released: [] };
-    const { cfg, store } = ctx(repo);
-    // No pre-fetch (see release): operates on the locks already shown in the UI;
-    // push() reconciles on conflict. Poller keeps the local view fresh.
-    const changes = [];
-    const released = [];
-    const member = core._members(store, cfg).find(m => m.owner === owner || m.aliases?.includes(owner));
-    const owners = new Set([owner, ...(member?.aliases || [])]);
-    for (const l of locks.allLocks(store)) {
-      if (l.status === 'active' && owners.has(l.owner)) {
-        // storePathFor, not lockStorePath: a lite record lives at a per-owner path, and
-        // tombstoning it at the whole-file path would leave the real lock in place.
-        changes.push({ path: queue.storePathFor(l), content: JSON.stringify(locks.tombstoneRecord(l), null, 2) + '\n' });
-        released.push(l.path);
-      }
-    }
-    if (changes.length) {
-      store.write(changes, `connector: force-release all of ${owner} by ${cfg.owner}`);
-      store.push(cfg.hookNetTimeoutMs);
-    }
-    return { ok: true, released, owner };
+    if (take.length) dropExceptions(repo, take);
+    const still = held().map(rec => ({ path: rec.path, owner: rec.owner, ownerName: core._nameOf(store, cfg, rec.owner) }));
+    const taken = take.filter(rel => { const rec = locks.getLock(store, rel); return rec && rec.status === 'active' && rec.owner === cfg.owner; });
+    const delivered = pushed?.ok === true;
+    return { ok: delivered && !still.length && taken.length === take.length, released, taken, still, pushed,
+      ...(!delivered ? { errorCode: 'COORDINATION_PUBLISH_PENDING' }
+        : still.length || taken.length !== take.length ? { errorCode: 'COORDINATION_STILL_HELD' } : {}) };
   },
 
   /** Main-process membership manager only; no renderer permission is inferred here. */
@@ -1988,7 +2052,7 @@ const core = {
   },
 
   /** Fetch -> publish pending claims -> cleanup -> publish cleanup. timeout bounds network. */
-  sync(repo, timeout = 0) {
+  sync(repo, timeout = 0, opts = {}) {
     if (!isInitialized(repo)) return { ok: false, error: 'not initialised' };
     // Fetch explicitly below: seeding a read-worker cache must not hide an extra fetch.
     let { cfg, store } = ctx(repo, false);
@@ -2046,6 +2110,16 @@ const core = {
           detail: String(fetchResult.detail || '').slice(0, 500),
         },
       };
+    }
+    // The timer asks every few seconds. When the server has nothing new and nothing of ours is
+    // waiting to be sent, that question was the whole job; re-examining every claim against the
+    // working tree is left to the fuller pass a few times a minute.
+    if (opts.idle === true && hasRemote && fetchResult?.unchanged && registryVerified && integrationFetched &&
+        Date.now() - (fullPassAt.get(repo) || 0) < FULL_PASS_MS && store.localTip() === store.remoteTip()) {
+      return { ok: true, idle: true, hasRemote, fetched: true, synchronized: true, registryVerified: true, syncIssue: null,
+        cleanupDeferred: false, registryFetched, integrationFetched, freed: [], granted: [], takenAway: [],
+        pushed: { ok: true, skipped: true, reason: 'up-to-date' }, retired: { owners: [], released: [], dequeued: [] },
+        access: { state: 'granted', checkedAt: nowIso(), detail: '' } };
     }
     store.reconcile();
     // Visibility of already-saved claims must not wait for optional profile repair,
@@ -2124,6 +2198,7 @@ const core = {
     if (!hasRemote || (registryFetched && integrationFetched)) {
       ({ freed, granted } = engine.runGc(repo, cfg, store));
       engine.refreshDeferred(repo, cfg, store);
+      fullPassAt.set(repo, Date.now());
     }
     // "Somebody is at this machine", written down rather than inferred from their claims -
     // a teammate holding nothing used to have no timestamp at all and read as long gone.
@@ -2149,6 +2224,7 @@ const core = {
       integrationFetched,
       freed: [...new Set([...(freed || []), ...(retired.released || [])])],
       granted,
+      takenAway: !hasRemote || registryVerified ? noteTakenAway(repo, cfg, store) : [],
       pushed,
       retired,
       access: {

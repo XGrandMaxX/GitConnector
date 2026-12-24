@@ -237,7 +237,7 @@ const metaFields={
   integrationBranch:nullable(value=>shortText(value,1024)),mode:value=>['file','lite'].includes(value),
   status:value=>['active','released','waiting','claiming'].includes(value),regions:nullable(regionList),
   note:boundedText(4096),origin:value=>typeof value==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(value),
-  reason:boundedText(256),releaseReason:boundedText(256),createdAt:timestamp,updatedAt:timestamp,identityUpdatedAt:timestamp,
+  reason:boundedText(256),releaseReason:boundedText(256),forcedBy:shortText,createdAt:timestamp,updatedAt:timestamp,identityUpdatedAt:timestamp,
   ttlHours:value=>typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=87600,
   everDiverged:value=>typeof value==='boolean',escalated:value=>typeof value==='boolean',
   phase:value=>['working','committed','reserved'].includes(value),
@@ -321,12 +321,16 @@ function scanRegistryFile(file,data,mode,policy) {
   if(!Buffer.from(text).equals(data)||!validRegistryText(file,text))findings.push({rule:'registry-schema',file:location});
   findings.push(...scanText(file,text,policy));return findings;
 }
+/** A snapshot, plus at most the one complete snapshot it is described against. Both are read in
+ *  full, so nothing published with it stays unread; any longer history is refused. */
 function scanRegistryCommit(root,commit,policy) {
-  const row=String(git(root,['rev-list','--parents','-n','1',commit])).trim().split(/\s+/);
-  if(row.length!==1)return {files:0,commits:0,findings:[{rule:'registry-parent-history',file:'registry-commit'}]};
-  const result=scanCommits(root,[commit],policy),entries=[];
-  for(const raw of String(git(root,['ls-tree','-r','-z',commit])).split('\0').filter(Boolean)) {
+  const rows=String(git(root,['rev-list','--parents','-n','3',commit])).trim().split('\n').map(row=>row.trim().split(/\s+/));
+  if(rows.length>2||rows[0].length>2||rows[rows.length-1].length!==1)
+    return {files:0,commits:0,findings:[{rule:'registry-parent-history',file:'registry-commit'}]};
+  const result=scanCommits(root,[commit],policy),entries=[],seen=new Set();
+  for(const [snapshot] of rows)for(const raw of String(git(root,['ls-tree','-r','-z',snapshot])).split('\0').filter(Boolean)) {
     const tab=raw.indexOf('\t'),[mode,type,id]=raw.slice(0,tab).split(' '),file=raw.slice(tab+1);
+    if(seen.has(raw))continue;seen.add(raw);
     if(type!=='blob'){result.findings.push({rule:'symlink-or-submodule',file:safeLocation(file,policy)});continue;}
     entries.push({file,id,mode});if(entries.length>100000)throw new Error('Registry entry limit');
   }

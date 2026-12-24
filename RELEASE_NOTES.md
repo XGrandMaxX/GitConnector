@@ -26,6 +26,38 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.0
+
+<!-- short
+- Sync is faster and no longer keeps the project disk busy.
+- Force unlock waits for the server, and the file no longer returns to its previous holder.
+- New coordination panel: a board by person, one button for a tree view.
+- The team radar is a clear table.
+-->
+<!-- short-ru
+- Sync быстрее и больше не держит диск проекта занятым.
+- Force Unlock ждёт ответа сервера, и файл не возвращается прежнему владельцу.
+- Новая панель координации: доска по людям, дерево одной кнопкой.
+- Радар команды стал понятной таблицей.
+-->
+<!-- ru
+- ⚡ **Диск проекта больше не занят постоянно.** Каждая синхронизация писала в репозиторий десятки мелких файлов с принудительным сбросом на диск, а очистка прерывалась следующей синхронизацией и не успевала закончиться. Теперь список блокировок лежит в отдельной маленькой папке и убирает за собой сам.
+- ⚡ **Sync быстрее.** Пока ничего не изменилось, приложение задаёт серверу один короткий вопрос и запускает 2 процесса Git вместо 9. Когда изменения есть, передаётся только разница, а не весь список.
+- **Force Unlock работает до конца.** Кнопка ждёт ответа сервера и сообщает, что получилось на самом деле. Приложение прежнего владельца не занимает файл снова, пока файл там не изменится, и показывает, кто снял блокировку. Для этого всем в команде нужна версия 0.46.0.
+- **Новая панель координации.** Доска показывает файлы по людям: ваши, коллег и ожидающие. Одна кнопка переключает на дерево папок, выбор запоминается. Сверху собрано только то, что требует решения, есть поиск, а настройки убраны под шестерёнку.
+- **Радар команды.** Проекты и люди собраны в одну таблицу: сначала проекты, где есть конфликт или общий файл, спокойные ниже.
+- **Меньше работы в фоне.** Если за компьютером никого нет, приложение проверяет сервер реже, а тяжёлая очистка репозитория ждёт перерыва в работе.
+- **Старый ключ GitLab удаляется с диска.** Ключ от убранной вкладки «Команда» больше не хранится в файле настроек. Если он ещё действует, его стоит отозвать в GitLab.
+-->
+
+- ⚡ **The project disk is no longer kept busy.** Every sync wrote dozens of small files into the repository and forced each one to disk, while the cleanup was interrupted by the next sync and never finished. The lock list now lives in a small folder of its own and tidies up after itself.
+- ⚡ **Sync is faster.** While nothing has changed, the app asks the server one short question and starts 2 Git processes instead of 9. When something has changed, only the difference travels, not the whole list.
+- **Force unlock sees it through.** The button waits for the server's answer and reports what really happened. The previous holder's app does not take the file again until the file changes there, and shows who removed the lock. Everybody in the team needs 0.46.0 for this.
+- **A new coordination panel.** The board shows files by person: yours, your teammates' and the ones being waited for. One button switches to a folder tree, and the choice is remembered. Only what needs a decision is gathered at the top, there is a search, and the settings are behind a gear.
+- **Team radar.** Projects and people share one table: projects with a conflict or a shared file come first, quiet ones below.
+- **Less work in the background.** When nobody is at the computer, the app asks the server less often, and the heavy repository cleanup waits for a break in the work.
+- **The old GitLab key is removed from disk.** The key from the retired Team tab is no longer kept in the settings file. If it is still valid, revoke it in GitLab.
+
 ## 0.45.4
 
 <!-- short

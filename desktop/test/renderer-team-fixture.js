@@ -1,19 +1,51 @@
 'use strict';
 const drive = String.raw`(async () => {
-  const result = {}, savedPanel = claimPanels.get('locks-mine'), query = $('locks-mine-search').value;
+  const result = {}, original = {invoke, confirmDialog, toast, refreshActive}, savedOverview = state.overview;
   const restoreRepo = state.repo;
   try {
     const rows = Array.from({length: 10000}, (_, i) => ({path: 'Assets/Folder' + i + '/Demo' + i + '.asset', owner: i === 9999 ? 'UniqueOwner' : 'DemoOwner'}));
-    $('locks-mine-search').value = ''; fillLockCol('locks-mine', rows, 'empty');
-    result.boundedCards = $('locks-mine').children.length === 90 && !$('locks-mine-more').classList.contains('hidden');
-    $('locks-mine-more').onclick(); result.more = $('locks-mine').children.length === 180;
-    $('locks-mine-search').value = 'uniqueowner'; $('locks-mine-search').oninput();
-    result.searchesOwner = $('locks-mine').children.length === 1 && $('locks-mine').textContent.includes('Demo9999.asset');
-    $('locks-mine-search').value = 'folder123/'; $('locks-mine-search').oninput();
-    result.searchesPath = $('locks-mine').children.length === 1 && $('locks-mine').textContent.includes('Demo123.asset');
-    $('locks-mine-search').value = 'not-a-fixture-path'; $('locks-mine-search').oninput();
-    result.emptyFiltered = $('locks-mine').textContent.includes(t('team.noResults')) && $('locks-mine-more').classList.contains('hidden');
-    fillLockCol('locks-mine', rows, 'empty'); result.querySurvivesPoll = $('locks-mine-search').value === 'not-a-fixture-path';
+    const main = $('coord-main'), search = value => { $('coord-search').value = value; $('coord-search').oninput({target:$('coord-search')}); };
+    const board = (coordination, status) => { state.overview = {...savedOverview, coordination: {initialized:true, owner:'Demo#1', ...coordination},
+      status: {staged:[], unstaged:[], untracked:[], conflicted:[], ...status}}; paintCoordBoard(state.overview.coordination); };
+    const views = ['board', 'tree'], current = () => main.classList.contains('cb-board') ? 'board' : 'tree', startView = current();
+    search('');
+    for (const view of views) {
+      if (current() !== view) $('coord-view').click();
+      search(''); board({others: rows});
+      const drawn = () => main.querySelectorAll('.cb-row,.cb-dir').length, first = drawn();
+      result['boundedRows-'+view] = first > 0 && first <= 121;
+      if (main.querySelector('.cb-more')) { main.querySelector('.cb-more').click(); result['more-'+view] = drawn() > first && drawn() <= first + 200; }
+      const quiet = coordBoard.painted(); board({others: rows}); result['samePollRebuildsNothing-'+view] = coordBoard.painted() === quiet;
+      search('uniqueowner'); result['searchesOwner-'+view] = main.querySelectorAll('.cb-row').length === 1 && main.textContent.includes('Demo9999.asset');
+      search('folder123/'); result['searchesPath-'+view] = main.querySelectorAll('.cb-row').length === 1 && main.textContent.includes('Demo123.asset');
+      search('not-a-fixture-path'); board({others: rows});
+      result['emptyFilteredSurvivesPoll-'+view] = main.textContent.includes(t('team.noResults')) && $('coord-search').value === 'not-a-fixture-path';
+    }
+    search(''); if (current() !== 'board') $('coord-view').click();
+    // What has to be decided: the same lines do, different lines git joins by itself.
+    const hostile = 'Assets/"><img data-injected>.cs', lite = (owner, s, e) => ({path: hostile, owner, mode: 'lite', regions: [{s, e}], phase: 'working'});
+    const cards = () => $('coord-decide-list').querySelectorAll('.cb-card').length;
+    const clash = to => board({others: [lite('Peer#2', 10, to)], mine: [lite('Demo#1', 20, 30)]}, {unstaged: [{path: hostile, code: 'M'}]});
+    clash(15); result.differentLinesNeedNoDecision = cards() === 0 && $('coord-decide').classList.contains('hidden');
+    clash(22); result.sameLinesAreADecision = cards() === 1 && $('coord-decide-list').textContent.includes('20-22');
+    result.namesCannotInjectMarkup = !document.querySelector('#view-coord [data-injected]');
+    [...$('coord-decide-list').querySelectorAll('button')].find(b => b.textContent === t('decide.goOn')).click();
+    clash(22); const hiddenWhileSame = cards() === 0; clash(15); clash(22); result.putOffLastsUntilItChanges = hiddenWhileSame && cards() === 1;
+    // A forced unlock goes for the asset together with its .meta, and never claims success it did not get.
+    const sent = [], said = []; let answer = {ok: true};
+    invoke = async (channel, payload) => { if (channel === 'lock:forceRelease') { sent.push(payload); return answer; } return null; };
+    confirmDialog = async () => true; toast = message => { said.push(message); return null; }; refreshActive = async () => {};
+    const scene = ['Assets/Level.unity', 'Assets/Level.unity.meta'].map(path => ({path, owner: 'Peer#2', mode: 'file', phase: 'working'}));
+    board({others: scene}); result.metaIsOneRow = main.querySelectorAll('.cb-row').length === 1; main.querySelector('.cb-row').click();
+    const press = async key => { [...$('coord-inspect').querySelectorAll('button')].find(b => b.textContent === t(key)).click(); await new Promise(r => setTimeout(r, 0)); };
+    await press('inspect.take');
+    result.takesAssetWithMeta = sent.length === 1 && sent[0].files.length === 2 && sent[0].takeOver === true && said.at(-1) === t('force.tookOver', {file: 'Level.unity'});
+    for (const [errorCode, key] of [['COORDINATION_UNAVAILABLE', 'force.unavailable'], ['COORDINATION_PUBLISH_PENDING', 'force.pending'], ['COORDINATION_STILL_HELD', 'force.stillHeld']]) {
+      answer = {ok: false, errorCode, still: [{ownerName: 'Peer'}]}; await press('inspect.free');
+      result['honest-' + key] = said.at(-1) === t(key, {file: 'Level.unity', who: 'Peer'});
+    }
+    ({invoke, confirmDialog, toast, refreshActive} = original); board({});
+    if (current() !== startView) $('coord-view').click();
     let owner = true, connected = true, confirmations = 0, identities = {}, links = {}; const calls = [];
     const scope = {repo: 'D:/Projects/DemoGame', offline: false};
     const manager = window.createTeamMembers({ t, changed() {}, toast() {}, confirm: async () => { confirmations++; return true; },
@@ -66,8 +98,8 @@ const drive = String.raw`(async () => {
   } finally {
     state.repo = restoreRepo;
     $('team-modal').classList.add('hidden'); $('team-token').value = '';
-    $('locks-mine-search').value = query;
-    if (savedPanel) fillLockCol('locks-mine', savedPanel.items, savedPanel.emptyText); else { claimPanels.delete('locks-mine'); $('locks-mine').replaceChildren(); }
+    ({invoke, confirmDialog, toast, refreshActive} = original); state.overview = savedOverview;
+    $('coord-search').value = ''; $('coord-search').oninput?.({target:$('coord-search')}); paintCoordBoard({});
     teamMembers.bind(() => ({repo:state.repo,offline:appCfg.offlineMode === true}));
   }
   return result;

@@ -387,6 +387,17 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
         LockService.summary(entry.path).catch(() => ({ initialized: false })),
       ]);
       const status = gitOverview.status || { staged: [], unstaged: [], untracked: [], conflicted: [] };
+      const changed = new Set([...(status.staged || []), ...(status.unstaged || []), ...(status.untracked || [])]
+        .map(row => typeof row === 'string' ? row : row.path || row.file));
+      // One count per file and person: a script carries a whole-file and a line record.
+      const names = new Map((coordination.members || []).flatMap(m => [m.owner, ...(m.aliases || [])].map(owner => [owner, m.ownerName])));
+      const people = new Map(), shared = new Set();
+      for (const lock of coordination.others || []) {
+        const name = names.get(lock.owner) || String(lock.owner).split(/[@#]/)[0];
+        if (!people.has(name)) people.set(name, new Set());
+        people.get(name).add(lock.path);
+        if (changed.has(lock.path)) shared.add(lock.path);
+      }
       const value = {
         ...entry,
         branch: gitOverview.branch || null,
@@ -395,7 +406,8 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
         staged: (status.staged || []).length,
         conflicts: (status.conflicted || []).length,
         mine: (coordination.mine || []).length,
-        others: (coordination.others || []).length,
+        people: [...people].map(([name, files]) => ({ name, files: files.size })),
+        shared: shared.size,
         waiting: (coordination.queue || []).length,
         initialized: coordination.initialized === true,
         offline,
@@ -410,8 +422,8 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
       return { ...entry, error: err && err.message ? err.message : String(err), refreshedAt: Date.now() };
     }
   };
-  handle('repos:radar', async ({ force }) => {
-    const entries = repoManager.list();
+  handle('repos:radar', async ({ force, path: only }) => {
+    const entries = repoManager.list().filter(entry => !only || entry.path === only);
     const result = new Array(entries.length);
     let cursor = 0;
     const worker = async () => {

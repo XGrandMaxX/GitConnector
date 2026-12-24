@@ -177,10 +177,8 @@ function defaults(root, opts = {}) {
     // conservative repository-access lease: only after this full window without a
     // verified remote sync may another client retire an absent owner's locks.
     ttlHours: 72,
-    // Heartbeat: while the app is open it re-stamps our active locks this often (minutes),
-    // so teammates can tell we're still around.
-    heartbeatMinutes: 3,
-    // After this many minutes without a heartbeat, the owner is shown as "away". It is
+    // After this many minutes without a sign of life (see presence.js), the owner is shown as
+    // "away". It is
     // deliberately only a UI signal: lunch, sleep or a short VPN outage must not give
     // somebody else's live work away. Destructive access-lease cleanup uses ttlHours.
     awayMinutes: 12,

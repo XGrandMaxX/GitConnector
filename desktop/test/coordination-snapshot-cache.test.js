@@ -13,6 +13,9 @@ cp.spawnSync = function(command, args, options) {
 };
 const engine = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
 const {GitStore} = require(path.join(engine, 'gitstore')), util = require(path.join(engine, 'util'));
+// Records this process wrote are plain files it can read back itself. These checks are about
+// what happens when Git has to answer, as it does once the folder has been packed.
+GitStore.prototype._looseObject = () => null;
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(__dirname, '../../.cache'));
 fs.mkdirSync(cache, {recursive:true});
 const root = fs.mkdtempSync(path.join(cache, 'snapshot-cache-'));

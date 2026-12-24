@@ -80,9 +80,10 @@ const drive = String.raw`(async () => {
       if (channel === 'repos:radar') { radarCalls++; return new Promise(resolve => { resolveRadar = resolve; }); }
       return saved.invoke(channel, payload);
     };
+    const savedRepos = state.repos; state.repos = [{path: state.repo, name: 'Demo'}];
     const pendingRadar = loadTeamRadar(true); state.view = 'radar';
     appCfg.offlineMode = true; applyCoordinationMode();
-    resolveRadar([{repo: state.repo}]); await pendingRadar; await loadTeamRadar(true); setView('radar');
+    resolveRadar([{repo: state.repo}]); await pendingRadar; await loadTeamRadar(true); setView('radar'); state.repos = savedRepos;
     out.offline = $('btn-radar').classList.contains('hidden') && coordinationNav.classList.contains('hidden') && [...document.querySelectorAll('[data-act="sync"]')].every(button => button.classList.contains('hidden')) && radarCalls === 1 && radarSnapshot === null && state.view === 'changes';
     setView('coord'); out.offlineCoordNavigation = state.view === 'changes' && $('view-coord').classList.contains('hidden');
     state.view = 'coord'; applyCoordinationMode(); out.leavesOpenCoordination = state.view === 'changes';

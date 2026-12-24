@@ -354,6 +354,15 @@ function notifyQueue(repo, granted, summary) {
   knownWaiters.set(repo, now);
 }
 
+/** A teammate unlocked or took a file that is being edited here. Never silent: it changes who may edit. */
+function notifyTakenAway(rows) {
+  if (!rows.length || appSettings.get().notifications === false || win && !win.isDestroyed() && win.isFocused()) return;
+  const ru = appSettings.get().language === 'ru', { byName, by, path: file } = rows[0];
+  const who = byName || String(by || '').split(/[@#]/)[0], name = file.split('/').pop() + (rows.length > 1 ? ` +${rows.length - 1}` : '');
+  notify(ru ? 'Замок снят' : 'Lock removed', ru ? `${name}: теперь этим файлом распоряжается ${who}. Ваши правки на месте.`
+    : `${name}: ${who} released it from you. Your edits are still here.`);
+}
+
 /**
  * Background poll of the active repo: fetch + reconcile + gc, then push a fresh
  * overview to the renderer and raise a notification when a NEW file gets locked by
@@ -604,7 +613,7 @@ async function pollActiveRepo() {
   polling = true;
   try {
     let granted = [];
-    let synchronized = false;
+    let synchronized = false, takenAway = [];
     const initialized = require('./engine').coordinationMode.isOffline()
       ? !!await LockService.getConfig(repo) : await LockService.isInitialized(repo);
     if (initialized) {
@@ -616,9 +625,11 @@ async function pollActiveRepo() {
       // fetch+gc+push on the NET worker (reads use a separate one, so this can never
       // delay the UI). gc is also where the queue promotes us, so `granted` is
       // "files that just became yours".
-      const r = await LockService.sync(repo, 15000);
+      const r = await LockService.sync(repo, 15000, { idle: !waitingOnSomething });
       synchronized = r?.synchronized === true;
       granted = (r && r.granted) || [];
+      takenAway = (r && r.takenAway) || [];
+      notifyTakenAway(takenAway);
       noteNetResult(repo, r);
       notePushRefused(repo, r);
     } else if (!initialized && netReady(repo) && repoAccess.shouldProbe(repo)) {
@@ -672,7 +683,7 @@ async function pollActiveRepo() {
       }
       knownOthers.set(repo, now);
     }
-    if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo });
+    if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo, synchronized, takenAway });
     // Network success alone cannot clear a repeating local-read timeout. Reset only
     // after the complete pass, including summary/lock reads, has actually succeeded.
     if (synchronized) coordinationRecovery.success(repo);
@@ -1033,7 +1044,9 @@ app.whenReady().then(() => {
       // slow pass; merely behind another window it may still be glanced at.
       const awake = !win || win.isDestroyed() || (win.isFocused() && !win.isMinimized());
       const hidden = !!win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible());
-      const idleMs = awake ? Math.min(secs * 1000, 3000)
+      // An open window nobody has touched for a minute is not being read either.
+      const away = require('electron').powerMonitor.getSystemIdleTime() >= 60;
+      const idleMs = awake ? (away ? Math.max(secs * 1000, 15000) : Math.min(secs * 1000, 3000))
         : Math.max(secs * 1000, hidden ? 120000 : 30000);
       const wait = waitingOnSomething
         ? Math.max(500, 2000 - (Date.now() - started))

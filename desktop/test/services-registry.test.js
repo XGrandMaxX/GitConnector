@@ -752,7 +752,7 @@ run(async ({ tmp, remote }) => {
       hbStore.write([{ path: sp, content: JSON.stringify(r, null, 2) + '\n' }], 'test: backdate');
       hbStore.push(0);
     };
-    const backdated = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const backdated = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
     backdate(backdated);
     LockService.sync(hb);
     check('a non-diverging claim is NOT heartbeated', readAt() === backdated, readAt());

@@ -1442,98 +1442,110 @@ let radarSnapshot = null;
 let radarLoading = false;
 let radarError = '';
 let radarSeq = 0;
+let radarAt = 0;
+const RADAR_FRESH_MS = 60000;
 
-function radarNeedsAttention(repo) {
-  return !!(repo.missing || repo.error || (appCfg.offlineMode !== true && repo.access && repo.access.state === 'denied') ||
-    Number(repo.changes) || Number(repo.conflicts) || Number(repo.others) || Number(repo.waiting) ||
-    Number(repo.branch && repo.branch.ahead) || Number(repo.branch && repo.branch.behind));
+/** What this project is asking for, most urgent first. An empty list is a quiet project. */
+function radarTodo(repo) {
+  const n = key => Number(repo[key]) || 0, branch = repo.branch || {}, todo = [];
+  const add = (tone, key, count) => todo.push({ tone, text: t(key, { n: count }) });
+  if (repo.missing) add('red', 'radar.missing');
+  if (repo.error) add('red', 'radar.failed');
+  if (appCfg.offlineMode !== true && repo.access && repo.access.state === 'denied') add('red', 'radar.accessDenied');
+  if (n('conflicts')) add('red', 'radar.do.conflicts', n('conflicts'));
+  if (n('shared')) add('gold', 'radar.do.shared', n('shared'));
+  if (Number(branch.behind)) add('gold', 'radar.do.pull', Number(branch.behind));
+  if (n('waiting')) add('gold', 'radar.do.waiting', n('waiting'));
+  if (Number(branch.ahead)) add('blue', 'radar.do.push', Number(branch.ahead));
+  return todo;
 }
+const RADAR_PEOPLE = 5;
 
-function radarMetric(label, value, tone = '') {
-  if (!Number(value)) return '';
-  return `<span class="radar-metric ${tone}"><b>${Number(value)}</b>${esc(label)}</span>`;
-}
-
+/** Projects down the side, people across the top: who holds how many files, and where. */
 function renderTeamRadar() {
   const grid = $('radar-grid');
-  const empty = $('radar-empty');
-  const loading = $('radar-loading');
-  if (!grid || !empty || !loading) return;
-  loading.classList.toggle('hidden', !radarLoading);
-  $('radar-refresh').disabled = radarLoading;
+  if (!grid) return;
   const known = new Set((state.repos || []).map((repo) => repo.path));
-  const repos = (radarSnapshot || []).filter((repo) => known.has(repo.path));
-  empty.classList.toggle('hidden', radarLoading || repos.length > 0 || !!radarError);
-  grid.innerHTML = '';
+  const repos = (radarSnapshot || []).filter((repo) => known.has(repo.path)).map((repo) => ({ ...repo, todo: radarTodo(repo) }));
+  $('radar-loading').classList.toggle('hidden', !radarLoading || repos.length > 0);
+  $('radar-refresh').disabled = radarLoading;
+  $('radar-empty').classList.toggle('hidden', radarLoading || repos.length > 0 || !!radarError);
+  const tones = ['red', 'gold', 'blue'];
+  const urgent = repos.filter((repo) => repo.todo.length).sort((a, b) => tones.indexOf(a.todo[0].tone) - tones.indexOf(b.todo[0].tone));
+  setPill('radar-badge', urgent.length, true);
+  const summary = $('radar-summary');
+  summary.classList.toggle('radar-summary-error', !!radarError);
+  summary.textContent = radarError ? t('radar.failed') : radarLoading ? t('radar.loading')
+    : !repos.length ? '' : urgent.length ? t('radar.summary', { n: urgent.length, total: repos.length }) : t('radar.allQuiet');
 
-  const attention = repos.filter(radarNeedsAttention).length;
-  const conflicts = repos.reduce((n, repo) => n + (Number(repo.conflicts) || 0), 0);
-  const team = repos.reduce((n, repo) => n + (Number(repo.others) || 0) + (Number(repo.waiting) || 0), 0);
-  setPill('radar-badge', attention, true);
-  if (radarError) {
-    $('radar-summary').innerHTML = `<span class="radar-summary-error">${esc(t('radar.failed'))}</span>`;
-  } else if (radarSnapshot) {
-    $('radar-summary').innerHTML =
-      `<span><b>${repos.length}</b>${esc(t('radar.projects'))}</span>` +
-      `<span class="${attention ? 'warn' : ''}"><b>${attention}</b>${esc(t('radar.attention'))}</span>` +
-      `<span class="${conflicts ? 'critical' : ''}"><b>${conflicts}</b>${esc(t('radar.conflicts'))}</span>` +
-      `<span><b>${team}</b>${esc(t('radar.teamActivity'))}</span>`;
-  } else {
-    $('radar-summary').textContent = '';
+  // The same teammate has a separate id in every project, so a column is a name.
+  const people = new Map();
+  for (const repo of repos) for (const p of repo.people || []) {
+    const key = p.name.toLocaleLowerCase();
+    if (!people.has(key)) people.set(key, { name: p.name, files: 0 });
+    people.get(key).files += p.files;
   }
-
-  for (const repo of repos) {
-    const denied = appCfg.offlineMode !== true && repo.access && repo.access.state === 'denied';
-    const critical = !!(repo.missing || repo.error || denied || Number(repo.conflicts));
-    const attentionCard = radarNeedsAttention(repo);
-    const card = document.createElement('article');
-    card.className = `radar-card${critical ? ' critical' : attentionCard ? ' attention' : ''}`;
-    const branch = repo.branch && (repo.branch.branch || repo.branch.name);
-    const statuses = [];
-    if (repo.missing) statuses.push(`<span class="radar-flag critical">${esc(t('radar.missing'))}</span>`);
-    if (denied) statuses.push(`<span class="radar-flag critical">${esc(t('radar.accessDenied'))}</span>`);
-    if (repo.error) statuses.push(`<span class="radar-flag critical">${esc(t('radar.failed'))}</span>`);
-    if (!critical && !attentionCard) statuses.push(`<span class="radar-flag ok">${esc(t('radar.clean'))}</span>`);
-    if (!repo.initialized && !repo.missing && !repo.error) statuses.push(`<span class="radar-flag">${esc(t(appCfg.offlineMode === true ? 'offline.label' : 'radar.noCoord'))}</span>`);
-    card.innerHTML =
-      `<div class="radar-card-head"><div class="radar-card-title"><strong>${esc(repo.name || repo.path)}</strong>` +
-        `<span title="${esc(repo.path)}">${esc(repo.path)}</span></div><div class="radar-flags">${statuses.join('')}</div></div>` +
-      `<div class="radar-branch">${esc(branch ? t('radar.branch', { branch }) : t('radar.noBranch'))}</div>` +
-      `<div class="radar-metrics">` +
-        radarMetric(t('radar.changes'), repo.changes) +
-        radarMetric(t('radar.staged'), repo.staged) +
-        radarMetric(t('radar.ahead'), repo.branch && repo.branch.ahead) +
-        radarMetric(t('radar.behind'), repo.branch && repo.branch.behind, 'warn') +
-        radarMetric(t('radar.conflicts'), repo.conflicts, 'critical') +
-        radarMetric(t('radar.yourLocks'), repo.mine) +
-        radarMetric(t('radar.otherLocks'), repo.others, 'warn') +
-        radarMetric(t('radar.waiting'), repo.waiting, 'warn') +
-      `</div>` +
-      (repo.error ? `<div class="radar-card-error">${esc(repo.error)}</div>` : '') +
-      `<div class="radar-card-foot"><span>${esc(t('radar.updated', { time: repo.refreshedAt ? new Date(repo.refreshedAt).toLocaleTimeString() : '—' }))}</span></div>`;
+  const columns = [...people].sort((a, b) => b[1].files - a[1].files || a[0].localeCompare(b[0])).slice(0, RADAR_PEOPLE);
+  grid.style.setProperty('--people', String(columns.length + 1));
+  grid.classList.toggle('hidden', !repos.length);
+  const cell = (n, tip) => `<span role="cell" class="radar-n${n ? '' : ' none'}" title="${esc(tip || '')}">${n || '·'}</span>`;
+  const row = (repo) => {
+    const node = document.createElement('div');
+    node.className = 'radar-row' + (repo.todo.length ? ' ' + repo.todo[0].tone : ' quiet');
+    node.setAttribute('role', 'row');
+    const branch = repo.branch && (repo.branch.branch || repo.branch.name) || t('radar.noBranch');
+    const extra = [Number(repo.changes) ? t('radar.do.changes', { n: repo.changes }) : '',
+      !repo.initialized && !repo.missing && !repo.error ? t('radar.noCoord') : ''].filter(Boolean);
+    const byName = new Map((repo.people || []).map((p) => [p.name.toLocaleLowerCase(), p]));
+    node.innerHTML =
+      `<span role="cell" class="radar-name"><strong>${esc(repo.name || repo.path)}</strong><span title="${esc(repo.path)}">${esc(repo.missing ? repo.path : branch)}</span></span>` +
+      `<span role="cell" class="radar-todo">${repo.todo.map((x) => `<span class="radar-flag ${x.tone}">${esc(x.text)}</span>`).join('')}` +
+        `${extra.length || !repo.todo.length ? `<span class="radar-extra">${esc(extra.join(' · ') || t('radar.clean'))}</span>` : ''}</span>` +
+      cell(Number(repo.mine) || 0, t('radar.yourLocks')) +
+      columns.map(([key, p]) => { const mine = byName.get(key); return cell(mine ? mine.files : 0, mine ? t('radar.holds', { who: p.name, n: mine.files }) : ''); }).join('');
     const open = document.createElement('button');
     open.className = 'radar-open';
     open.textContent = t('radar.open');
     open.disabled = !!repo.missing;
+    open.title = repo.error || (repo.refreshedAt ? t('radar.updated', { time: new Date(repo.refreshedAt).toLocaleTimeString() }) : '');
     open.onclick = () => {
       const target = (state.repos || []).find((item) => item.path === repo.path);
       if (target && target.exists !== false) selectRepo(target);
     };
-    card.querySelector('.radar-card-foot').appendChild(open);
-    grid.appendChild(card);
-  }
+    node.appendChild(open);
+    return node;
+  };
+  const head = document.createElement('div');
+  head.className = 'radar-row radar-headrow';
+  head.setAttribute('role', 'row');
+  head.innerHTML = [t('radar.project'), t('radar.todo'), t('board.you'), ...columns.map(([, p]) => p.name)]
+    .map((name) => `<span role="columnheader" title="${esc(name)}">${esc(name)}</span>`).join('') + '<span></span>';
+  const quiet = repos.filter((repo) => !repo.todo.length);
+  grid.replaceChildren(head, ...urgent.map(row), ...quiet.map(row));
 }
 
+/** One project at a time per reader: each row appears as soon as its own project is read. */
 async function loadTeamRadar(force = false) {
   if (appCfg.offlineMode === true || radarLoading) return;
   const seq = ++radarSeq;
   radarLoading = true;
   radarError = '';
   renderTeamRadar();
+  const left = (state.repos || []).map((repo) => repo.path);
+  const read = async () => {
+    while (left.length && seq === radarSeq) {
+      const data = await invoke('repos:radar', { force: force === true, path: left.shift() });
+      if (seq !== radarSeq) return;
+      const rows = new Map((radarSnapshot || []).map((repo) => [repo.path, repo]));
+      for (const repo of Array.isArray(data) ? data : []) rows.set(repo.path, repo);
+      const order = (state.repos || []).map((repo) => repo.path);
+      radarSnapshot = [...rows.values()].sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path));
+      radarAt = Date.now();
+      if (state.view === 'radar') renderTeamRadar();
+    }
+  };
   try {
-    const data = await invoke('repos:radar', { force: force === true });
-    if (seq !== radarSeq) return;
-    radarSnapshot = Array.isArray(data) ? data : [];
+    await Promise.all([read(), read()]);
   } catch (err) {
     if (seq === radarSeq) radarError = String(err && err.message || err || 'error');
   } finally {
@@ -1920,8 +1932,10 @@ function paintCoordOnRefresh() {
   const sig = JSON.stringify([
     o.coordination || null,
     o.repositoryAccess && o.repositoryAccess.state,
+    o.branch && o.branch.behind,
+    o.status && [...coordChanged(o.status)],
   ]);
-  if (sig === lastCoordPaint) return;
+  if (sig === lastCoordPaint) { paintCoordStatus(); return; }
   lastCoordPaint = sig;
   renderCoord();
 }
@@ -2044,6 +2058,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
       ? (coordination.others || []).length + (coordination.incomingPublished || []).length : 0, true);
     renderStatus(overview);
     if (state.view === 'changes') paintChangesOnRefresh();
+    if (state.view === 'coord') paintCoordOnRefresh();
     return overview;
   }
   const accessNow = overview && overview.repositoryAccess
@@ -2211,15 +2226,14 @@ function setView(view) {
   if (view === 'history') loadHistory(true);
   if (view === 'coord') {
     renderCoord();
-    refreshCoordSettings();
-    ensureConflictForecast();
+    if ($('forecast-section').open) ensureConflictForecast();
     startCoordSync();
   } else {
     stopCoordSync();
   }
   if (isRadar) {
     renderTeamRadar();
-    if (!radarSnapshot && !radarLoading) loadTeamRadar(false);
+    if (!radarLoading && (!radarSnapshot || Date.now() - radarAt > RADAR_FRESH_MS)) loadTeamRadar(false);
   }
   if (view === 'history' && window.api.pollNow) window.api.pollNow();
 }
@@ -2245,8 +2259,10 @@ let coordSyncing = false;
 async function coordSyncNow() {
   if (appCfg.offlineMode === true || coordSyncing || !state.repo) return;
   coordSyncing = true;
+  const repo = state.repo;
+  paintCoordStatus();
   try {
-    await invoke('lock:sync', { repo: state.repo });
+    noteCoordSync(repo, await invoke('lock:sync', { repo }));
     // Only paint if the tab is still the one being looked at.
     if (state.view === 'coord') await refreshActive({ claim: false });
   } catch {
@@ -2254,6 +2270,7 @@ async function coordSyncNow() {
     // silence is better than a toast every two minutes on a machine that is offline.
   } finally {
     coordSyncing = false;
+    paintCoordStatus();
   }
 }
 
@@ -8616,8 +8633,7 @@ function fillTeamList(listId, countId, result, key, rowHtml) {
  * resolves - which is how two people ended up holding 35 and 5 claims on files they had
  * not touched in weeks.
  */
-function fillIntegrationBranch(current, shared_, setBy) {
-  const sel = $('integration-select');
+function sharedBranches(current) {
   const remotes = ((state.branches && state.branches.remote) || []).map((b) => b.name);
   // Shared branches only: "Dani/feature-3" is somebody's own work, never the one
   // everyone merges into.
@@ -8625,6 +8641,10 @@ function fillIntegrationBranch(current, shared_, setBy) {
     .map((n) => n.replace(/^[^/]+\//, ''))
     .filter((n) => n && !n.includes('/') && n !== 'HEAD'))];
   if (current && !shared.includes(current)) shared.unshift(current);
+  return shared;
+}
+function fillIntegrationBranch(current, shared_, setBy) {
+  const sel = $('integration-select'), shared = sharedBranches(current);
   sel.innerHTML = shared.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   sel.value = current || '';
   // Say where the value came from. Without this the select looks like a personal
@@ -8635,7 +8655,6 @@ function fillIntegrationBranch(current, shared_, setBy) {
   $('integ-by').title = shared_
     ? 'Everyone on this project resolves locks against this branch.'
     : 'Only this machine uses this branch. Pick it again to publish it to the team.';
-  warnIntegrationMismatch(current, shared);
 }
 
 /**
@@ -8652,10 +8671,8 @@ function warnIntegrationMismatch(current, shared) {
   $('coord-warn').classList.toggle('hidden', !looksWrong);
   if (!looksWrong) return;
   $('coord-warn-text').innerHTML =
-    `Locks are resolved against <b>${esc(current)}</b>, but your work goes to <b>${esc(tracked)}</b>. ` +
-    `Nothing ever stops differing from ${esc(current)}, so claims are never released ` +
-    'automatically - even on files nobody is editing.';
-  $('btn-fix-integration').textContent = `Use ${tracked}`;
+    esc(t('coord.mismatch', { current, tracked }));
+  $('btn-fix-integration').textContent = t('coord.useBranch', { branch: tracked });
   $('btn-fix-integration').onclick = () => setIntegrationBranch(tracked);
 }
 
@@ -8675,15 +8692,7 @@ async function unlockAllMine() {
   const mine = ((state.overview && state.overview.coordination && state.overview.coordination.mine) || [])
     .map((m) => m.path).filter(Boolean);
   if (!mine.length) return;
-  const btn = $('btn-unlock-all');
-  btn.disabled = true;
-  btn.textContent = `Unlocking ${mine.length}…`;
-  try {
-    await runRelease('lock:release', mine);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Unlock all';
-  }
+  await runRelease('lock:release', mine);
 }
 
 /**
@@ -9205,37 +9214,10 @@ function toggleUsagePop(id) {
 // been removed: the team has migrated to the new origin, so there is nothing left to announce
 // or retract. The reconnect banner is kept as a safety net for anyone not yet moved over.
 
-function renderStaleSection() {
-  const sec = $('stale-section');
-  if (!sec) return;
-  const list = [...staleSet].sort();
-  sec.classList.toggle('hidden', !list.length);
-  $('cnt-stale').textContent = list.length ? String(list.length) : '';
-  const ul = $('stale-list');
-  ul.innerHTML = '';
-  for (const p of list) {
-    const li = document.createElement('li');
-    li.className = 'lock-item';
-    const whole = !isMergeablePath(p);
-    const cut = p.lastIndexOf('/');
-    const name = cut >= 0 ? p.slice(cut + 1) : p;
-    const dir = cut >= 0 ? p.slice(0, cut) : '';
-    li.innerHTML =
-      '<span class="lp">' +
-        '<span class="lock-name">' + esc(name) + '</span>' +
-        (dir ? '<span class="lock-dir"><bdi>' + esc(dir) + '</bdi></span>' : '') +
-      '</span>' +
-      '<span class="who">' + esc(whole ? t('coord.staleWhole') : t('coord.staleMergeable')) + '</span>';
-    li.title = p;
-    li.ondblclick = () => invoke('app:reveal', { path: absPath(p) }).catch(() => {});
-    ul.appendChild(li);
-  }
-}
-
 // ---- Conflict Forecast ---------------------------------------------------
 // The analysis is intentionally not part of renderCoord(): that function is reached by the
-// normal poll. Each repository is analyzed once when Coordination is explicitly opened and
-// then only when the person presses Analyze again.
+// normal poll. Each repository is analyzed once when this section is opened and then only
+// when the person presses Analyze again.
 const forecastCache = new Map();
 const forecastJobs = new Map();
 const FORECAST_KIND = {
@@ -9357,153 +9339,143 @@ function isMergeablePath(p) {
 const MERGEABLE_EXT = ['.cs', '.shader', '.cginc', '.hlsl', '.js', '.ts', '.py', '.java',
   '.cpp', '.cc', '.h', '.hpp', '.c', '.go', '.rs', '.css', '.json'];
 
+// ---- Coordination panel ----------------------------------------------------
+// When each project last exchanged locks with the server, and what went wrong if it did not.
+const coordSyncState = new Map();
+function noteCoordSync(repo, result) {
+  if (!repo || !result) return;
+  const failed = result.ok === false || result.synchronized === false || (result.pushed && result.pushed.ok === false);
+  const known = coordSyncState.get(repo) || {};
+  coordSyncState.set(repo, failed ? { ...known, trouble: true } : { at: Date.now(), trouble: false });
+}
+
+/** Files changed in this working copy, by path. */
+function coordChanged(status) {
+  const out = new Set();
+  for (const key of ['staged', 'unstaged', 'untracked', 'conflicted']) {
+    for (const row of (status && status[key]) || []) out.add(typeof row === 'string' ? row : row.path || row.file);
+  }
+  return out;
+}
+
+/**
+ * Who is behind an owner id, with one entry per person.
+ *
+ * A reinstall leaves several ids behind and GitLab ties them to one account, so the same
+ * teammate must not become three columns.
+ */
+function coordPeople(c) {
+  const byOwner = new Map(), byAccount = new Map(), strangers = new Map();
+  const seen = value => Number(value) || Date.parse(value || '') || 0;
+  const own = (c.members || []).find(m => m.self);
+  const self = { id: 'self', owner: c.owner || '', name: appCfg.username || shortOwner(c.owner), self: true, style: own && own.style, sig: '' };
+  const people = handoffRecipients(c.members || [], [], teamMembers.accountId).map(m => {
+    const account = teamMembers.accountId(m.owner, false);
+    const person = { id: account ? 'account:' + account : 'owner:' + m.owner, owner: m.owner, name: m.ownerName || shortOwner(m.owner),
+      self: false, away: m.away, lastSeen: seen(m.lastSeen), style: m.style || null, sig: (account || '') + JSON.stringify(m.style || null) };
+    if (account) byAccount.set(account, person);
+    for (const id of [m.owner, ...(m.aliases || [])]) byOwner.set(id, person);
+    return person;
+  });
+  const lookup = (owner, kind) => {
+    if (kind === 'mine' || owner === c.owner) return self;
+    const known = byOwner.get(owner); if (known) return known;
+    const member = (c.members || []).find(m => m.owner === owner || (m.aliases || []).includes(owner));
+    const account = teamMembers.accountId(member ? member.owner : owner, false);
+    if (account && byAccount.has(account)) return byAccount.get(account);
+    if (!strangers.has(owner)) strangers.set(owner, { id: 'owner:' + owner, owner, name: shortOwner(owner), self: false,
+      away: member && member.away, lastSeen: seen(member && member.lastSeen), style: null, sig: '' });
+    return strangers.get(owner);
+  };
+  return { people, lookup };
+}
+
+function paintCoordStatus() {
+  if (state.view !== 'coord') return;
+  const c = state.overview?.coordination || {}, known = coordSyncState.get(state.repo) || {};
+  const waiting = [...(c.mine || []), ...(c.published || [])].filter(rec => rec.publicationPending).length;
+  const [tone, text] = coordSyncing ? ['busy', t('board.syncing')]
+    : !c.initialized ? ['', t('board.starting')]
+      : known.trouble ? ['bad', t('board.trouble')]
+        : waiting ? ['wait', t('board.pending', { n: waiting })]
+          : ['ok', t((c.mine || []).length ? 'board.on' : 'board.onEmpty')];
+  $('coord-status').className = 'cb-status ' + tone;
+  const behind = behindCount();
+  const sub = [known.at ? t('board.updated', { when: shortWhenAgo(known.at) }) : '',
+    c.integrationBranch ? t('board.branch', { branch: c.integrationBranch }) : '',
+    behind ? t('board.behind', { n: behind }) : ''].filter(Boolean).join(' · ');
+  if ($('coord-status-text').textContent !== text) $('coord-status-text').textContent = text;
+  if ($('coord-status-sub').textContent !== sub) $('coord-status-sub').textContent = sub;
+}
+
+/** What is on the server and has to be received first; git joins the mergeable rest by itself. */
+function coordUpdates(c) {
+  const paths = new Set([...(c.incomingPublished || []).map(rec => rec.path), ...[...staleSet].filter(file => !isMergeablePath(file))]);
+  return [...paths].filter(file => !file.endsWith('.meta') || !paths.has(file.slice(0, -5))).sort();
+}
+
+function paintCoordBoard(c) {
+  const status = state.overview?.status, { people, lookup } = coordPeople(c);
+  coordBoard.render({ repo: state.repo, coordination: c, changed: coordChanged(status), people, person: lookup,
+    conflicts: ((status && status.conflicted) || []).length, updates: coordUpdates(c), behind: behindCount() });
+}
+
+const coordSettingsOpen = () => !$('coord-settings').classList.contains('hidden');
+function renderCoordSettings(c) {
+  if (!coordSettingsOpen()) return;
+  if (!c || !c.initialized) $('coord-meta').textContent = t('board.starting');
+  else {
+    const privacy = t('coord.privacyState', { claim: t('coord.on'), preview: t(c.publishWorkingCopy === true ? 'coord.on' : 'coord.off') });
+    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(shortOwner(c.owner))}</b> · ${esc(privacy)}`;
+    fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
+  }
+  renderRoster(c?.members || [], [...(c?.others || []), ...(c?.mine || [])]);
+}
+function toggleCoordSettings() {
+  const open = !coordSettingsOpen();
+  $('coord-settings').classList.toggle('hidden', !open);
+  $('coord-gear').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  renderCoordSettings(state.overview?.coordination);
+  refreshCoordSettings();
+}
+/** Names, avatars and accounts arrive later than the locks themselves. */
+function repaintCoordPeople() {
+  const c = state.overview?.coordination;
+  if (state.view !== 'coord' || !c) return;
+  if (coordSettingsOpen()) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
+  if (c.initialized && !repositoryAccessDenied() && appCfg.offlineMode !== true) { paintCoordBoard(c); coordBoard.repaint(); }
+}
+
 async function renderCoord() {
   const c = (state.overview && state.overview.coordination) || (await invoke('lock:summary', { repo: state.repo }));
   const offline = appCfg.offlineMode === true;
   const denied = offline || repositoryAccessDenied();
   $('coord-connection').classList.toggle('hidden', denied || !repositoryAuthenticationRequired());
+  $('coord-connection-text').textContent = repositoryAuthenticationRequired() ? t('access.authenticationRequiredDetail') : '';
   $('coord-connection-retry').onclick = () => coordSyncNow();
   teamMembers.refresh(state.repo, denied);
   $('integration-select').disabled = denied;
-  $('policy-select').disabled = true;
   $('rules-text').disabled = denied;
   $('btn-rules-save').disabled = denied;
-  for (const sel of ['.coord-intro', '.policy-row', '.forecast-card', '.lock-sections', '.roster-block', '.rules-block']) {
-    const el = document.querySelector('#view-coord ' + sel);
-    if (el) el.classList.toggle('hidden', denied);
-  }
+  for (const sel of ['.cb-top', '.lock-sections']) document.querySelector('#view-coord ' + sel).classList.toggle('hidden', denied);
   if (denied) {
-    const msg = t(offline ? 'offline.label' : 'access.noRepository');
-    $('coord-publication').classList.add('hidden');
-    renderPublishedClaims({});
-    fillLockCol('locks-incoming-published', [], msg);
-    $('coord-meta').textContent = msg;
+    $('coord-settings').classList.add('hidden');
+    $('coord-gear').setAttribute('aria-expanded', 'false');
     $('coord-warn').classList.remove('hidden');
     $('coord-warn-text').textContent = t(offline ? 'offline.detail' : 'access.noRepositoryDetail');
     $('btn-fix-integration').classList.add('hidden');
-    $('stale-section').classList.add('hidden');
-    $('transfers-section').classList.add('hidden');
-    fillLockCol('locks-mine', [], msg);
-    fillLockCol('locks-others', [], msg);
-    fillLockCol('locks-deferred', [], msg);
-    $('cnt-others').textContent = '';
-    $('cnt-mine').textContent = '';
-    $('cnt-queue').textContent = '';
-    $('btn-unlock-all').classList.add('hidden');
-    $('roster').innerHTML = `<li class="who">${esc(msg)}</li>`;
+    renderPublishedClaims({});
+    paintCoordBoard({});
     return;
   }
   $('btn-fix-integration').classList.remove('hidden');
-  renderStaleSection();
-  if (!c || !c.initialized) {
-    $('coord-meta').textContent = 'Not initialised yet - starts automatically on first Sync.';
-  } else {
-    const privacy = t('coord.privacyState', {
-      claim: t('coord.on'),
-      preview: t(c.publishWorkingCopy === true ? 'coord.on' : 'coord.off'),
-    });
-    $('coord-meta').innerHTML = `${esc(t('coord.owner'))} <b>${esc(shortOwner(c.owner))}</b> · ${esc(privacy)}`;
-    $('policy-select').value = c.policy;
-    fillIntegrationBranch(c.integrationBranch, c.integrationBranchShared, c.integrationBranchSetBy);
-  }
-  const waitersBy = c.waitersByPath || {};
-  const queued = new Set((c.queue || []).map((q) => q.path));
-  const pendingPublication = [...(c.mine || []), ...(c.published || [])].some(rec => rec.publicationPending);
-  $('coord-connection').classList.toggle('hidden', !repositoryAuthenticationRequired());
-  $('coord-connection-text').textContent = repositoryAuthenticationRequired() ? t('access.authenticationRequiredDetail') : '';
-  $('coord-publication').classList.toggle('hidden', !pendingPublication);
-  $('coord-publication-retry').onclick = () => coordSyncNow();
-  const incoming = [...new Map((c.incomingPublished || []).map(rec => [rec.path, rec])).values()];
-  $('coord-incoming-published').classList.toggle('hidden', !incoming.length);
-  $('cnt-published-incoming').textContent = incoming.length || '';
-  fillLockCol('locks-incoming-published', incoming.map(rec => ({ path: rec.path, owner: rec.owner,
-    phase: 'published', note: t('coord.receiveFirst'),
-    actions: [{ label: t('ui.pull'), onClick: () => runPull({}) }],
-  })), t('coord.noIncomingPublished'));
-  renderPublishedClaims(c);
-
-  // Your locks: how many people are stuck behind each, and the polite way out.
-  fillLockCol('locks-mine', (c.mine || []).map((l) => {
-    const w = waitersBy[l.path] || [];
-    return {
-      path: l.path,
-      phase: l.publicationPending ? 'pending' : l.phase || (l.everDiverged ? 'working' : 'reserved'),
-      // A claim whose file already matches the shared branch looks like it should have
-      // released. Saying why it did not is the difference between "the app is broken" and
-      // "my work is still sitting on a branch".
-      // A claim that arrived from somebody else is permission, not content: their work is
-      // on the server, and until it is pulled this file looks untouched here. That is the
-      // "I got the claim but not the file" report, and the app already knows the answer -
-      // it just never said it.
-      note: l.granted && behindCount() > 0
-        ? `handed to you - pull to get the work (${behindCount()} to pull)`
-        : l.unmergedOn === 'stash'
-          // Set aside, not finished. The claim stays for exactly that reason, and this is
-          // where somebody looking for their own work is told where it went.
-          ? t('coord.inStash')
-          : l.unmergedOn
-            ? `held until ${esc(l.unmergedOn)} reaches ${esc(c.integrationBranch || 'the shared branch')}`
-            : `on ${l.branch}`,
-      who: w.length ? `${w.length} waiting` : '',
-      release: true,
-      actions: (l.granted && behindCount() > 0
-        ? [{ label: `Pull (${behindCount()})`, title: 'Bring in the work that was handed to you.', onClick: () => runPull({}) }]
-        : []
-      ).concat([{
-        label: w.length ? `Hand off (${w.length})` : 'Hand off',
-        title: w.length
-          ? `Waiting: ${w.map((x) => x.owner).join(', ')}. Hand this file to one of them instead of making them wait.`
-          : 'Give this lock to a teammate.',
-        onClick: () => openHandoff(l.path, w),
-      }]),
-    };
-  }), t('coord.noLocksMine'));
-
-  // Others' locks: queueing is the first-class action; Force unlock stays available
-  // but is no longer the only thing you can do about a busy file.
-  fillLockCol('locks-others', (c.others || []).map((l) => ({
-    path: l.path,
-    phase: l.phase || 'working',
-    owner: l.owner,
-    note: [
-      l.mode === 'lite' && l.regions ? `lines ${fmtRegions(l.regions)}` : 'whole file',
-      `on ${l.branch}`,
-    ].join(' · '),
-    who: `${l.away ? '⚠ away' : ''}${l.stale ? ' stale' : ''}`.trim(),
-    // "away" on its own says nothing: it is the app's word for "their machine has not
-    // checked in lately", not a judgement about the person or a hint that the file is free.
-    whoTip: [
-      l.away ? t('lock.awayTip', { when: l.lastSeen ? shortWhenAgo(Date.parse(l.lastSeen)) : '?' }) : '',
-      l.stale ? t('lock.staleTip') : '',
-    ].filter(Boolean).join('\n\n'),
-    // Committed work is already part of their history and will reach the server with their
-    // next push. Force unlock cannot take that back - it only removed the warning while the
-    // conflict stayed - so it is not offered; wait for the push or ask them.
-    force: (l.phase || 'working') !== 'committed',
-    forcePath: l.path,
-    // Reading what they are doing to it turns "wait for it" from a guess into a decision.
-    onOpen: () => openLockedFile(l),
-    actions: [queued.has(l.path)
-      ? { label: t('menu.leaveQueue'), title: 'Give up your place in line for this file.', onClick: () => queueAction('lock:dequeue', l.path) }
-      : { label: t('menu.wait'), title: 'Join the line. The file is claimed for you automatically when it frees.', onClick: () => queueAction('lock:enqueue', l.path) }],
-  })), t('coord.noLocksOthers'));
-
-  // The shared queue, from your side.
-  fillLockCol('locks-deferred', (c.queue || []).map((q) => ({
-    path: q.path,
-    owner: q.holder || '',
-    note: q.requiresPull ? t('coord.receiveFirst') : q.ready ? 'ready - claiming it for you' : `#${q.position} in line${q.holderAway ? ' · holder is away' : ''}`,
-    who: '',
-    actions: [{ label: 'Leave', title: 'Leave the line for this file.', onClick: () => queueAction('lock:dequeue', q.path) }],
-  })), t('coord.notWaiting'));
-
-  // Counts in the section headings: knowing there are 12 without scrolling matters.
-  $('cnt-others').textContent = (c.others || []).length || '';
-  $('cnt-mine').textContent = (c.mine || []).length || '';
-  $('btn-unlock-all').classList.toggle('hidden', (c.mine || []).length < 2);
-  $('cnt-queue').textContent = (c.queue || []).length || '';
-
-  renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
+  $('coord-warn').classList.add('hidden');
+  if (c && c.initialized) warnIntegrationMismatch(c.integrationBranch, sharedBranches(c.integrationBranch));
+  paintCoordStatus();
+  paintCoordBoard(c || {});
+  renderPublishedClaims(c || {});
+  renderCoordSettings(c);
   renderTransfers();
 }
 
@@ -9526,15 +9498,7 @@ function renderPublishedClaims(c) {
   };
 }
 
-/**
- * The parts of Coordination that only change when somebody changes them.
- *
- * These were in renderCoord, which the 8-second poll calls whenever the tab is open. The
- * hook status alone is four separate git invocations, so leaving this tab open cost about
- * 1800 git processes an hour and roughly 14 000 over a working day - to re-read three
- * things that had not moved. They are read on entering the view and after the buttons that
- * change them, which is when they can actually differ.
- */
+/** The shared rules, read when the settings are opened and never by the poll. */
 async function refreshCoordSettings() {
   if (!state.repo) return;
   const text = await invoke('lock:rulesGet', { repo: state.repo });
@@ -9889,41 +9853,61 @@ function drawLockItems(id, items, emptyText) {
       btn.onclick = a.onClick;
       li.appendChild(btn);
     }
-    if (it.release) {
-      const btn = document.createElement('button');
-      btn.textContent = 'Unlock';
-      btn.onclick = () => { li.remove(); runRelease('lock:release', [it.path]); };
-      li.appendChild(btn);
-    }
-    if (it.force) {
-      const btn = document.createElement('button');
-      btn.textContent = 'Force unlock';
-      btn.className = 'danger';
-      const fpath = it.forcePath || it.path;
-      btn.onclick = async () => {
-        // Already waiting for this file? Then forcing it open and then waiting again for the
-        // queue to come round is not a sequence anybody wants - the point of forcing was to
-        // work on it now. Releasing and claiming go out as ONE registry commit, so there is
-        // no gap for somebody else to take it in.
-        const c = (state.overview && state.overview.coordination) || {};
-        const takeOver = (c.queue || []).some((q) => (q.path || q) === fpath);
-        const ask = takeOver ? t('force.confirmTake', { file: fpath }) : t('force.confirm', { file: fpath });
-        if (!(await confirmDialog(ask, { danger: true }))) return;
-        li.remove();
-        // Not awaited, and no busy bar: the registry write is local and instant, while the
-        // push behind it is a network round-trip. Blocking the window on that is what made
-        // Force unlock feel slow - the work was done long before the spinner stopped.
-        invoke('lock:forceRelease', { repo: state.repo, files: [fpath], takeOver })
-          .then(result => {
-            if (result && result.ok === false) { showGitFailure(result); return; }
-            toastCompleted(t(takeOver ? 'force.tookOver' : 'force.done', { file: fpath }), result);
-          })
-          .catch(() => toast(t('force.failed'), 'err'))
-          .finally(() => refreshActive().catch(() => {}));
-      };
-      li.appendChild(btn);
-    }
     ul.appendChild(li);
+  }
+}
+
+/** One plain sentence for every way a forced unlock can end. */
+function reportForce(result, { file, who, take }) {
+  const r = result || {};
+  if (r.ok !== false) { toastCompleted(t(take ? 'force.tookOver' : 'force.done', { file }), r); return; }
+  const key = { COORDINATION_UNAVAILABLE: 'force.unavailable', COORDINATION_PUBLISH_PENDING: 'force.pending', COORDINATION_STILL_HELD: 'force.stillHeld' }[r.errorCode];
+  if (!key) { showGitFailure(r); return; }
+  toast(t(key, { file, who: (r.still && r.still[0] && r.still[0].ownerName) || who }), 'warn');
+}
+
+/** Clear a teammate's claim, or take the file over in the same step. Waits for the server. */
+async function forceUnlock(row, take) {
+  const repo = state.repo, file = row.name, who = row.person.name;
+  if (!(await confirmDialog(t(take ? 'force.confirmTake' : 'force.confirm', { file, who }), { danger: true, ok: t(take ? 'inspect.take' : 'inspect.free') }))) return;
+  coordBoard.busy([row.key], t('force.asking'));
+  try {
+    reportForce(await invoke('lock:forceRelease', { repo, files: row.paths, takeOver: take }), { file, who, take });
+  } catch { toast(t('force.failed'), 'err'); }
+  finally {
+    coordBoard.busy([row.key], null);
+    if (state.repo === repo) await refreshActive().catch(() => {});
+  }
+}
+/** Everything one teammate holds, under every id they are known by here. */
+async function forceUnlockPerson(owners, who, count) {
+  const repo = state.repo;
+  if (!(await confirmDialog(t('force.confirmAll', { who, n: count }), { danger: true, ok: t('board.freeAll') }))) return;
+  setBusy(true);
+  try {
+    for (const owner of owners) {
+      const r = await invoke('lock:forceReleaseOwner', { repo, owner });
+      if (r && r.ok === false) { reportForce(r, { file: t('force.theirFiles', { who }), who }); return; }
+    }
+    toast(t('force.doneAll', { who }), 'ok');
+  } catch { toast(t('force.failed'), 'err'); }
+  finally {
+    setBusy(false);
+    if (state.repo === repo) await refreshActive().catch(() => {});
+  }
+}
+/** A teammate unlocked or took files that are being edited here: say who and which. */
+function reportTakenAway(rows) {
+  for (const taken of [true, false]) {
+    const byName = new Map();
+    for (const row of rows.filter(r => !!r.taken === taken)) {
+      const who = row.byName || shortOwner(row.by);
+      byName.set(who, [...(byName.get(who) || []), row.path.split('/').pop()]);
+    }
+    for (const [who, names] of byName) {
+      const file = names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : '');
+      toast(t(taken ? 'force.takenFromYou' : 'force.freedFromYou', { who, file }), 'warn');
+    }
   }
 }
 
@@ -9937,15 +9921,21 @@ function runRelease(channel, files) {
   return invoke(channel, { repo: state.repo, files })
     .then(result => {
       if (result && result.ok === false) { showGitFailure(result); return result; }
-      toastCompleted('Unlocked ' + (files.length > 1 ? files.length + ' files' : files[0]), result);
+      toastCompleted(t('lock.unlocked', { file: fileWord(files) }), result);
       return result;
     })
-    .catch(() => toast('Sync failed - will retry on next sync', 'err'))
+    .catch(() => toast(t('lock.syncFailed'), 'err'))
     .finally(async () => {
       setBusy(false);
       await refreshActive();
       if (state.view === 'coord') renderCoord();
     });
+}
+/** "Level.unity", or "3 files": an asset and its .meta are one file to the reader. */
+function fileWord(files) {
+  const list = files.filter(file => !file.endsWith('.meta') || !files.includes(file.slice(0, -5)));
+  return list.length === 1 ? list[0].split('/').pop()
+    : list.length + ' ' + window.i18n.plural(list.length, [t('board.fileOne'), t('board.fileFew'), t('board.fileMany')]);
 }
 /** Fire a claim in the background; optimistically show the lock badge first. */
 function runClaim(files, full, okMessage) {
@@ -9988,15 +9978,14 @@ function runClaim(files, full, okMessage) {
 /** Join / leave the shared line. Optimistic like Lock/Unlock. */
 function queueAction(channel, file) {
   const files = Array.isArray(file) ? file : [file];
-  const what = files.length > 1 ? `${files.length} files` : files[0];
   setBusy(true);
   return invoke(channel, { repo: state.repo, files })
     .then(result => {
       if (result && result.ok === false) { showGitFailure(result); return result; }
-      toastCompleted(channel === 'lock:enqueue' ? 'Queued for ' + what : 'Left the queue for ' + what, result);
+      toastCompleted(t(channel === 'lock:enqueue' ? 'lock.queued' : 'lock.left', { file: fileWord(files) }), result);
       return result;
     })
-    .catch(() => toast('Sync failed - will retry on next sync', 'err'))
+    .catch(() => toast(t('lock.syncFailed'), 'err'))
     .finally(async () => {
       setBusy(false);
       await refreshActive();
@@ -10228,9 +10217,7 @@ const teamMembers = window.createTeamMembers({ invoke, t, confirm: confirmDialog
   changed: () => {
     profileEditor.refreshTeam();
     if (handoff?.repo === state.repo) renderHandoffRecipients();
-    if (state.view !== 'coord') return;
-    const c = state.overview?.coordination;
-    if (c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
+    repaintCoordPeople();
   },
 });
 const profileEditor = window.createProfileEditor({ invoke, t, toast, confirm: confirmDialog,
@@ -10239,8 +10226,27 @@ const profileEditor = window.createProfileEditor({ invoke, t, toast, confirm: co
   saved: style => { appCfg.profileStyle = style; },
   changed: () => {
     if (handoff?.repo === state.repo) renderHandoffRecipients();
-    const c = state.overview?.coordination;
-    if (state.view === 'coord' && c) renderRoster(c.members || [], [...(c.others || []), ...(c.mine || [])]);
+    repaintCoordPeople();
+  },
+});
+const coordBoard = window.createCoordBoard({ t, esc, plural: window.i18n.plural, fileIcon, ranges: fmtRegionsShort, allRanges: fmtRegions, ago: relTime,
+  decorate: (node, p) => {
+    teamMembers.decorate(node, p.owner, p.name, p.self, 0, { manage: false, hint: false });
+    profileEditor.decorate(node, p.owner, p.self, p.style);
+  },
+  act: {
+    name: owner => shortOwner(owner),
+    compare: row => openLockedFile(row.lock),
+    wait: files => queueAction('lock:enqueue', files),
+    leave: files => queueAction('lock:dequeue', files),
+    force: forceUnlock,
+    release: files => runRelease('lock:release', files),
+    handoff: (row, owner) => openHandoff(row.path, row.waiters || [], { owner, files: row.paths }),
+    reveal: file => invoke('app:reveal', { path: absPath(file) }).catch(() => {}),
+    pull: () => openPullDialog(),
+    changes: () => setView('changes'),
+    all: (id, rows) => id === 'self' ? unlockAllMine()
+      : forceUnlockPerson([...new Set(rows.map(row => row.lock.owner))], rows[0].person.name, rows.length),
   },
 });
 function renderRoster(members, others) {
@@ -10292,10 +10298,10 @@ function renderRoster(members, others) {
     const li = document.createElement('li');
     // Last seen is the useful signal here: it is what tells you whether waiting for
     // this person is reasonable or whether you should force-unlock.
-    const seen = o.lastSeen ? relTime(o.lastSeen) : 'never seen';
+    const seen = o.lastSeen ? relTime(o.lastSeen) : o.self ? '' : t('handoff.neverSeen');
     li.innerHTML =
       `<span class="lp">` +
-      `<span class="lock-name">${esc(o.self && appCfg.username ? appCfg.username : o.ownerName || shortOwner(owner))}${o.self ? ' · ' + esc(t('coord.you')) : ''}${o.stale ? ' (stale)' : ''}</span>` +
+      `<span class="lock-name">${esc(o.self && appCfg.username ? appCfg.username : o.ownerName || shortOwner(owner))}${o.self ? ' · ' + esc(t('coord.you')) : ''}${o.stale ? ` (${esc(t('board.expired'))})` : ''}</span>` +
       `<span class="seen ${o.away ? 'away' : 'on'}">${o.away ? '⚠ ' : ''}${esc(seen)}</span></span>` +
       // A teammate whose machine resolves against a different branch holds every claim
       // forever. Until this, the only symptom was somebody asking why a file never freed.
@@ -10307,31 +10313,19 @@ function renderRoster(members, others) {
     profileEditor.decorate(li, owner, o.self, o.style);
     if (!o.count || o.self) { ul.appendChild(li); continue; }
     const btn = document.createElement('button');
-    btn.textContent = 'Release all';
+    btn.textContent = t('board.freeAll');
     btn.className = 'danger';
-    btn.onclick = async () => {
-      if (!(await confirmDialog(`Release ALL ${o.count} lock(s) held by "${owner}"?\n\nUse when they have left the project or lost access.`,
-        { danger: true }))) return;
-      li.remove();
-      setBusy(true);
-      invoke('lock:forceReleaseOwner', { repo: state.repo, owner })
-        .then((r) => {
-          if (r && r.ok === false) { showGitFailure(r); return; }
-          toastCompleted(`Released ${r && r.released ? r.released.length : 0} lock(s) of ${owner}`, r);
-        })
-        .catch(() => toast('Sync failed - will retry on next sync', 'err'))
-        .finally(async () => { setBusy(false); await refreshActive(); if (state.view === 'coord') renderCoord(); });
-    };
+    btn.onclick = () => forceUnlockPerson([owner], o.ownerName || shortOwner(owner), o.count);
     li.appendChild(btn);
     ul.appendChild(li);
   }
   teamMembers.renderUnconfirmed(ul, represented);
 }
 let handoff = null;
-function openHandoff(file, waiters) {
+function openHandoff(file, waiters, { owner = null, files = [file] } = {}) {
   if (repoLoading || !state.repo) return;
   const { name, dir } = splitPath(file);
-  handoff = { repo: state.repo, file, waiters, recipient: null };
+  handoff = { repo: state.repo, file, files, waiters, recipient: owner };
   $('ho-file').textContent = name;
   $('ho-directory').textContent = dir;
   $('ho-file').parentElement.title = file;
@@ -10409,13 +10403,13 @@ function closeHandoff() {
 }
 async function doHandoff() {
   if (!handoff?.recipient || handoff.repo !== state.repo || repoLoading) return;
-  const { repo, file, recipient: toOwner } = handoff;
+  const { repo, file, files, recipient: toOwner } = handoff;
   const who = shortOwner(toOwner);
   const note = $('ho-note').value.trim();
   closeHandoff();
   setBusy(true);
   try {
-    const r = await invoke('lock:handoffSend', { repo, files: [file], toOwner, note });
+    const r = await invoke('lock:handoffSend', { repo, files, toOwner, note });
     const one = r && r.sent && r.sent[0];
     const name = file.split('/').pop();
     if (one && one.ok && one.delivered) {
@@ -11212,12 +11206,14 @@ async function toolbar(act) {
   await withBusy(async () => {
     if (act === 'sync') {
       const r = await invoke('lock:sync', { repo: state.repo });
+      noteCoordSync(state.repo, r);
+      if (r && r.takenAway && r.takenAway.length) reportTakenAway(r.takenAway);
       if (r && r.access && r.access.state === 'denied') {
         toast(t('access.noRepository'), 'err');
       } else if (r?.ok === false || r?.synchronized === false || r?.pushed?.ok === false) {
         toast(t(r?.syncIssue === 'publish-failed' ? 'coord.syncPublishFailed' : 'coord.syncUnverified'), 'warn');
       } else {
-        toastCompleted(`Locks synced${r.freed && r.freed.length ? ' · freed ' + r.freed.length : ''}`, r);
+        toastCompleted(t('lock.synced') + (r.freed && r.freed.length ? ' · ' + t('lock.freed', { n: r.freed.length }) : ''), r);
       }
       // Pressing the button is a fresh start for the interval - otherwise the automatic
       // pass could land seconds later and do the same work twice.
@@ -11323,8 +11319,9 @@ function wire() {
   for (const it of document.querySelectorAll('.nav-item')) it.onclick = () => setView(it.dataset.view);
   for (const btn of document.querySelectorAll('#toolbar button')) btn.onclick = () => toolbar(btn.dataset.act);
   for (const btn of document.querySelectorAll('#view-coord [data-act="sync"]')) btn.onclick = () => toolbar('sync');
+  $('coord-gear').onclick = toggleCoordSettings;
+  $('forecast-section').ontoggle = () => { if ($('forecast-section').open) ensureConflictForecast(); };
   $('integration-select').onchange = (e) => setIntegrationBranch(e.target.value);
-  $('btn-unlock-all').onclick = unlockAllMine;
   teamMembers.bind(() => ({ repo: state.repo, offline: appCfg.offlineMode === true }));
   profileEditor.bind();
   $('btn-commit').onclick = doCommit;
@@ -11809,6 +11806,9 @@ function wire() {
     while (coordinationNoticeVersions.size > 48) coordinationNoticeVersions.delete(coordinationNoticeVersions.keys().next().value);
     const previous = typeof repo === 'string' ? [...$('toast-stack').children].filter(box => box._coordinationRepo === repo) : [];
     previous.forEach(dismissToast);
+    coordSyncState.set(repo, { ...coordSyncState.get(repo), trouble: !recovered });
+    while (coordSyncState.size > 48) coordSyncState.delete(coordSyncState.keys().next().value);
+    if (repo === state.repo) paintCoordStatus();
     if (recovered) {
       if (previous.length && repo === state.repo) toast(t('coord.publishRecovered'), 'ok');
       return;
@@ -11830,7 +11830,9 @@ function wire() {
   // A Discard replaces its files one after another, and every replacement is a watcher
   // event: the list redrew mid-way and rows vanished one at a time, like a stalled app.
   // The Discard refreshes once when it is done.
-  window.api.on('repo:changed', ({ repo, localOnly, changedPaths } = {}) => {
+  window.api.on('repo:changed', ({ repo, localOnly, changedPaths, synchronized, takenAway } = {}) => {
+    if (synchronized) noteCoordSync(repo, { ok: true });
+    if (takenAway && takenAway.length) reportTakenAway(takenAway);
     if (repo !== state.repo) return;
     if(localOnly){recency.invalidate(changedPaths);changeSizeMeter.invalidate(repo);}
     if (discardingRepo === repo) return;

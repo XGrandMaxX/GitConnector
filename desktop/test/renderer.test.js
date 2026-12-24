@@ -110,7 +110,7 @@ check('no top-level const/let is declared twice', dupConsts.length === 0,
 check('usage painting is guarded against stale async results',
   /const seq = \+\+usageRequestSeq;[\s\S]{0,700}?seq !== usageRequestSeq \|\| repo !== state\.repo/.test(APP));
 check('filesystem saves use the local overview fast path',
-  /repo:changed[\s\S]{0,180}?localOnly[\s\S]{0,180}?refreshActive\(\{ localOnly: !!localOnly \}\)/.test(APP) &&
+  /repo:changed[\s\S]{0,180}?localOnly[\s\S]{0,420}?refreshActive\(\{ localOnly: !!localOnly \}\)/.test(APP) &&
   /useLocal \? 'repo:localOverview' : 'repo:overview'/.test(APP));
 check('overview responses which crossed a repository write cannot repaint stale HEAD',
   /const freshness = overviewFreshness;[\s\S]{0,1200}?freshness !== overviewFreshness[\s\S]{0,120}?transientOverview/.test(APP) &&
@@ -479,8 +479,8 @@ check('Conflict Forecast is cached per repository and invoked outside renderCoor
   (APP.match(/invoke\('repo:forecast'/g) || []).length === 1 &&
   /function ensureConflictForecast[\s\S]{0,700}?forecastCache\.has\(repo\)/.test(APP) &&
   !/async function renderCoord[\s\S]{0,700}?repo:forecast/.test(APP));
-check('Forecast runs on Coordination entry and explicit Analyze only',
-  /if \(view === 'coord'\)[\s\S]{0,260}?ensureConflictForecast\(\)/.test(APP) &&
+check('Forecast runs only when its section is opened, and on explicit Analyze',
+  /if \(\$\('forecast-section'\)\.open\) ensureConflictForecast\(\)/.test(APP) &&
   /forecast-refresh'\)\.onclick[\s\S]{0,100}?ensureConflictForecast\(true\)/.test(APP));
 
 console.log('\n[renderer: safe hand-off receive]');

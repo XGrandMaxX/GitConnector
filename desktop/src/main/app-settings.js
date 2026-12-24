@@ -101,6 +101,9 @@ function get() {
     cache = defaults();
     save();
   }
+  // A GitLab key from when the Team tab existed. Nothing reads it any more, so an account
+  // credential must not stay on disk in plain text.
+  if ('gitlabTokens' in cache) { delete cache.gitlabTokens; save(); }
   if (!cache.installId) {
     cache.installId = crypto.randomBytes(4).toString('hex');
     save();
@@ -133,16 +136,10 @@ function set(patch, { strict = false } = {}) {
 /**
  * Settings for the renderer, with secrets removed.
  *
- * The GitLab token is a credential for the person's whole account. The UI only ever
- * needs to know WHETHER one is set for a host, never its value, so it is replaced by a
- * list of hosts before it crosses the process boundary.
+ * There are none left: `get` removes the key an older version stored here.
  */
 function getPublic() {
-  // gitlabTokens is gone from the app, but an existing install still has one on disk from
-  // when the Team tab was here. It is dropped on the way out rather than left to leak
-  // through a settings screen that no longer knows what it is.
-  const { gitlabTokens, ...rest } = get();
-  return rest;
+  return { ...get() };
 }
 
 module.exports = { init, get, set, getPublic };

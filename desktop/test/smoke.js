@@ -2043,23 +2043,23 @@ const DRIVE = `(() => {
   // "away" on its own tells nobody anything, and a held file you cannot look inside makes
   // "wait for it" a guess. Both are checked on a real row.
   (function () {
-    fillLockCol('locks-others', [{
-      path: 'Assets/Fonts/A.asset', owner: 'NeTBoyBot#1', note: 'whole file · on dev',
-      who: '⚠ away', whoTip: 'their app has not checked in', force: true,
-      onOpen: function () { window.__openedLocked = true; },
-      actions: [],
-    }], 'none');
-    var row = document.querySelector('#locks-others li');
-    var badge = row && row.querySelector('.who span[title]:not(.owner-chip)');
-    out.awayHasTip = !!(badge && (badge.getAttribute('title') || '').length > 10);
+    paintCoordBoard({ initialized: true, owner: 'dev#1', others: [{ path: 'Assets/Fonts/A.asset', owner: 'Peer#1', mode: 'file' }],
+      members: [{ owner: 'Peer#1', ownerName: 'Peer', away: true, lastSeen: Date.now() - 7200000 }] });
+    var row = document.querySelector('#coord-main .cb-row');
+    if (row) row.click();
+    var box = document.getElementById('coord-inspect');
+    out.awayHasTip = !box.classList.contains('hidden') && box.textContent.includes(t('inspect.away', { who: 'Peer', when: relTime(Date.now() - 7200000) }));
     // A glyph for the file's kind, so a wall of Unity paths can be told apart at a glance.
     var kindIcon = row && row.querySelector('.lock-name .fkind');
     out.lockKindIcon = !!kindIcon;
     out.lockKindIsAsset = !!(kindIcon && kindIcon.classList.contains('k-asset'));
-    out.lockedRowReadable = !!(row && row.classList.contains('readable'));
-    window.__openedLocked = false;
-    if (row) row.click();
-    out.lockedRowOpens = window.__openedLocked === true;
+    var compare = [...box.querySelectorAll('button')].find(function (b) { return b.textContent === t('decide.compare'); });
+    out.lockedRowReadable = !!compare;
+    var openedLocked = false, originalOpen = openLockedFile;
+    openLockedFile = function (lock) { openedLocked = lock.path === 'Assets/Fonts/A.asset'; };
+    if (compare) compare.click();
+    openLockedFile = originalOpen; paintCoordBoard({});
+    out.lockedRowOpens = openedLocked;
     // Their change is drawn side by side: before on the left, after on the right, aligned
     // line for line. A unified diff makes the reader rebuild the before-state in their head.
     var host = document.createElement('div');

@@ -32,6 +32,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const util = require('./util');
 const { loadConfig, saveConfig, isInitialized, dataDir, configPath, DATA_DIR } = require('./config');
@@ -656,6 +657,32 @@ function landedBlobs(root, intRef, recs) {
 }
 
 /**
+ * What the last pass concluded about each of our claims, kept on this computer.
+ *
+ * These notes used to travel inside the shared records. Every commit and every push by
+ * anybody changed them, so each one rewrote and re-sent every claim of every teammate,
+ * although only the machine that owns a claim ever reads them.
+ */
+function claimVerdicts(root) {
+  const file = path.join(dataDir(root), 'claim-verdicts.json');
+  const known = util.readJson(file, null) || {};
+  const next = {};
+  return {
+    get: (spath, rec) => known[spath] && known[spath].claim === (rec.createdAt || null) ? known[spath] : null,
+    set: (spath, rec, verdict) => { next[spath] = { ...verdict, claim: rec.createdAt || null }; },
+    save() {
+      if (JSON.stringify(known) === JSON.stringify(next) || !fs.existsSync(path.dirname(file))) return;
+      try { util.writeJson(file, next); } catch { /* the next pass only has to look again */ }
+    },
+  };
+}
+/** The record as teammates get it: without the private notes older versions stored in it. */
+function sharedRecord(rec) {
+  const { checkedWorking, checkedInt, checkedRemotes, checkedHead, checkedHeld, checkedDiverging, ...shared } = rec;
+  return JSON.stringify(shared, null, 2) + '\n';
+}
+
+/**
  * Auto-release any of OUR locks whose files are no longer diverging, then take our
  * turn on anything we are queued for. Returns { freed, granted }.
  */
@@ -680,8 +707,9 @@ function runGc(root, cfg, store) {
   // everything, matching the historical write contract.
   const pendingFreed = new Map();
   const now = Date.now();
-  const hbMs = (cfg.heartbeatMinutes || 3) * 60000;
-  const heartbeatStale = (rec) => now - Date.parse(rec.updatedAt || 0) > hbMs;
+  const refreshMs = locks.refreshMs(cfg);
+  const refreshDue = (rec) => now - Date.parse(rec.updatedAt || 0) > refreshMs;
+  const verdicts = claimVerdicts(root);
   const automatic = mine.filter(rec => String(rec.origin || '').startsWith('auto'));
   const eligible = locks.eligibleAutomaticPaths(root, [...new Set(automatic.map(rec => rec.path))]);
   const settle = (rec, evaluation, spath = locks.recordStorePath(rec)) => {
@@ -699,6 +727,7 @@ function runGc(root, cfg, store) {
   let intTip = '';
   let headTip = '';
   let remoteFingerprint = '';
+  let remoteKey = '';
   let whAll = new Map();
   let pre = null;
   let foreignPre = null;
@@ -718,12 +747,10 @@ function runGc(root, cfg, store) {
     // The registry's own remote ref is EXCLUDED, and that exclusion is load-bearing.
     //
     // The registry lives at refs/remotes/<remote>/<syncBranch>, inside the very namespace
-    // this fingerprint scans. Persisting a verdict stamp writes the registry and pushes it,
-    // which moves that ref, which changes the fingerprint, which invalidates the stamp that
-    // was just written - a cache falsified by the act of saving it. Every tick would
-    // re-evaluate every claim, rewrite every record and push again, forever, on every
-    // machine. The same refs workIsShared refuses to count as "shared" are the ones that
-    // must not key the cache either: they say nothing about whether anyone's code arrived.
+    // this fingerprint scans, and it moves whenever anybody claims anything. Counting it
+    // would re-evaluate every claim after each of those moves. The same refs workIsShared
+    // refuses to count as "shared" must not key the cache either: they say nothing about
+    // whether anyone's code arrived.
     remoteFingerprint = (util.gitOut(
       ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/remotes/' + cfg.remote], { cwd: root }
     ) || '')
@@ -735,6 +762,7 @@ function runGc(root, cfg, store) {
         return !ref.endsWith('/HEAD') && !ref.endsWith('/' + cfg.syncBranch);
       })
       .join('\n');
+    remoteKey = crypto.createHash('sha1').update(remoteFingerprint).digest('hex');
     // Every working hash in ONE spawn. The fast-path needs a hash per record just to ask
     // "did this file move", and paying a process per file made a pass over 130 held claims
     // cost seconds before it had decided anything.
@@ -772,20 +800,29 @@ function runGc(root, cfg, store) {
       if (hunks === null) continue; // a failed diff is not proof that the edit vanished
       if (!hunks.length) {
         settle(rec, pre, spath);
-      } else if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) ||
+        continue;
+      }
+      // "Committed" or "still being edited" is the only part of the record that a move of HEAD
+      // alone can change. Asked again only when HEAD or the file did move.
+      const wh = whAll.get(rec.path);
+      const seen = verdicts.get(spath, rec);
+      const phase = seen && seen.head === headTip && seen.working === wh && rec.phase
+        ? rec.phase
+        : pre.blobAt('HEAD', rec.path) === wh ? 'committed' : 'working';
+      verdicts.set(spath, rec, { head: headTip, working: wh });
+      if (JSON.stringify(hunks) !== JSON.stringify(rec.regions) ||
           (hunks.baselineBlob || null) !== (rec.baselineBlob || null) ||
-          rec.workingHash !== whAll.get(rec.path) || rec.checkedHead !== headTip || heartbeatStale(rec)) {
+          rec.workingHash !== wh || rec.phase !== phase || refreshDue(rec)) {
         rec.regions = hunks;
         rec.baselineRef = hunks.baselineRef || rec.baselineRef || null;
         rec.baselineSha = hunks.baselineSha || rec.baselineSha || null;
         rec.baselineBlob = hunks.baselineBlob || null;
-        rec.workingHash = whAll.get(rec.path);
-        rec.divergedBlob = rec.workingHash;
+        rec.workingHash = wh;
+        rec.divergedBlob = wh;
         rec.everDiverged = true;
-        rec.checkedHead = headTip;
-        rec.phase = pre.blobAt('HEAD', rec.path) === rec.workingHash ? 'committed' : 'working';
+        rec.phase = phase;
         rec.updatedAt = util.nowIso();
-        changes.push(guarded(rec, { path: spath, content: JSON.stringify(rec, null, 2) + '\n' }));
+        changes.push(guarded(rec, { path: spath, content: sharedRecord(rec) }));
       }
       continue;
     }
@@ -805,23 +842,21 @@ function runGc(root, cfg, store) {
     // not changed, and the cache said there was nothing to reconsider. Claims outlived
     // the branch they were made on because of a shortcut that never looked at the server.
     const wh0 = whAll.get(rec.path) != null ? whAll.get(rec.path) : null;
-    // `unmergedOn !== undefined` forces one full pass for records stamped by an older
-    // build - the UI now reads that field instead of deriving it, so a record that
-    // predates it must be evaluated once even though nothing has moved.
-    if (rec.checkedWorking === wh0 && rec.checkedInt === intTip && rec.checkedHead === headTip
-        && rec.checkedRemotes === remoteFingerprint && rec.checkedHeld === true
-        && rec.unmergedOn !== undefined && rec.checkedDiverging !== undefined && rec.phase !== undefined) {
-      // Same gate as the slow path below, and for the same reason: a heartbeat on a claim
-      // whose file already matches the shared branch pushes updatedAt forward every few
-      // minutes against a 72-hour expiry, so a claim stuck for any other reason can never
-      // age out. The slow path has always refused to do that; this path had no gate, and
-      // it went unnoticed while the verdict stamps were not persisted and it was rarely
-      // reached. Persisting them made it the common path.
-      if (heartbeatStale(rec) && rec.checkedDiverging === true) {
+    // The record itself must also still say what that pass wrote: a copy that came back from
+    // the server older than our verdict, or one written before `unmergedOn` existed, is
+    // evaluated again.
+    const spath = locks.recordStorePath(rec);
+    const seen = verdicts.get(spath, rec);
+    if (seen && seen.working === wh0 && seen.int === intTip && seen.head === headTip
+        && seen.remotes === remoteKey && (rec.workingHash || null) === wh0
+        && rec.unmergedOn !== undefined && rec.phase !== undefined
+        && (seen.diverging !== true || rec.everDiverged === true)) {
+      verdicts.set(spath, rec, seen);
+      // Same gate as the slow path below: a claim whose file already matches the shared
+      // branch is never kept young, or it could not age out after 72 hours.
+      if (refreshDue(rec) && seen.diverging === true) {
         rec.updatedAt = util.nowIso();
-        changes.push(guarded(rec, {
-          path: locks.recordStorePath(rec), content: JSON.stringify(rec, null, 2) + '\n',
-        }));
+        changes.push(guarded(rec, { path: spath, content: sharedRecord(rec) }));
       }
       continue;
     }
@@ -831,26 +866,11 @@ function runGc(root, cfg, store) {
     if (locks.isResolved(root, cfg, rec, diverging, pre)) {
       settle(rec, pre);
     } else {
-      // Refresh workingHash + everDiverged, and re-stamp updatedAt as a heartbeat so
-      // teammates can tell we're still around (a lock that still holds real work is
-      // never auto-released - offline is only surfaced, not resolved).
       // Remember what this verdict was based on, so the next pass can skip the work when
-      // neither input has moved. Only stamped on a claim that stays held - a released one
-      // is gone, and a claim we did not evaluate must never look evaluated.
+      // no input has moved. Only for a claim that stays held - a released one is gone, and a
+      // claim we did not evaluate must never look evaluated.
       const wh = wh0;
-      let restamped = false;
-      if (rec.checkedWorking !== wh0 || rec.checkedInt !== intTip || rec.checkedHead !== headTip
-          || rec.checkedRemotes !== remoteFingerprint || rec.checkedHeld !== true
-          || rec.checkedDiverging !== diverging) {
-        rec.checkedWorking = wh0;
-        rec.checkedInt = intTip;
-        rec.checkedRemotes = remoteFingerprint;
-        rec.checkedHead = headTip;
-        rec.checkedHeld = true;
-        // Carried so the fast path can apply the heartbeat rule without recomputing it.
-        rec.checkedDiverging = diverging;
-        restamped = true;
-      }
+      verdicts.set(spath, rec, { working: wh0, int: intTip, head: headTip, remotes: remoteKey, diverging });
       let changed = false;
       const phase = !rec.everDiverged && !diverging ? 'reserved' : pre.blobAt('HEAD', rec.path) === wh ? 'committed' : 'working';
       if (rec.phase !== phase) { rec.phase = phase; changed = true; }
@@ -884,27 +904,15 @@ function runGc(root, cfg, store) {
         // matches the shared branch again there is nothing left to take a copy of.
         if (wh && wh !== rec.divergedBlob) { rec.divergedBlob = wh; changed = true; }
       }
-      // Only re-stamp a claim that still holds real, diverging work. Heartbeating one whose
-      // file already matches the shared branch pushed updatedAt forward every 3 minutes
-      // against a 72-hour expiry, so a claim stuck for any other reason could never age
-      // out - it just blocked the file until somebody went and asked.
-      if (changed || (heartbeatStale(rec) && diverging)) {
+      // Only refresh a claim that still holds real, diverging work, so that one stuck for any
+      // other reason ages out instead of blocking the file until somebody asks.
+      if (changed || (refreshDue(rec) && diverging)) {
         rec.updatedAt = util.nowIso();
-        changes.push(guarded(rec, {
-          path: locks.recordStorePath(rec), content: JSON.stringify(rec, null, 2) + '\n',
-        }));
-      } else if (restamped) {
-        // The verdict cache moved but the claim itself did not. Persist WITHOUT touching
-        // updatedAt - these stamps are what lets the next pass skip this claim, and losing
-        // them meant every pass after a commit re-evaluated all 130 records from scratch.
-        // updatedAt stays put because nothing about the claim's life happened: bumping it
-        // here would reset the 72-hour expiry on every commit anyone makes.
-        changes.push(guarded(rec, {
-          path: locks.recordStorePath(rec), content: JSON.stringify(rec, null, 2) + '\n',
-        }));
+        changes.push(guarded(rec, { path: spath, content: sharedRecord(rec) }));
       }
     }
   }
+  verdicts.save();
   // Somebody else's claim whose work has demonstrably landed.
   //
   // A claim could only ever be retired by the machine that made it, because only that
@@ -991,6 +999,7 @@ function cmdSync() {
   if (beat) store.write([beat], `connector: presence ${cfg.owner}`);
 
   const pushed = store.push(0, { hasRemote });
+  try { store.compact(); } catch { /* tidying up never fails a sync */ }
   process.stdout.write(
     [
       `sync: fetch ${fetched ? 'ok' : 'skipped/offline'}, ` +

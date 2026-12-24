@@ -191,10 +191,11 @@ async function workerRoundTrip() {
         }
         return original(command,args,options);
       };
+      require(workerData.gitstore).GitStore.prototype._looseObject=()=>null; // every read asks Git
       require(workerData.entry);
     `;
     for (const mode of ['once', 'persistent']) {
-      worker = new Worker(workerCode, { eval: true, workerData: { mode, lane: 'read', entry: path.resolve(__dirname, '../src/main/lock-worker.js') } });
+      worker = new Worker(workerCode, { eval: true, workerData: { mode, lane: 'read', gitstore: path.resolve(__dirname, '../../scripts/gitstore.js'), entry: path.resolve(__dirname, '../src/main/lock-worker.js') } });
       let sequence = 0;
       const call = recover => new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Read worker test deadline exceeded')), 10000);

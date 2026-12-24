@@ -696,6 +696,17 @@ function isExpired(rec, viewerTtlHours) {
   return Date.now() - updated > ttl * 3600 * 1000;
 }
 
+/**
+ * How old a claim that still holds work may get before its owner's app renews it.
+ *
+ * Only the `ttlHours` expiry depends on this. "Are they at their computer" is answered by the
+ * one presence record a person has: renewing every claim every three minutes for that made
+ * thirty claims rewrite and re-send thirty records twenty times an hour on every machine.
+ */
+function refreshMs(cfg, ttlHours = (cfg && cfg.ttlHours) || 72) {
+  return Math.min(6, ttlHours / 4) * 3600000;
+}
+
 /** Read all active lock records from the store. */
 function allLocks(store) {
   const out = [];
@@ -1186,6 +1197,7 @@ module.exports = {
   recordStorePath,
   tombstoneRecord,
   isExpired,
+  refreshMs,
   allLocks,
   getLock,
   makeClaimRecord,

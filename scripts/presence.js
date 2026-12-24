@@ -111,6 +111,17 @@ function allRecords(store) {
 }
 
 /**
+ * When `owner` last said they were here, in ms; 0 when unknown. A claim is renewed only a few
+ * times a day, so its age says nothing about whether its holder is at the computer.
+ */
+function seenAt(store, owner) {
+  if (!owner) return 0;
+  let rec = parse(store.read(presenceStorePath(owner)));
+  if (rec && rec.redirectTo) rec = parse(store.read(presenceStorePath(rec.redirectTo))) || rec;
+  return rec && rec.active !== false ? Date.parse(rec.at || 0) || 0 : 0;
+}
+
+/**
  * Record that this machine is here, unless it said so recently enough.
  *
  * Returns the change for the caller to write, or null when nothing is due - the caller is
@@ -172,4 +183,4 @@ function deactivate(ownerOrRecord, reason = 'access-lease-expired') {
   return { path: presenceStorePath(owner), content: JSON.stringify(rec, null, 2) + '\n' };
 }
 
-module.exports = { compactStyle, PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, touch, deactivate, installationId, displayName, localIds, redirects };
+module.exports = { compactStyle, PRESENCE_PREFIX, EVERY_MS, presenceStorePath, allRecords, seenAt, touch, deactivate, installationId, displayName, localIds, redirects };

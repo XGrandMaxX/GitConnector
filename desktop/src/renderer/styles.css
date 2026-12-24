@@ -378,39 +378,38 @@ button.offline-enable:hover { background: color-mix(in srgb, var(--tip-fg) 14%, 
 /* Team Radar is a deliberate all-project snapshot, not another dashboard poll. Cards use
    a responsive grid so opening twenty repos does not turn into one enormous vertical list. */
 .radar-wrap { flex: 1; overflow: auto; padding: 24px clamp(18px, 3vw, 38px) 36px; background: var(--bg); }
-.radar-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; max-width: 1240px; margin: 0 auto 18px; }
+.radar-head, .radar-table, .radar-loading, .radar-empty { max-width: 1180px; margin-left: auto; margin-right: auto; }
+.radar-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
 .radar-head h1 { margin: 0 0 5px; font-size: calc(22px * var(--fs)); font-weight: 650; }
-.radar-head p { margin: 0; color: var(--text-dim); line-height: 1.45; }
-.radar-summary { max-width: 1240px; margin: 0 auto 16px; display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 8px; }
-.radar-summary > span { display: flex; align-items: baseline; gap: 7px; min-height: 48px; padding: 10px 12px;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text-dim); }
-.radar-summary b { font-size: calc(18px * var(--fs)); color: var(--text); }
-.radar-summary .warn b { color: var(--gold); }
-.radar-summary .critical b, .radar-summary-error { color: var(--red); }
-.radar-loading, .radar-empty { max-width: 1240px; margin: 28px auto; padding: 28px; text-align: center; color: var(--text-dim); }
-.radar-grid { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
-.radar-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px;
-  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: 0 3px 12px rgba(0,0,0,.08); }
-.radar-card.attention { border-color: var(--warn-bd); }
-.radar-card.critical { border-color: color-mix(in srgb, var(--red) 68%, var(--line)); }
-.radar-card-head, .radar-card-foot { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.radar-card-title { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.radar-card-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(14px * var(--fs)); }
-.radar-card-title span, .radar-branch, .radar-card-foot { color: var(--text-faint); font-size: calc(10.5px * var(--fs)); }
-.radar-card-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
-.radar-flags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.radar-flag { white-space: nowrap; padding: 1px 6px; border-radius: 8px; background: var(--pill-bg); color: var(--pill-fg); font-size: calc(9.5px * var(--fs)); }
-.radar-flag.critical { background: var(--pill-warn-bg); color: var(--pill-warn-fg); }
-.radar-flag.ok { background: var(--lb-self-bg); color: var(--green); }
-.radar-metrics { min-height: 25px; display: flex; flex-wrap: wrap; gap: 5px; }
-.radar-metric { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 7px; border-radius: 10px; background: var(--sidebar); color: var(--text-dim); font-size: calc(10px * var(--fs)); }
-.radar-metric b { color: var(--text); }
-.radar-metric.warn b { color: var(--gold); }
-.radar-metric.critical b { color: var(--red); }
-.radar-card-error { padding: 7px 8px; border-radius: 5px; background: var(--pill-warn-bg); color: var(--pill-warn-fg); font-size: calc(10px * var(--fs)); overflow-wrap: anywhere; }
-.radar-card-foot { align-items: center; margin-top: auto; }
+.radar-summary { margin: 0; color: var(--text-dim); line-height: 1.45; }
+.radar-summary-error { color: var(--red); }
+.radar-loading, .radar-empty { padding: 28px; text-align: center; color: var(--text-dim); }
+/* Projects down, people across. A quiet project is one dim line; one that needs something
+   says what, in words, with its colour on the left edge. */
+.radar-table { --people: 1; display: grid; grid-template-columns: minmax(150px, 1.3fr) minmax(190px, 2fr) repeat(var(--people), minmax(52px, 100px)) auto;
+  column-gap: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); overflow-x: auto; }
+.radar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }
+.radar-row:hover { background: var(--hover); }
+.radar-row.red { border-left-color: var(--red); }
+.radar-row.gold { border-left-color: var(--gold); }
+.radar-row.blue { border-left-color: var(--accent); }
+.radar-row.quiet { padding-top: 6px; padding-bottom: 6px; }
+.radar-row.quiet .radar-name strong { font-weight: 500; color: var(--text-dim); }
+.radar-headrow, .radar-headrow:hover { border-top: 0; background: none; color: var(--text-dim); font-size: calc(11px * var(--fs)); }
+.radar-headrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radar-headrow span:nth-child(n+3) { text-align: center; }
+.radar-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.radar-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radar-name strong { font-size: calc(13px * var(--fs)); }
+.radar-name span, .radar-extra { color: var(--text-dim); font-size: calc(11px * var(--fs)); }
+.radar-todo { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.radar-flag { padding: 2px 8px; border-radius: 9px; background: var(--pill-bg); color: var(--pill-fg); font-size: calc(11px * var(--fs)); }
+.radar-flag.red { background: var(--pill-warn-bg); color: var(--pill-warn-fg); }
+.radar-flag.gold { background: var(--lb-stale-bg); color: var(--text); }
+.radar-n { text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.radar-n.none { font-weight: 400; color: var(--text-faint); }
 .radar-open { padding: 3px 9px; }
-@media (max-width: 780px) { .radar-summary { grid-template-columns: repeat(2, 1fr); } .radar-head { align-items: stretch; } }
+@media (max-width: 780px) { .radar-head { align-items: stretch; } }
 
 /* Commit search: a find bar that floats over the history, top-right, like a browser's. */
 .csearch { position: absolute; top: 8px; right: 16px; z-index: 8; display: flex; align-items: center;
@@ -899,18 +898,12 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .coord-wrap { flex: 1; padding: 16px; overflow-y: auto; }
 .coord-intro { background: var(--info-bg); border: 1px solid var(--info-bd); border-radius: var(--radius); padding: 10px 12px; color: var(--text-dim); margin-bottom: 14px; line-height: 1.5; }
 .coord-intro b { color: var(--text); }
-.claude-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 12px; background: var(--sidebar); border: 1px solid var(--line); border-radius: var(--radius); line-height: 1.5; }
-.claude-row button { white-space: nowrap; }
-#claude-status.on, #hook-status.on { color: var(--green); }
-#claude-status.off, #hook-status.off { color: var(--text-faint); }
 .coord-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
 .coord-meta { color: var(--text-dim); }
 .coord-meta b { color: var(--text); }
 .policy-row { display: flex; align-items: center; gap: 8px; color: var(--text-dim); flex-wrap: wrap; }
 .notif-toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
-.forecast-card { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--sidebar); }
 .forecast-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
-.forecast-head h3 { margin: 0; font-size: calc(12px * var(--fs)); }
 .forecast-head p { margin: 4px 0 0; color: var(--text-dim); font-size: calc(11px * var(--fs)); line-height: 1.45; }
 .forecast-state { margin-top: 9px; padding: 7px 9px; border-radius: 5px; background: var(--panel); color: var(--text-dim); font-size: calc(11px * var(--fs)); }
 .forecast-state.loading { color: var(--accent); }
@@ -932,6 +925,94 @@ button.danger-btn:hover { background: var(--red); color: #fff; border-color: var
 .forecast-detail, .forecast-risk-meta { color: var(--text-dim); font-size: calc(10.5px * var(--fs)); line-height: 1.4; }
 .forecast-risk-meta { display: flex; flex-wrap: wrap; gap: 9px; color: var(--text-faint); }
 .forecast-limit { padding: 8px; border-top: 1px solid var(--line); color: var(--text-faint); font-size: calc(10.5px * var(--fs)); }
+/* ---- Coordination panel --------------------------------------------------
+   One sentence of status, the few files that need a decision, then everybody's files as a
+   board or as a tree. Off-screen blocks are skipped by the browser. */
+.cb-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; }
+.cb-status { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 260px; }
+.cb-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); }
+.cb-status.ok .cb-dot { background: var(--green); }
+.cb-status.wait .cb-dot, .cb-status.bad .cb-dot { background: var(--gold); }
+.cb-status.busy .cb-dot { background: var(--accent); }
+.cb-status-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cb-status-text strong { font-size: calc(13.5px * var(--fs)); font-weight: 600; }
+.cb-status-text span { color: var(--text-dim); font-size: calc(11.5px * var(--fs)); }
+.cb-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 1 auto; }
+.cb-tools .claim-search { width: 230px; margin: 0; }
+.cb-gear { padding-left: 9px; padding-right: 9px; }
+.cb-gear[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.cb-settings { margin-bottom: 16px; padding: 14px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--sidebar); }
+.cb-decide h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: calc(13px * var(--fs)); }
+.cb-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 11px 14px; margin-bottom: 8px;
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 7px; background: var(--panel-2); }
+.cb-card.red { border-left-color: var(--red); }
+.cb-card.gold { border-left-color: var(--gold); }
+.cb-card-text { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cb-card-text strong { overflow-wrap: anywhere; }
+.cb-card p, .cb-inspect p { margin: 0; color: var(--text-dim); font-size: calc(12px * var(--fs)); line-height: 1.45; }
+.cb-card-acts { display: flex; flex-wrap: wrap; gap: 7px; }
+/* The end of a path names the file, so that is the end that stays visible. */
+.cb-path { direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: calc(11px * var(--fs)); }
+.cb-path bdi { direction: ltr; user-select: text; }
+.cb-files summary { cursor: pointer; color: var(--text-dim); font-size: calc(11.5px * var(--fs)); }
+.cb-files ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 180px; overflow: auto; }
+.cb-files li { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: calc(11.5px * var(--fs)); overflow-wrap: anywhere; }
+.cb-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+.cb-col, .cb-tree { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--sidebar); content-visibility: auto; contain-intrinsic-size: auto 320px; }
+.cb-head { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.cb-head .lp, .cb-person .lp { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; }
+.cb-head .lp { flex: 1; }
+.cb-head .lp > .avatar, .cb-person .lp > .avatar { grid-row: span 2; }
+.cb-head .lp > :not(.avatar), .cb-person .lp > :not(.avatar) { grid-column: 2; }
+.cb-head .seen:empty, .cb-person .seen:empty { display: none; }
+.cb-n { flex: none; min-width: 20px; padding: 1px 6px; border-radius: 9px; background: var(--pill-bg); color: var(--pill-fg); text-align: center; font-size: calc(10.5px * var(--fs)); }
+.cb-head .lp:not(:has(.seen:not(:empty))) .lock-name { grid-row: span 2; }
+.cb-head .cb-n { order: 2; }
+.cb-mini { flex: none; padding: 2px 8px; font-size: calc(11px * var(--fs)); }
+/* Clearing a teammate's files is rare and not a first choice: it appears when reached for. */
+.cb-col.other .cb-mini:not(:focus-visible) { opacity: 0; }
+.cb-col.other:hover .cb-mini { opacity: 1; }
+.cb-list { padding: 5px; }
+.cb-dir, .cb-row { width: 100%; min-height: calc(27px * max(1, var(--fs))); display: flex; align-items: center; gap: 7px; border: 0; border-radius: 5px; background: none;
+  color: var(--text); padding: 3px 8px 3px calc(8px + var(--depth, 0) * 12px); text-align: left; font-size: calc(12px * var(--fs)); }
+.cb-dir { color: var(--text-dim); cursor: pointer; }
+.cb-dir-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-caret { flex: none; width: 0; height: 0; border: 4px solid transparent; border-left-color: currentColor; border-right-width: 0; }
+.cb-dir[aria-expanded="true"] .cb-caret { transform: rotate(90deg); }
+.cb-row { position: relative; cursor: pointer; border-left: 3px solid transparent; }
+.cb-row .lock-name { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 500; }
+.cb-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-dir:hover, .cb-row:hover { background: var(--hover); }
+.cb-dir:focus-visible, .cb-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cb-row.selected { background: var(--sel); }
+.cb-row.clash { border-left-color: var(--red); }
+.cb-tree .cb-row.other:not(.clash) { border-left-color: var(--purple); }
+.cb-tree .cb-row.mine { border-left-color: var(--green); }
+.cb-tree .cb-row.wait { border-left-color: var(--gold); }
+.cb-row.busy { opacity: .65; }
+.cb-row[draggable="true"] { cursor: grab; }
+.cb-state, .cb-meta, .cb-ask, .cb-owner { flex: none; color: var(--text-dim); font-size: calc(11px * var(--fs)); white-space: nowrap; }
+.cb-state.gold, .cb-ask { color: var(--text); padding: 1px 6px; border-radius: 5px; background: var(--lb-stale-bg); }
+.cb-state.green { color: var(--green); }
+.cb-row .coord-phase { flex: 0 1 auto; margin: 0; }
+.cb-row .coord-phase.working { background: none; color: var(--text-dim); padding: 0; }
+.cb-owner { width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.cb-more { width: 100%; margin-top: 4px; padding: 5px; border-style: dashed; background: none; color: var(--text-dim); }
+.cb-empty { grid-column: 1 / -1; margin: 0; padding: 34px 18px; text-align: center; color: var(--text-dim); border: 1px dashed var(--line-2); border-radius: 9px; }
+.cb-idle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--text-dim); font-size: calc(12px * var(--fs)); }
+.cb-idle ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.cb-person { padding: 5px 11px 5px 7px; border: 1px solid var(--line); border-radius: 16px; background: var(--sidebar); }
+.cb-dragging [data-person] { border-style: dashed; border-color: var(--accent); }
+.cb-dragging .cb-drop { border-style: solid; background: var(--sel); }
+.cb-inspect { flex: none; border-top: 1px solid var(--line-2); background: var(--panel-2); }
+.cb-inspect-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px 16px; }
+.cb-inspect-text { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cb-inspect-text strong { display: flex; align-items: center; gap: 7px; font-size: calc(13.5px * var(--fs)); overflow-wrap: anywhere; }
+.cb-inspect .cb-card-acts { align-items: center; }
+.cb-inspect button.danger, .cb-head .danger { color: var(--red); border-color: var(--red); background: var(--panel); }
+.cb-inspect button.danger:hover:not(:disabled) { background: var(--red); color: #fff; }
+.cb-close { border: 0; background: none; font-size: calc(17px * var(--fs)); line-height: 1; padding: 4px 8px; }
+@media (max-width: 720px) { .cb-tools, .cb-tools .claim-search { width: 100%; } }
 /* ---- Lock lists ---------------------------------------------------------
    Full-width sections, two lines per entry. Everything used to share one line inside
    a third-width column, so the file name, the owner and the buttons all fought for the

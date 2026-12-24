@@ -11,6 +11,9 @@ cp.spawnSync = function(command, args, options) {
 };
 const base = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname, '../../scripts');
 const { GitStore } = require(path.join(base, 'gitstore'));
+// Records this process wrote are plain files it can read back itself. These checks are about
+// what happens when Git has to answer, as it does once the folder has been packed.
+GitStore.prototype._looseObject = () => null;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-blob-cache-'));
 let checks = 0;
 const check = (ok, label) => { assert(ok, label); checks++; };
@@ -21,9 +24,10 @@ const git = (cwd, args) => {
 try {
   git(root, ['init', '-q', '-b', 'main']);
   const cfg = { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main' };
-  const store = new GitStore(root, cfg);
-  const rows = Array.from({ length: 40 }, (_, i) => ({ content: JSON.stringify({ index: i, value: 'x'.repeat(240000) }) + '\n' }));
-  const shas = store._writeBlobBatch(rows);
+  // One store writes, another reads: what a store wrote itself it already knows.
+  const writer = new GitStore(root, cfg), store = new GitStore(root, cfg);
+  const rows = Array.from({ length: 80 }, (_, i) => ({ content: JSON.stringify({ index: i, value: 'x'.repeat(240000) }) + '\n' }));
+  const shas = writer._writeBlobBatch(rows);
   const first = store._readBlobBatch([shas[0], shas[1]]), afterFirst = batches;
   check(first.get(shas[0]) === rows[0].content && first.get(shas[1]) === rows[1].content, 'native complete bytes are retained exactly');
   store._readBlobBatch([shas[0], shas[1]]);
@@ -42,7 +46,7 @@ try {
   const beforeWarm = batches; store._readBlobBatch([shas.at(-1)]);
   check(batches === beforeWarm, 'recent objects remain warm after budget eviction');
 
-  const fresh = store._writeBlobBatch([{ content: '{"a":1}\n' }, { content: '{"b":2}\n' }]);
+  const fresh = writer._writeBlobBatch([{ content: '{"a":1}\n' }, { content: '{"b":2}\n' }]);
   corrupt = true;
   try { assert.throws(() => store._readBlobBatch(fresh), /truncated registry JSON batch/); checks++; }
   finally { corrupt = false; }

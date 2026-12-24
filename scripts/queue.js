@@ -252,13 +252,13 @@ function enqueue(root, cfg, store, relPath, opts = {}) {
   const live = isLive(existing, cfg);
   const mode = opts.mode || locks.lockModeFor(relPath, cfg);
   const regions = opts.regions || null;
-  const hbMs = (cfg.heartbeatMinutes || 3) * 60000;
+  const refreshMs = locks.refreshMs(cfg, cfg.queueTtlHours || 24);
 
   if (live) {
     const sameRegions = JSON.stringify(existing.regions || null) === JSON.stringify(regions);
     const sameBaseline = (existing.baselineBlob || null) ===
       ((regions && regions.baselineBlob) || opts.baselineBlob || null);
-    const fresh = Date.now() - Date.parse(existing.updatedAt || 0) < hbMs;
+    const fresh = Date.now() - Date.parse(existing.updatedAt || 0) < refreshMs;
     if (sameRegions && sameBaseline && fresh && existing.status === 'waiting') {
       return { changes: [], record: existing, position: positionOf(store, cfg, relPath, cfg.owner) };
     }

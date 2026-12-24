@@ -58,20 +58,11 @@ health.noteNetResult('demo', { hasRemote: true, synchronized: false, access: { s
 check(integration.pending.size === 0, 'authorization failures never enter the fast retry loop');
 check(main.includes('coordinationRecovery.reset();') && main.includes('coordinationRecovery.dispose();'), 'offline, project switches and shutdown own recovery cleanup');
 
-// Compare the old and new actual GitStore on a disposable repository. No team remote.
+// Count what an idle poll really starts, on a disposable repository. No team remote.
 const cp = require('child_process'), originalSpawn = cp.spawnSync;
 let calls = [];
 cp.spawnSync = (...args) => { if (args[0] === 'git') calls.push(args[1]); return originalSpawn(...args); };
 const { GitStore } = require('../../scripts/gitstore');
-class EagerSnapshotStore extends GitStore {
-  reconcile() {
-    this._invalidate();
-    // The old-mode baseline must not inherit either new immutable cache.
-    this._treeReads.clear(); this._treeReadEntries=0; this._treeReadBytes=0;
-    this._blobCacheId = 'eager-baseline-' + (this._baselineGeneration = (this._baselineGeneration || 0) + 1);
-    return super.reconcile();
-  }
-}
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'recovery-cache-'));
 const git = args => { const r = originalSpawn('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 10000 }); assert.equal(r.status, 0, 'fixture Git command succeeds'); return r.stdout.trim(); };
 try {
@@ -83,7 +74,8 @@ try {
     createdAt: new Date(Date.now() - age).toISOString(), updatedAt: new Date(Date.now() - age).toISOString() });
   const first = writer.write([{ path: 'locks/demo.json', content: record('DemoPeer#1') }], 'connector: fixture');
   git(['update-ref', writer.remoteRef, first]);
-  const before = new EagerSnapshotStore(root, cfg), after = new GitStore(root, cfg);
+  const after = new GitStore(root, cfg);
+  after._looseObject = () => null; // count what Git itself is asked
   function measure(store) {
     store.reconcile(); store.read('locks/demo.json'); calls = [];
     const started = performance.now();
@@ -91,10 +83,10 @@ try {
     return { processes: calls.length, treeReads: calls.filter(argv => argv.includes('ls-tree')).length,
       blobBatches: calls.filter(argv => argv.includes('--batch')).length, ms: Math.round(performance.now() - started) };
   }
-  const old = measure(before), current = measure(after);
-  check(old.treeReads === 3 && current.treeReads === 0 && current.blobBatches === 0, 'unchanged sync no longer rereads registry trees or blobs');
-  check(current.processes <= old.processes - 6, 'three idle polls remove at least six actual Git processes');
-  console.log('REGISTRY_CACHE_BENCHMARK ' + JSON.stringify({ polls: 3, before: old, after: current }));
+  const current = measure(after);
+  check(current.treeReads === 0 && current.blobBatches === 0, 'unchanged sync no longer rereads registry trees or blobs');
+  check(current.processes <= 3, 'an idle poll costs at most one local Git process');
+  console.log('REGISTRY_CACHE_BENCHMARK ' + JSON.stringify({ polls: 3, ...current }));
   const second = writer.write([{ path: 'locks/demo.json', content: record('DemoPeer#2') }], 'connector: fixture');
   after._snap.at -= 1000;
   check(JSON.parse(after.read('locks/demo.json')).owner === 'DemoPeer#2', 'a moved local ref invalidates cached ownership');

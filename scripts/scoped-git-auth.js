@@ -91,6 +91,8 @@ function prepare(args, options, resolveRemote) {
   if (process.platform === 'win32') entries.push(
     ['http.sslBackend', 'schannel'], [`http.${url}.sslBackend`, 'schannel'],
     ['http.schannelUseSSLCAInfo', 'false'], [`http.${url}.schannelUseSSLCAInfo`, 'false']);
+  // The registry's own fixed settings survive the rebuild; nothing else from outside does.
+  entries.push(...require('./registry-objects').ownSettings(options.env));
   const env = cleanEnvironment(options.env);
   entries.forEach(([key, value], n) => { env['GIT_CONFIG_KEY_' + n] = key; env['GIT_CONFIG_VALUE_' + n] = value; });
   env.GIT_CONFIG_COUNT = String(entries.length);

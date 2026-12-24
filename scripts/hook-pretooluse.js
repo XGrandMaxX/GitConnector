@@ -629,11 +629,11 @@ function flushQueueBatch(ctx) {
   } catch { /* queueing is best effort and never changes the permission decision */ }
 }
 
-/** "3 min ago" / "4 h ago" for a lock's last heartbeat, or null if unknown. */
+/** "3 min ago" / "4 h ago" for the last sign of life of a lock's holder, or null if unknown. */
 function lastSeen(ctx, rel) {
   try {
     const rec = H.queue.lockRecordFor(ctx.store, rel, null);
-    const t = rec && rec.updatedAt ? Date.parse(rec.updatedAt) : 0;
+    const t = rec ? Math.max(Date.parse(rec.updatedAt || 0) || 0, require('./presence').seenAt(ctx.store, rec.owner)) : 0;
     if (!t) return null;
     const min = Math.round((Date.now() - t) / 60000);
     const away = min >= (ctx.cfg.awayMinutes || 12);

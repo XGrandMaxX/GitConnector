@@ -155,13 +155,12 @@
               <div class="radar-head">
                 <div>
                   <h1 data-i18n="radar.title">Team Radar</h1>
-                  <p data-i18n="radar.subtitle">Every saved project in one local snapshot. Network sync continues only for the active project.</p>
+                  <p id="radar-summary" class="radar-summary" role="status"></p>
                 </div>
                 <button id="radar-refresh" class="accent" data-i18n="radar.refresh">Refresh</button>
               </div>
-              <div id="radar-summary" class="radar-summary"></div>
               <div id="radar-loading" class="radar-loading hidden" data-i18n="radar.loading">Checking local projects…</div>
-              <div id="radar-grid" class="radar-grid"></div>
+              <div id="radar-grid" class="radar-table" role="table"></div>
               <div id="radar-empty" class="radar-empty hidden" data-i18n="radar.empty">No saved projects yet.</div>
             </div>
           </section>
@@ -347,122 +346,48 @@
               <span id="coord-connection-text"></span>
               <button id="coord-connection-retry" data-i18n="ui.syncNow">⟳ Sync now</button>
             </div>
-            <div class="coord-wrap">
-              <div class="coord-intro" data-i18n-html="coord.intro">
-                <b data-i18n="ui.coordination">Coordination</b> shows claimed files so teammates and agents do not collide.
-                Online coordination claims changes automatically. Working-copy previews are a separate, off-by-default choice in Project settings.
-                <b data-i18n="ui.syncLocks">Sync locks</b> exchanges claim metadata; contents are uploaded only after
-                preview sharing is explicitly enabled.
+            <div class="coord-wrap" id="coord-body">
+              <div class="cb-top">
+                <div id="coord-status" class="cb-status" role="status">
+                  <span class="cb-dot" aria-hidden="true"></span>
+                  <span class="cb-status-text"><strong id="coord-status-text"></strong><span id="coord-status-sub"></span></span>
+                </div>
+                <div class="cb-tools">
+                  <input id="coord-search" class="claim-search" type="search" data-i18n-placeholder="board.search" data-i18n-aria-label="team.search" placeholder="Find a file or a person" />
+                  <button id="coord-view"></button>
+                  <button data-act="sync" class="accent" data-i18n="ui.syncNow">⟳ Sync now</button>
+                  <button id="coord-gear" class="cb-gear" aria-expanded="false" aria-controls="coord-settings" data-i18n-title="board.settings" data-i18n-aria-label="board.settings" title="Coordination settings">⚙</button>
+                </div>
               </div>
-              <!-- Connector setup lives in Settings > AI connectors now: it is a per-machine
-                   install, not a coordination setting, and it belongs where the other
-                   machine-level switches are. The commit guard is installed automatically and
-                   has no switch at all. -->
               <div id="coord-warn" class="coord-warn hidden">
                 <span id="coord-warn-text"></span>
                 <button id="btn-fix-integration"></button>
               </div>
-              <div class="coord-bar">
-                <span id="coord-meta" class="coord-meta"></span>
-                <span class="policy-row">
-                  <label><span data-i18n="coord.integrationBranch">Integration branch:</span>
+
+              <!-- Set up once, looked at rarely: behind the gear, and drawn only while open. -->
+              <div id="coord-settings" class="cb-settings hidden">
+                <div class="coord-intro" data-i18n-html="coord.intro"></div>
+                <div class="coord-bar">
+                  <span id="coord-meta" class="coord-meta"></span>
+                  <span class="policy-row">
+                    <label><span data-i18n="coord.integrationBranch">Integration branch:</span>
                     <span class="info" tabindex="0" title="The branch your team merges into, and the one setting here that belongs to the whole team rather than this machine. It decides when a lock frees: a claim is released once the file stops differing from this branch. Changing it changes it for everyone, because if two machines disagree about it they disagree about whether work is finished - and whoever has the wrong one holds every lock forever, including on files nobody has touched in weeks." data-i18n-title="tip.integrationBranch">!</span>
                   </label>
-                  <select id="integration-select"></select>
-                  <span id="integ-by" class="integ-by"></span>
-                  <label data-i18n="coord.whenBusy">When a file is busy:</label>
-                  <select id="policy-select" disabled>
-                    <option value="defer" data-i18n="ui.deferQueue">defer - queue it</option>
-                  </select>
-                  <button data-act="sync" class="accent hidden" data-i18n="ui.syncNow">⟳ Sync now</button>
-                </span>
-              </div>
-              <section id="forecast-section" class="forecast-card">
-                <div class="forecast-head">
-                  <div>
-                    <h3><span data-i18n="forecast.title">Conflict Forecast</span> <span id="forecast-count" class="sec-count"></span></h3>
-                    <p data-i18n="forecast.subtitle">Checks your working tree and branch against incoming shared work and active claims before a merge becomes a conflict.</p>
+                    <select id="integration-select"></select>
+                    <span id="integ-by" class="integ-by"></span>
+                  </span>
+                </div>
+                <div class="roster-block">
+                  <div class="rules-head"><h3 data-i18n="coord.teamRoster">Participants</h3>
+                    <button id="team-connect" data-i18n="team.connect">Connect GitLab</button>
+                    <button id="team-refresh" data-i18n="team.refresh">Refresh access</button>
                   </div>
-                  <button id="forecast-refresh" data-i18n="forecast.refresh">Analyze</button>
+                  <p id="team-status" class="set-hint" aria-live="polite"></p>
+                  <button id="team-retry" class="hidden" data-i18n="team.retry">Retry lock cleanup</button>
+                  <ul id="roster" class="lock-items"></ul>
+                  <div class="admin-note" data-i18n="coord.forceUnlockHint">Force-unlock only clears someone's locks so files aren't blocked (e.g. after a developer leaves). It does NOT remove their access - real access removal is done on your git host by removing them as a collaborator.</div>
                 </div>
-                <div id="forecast-state" class="forecast-state" data-i18n="forecast.notRun">Not analyzed yet.</div>
-                <ul id="forecast-list" class="forecast-list"></ul>
-              </section>
-              <!-- Full width, stacked. Three side-by-side columns left a third of the
-                   window for a file path plus an owner id plus buttons, so all three
-                   were permanently truncated. -->
-              <!-- Files being handed to you. Hidden until there are some: an empty box
-                   here would sit above the two lists that matter every day. -->
-              <!-- Changed on the shared branch, and not here yet. Not locks - nobody is
-                   holding them - but the same question: what is going on with the files
-                   we share. Hidden when there is nothing to say. -->
-              <section id="stale-section" class="lock-col hidden" style="margin-bottom:12px">
-                <h3><span data-i18n="coord.staleTitle">Changed on the shared branch</span> <span id="cnt-stale" class="sec-count"></span>
-                  <span class="info" tabindex="0" title="Somebody pushed these and this checkout has not taken them yet. Nobody is holding them - the lock released correctly when the work reached everyone - but the copy on this disk is the old one. Pull before editing any of them: a file coordinated as a whole cannot be merged line by line afterwards." data-i18n-title="tip.staleSection">!</span>
-                </h3>
-                <ul id="stale-list" class="lock-items"></ul>
-              </section>
-              <section id="transfers-section" class="lock-col hidden" style="margin-bottom:12px">
-                <h3><span data-i18n="ui.incomingFiles">Incoming files</span> <span id="cnt-transfers" class="sec-count"></span>
-                  <span class="info" tabindex="0" title="A teammate handed you these files along with the claim. They travel on a ref of their own - nothing is committed to any branch and there is nothing to pull. Taking one writes it into your working tree, where it appears in Local Changes as an ordinary uncommitted change." data-i18n-title="tip.incomingFiles">!</span>
-                </h3>
-                <ul id="transfers-list" class="lock-items"></ul>
-              </section>
-
-              <div id="coord-publication" class="coord-publication hidden" role="status">
-                <span data-i18n="coord.pendingPublication">Some lock updates are still local. Team protection is not confirmed yet.</span>
-                <button id="coord-publication-retry" data-i18n="ui.syncNow">⟳ Sync now</button>
-              </div>
-              <div class="lock-sections">
-                <section id="coord-incoming-published" class="lock-col hidden">
-                  <h3><span data-i18n="coord.incomingPublished">Receive before editing</span> <span id="cnt-published-incoming" class="sec-count"></span></h3>
-                  <p class="set-hint" data-i18n="coord.incomingPublishedHint">These changes are on the server, but not in your checkout. Fetch alone does not receive them. Pull or merge first.</p>
-                  <input id="locks-incoming-published-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchOthers" placeholder="Search files or owner" />
-                  <span id="locks-incoming-published-result" class="set-hint" aria-live="polite"></span>
-                  <ul id="locks-incoming-published" class="lock-items claim-grid"></ul>
-                  <button id="locks-incoming-published-more" class="hidden" data-i18n="team.more">Show more</button>
-                </section>
-                <section class="lock-col">
-                  <h3><span data-i18n="ui.lockedByOthers">Locked by others</span> <span id="cnt-others" class="sec-count"></span></h3>
-                  <input id="locks-others-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchOthers" placeholder="Search files or owner" />
-                  <span id="locks-others-result" class="set-hint" aria-live="polite"></span>
-                  <ul id="locks-others" class="lock-items claim-grid"></ul>
-                  <button id="locks-others-more" class="hidden" data-i18n="team.more">Show more</button>
-                </section>
-                <section class="lock-col">
-                  <h3><span data-i18n="ui.yourClaims">Your claims</span> <span id="cnt-mine" class="sec-count"></span>
-                    <button id="btn-unlock-all" class="sec-action hidden"
-                            title="Release every claim you hold, in one go." data-i18n-title="tip.unlockAll" data-i18n="ui.unlockAll">Unlock all</button>
-                  </h3>
-                  <input id="locks-mine-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchMine" placeholder="Search files or owner" />
-                  <span id="locks-mine-result" class="set-hint" aria-live="polite"></span>
-                  <ul id="locks-mine" class="lock-items claim-grid"></ul>
-                  <button id="locks-mine-more" class="hidden" data-i18n="team.more">Show more</button>
-                </section>
-                <details id="coord-published" class="lock-col coord-published hidden">
-                  <summary><span data-i18n="coord.published">Your published changes</span> <span id="cnt-published" class="sec-count"></span></summary>
-                  <p class="set-hint" data-i18n="coord.publishedHint">Not active edits. They protect older checkouts until teammates receive the changes; teammates who already received them are not blocked.</p>
-                  <input id="locks-published-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchMine" placeholder="Search files or owner" />
-                  <span id="locks-published-result" class="set-hint" aria-live="polite"></span>
-                  <ul id="locks-published" class="lock-items claim-grid"></ul>
-                  <button id="locks-published-more" class="hidden" data-i18n="team.more">Show more</button>
-                </details>
-                <section class="lock-col">
-                  <h3><span data-i18n="ui.queue">Queue</span> <span id="cnt-queue" class="sec-count"></span></h3>
-                  <ul id="locks-deferred" class="lock-items"></ul>
-                </section>
-              </div>
-              <div class="roster-block">
-                <div class="rules-head"><h3 data-i18n="coord.teamRoster">Participants</h3>
-                  <button id="team-connect" data-i18n="team.connect">Connect GitLab</button>
-                  <button id="team-refresh" data-i18n="team.refresh">Refresh access</button>
-                </div>
-                <p id="team-status" class="set-hint" aria-live="polite"></p>
-                <button id="team-retry" class="hidden" data-i18n="team.retry">Retry lock cleanup</button>
-                <ul id="roster" class="lock-items"></ul>
-                <div class="admin-note" data-i18n="coord.forceUnlockHint">Force-unlock only clears someone's locks so files aren't blocked (e.g. after a developer leaves). It does NOT remove their access - real access removal is done on your git host by removing them as a collaborator.</div>
-              </div>
-              <div class="rules-block">
+                <div class="rules-block">
                 <div class="rules-head">
                   <h3><span data-i18n="ui.projectRules">Project rules (shared)</span>
                     <span class="info" tabindex="0" title="A shared note that syncs to everyone on this project and is given to Claude Code as project context. Use it for conventions a teammate (or Claude) cannot infer from the code: which folders are owned by whom, what must never be edited directly, which scenes to keep locked while working. Plain text, one rule per line." data-i18n-title="tip.projectRules">!</span>
@@ -472,7 +397,44 @@
                 <div class="rules-note" data-i18n="ui.rulesHint">Synced to everyone on this project and handed to Claude Code as context.</div>
                 <textarea id="rules-text" data-i18n-placeholder="ui.phRules" spellcheck="false" placeholder="Conventions everyone (and Claude) should follow, one per line. For example:&#10;&#10;Scenes in Assets/Scenes/Levels are owned by level-design - ask before editing.&#10;Never edit generated files under Assets/Plugins/Generated.&#10;Lock the whole .unity file while working, merges there are unreliable."></textarea>
               </div>
+              </div>
+
+              <div class="lock-sections">
+                <!-- Only what a person has to choose about. Gone when there is nothing. -->
+                <section id="coord-decide" class="cb-decide hidden">
+                  <h3><span data-i18n="decide.title">Decide now</span> <span id="coord-decide-count" class="sec-count"></span></h3>
+                  <div id="coord-decide-list"></div>
+                  <button id="coord-decide-more" class="cb-more hidden"></button>
+                </section>
+                <section id="transfers-section" class="cb-decide hidden">
+                  <h3><span data-i18n="ui.incomingFiles">Incoming files</span> <span id="cnt-transfers" class="sec-count"></span></h3>
+                  <ul id="transfers-list" class="lock-items"></ul>
+                </section>
+                <div id="coord-main" class="cb-board"></div>
+                <div id="coord-idle" class="cb-idle hidden">
+                  <span data-i18n="board.idle">No files taken:</span>
+                  <ul id="coord-idle-list"></ul>
+                </div>
+                <details id="coord-published" class="lock-col coord-published hidden">
+                  <summary><span data-i18n="coord.published">Your published changes</span> <span id="cnt-published" class="sec-count"></span></summary>
+                  <p class="set-hint" data-i18n="coord.publishedHint">Not active edits. They protect older checkouts until teammates receive the changes; teammates who already received them are not blocked.</p>
+                  <input id="locks-published-search" class="claim-search" type="search" data-i18n-placeholder="team.search" data-i18n-aria-label="team.searchMine" placeholder="Search files or owner" />
+                  <span id="locks-published-result" class="set-hint" aria-live="polite"></span>
+                  <ul id="locks-published" class="lock-items claim-grid"></ul>
+                  <button id="locks-published-more" class="hidden" data-i18n="team.more">Show more</button>
+                </details>
+                <details id="forecast-section" class="lock-col coord-published">
+                  <summary><span data-i18n="forecast.title">Conflict Forecast</span> <span id="forecast-count" class="sec-count"></span></summary>
+                  <div class="forecast-head">
+                    <p data-i18n="forecast.subtitle">Checks your working tree and branch against incoming shared work and active claims before a merge becomes a conflict.</p>
+                    <button id="forecast-refresh" data-i18n="forecast.refresh">Analyze</button>
+                  </div>
+                  <div id="forecast-state" class="forecast-state" data-i18n="forecast.notRun">Not analyzed yet.</div>
+                  <ul id="forecast-list" class="forecast-list"></ul>
+                </details>
+              </div>
             </div>
+            <div id="coord-inspect" class="cb-inspect hidden" role="region" data-i18n-aria-label="board.chosen" aria-label="Chosen file"></div>
           </section>
 
           <!-- GIT CONSOLE -->
@@ -1319,6 +1281,7 @@
     <script src="push-diagnostics.js"></script>
     <script src="account-dialog.js"></script>
     <script src="team-members.js"></script>
+    <script src="coord-board.js"></script>
     <script src="profile-style.js"></script>
     <script src="profile-editor.js"></script>
     <script src="auth-prompt.js"></script>

@@ -4,6 +4,9 @@ const native = cp.spawnSync; let intercept = null;
 cp.spawnSync = function(command,args,options) { return intercept?.(command,args,options) || native.apply(this,arguments); };
 const base = process.env.GC_TEST_COORDINATION_ENGINE || path.resolve(__dirname,'../../scripts');
 const {GitStore} = require(path.join(base,'gitstore'));
+// Records this process wrote are plain files it can read back itself. These checks are about
+// what happens when Git has to answer, as it does once the folder has been packed.
+GitStore.prototype._looseObject = () => null;
 const cache = path.resolve(process.env.GC_TEST_CACHE_ROOT || path.join(__dirname,'../../.cache'));
 fs.mkdirSync(cache,{recursive:true}); const repo = fs.mkdtempSync(path.join(cache,'registry-recovery-'));
 const git = args => { const r=native('git',args,{cwd:repo,encoding:'utf8',windowsHide:true,timeout:15000});
@@ -39,8 +42,8 @@ try {
   const empty=git(['rev-parse','HEAD']);git(['update-ref',store.remoteRef,empty]);
   for(const side of ['both','local','remote']) {
     const merging=new GitStore(repo,cfg);
-    intercept=(_command,args)=>args.includes('rev-parse')&&args.some(a=>
-      a===(side==='remote'?empty:good)+'^{tree}'||(side==='both'&&a===empty+'^{tree}'))?refusal('EAGAIN'):null;
+    intercept=(_command,args)=>args.includes('cat-file')&&args.includes('commit')&&
+      (args.includes(side==='remote'?empty:good)||(side==='both'&&args.includes(empty)))?refusal('EAGAIN'):null;
     try {assert.throws(()=>merging.reconcile(),{code:'COORDINATION_READ_UNVERIFIED'});checks++;}
     finally {intercept=null;}
     check(git(['rev-parse',store.localRef])===good,'failed tree reads cannot adopt a smaller remote snapshot: '+side);

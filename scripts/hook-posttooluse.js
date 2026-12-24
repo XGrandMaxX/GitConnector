@@ -48,7 +48,7 @@ function landedAfterTimeout(store, timeoutMs) {
   try {
     const tip = store.localTip();
     if (!tip) return null;
-    const probe = store._runRegistryProbe(timeoutMs);
+    const probe = store._runRemoteProbe([store.remotePushRef], timeoutMs);
     const remote = probe && probe.ok ? (/^([0-9a-f]{40,64})\s/.exec(probe.stdout || '') || [])[1] : null;
     if (remote !== tip) return null;
     const previous = store.remoteTip();

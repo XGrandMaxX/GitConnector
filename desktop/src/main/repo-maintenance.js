@@ -1,6 +1,7 @@
 'use strict';
 
 const fsp = require('fs').promises;
+const os = require('os');
 const path = require('path');
 
 // First check after a repository is opened, after the startup burst of status reads.
@@ -9,6 +10,10 @@ const OPEN_DELAY_MS = 2 * 60 * 1000;
 const WRITE_DELAY_MS = 45 * 1000;
 const MIN_INTERVAL_MS = 10 * 60 * 1000;
 const BUSY_RETRY_MS = 30 * 1000;
+// Nobody has touched the keyboard or mouse for this long. Only then does a pass start: it
+// needs the disk for minutes, and one that is interrupted has done nothing at all.
+const IDLE_MS = 3 * 60 * 1000;
+const IDLE_RETRY_MS = 60 * 1000;
 // A first repack/prune of a neglected repository on a slow disk can take a long time.
 const RUN_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 /**
@@ -41,6 +46,10 @@ const TEMP_PACK = /^\.tmp-(\d+)-pack-[0-9A-Za-z_.-]+$/;
 // Git's own temporary pack output (index-pack, pack-objects, multi-pack-index). These
 // names carry no PID; a dead writer is proven by age plus the start-time process check.
 const GIT_TEMP_PACK = /^tmp_(?:pack|idx|rev|mtimes|bitmap)_[0-9A-Za-z]+$/;
+// Written beside the packs' folder by a multi-pack-index repack that was killed.
+const GIT_TEMP_TIPS = /^bitmap-ref-tips_[0-9A-Za-z]+$/;
+// "fetch-pack 1234 on COMPUTER": the note Git leaves while one download is being checked in.
+const DOWNLOAD_KEEP = /^fetch-pack (\d+) on (.+)$/;
 // A repack the user interrupted is retried later each time, never every ten minutes:
 // each interrupted attempt rewrites hundreds of megabytes it then throws away.
 const YIELD_BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
@@ -66,7 +75,7 @@ function createRepoMaintenance({
   runGit, processProbe, isBusy = () => false, enabled = true,
   keyOf = repo => {const key = path.resolve(String(repo || '')); return process.platform === 'win32' ? key.toLowerCase() : key;},
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, outside = work => work(),
-  pidAlive = processAlive, onResult = () => {},
+  pidAlive = processAlive, onResult = () => {}, userIdleMs = () => Infinity, hostname = os.hostname(),
 } = {}) {
   const repos = new Map();
   const waiting = [];
@@ -111,7 +120,9 @@ function createRepoMaintenance({
     item.queued = false;
     let busy = false;
     try { busy = !!isBusy(item.repo); } catch { busy = true; }
-    if (busy) { later(item, BUSY_RETRY_MS); pump(); return; }
+    let idle = Infinity;
+    try { idle = userIdleMs(); } catch { /* unknown: do not wait forever */ }
+    if (busy || idle < IDLE_MS) { later(item, busy ? BUSY_RETRY_MS : IDLE_RETRY_MS); pump(); return; }
     running = item;
     runController = new AbortController();
     Promise.resolve().then(() => outside(() => runOnce(item.repo)))
@@ -178,22 +189,37 @@ function createRepoMaintenance({
     let names;
     try { names = await fsp.readdir(directory); } catch { return 0; }
     let removed = 0;
+    // A pack marked "keep" never takes part in a repack. Older versions of this app left the
+    // download mark on every registry fetch, so those packs piled up by the hundred. A mark
+    // with any other text, or none, is somebody's decision and stays.
+    for (const name of names) {
+      if (!/^pack-[0-9a-f]+\.keep$/.test(name)) continue;
+      const file = path.join(directory, name);
+      try {
+        const stat = await fsp.lstat(file);
+        if (!stat.isFile() || stat.size > 512 || now() - stat.mtimeMs < STALE_TEMP_PACK_MS) continue;
+        const mark = DOWNLOAD_KEEP.exec((await fsp.readFile(file, 'utf8')).trim());
+        if (!mark || mark[2].toLowerCase() !== String(hostname).toLowerCase() || pidAlive(Number(mark[1]))) continue;
+        await fsp.unlink(file);
+        removed++;
+      } catch { /* in use or already gone: try again next time */ }
+    }
     // Git-named leftovers: only when old and no Git process alive since before the newest
     // of them could still be writing one. An unreadable process list keeps them all.
     const gitTemps = [];
-    for (const name of names) {
-      if (!GIT_TEMP_PACK.test(name)) continue;
+    const beside = await fsp.readdir(objects).catch(() => []);
+    for (const file of [...names.filter(name => GIT_TEMP_PACK.test(name)).map(name => path.join(directory, name)),
+      ...beside.filter(name => GIT_TEMP_TIPS.test(name)).map(name => path.join(objects, name))]) {
       try {
-        const stat = await fsp.lstat(path.join(directory, name));
-        if (stat.isFile() && now() - stat.mtimeMs >= STALE_TEMP_PACK_MS) gitTemps.push({name, mtimeMs: stat.mtimeMs});
+        const stat = await fsp.lstat(file);
+        if (stat.isFile() && now() - stat.mtimeMs >= STALE_TEMP_PACK_MS) gitTemps.push({file, mtimeMs: stat.mtimeMs});
       } catch { /* vanished or unreadable: not ours to judge */ }
     }
     if (gitTemps.length && typeof processProbe === 'function') {
       let probe = null;
       try { probe = await processProbe(Math.max(...gitTemps.map(t => t.mtimeMs))); } catch { probe = null; }
       if (probe && probe.ok !== false && probe.active === false) {
-        for (const {name, mtimeMs} of gitTemps) {
-          const file = path.join(directory, name);
+        for (const {file, mtimeMs} of gitTemps) {
           try {
             const stat = await fsp.lstat(file);
             if (!stat.isFile() || stat.mtimeMs !== mtimeMs) continue;
@@ -280,7 +306,9 @@ function createRepoMaintenance({
       lowPriority: true, maxBuffer: 64 * 1024 * 1024,
     }).catch(() => null) : null;
     if (stopped) return {ok: false, aborted: true};
-    const result = await runGit(repo, ['maintenance', 'run', '--auto', '--quiet'], {
+    // Large packs stay as they are: only the small recent ones are folded together. Without
+    // this, Git answered "more than 50 packs" by rewriting the whole history every time.
+    const result = await runGit(repo, ['-c', 'gc.bigPackThreshold=64m', 'maintenance', 'run', '--auto', '--quiet'], {
       timeoutMs: RUN_TIMEOUT_MS, signal, background: true,
       autoMaintenance: true, lowPriority: true, maxBuffer: 1024 * 1024,
     });
@@ -342,5 +370,5 @@ function createRepoMaintenance({
   };
 }
 
-module.exports = {createRepoMaintenance, OPEN_DELAY_MS, WRITE_DELAY_MS, MIN_INTERVAL_MS, STALE_LOCK_MS,
+module.exports = {createRepoMaintenance, IDLE_MS, OPEN_DELAY_MS, WRITE_DELAY_MS, MIN_INTERVAL_MS, STALE_LOCK_MS,
   STALE_TEMP_PACK_MS, RUN_TIMEOUT_MS, BACKGROUND_LOOSE_LIMIT, REFRESH_EVERY_MS};

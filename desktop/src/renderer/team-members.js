@@ -111,7 +111,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
     if (result.publicReadRemains && !emptyOnly) toast(t('team.publicRead'), 'warn');
     await refresh(scope.repo, false, true);
   }
-  function decorate(li, owner, profile, self, count, { manage = true } = {}) {
+  function decorate(li, owner, profile, self, count, { manage = true, hint: unverified = true } = {}) {
     if (!current?.connected || current.repo !== getCurrentScope().repo) return;
     const linked = linkedAccount(owner, self);
     if (linked) {
@@ -125,7 +125,7 @@ window.createTeamMembers = ({ invoke, t, confirm, toast, changed, accountChanged
         badge.textContent = ' (' + t('profile.owner') + ')'; li.querySelector('.lock-name')?.appendChild(badge);
       }
     }
-    if (!linked && !self) {
+    if (!linked && !self && unverified) {
       const hint = document.createElement('span'); hint.className = 'seen away account-unverified';
       hint.textContent = t('team.accountUnverified'); hint.title = t('team.accountUnverifiedTip');
       li.querySelector('.lp')?.appendChild(hint);

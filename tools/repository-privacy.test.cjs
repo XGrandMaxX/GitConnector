@@ -235,8 +235,11 @@ try {
       ['refs/claude-connector/registry','refs/heads/claude-connector-other'],
     ])assert.notEqual(pushCheck(commit,localRef,remoteRef).status,0);
   });
-  test('coordination service refuses parent history rather than hiding intermediate blobs',()=>{
-    for(const result of registryResults(registry(metadata,{parent:registry()}))) {
+  test('coordination service reads the one shared snapshot in full and refuses any longer history',()=>{
+    for(const result of registryResults(registry(metadata,{parent:registry()})))assert.equal(result.status,0,result.stderr);
+    for(const result of registryResults(registry(metadata,{parent:registry([{file:'scripts/source.js',content:'module.exports=1;\n'}])})))
+      assert.notEqual(result.status,0);
+    for(const result of registryResults(registry(metadata,{parent:registry(metadata,{parent:registry()})}))) {
       assert.equal(result.status,1);assert.match(result.stderr,/registry-parent-history/);
     }
   });

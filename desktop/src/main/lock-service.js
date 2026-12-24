@@ -97,14 +97,14 @@ function call(lane, op, ...args) {
   }
   // A later Sync must still publish a write requested since the running pass
   // started. Ordinary UI reads do not invalidate an otherwise shareable pass.
-  if ((lane === 'net' && !['sync', 'verifyRegistry'].includes(op)) ||
+  if ((lane === 'net' && !['sync', 'verifyRegistry', 'compact'].includes(op)) ||
       ['release', 'enqueue', 'dequeue', 'handoff', 'undoReceive', 'setConfig', 'setProfile'].includes(op)) {
     mutationGeneration++;
   }
-  // Fetch and push on a disk a background repack owns spend their whole network budget
-  // waiting for I/O and then report a timeout they never had. Maintenance publishes
-  // nothing until it completes, so interrupting it costs nothing that was kept.
-  if (lane === 'net' && typeof args[0] === 'string' && args[0]) {
+  // Something the user asked for should not wait behind a background repack of the same disk.
+  // The recurring sync and its helpers must not interrupt one: the lock list is a few small
+  // files now, while a repack that is stopped every minute never finishes and only loads the disk.
+  if (lane === 'net' && !['sync', 'compact', 'pushNow', 'autoClaimChanges'].includes(op) && typeof args[0] === 'string' && args[0]) {
     try { require('./git-service').yieldMaintenance(args[0]); } catch { /* best effort */ }
   }
   const w = ensureWorker(lane);
@@ -179,30 +179,41 @@ function configureAuthentication(provider) {
   authenticationRevision++;
 }
 
-function sync(repo, timeout) {
+function sync(repo, timeout, opts = {}) {
+  const idle = opts.idle === true;
   try { operationDeadline.check(); } catch (error) { return Promise.reject(error); }
   const key = typeof repo === 'string' ? path.resolve(repo) : repo;
   const normalized = process.platform === 'win32' && typeof key === 'string' ? key.toLowerCase() : key;
   const deadlineAt = Math.min(operationDeadline.deadlineAt(), Date.now() + 110000);
   const prior = syncRequests.get(normalized);
   if (!require('./engine').coordinationMode.isOffline() && prior &&
-      prior.job && pending.get(prior.id) === prior.job && !prior.job.dispatched &&
+      prior.job && pending.get(prior.id) === prior.job && !prior.job.dispatched && (idle || !prior.idle) &&
       prior.generation === mutationGeneration && prior.deadlineAt <= deadlineAt) {
     // Share work, never extend its original deadline or enqueue a second full
     // fetch/merge/push behind it. Each caller retains its own IPC deadline.
     return prior.promise.then(result => { operationDeadline.check(); return result; });
   }
   const previousSeq = seq;
-  const promise = netThenInvalidate('sync', repo, timeout).then(result => {
+  const promise = netThenInvalidate('sync', repo, timeout, { idle }).then(result => {
     repoAccess.note(repo, result);
     return result;
   });
-  const request = { promise, generation: mutationGeneration, deadlineAt,
+  const request = { promise, idle, generation: mutationGeneration, deadlineAt,
     id: seq, job: seq > previousSeq ? pending.get(seq) : null };
   syncRequests.set(normalized, request);
   const clear = () => { if (syncRequests.get(normalized) === request) syncRequests.delete(normalized); };
   promise.then(clear, clear);
+  promise.then(() => tidyLater(normalized, repo), () => {});
   return promise;
+}
+
+const TIDY_EVERY_MS = 30 * 60000, TIDY_DELAY_MS = 20000;
+const tidied = new Map();
+/** Fold the small lock-list folder now and then, after a sync has finished and been shown. */
+function tidyLater(key, repo) {
+  if (Date.now() - (tidied.get(key) || 0) < TIDY_EVERY_MS) return;
+  tidied.set(key, Date.now());
+  setTimeout(() => { LockService.compact(repo).catch(() => {}); }, TIDY_DELAY_MS).unref();
 }
 
 /** A net worker can move the registry ref, but the read worker owns a separate cfg cache. */
@@ -270,6 +281,7 @@ const LockService = {
   init: (repo, opts) => net('init', repo, opts),
   autoClaimChanges: (repo, changedPaths) => net('autoClaimChanges', repo, changedPaths),
   pushNow: (repo) => net('pushNow', repo),
+  compact: (repo) => net('compact', repo),
   forceRelease: (repo, files, opts) => net('forceRelease', repo, files, opts),
   forceReleaseOwner: (repo, owner) => net('forceReleaseOwner', repo, owner),
   participantSnapshot: (repo, owner, emptyOnly) => net('participantSnapshot', repo, owner, emptyOnly),
@@ -312,6 +324,7 @@ const LANE_OF = {
   handoffSend: 'net', handoffPreview: 'net', receive: 'net',
   init: 'net', claim: 'net', autoClaimChanges: 'net', pushNow: 'net', forceRelease: 'net',
   forceReleaseOwner: 'net', participantSnapshot: 'net', retireParticipant: 'net', renameOwner: 'net', sync: 'net', rulesSet: 'net',
+  compact: 'net',
   verifyRegistry: 'proof',
   // Shared with the team: it publishes and pushes.
   setIntegrationBranch: 'net',

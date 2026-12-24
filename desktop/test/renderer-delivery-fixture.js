@@ -5,7 +5,7 @@ const drive = String.raw`(async () => {
     modalHidden: $('whatsnew-modal').classList.contains('hidden') };
   const result = {}, root = document.documentElement;
   const views = [...document.querySelectorAll('.view')], hidden = views.map(el=>el.classList.contains('hidden'));
-  const panel = claimPanels.get('locks-mine'), publishedPanel = claimPanels.get('locks-published');
+  const publishedPanel = claimPanels.get('locks-published');
   const query = $('locks-published-search').value;
   try {
     const rows = Array.from({length:1000}, (_, i)=>({path:'Assets/Demo-'+i+'.asset',owner:'DemoOwner',publicationPending:i===999}));
@@ -23,8 +23,9 @@ const drive = String.raw`(async () => {
       $('locks-published-search').oninput === null && $('locks-published-more').onclick === null;
     for (const view of views) view.classList.toggle('hidden', view.id !== 'view-coord');
     const phases = ['working','committed','reserved','published','pending'];
-    fillLockCol('locks-mine', phases.map(phase=>({path:'Assets/'+phase+'.asset',phase})), 'empty');
-    result.fiveDistinctLabels = new Set([...$('locks-mine').querySelectorAll('.coord-phase')].map(el=>el.textContent)).size === 5;
+    state.overview = {...state.overview,coordination:{initialized:true,owner:'Demo#1',mine:phases.map(phase=>({path:'Assets/'+phase+'.asset',owner:'Demo#1',phase}))}};
+    paintCoordBoard(state.overview.coordination);
+    result.fiveDistinctLabels = new Set([...$('coord-main').querySelectorAll('.coord-phase')].map(el=>el.textContent)).size === 5;
     const card = document.createElement('div'); card.className = 'wn-ver major'; card.innerHTML = '<div class="wn-head"><span class="wn-num">0.40.0</span><span class="wn-major">'+esc(t('wn.major'))+'</span></div><div class="wn-item">'+esc(t('coord.publishedHint'))+'</div>';
     $('whatsnew-body').appendChild(card);
     $('whatsnew-modal').classList.remove('hidden');
@@ -36,7 +37,7 @@ const drive = String.raw`(async () => {
       const box = card.getBoundingClientRect(), body = $('whatsnew-body').getBoundingClientRect();
       result['frameFit-'+theme+'-'+scale] = box.width > 0 && box.left >= body.left-1 && box.right <= body.right+1 &&
         card.querySelector('.wn-head').scrollWidth <= card.querySelector('.wn-head').clientWidth+1;
-      const badges = [...$('locks-mine').querySelectorAll('.coord-phase')];
+      const badges = [...$('coord-main').querySelectorAll('.coord-phase')];
       result['badgesFit-'+theme+'-'+scale] = badges.length===5 && badges.every(el=>el.scrollWidth <= el.clientWidth+1);
     }
     card.remove();
@@ -46,7 +47,7 @@ const drive = String.raw`(async () => {
     views.forEach((el,i)=>el.classList.toggle('hidden',hidden[i]));
     $('coord-published').open = saved.open; $('locks-published-search').value = query;
     if (publishedPanel) fillLockCol('locks-published',publishedPanel.items,publishedPanel.emptyText); else {claimPanels.delete('locks-published');$('locks-published').replaceChildren();}
-    if (panel) fillLockCol('locks-mine',panel.items,panel.emptyText); else {claimPanels.delete('locks-mine');$('locks-mine').replaceChildren();}
+    paintCoordBoard({});
   }
   return result;
 })()`;

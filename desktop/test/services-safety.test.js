@@ -198,10 +198,7 @@ run(async ({ tmp, remote }) => {
       const mixedRaw = new Map(raw);
       mixedRaw.set('locks/mine.json', JSON.stringify({
         path: 'Assets/Mine.asset', owner: 'me', mode: 'file', status: 'active',
-        updatedAt: new Date().toISOString(), checkedWorking: null,
-        checkedInt: 'integration-tip', checkedHead: 'head-tip',
-        checkedRemotes: 'origin/main remote-tip', checkedHeld: true,
-        checkedDiverging: true, unmergedOn: '',
+        updatedAt: new Date().toISOString(), unmergedOn: '',
       }));
       const mixedWrites = [];
       const mixedStore = {
@@ -409,7 +406,8 @@ run(async ({ tmp, remote }) => {
     });
     networkStore.hasRemote = () => true;
     let fetches = 0;
-    networkStore._runFetch = () => {
+    networkStore._runFetch = () => { throw new Error('a refused question must not be followed by a download'); };
+    networkStore._runRemoteProbe = () => {
       fetches++;
       return { ok: false, stderr: 'remote: HTTP Basic: Access denied\nfatal: Authentication failed' };
     };
@@ -434,7 +432,7 @@ run(async ({ tmp, remote }) => {
       !fetchMissingRemoteRef(networkStore.lastFetchResult.detail),
       JSON.stringify(networkStore.lastFetchResult));
     fetches = 0;
-    networkStore._runFetch = () => {
+    networkStore._runRemoteProbe = () => {
       fetches++;
       return { ok: false, stderr: 'fatal: The requested URL returned error: 403' };
     };
@@ -444,15 +442,13 @@ run(async ({ tmp, remote }) => {
       networkStore.lastFetchResult.accessDenied === true &&
       networkStore.lastFetchResult.authenticationRequired === false);
 
-    const fallback = [
-      { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },
-      { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },
-      { ok: true, stderr: '' },
-    ];
+    const advertise = names => ({ ok: true, stderr: '', stdout: names.map(name => 'c'.repeat(40) + '\t' + name).join('\n') });
+    networkStore._runRemoteProbe = names => advertise(names.filter(name => name.endsWith('/main')));
+    const fallback = [{ ok: true, stderr: '' }];
     fetches = 0;
     networkStore._runFetch = () => { fetches++; return fallback.shift(); };
     check('a genuinely missing registry branch still fetches the integration branch',
-      networkStore.fetch(20000) === true && fetches === 3 &&
+      networkStore.fetch(20000) === true && fetches === 1 &&
       networkStore.lastFetchResult.accessProven === true &&
       networkStore.lastFetchResult.registryFetched === false &&
       networkStore.lastFetchResult.integrationFetched === true,
@@ -461,13 +457,15 @@ run(async ({ tmp, remote }) => {
     const lockedFallback = [
       { ok: false, stderr: "fatal: cannot lock ref 'refs/remotes/origin/claude-connector'" },
       { ok: false, stderr: "fatal: cannot lock ref 'refs/remotes/origin/claude-connector'" },
-      { ok: false, stderr: "fatal: couldn't find remote ref claude-connector" },
       { ok: true, stderr: '' },
     ];
+    networkStore._runRemoteProbe = advertise;
+    networkStore._trackingTip = () => false; // both branches moved
+    networkStore._objects = () => ({ environment: () => ({}) }); // there is no repository behind this store
     fetches = 0;
     networkStore._runFetch = () => { fetches++; return lockedFallback.shift(); };
     check('a persistently locked registry ref still refreshes the integration ref',
-      networkStore.fetch(20000) === true && fetches === 4 &&
+      networkStore.fetch(20000) === true && fetches === 3 &&
       networkStore.lastFetchResult.accessProven === true &&
       networkStore.lastFetchResult.registryFetched === false &&
       networkStore.lastFetchResult.integrationFetched === true,
@@ -514,18 +512,23 @@ run(async ({ tmp, remote }) => {
       LockService.summary(st).mine.some((m) => m.path === 'Assets/Held.asset'),
       JSON.stringify(LockService.summary(st).mine.map((m) => m.path)));
     // A quiet registry alone does not prove the cache settled - a cache that was never
-    // written would also leave the tip alone, while re-deciding everything each tick. The
-    // stamps have to be ON the stored record.
+    // written would also leave the tip alone, while re-deciding everything each tick. And
+    // the notes stay on this computer: inside the shared record, every commit by anybody
+    // rewrote and re-sent every claim of the whole team.
     {
       const locksMod = require('../../scripts/locks');
       const stCfg = require('../../scripts/config').loadConfig(st);
       const stStore = locksMod.attachIndex(new (require('../../scripts/gitstore').GitStore)(st, stCfg));
       stStore.ensureBranch();
       const rec = JSON.parse(stStore.read(locksMod.lockStorePath('Assets/Held.asset')) || '{}');
-      check('the verdict stamps are actually persisted',
-        rec.checkedHeld === true && typeof rec.checkedRemotes === 'string' &&
-        rec.checkedDiverging !== undefined && rec.unmergedOn !== undefined,
-        JSON.stringify({ held: rec.checkedHeld, diverging: rec.checkedDiverging, unmergedOn: rec.unmergedOn }));
+      const note = JSON.parse(fs.readFileSync(P.join(st, '.claude-connector', 'claim-verdicts.json'), 'utf8'))[locksMod.lockStorePath('Assets/Held.asset')];
+      check('the verdict is remembered locally and never enters the shared record',
+        note && note.diverging === true && !!note.remotes && rec.unmergedOn !== undefined &&
+        !Object.keys(rec).some(key => key.startsWith('checked')), JSON.stringify({ note, keys: Object.keys(rec) }));
+      write(P.join(st, 'Assets', 'Other.asset'), 'x\n');
+      git(st, ['add', 'Assets/Other.asset']); git(st, ['commit', '-qm', 'unrelated']);
+      LockService.sync(st);
+      check('a commit elsewhere does not rewrite the claims', tipOf() === before, tipOf().slice(0, 8));
     }
   }
 
@@ -753,12 +756,13 @@ run(async ({ tmp, remote }) => {
     const w = P.join(tmp, 'watched');
     fs.mkdirSync(P.join(w, 'Assets'), { recursive: true });
     fs.mkdirSync(P.join(w, 'Library'), { recursive: true });
-    const seen = [];
+    const seen = [], pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    // Wait for the notice itself, however slow the disk is, then for anything trailing it.
+    const heard = async () => { for (let i = 0; i < 400 && !seen.length; i++) await pause(25); await pause(250); return seen.length; };
     const stop = watchRepo(w, (r) => seen.push(r), { debounceMs: 60 });
     // A save in the editor, then cache churn that must not wake anything.
     fs.writeFileSync(P.join(w, 'Assets', 'Player.cs'), 'class Player {}');
-    await new Promise((r) => setTimeout(r, 350));
-    const afterEdit = seen.length;
+    const afterEdit = await heard();
     seen.length = 0;
     for (let i = 0; i < 20; i++) fs.writeFileSync(P.join(w, 'Library', 'a' + i + '.dat'), String(i));
     await new Promise((r) => setTimeout(r, 350));
@@ -766,8 +770,7 @@ run(async ({ tmp, remote }) => {
     seen.length = 0;
     // A burst of saves is one refresh, not one per file.
     for (let i = 0; i < 15; i++) fs.writeFileSync(P.join(w, 'Assets', 'S' + i + '.cs'), 'x');
-    await new Promise((r) => setTimeout(r, 350));
-    const afterBurst = seen.length;
+    const afterBurst = await heard();
     stop();
     fs.writeFileSync(P.join(w, 'Assets', 'After.cs'), 'x');
     await new Promise((r) => setTimeout(r, 250));

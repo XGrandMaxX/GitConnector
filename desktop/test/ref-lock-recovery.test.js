@@ -58,6 +58,7 @@ try {
   const store = new GitStore(root, { remote: 'origin', syncBranch: 'claude-connector', integrationBranch: 'main' });
   const locked = { ok: false, stderr: "error: cannot lock ref '" + ref + "': Unable to create 'registry.lock': File exists." };
   let nativeCalls = 0, repairs = 0;
+  store._runRemoteProbe = names => ({ ok: true, stderr: '', stdout: names.map(name => 'c'.repeat(40) + '\t' + name).join('\n') });
   recovery.recoverRegistryRefLock = () => { repairs++; return { ok: true }; };
   store._runFetch = () => { nativeCalls++; return nativeCalls === 1 ? locked : { ok: false, stderr: 'connection reset' }; };
   check(!store.fetch(2000, { hasRemote: true, registryOnly: true }) && !store.lastFetchResult.registryFetched,

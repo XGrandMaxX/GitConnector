@@ -290,6 +290,29 @@ function gitOut(args, opts = {}) {
   return r.ok ? r.stdout : null;
 }
 
+const remoteUrls = new Map(); // root + remote -> { url, stamp, at }
+/**
+ * The address of a remote, or null. Every poll asks for it several times and it changes about
+ * once in a project's life, so a known address is reused while .git/config stays the same file.
+ * An absent remote is never remembered; an unusual .git layout always asks Git.
+ */
+function remoteUrl(root, remote = 'origin') {
+  const key = root + '\0' + remote, known = remoteUrls.get(key);
+  let stamp = null;
+  try {
+    const stat = fs.statSync(path.join(root, '.git', 'config'));
+    stamp = stat.mtimeMs + ' ' + stat.size + ' ' + stat.ino;
+  } catch { /* a linked worktree or a submodule keeps its config elsewhere */ }
+  // The minute covers settings that live outside this file (an include, the user's own config).
+  if (known && stamp && known.stamp === stamp && Date.now() - known.at < 60000 && Date.now() >= known.at) return known.url;
+  const url = gitOut(['remote', 'get-url', remote], { cwd: root });
+  if (url && stamp) {
+    if (remoteUrls.size >= 64) remoteUrls.delete(remoteUrls.keys().next().value);
+    remoteUrls.set(key, { url, stamp, at: Date.now() });
+  } else remoteUrls.delete(key);
+  return url;
+}
+
 /**
  * The object id in one loose ref file, or null when only Git may answer: a missing, packed,
  * symbolic, reftable or damaged ref. Always reads the live file; starting a Git process for
@@ -543,6 +566,7 @@ module.exports = {
   remainingGitTimeMs,
   withScopedGitAuthentication: scopedGitAuth.withAuthentication,
   runGit,
+  remoteUrl,
   runGitBuffer,
   gitOut,
   loosePointer,

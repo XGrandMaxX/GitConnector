@@ -88,7 +88,7 @@ try{
  git(['update-ref',store.localRef,a]);git(['update-ref',store.remoteRef,a]);
  observed=[];
  check(store.localTip()===a&&store.remoteTip()===a,'preflight resolves live local and remote registry pointers');
- check(observed.length===1&&observed[0].filter(x=>x==='--git-path').length===2,'both ref paths are resolved by one native Git call');
+ check(observed.length===1&&observed[0].filter(x=>x==='--git-path').length===3,'both ref paths and the object folder are resolved by one native Git call');
  observed=[];store.reconcile();
  check(observed.filter(args=>args.includes('cat-file')&&args.includes('-e')).length===1,'equal refs share one object probe within a single repair pass');
  check(!observed.some(args=>args.some(x=>x===a+'^{tree}')),'equal registry tips need no tree-id subprocesses');

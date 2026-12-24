@@ -92,7 +92,9 @@ if (process.argv.includes('--child')) {
         tool_input: { command: '*** Begin Patch\n' + names.map((relative, i) =>
           `*** Add File: ${relative}\n+value: ${i}\n`).join('') + '*** End Patch' },
       };
-      const before = git(repo, ['reflog', 'show', '--format=%H', 'refs/claude-connector/registry']).split('\n').filter(Boolean).length;
+      // One snapshot commit per write: the lock list keeps no reference journal.
+      const snapshots = () => git(repo, ['cat-file', '--batch-all-objects', '--batch-check=%(objecttype)']).split('\n').filter(type => type === 'commit').length;
+      const before = snapshots();
       const result = cp.spawnSync(process.execPath, [__filename, '--child'], {
         cwd: repo, input: JSON.stringify(payload), env, encoding: 'utf8', windowsHide: true,
         timeout: 120000, maxBuffer: 256 * 1024,
@@ -104,7 +106,7 @@ if (process.argv.includes('--child')) {
       const totalGit = Object.values(profile.git).reduce((n, row) => n + row.calls, 0);
       profiles.push({ count, totalGit, ...profile });
       console.log(JSON.stringify({ count, totalGit, ...profile }));
-      const after = git(repo, ['reflog', 'show', '--format=%H', 'refs/claude-connector/registry']).split('\n').filter(Boolean).length;
+      const after = snapshots();
       assert.strictEqual(after, before + 1, 'one batch must move the registry exactly once');
       for (const relative of [names[0], names[Math.floor(count / 2)], names[count - 1]]) {
         assert.strictEqual(locks.classify(store, cfg, relative, repo).state, 'self', 'all batch endpoints must be claimed');

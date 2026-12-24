@@ -143,7 +143,9 @@ try {
   const inspected = a.store.localTip();
   moveLocalOnPush = laterTip;
   const pinned = a.store.push(60000, 3, { claimGuards: [{ path: locks.lockStorePath('Assets/Pinned.unity'), owner: 'DemoA#1' }] });
-  check(pinned.ok && pinned.publishedTip === inspected, 'push receipt names the inspected immutable snapshot');
+  check(pinned.ok && a.store._treeOf(pinned.publishedTip) === a.store._treeOf(inspected), 'push receipt names the inspected immutable snapshot');
+  check(Number(git(remote, ['rev-list', '--count', 'refs/heads/claude-connector'])) <= 2,
+    'the registry stays one snapshot and at most the base it is described against');
   check(!serverRows().has(later.path), 'a parallel local update is not falsely included in the receipt');
   check(a.store.localTip() === laterTip, 'parallel local work remains intact');
   check(!a.store.publishedRecords().has(later.path), 'unpublished parallel records retain their pending status');
