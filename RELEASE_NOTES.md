@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.45.4
+
+<!-- short
+- Taking, releasing and syncing file locks is faster and starts about 40% fewer Git processes.
+- Less load on the computer while the app and Claude Code work with locks.
+-->
+<!-- short-ru
+- Блокировка, снятие и синхронизация файлов идут быстрее: запускается примерно на 40% меньше процессов Git.
+- Меньше нагрузки на компьютер, пока приложение и Claude Code работают с блокировками.
+-->
+<!-- ru
+- ⚡ **Блокировки работают быстрее.** Чтобы узнать состояние блокировок, приложение много раз подряд запускало Git ради одной короткой строки. Теперь эта строка читается прямо из файла репозитория, и на взятие, снятие и синхронизацию блокировок уходит примерно на 40% меньше процессов Git.
+- **Необычные репозитории обслуживаются по-прежнему.** Если Git хранит эту строку в другом виде, ответ, как и раньше, даёт сам Git.
+-->
+
+- ⚡ **Locks work faster.** To learn the state of the locks, the app kept starting Git for one short line. That line is now read straight from the repository's file, so taking, releasing and syncing locks starts about 40% fewer Git processes.
+- **Unusual repositories are served as before.** When Git stores that line in another form, Git itself still gives the answer.
+
 ## 0.45.3
 
 <!-- short
