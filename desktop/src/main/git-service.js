@@ -4667,6 +4667,7 @@ module.exports = {
   commit,
   conflictMarkers: conflictChecks.inspect,
   checkConflictRevision: conflictChecks.checkRevision,
+  keepConflictChecks: conflictChecks.persistTo,
   fetch: maintainedAfter(fetch),
   pull: maintainedAfter(pull),
   noticeRepository: repo => repoMaintenance.notice(repo),

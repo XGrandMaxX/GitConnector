@@ -120,6 +120,21 @@ async function main(){try{
  put(inc,'src/F3.cs',broken);git(inc,['add','src/F3.cs']);
  const newBlock=await spy.checkIndex(inc);
  check(newBlock.errorCode==='CONFLICT_MARKERS_PRESENT'&&newBlock.contentConflicts.length===1&&newBlock.contentConflicts[0].path==='src/F3.cs','a newly staged marker block is found by the incremental check');
+ // A restart must not read the whole project again: on a stalled disk that check timed
+ // out at every attempt and no commit was possible.
+ git(inc,['reset','-q','--hard','HEAD']);
+ const saved=path.join(temporary,'saved');fs.mkdirSync(saved);
+ const beforeRestart=scanner.createConflictChecks({runGit:gitSvc.runGit});beforeRestart.persistTo(saved);
+ await beforeRestart.checkIndex(inc);await beforeRestart.saved();
+ git(inc,['commit','-q','--allow-empty','-m','Made by another client']);
+ put(inc,'src/New.cs','class New {}\n');git(inc,['add','src/New.cs']);
+ const restarted=()=>{calls.length=0;const next=scanner.createConflictChecks({runGit:(target,args,opts)=>{calls.push(args);return gitSvc.runGit(target,args,opts);}});next.persistTo(saved);return next;};
+ const wholeTree=()=>calls.some(args=>args[0]==='grep'&&args[args.length-1]==='--');
+ const second=restarted(),afterRestart=await second.checkIndex(inc);await second.saved();
+ check(!wholeTree()&&afterRestart.contentConflicts?.length===1&&afterRestart.contentConflicts[0].path==='src/Old.cs','after a restart only differences are read, and committed markers still block');
+ fs.writeFileSync(path.join(saved,'conflict-markers.json'),'{"version":1,"rows":');
+ const damaged=await restarted().checkIndex(inc);
+ check(wholeTree()&&damaged.errorCode==='CONFLICT_MARKERS_PRESENT','a damaged saved result causes a full scan, never an unchecked commit');
  console.log('ALL PASS: conflict marker safety '+checks+' checks');
 }finally{if(path.dirname(temporary)!==cache||fs.lstatSync(temporary).isSymbolicLink())throw Error('Unsafe fixture cleanup');// A cancelled Git scan can hold the fixture briefly on a busy host; that is not a safety failure.
 try{fs.rmSync(temporary,{recursive:true,force:true,maxRetries:8,retryDelay:250});}catch{console.log('Fixture retained for later workspace maintenance.');}}}

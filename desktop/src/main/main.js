@@ -716,6 +716,7 @@ app.whenReady().then(() => {
   // settings file could not be saved last time. A fresh installation defaults online.
   appSettings.set({ offlineMode: require('./engine').coordinationMode.isOffline() });
   require('./avatars').init(app.getPath('userData'));
+  require('./git-service').keepConflictChecks(app.getPath('userData'));
   // Keep the OS "launch at login" entry in step with the setting on every start, so the
   // default-on takes effect on the first packaged run and a later change is honoured.
   applyAutoStart(appSettings.get().autoStart !== false);

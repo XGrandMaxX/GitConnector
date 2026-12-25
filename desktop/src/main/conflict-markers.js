@@ -4,6 +4,11 @@
 // Results contain paths/line numbers only, never source lines or conflict-side contents.
 const PATTERN='^(<{7,}([[:blank:]].*)?|>{7,}([[:blank:]].*)?|={7,}|[|]{7,}([[:blank:]].*)?)\r?$';
 const OID=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const fs=require('fs'),path=require('path');
+// The first check of a project reads every blob in it. A cold hard drive can need longer
+// than an ordinary local read; a scan cut short saves nothing and starts over next time.
+const WHOLE_TREE_MS=5*60*1000;
+const MAX_SAVED=64,MAX_SAVED_BYTES=4*1024*1024;
 function interruptedScan() {
   return Object.assign(Error('Conflict-marker display scan interrupted by a repository update'), {code:'CONFLICT_CHECK_DEFERRED'});
 }
@@ -27,11 +32,39 @@ function parse(output,revision='') {
 }
 function createConflictChecks({runGit}) {
   const committed=new Map(),pending=new Map();
+  const baseline=new Map(); // repo -> its newest verified commit
+  let store='',loaded=null,saving=Promise.resolve();
+  // Verified results of immutable commits survive a restart, so only the first check of a
+  // project ever reads all of it. A missing, damaged or older file simply means a full scan.
+  function persistTo(directory){store=path.join(directory,'conflict-markers.json');loaded=null;}
+  async function load() {
+    try{
+      if((await fs.promises.stat(store)).size>MAX_SAVED_BYTES)return;
+      const saved=JSON.parse(await fs.promises.readFile(store,'utf8'));
+      if(saved.version!==1||saved.pattern!==PATTERN||!Array.isArray(saved.rows))return;
+      for(const {repo,revision,files} of saved.rows.slice(-MAX_SAVED)){
+        if(typeof repo!=='string'||!OID.test(revision)||!Array.isArray(files)||files.length>10000||
+          !files.every(row=>row&&typeof row.path==='string'&&row.path&&Number.isSafeInteger(row.line)&&row.line>0&&Number.isSafeInteger(row.markers)))continue;
+        baseline.set(repo,{revision,files:files.map(row=>Object.freeze({path:row.path,line:row.line,markers:row.markers}))});
+      }
+    }catch{/* no usable file: the next check reads the project once */}
+  }
+  function remember(repo,revision,files) {
+    baseline.delete(repo);baseline.set(repo,{revision,files});
+    while(baseline.size>MAX_SAVED)baseline.delete(baseline.keys().next().value);
+    if(!store)return;
+    const target=store;
+    saving=saving.then(async()=>{
+      const text=JSON.stringify({version:1,pattern:PATTERN,rows:[...baseline].map(([name,row])=>({repo:name,...row}))});
+      if(text.length>MAX_SAVED_BYTES)return;
+      await fs.promises.writeFile(target+'.tmp',text);await fs.promises.rename(target+'.tmp',target);
+    }).catch(()=>{/* only the shortcut is lost, never a check */});
+  }
   async function scan(repo,{revision='',index=false,paths=null}={}) {
     const args=['grep','-I','-n','-z','--no-color','-E','-e',PATTERN];
     if(index)args.push('--cached');if(revision)args.push(revision);args.push('--');
     if(paths)args.push(...paths.map(p=>':(literal)'+p));
-    const result=await runGit(repo,args,{readOnly:true,rawOutput:true,maxBuffer:2*1024*1024});
+    const result=await runGit(repo,args,{readOnly:true,rawOutput:true,maxBuffer:2*1024*1024,...(paths?{}:{timeoutMs:WHOLE_TREE_MS})});
     if(result.aborted&&!result.timedOut)throw interruptedScan();
     if(!result.ok&&result.code!==1)throw Error('Conflict-marker scan did not complete');
     if(result.tooLarge||result.timedOut||result.aborted)throw Error('Conflict-marker scan did not complete');
@@ -39,17 +72,19 @@ function createConflictChecks({runGit}) {
   }
   async function revisionFiles(repo,revision,{isolated=false}={}) {
     if(!OID.test(revision||''))throw Error('Invalid source revision');
+    if(store)await (loaded||=load());
     const key=repo+'|'+revision;
+    if(baseline.get(repo)?.revision===revision)return baseline.get(repo).files.map(row=>({...row}));
     if(committed.has(key))return committed.get(key).map(row=>({...row}));
     // A publication guard must not inherit cancellation/deadline ownership from
     // a background overview. Successful immutable results remain shared.
     const pendingKey=isolated?Symbol('publication marker check'):key;
     if(!pending.has(pendingKey)){
       const job=(async()=>{
-        const prior=[...committed.keys()].reverse().find(candidate=>candidate.startsWith(repo+'|'));
+        const prior=baseline.get(repo);
         if(prior){
-          const priorFiles=committed.get(prior).map(row=>({...row}));
-          const previous=prior.slice(repo.length+1);
+          const priorFiles=prior.files.map(row=>({...row}));
+          const previous=prior.revision;
           const changed=await runGit(repo,['diff-tree','--no-commit-id','--name-only','-z','-r','--no-renames',previous,revision,'--'],{readOnly:true,rawOutput:true,maxBuffer:2*1024*1024});
           if(changed.ok&&!changed.aborted&&!changed.timedOut){
             const paths=String(changed.stdout||'').split('\0').filter(Boolean),removed=new Set(paths);
@@ -69,6 +104,7 @@ function createConflictChecks({runGit}) {
       })().then(files=>{
         if(files.length>10000)throw Error('Conflict-marker result is too large');
         committed.set(key,files.map(row=>Object.freeze({...row})));
+        remember(repo,revision,committed.get(key));
         while(committed.size>12)committed.delete(committed.keys().next().value);
         return files;
       }).finally(()=>pending.delete(pendingKey));pending.set(pendingKey,job);
@@ -143,6 +179,6 @@ function createConflictChecks({runGit}) {
       return {ok:false,files:[],errorCode:'CONFLICT_CHECK_FAILED'};
     }
   }
-  return {checkIndex,checkRevision,inspect};
+  return {checkIndex,checkRevision,inspect,persistTo,saved:()=>saving};
 }
 module.exports={createConflictChecks,parse};

@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.1
+
+<!-- short
+- Commit and Push no longer read the whole project again after every restart.
+- A slow disk no longer blocks the commit at the conflict-marker check.
+-->
+<!-- short-ru
+- Commit и Push больше не перечитывают весь проект после каждого перезапуска.
+- Медленный диск больше не срывает коммит на проверке маркеров конфликта.
+-->
+<!-- ru
+- ⚡ **Коммит не перечитывает весь проект.** Перед коммитом приложение ищет незакрытые маркеры конфликта. После каждого перезапуска оно читало для этого все файлы проекта, а не только изменённые. Теперь результат сохраняется, и полная проверка нужна один раз на проект.
+- **Занятый диск реже срывает коммит.** Если полная проверка не укладывалась в две минуты, она начиналась с нуля, и коммит не проходил ни с какой попытки. Теперь у неё до пяти минут. Сама защита прежняя: файлы с маркерами конфликта не попадают ни в Commit, ни в Push.
+-->
+
+- ⚡ **A commit no longer reads the whole project.** Before a commit the app looks for leftover conflict markers. After every restart it read all the project's files for that, not only the changed ones. The result is now kept, so the full check is needed once per project.
+- **A busy disk is less likely to block a commit.** A full check that did not fit into two minutes started from the beginning, so no attempt could succeed. It now has up to five minutes. The protection itself is unchanged: files with conflict markers get into neither Commit nor Push.
+
 ## 0.46.0
 
 <!-- short
