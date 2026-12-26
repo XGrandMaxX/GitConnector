@@ -51,6 +51,8 @@ desktop/build/make-icon.js	GrandMax#21ca0a9f	file	master	2026-07-21T21:47:51.203
 desktop/build/prune-packages.js	GrandMax#21ca0a9f	lite	master	2026-12-02T23:14:58.218Z	1796512498
 desktop/build/set-read-token.js	GrandMax#21ca0a9f	file	master	2026-09-03T07:13:26.387Z	1788678806
 desktop/build/ship.js	GrandMax#21ca0a9f	lite	master	2026-12-10T15:13:20.421Z	1797174800
+desktop/build/stage.js	GrandMax#21ca0a9f	file	master	2026-09-03T07:13:26.498Z	1788678806
+desktop/build/sync-version.js	GrandMax#21ca0a9f	file	master	2026-09-03T07:13:26.275Z	1788678806
 desktop/build/upload-gitlab.js	GrandMax#21ca0a9f	lite	master	2026-12-02T23:14:47.524Z	1796512487
 desktop/Microsoft/Windows/PowerShell/ModuleAnalysisCache	GrandMax#21ca0a9f	file	master	2026-12-16T23:01:23.630Z	1797721283
 desktop/package.json	GrandMax#21ca0a9f	lite	master	2026-12-16T22:27:59.966Z	1797719279
@@ -97,6 +99,7 @@ desktop/src/main/profile-manager.js	GrandMax#21ca0a9f	lite	master	2026-10-24T20:
 desktop/src/main/repo-clone.js	GrandMax#21ca0a9f	lite	master	2026-10-28T20:04:13.602Z	1793477053
 desktop/src/main/repo-maintenance.js	GrandMax#21ca0a9f	lite	master	2026-12-16T22:28:00.464Z	1797719280
 desktop/src/main/safe-quit.js	GrandMax#21ca0a9f	lite	master	2026-10-23T22:45:22.832Z	1793054722
+desktop/src/main/updater.js	GrandMax#21ca0a9f	file	master	2026-09-03T07:13:26.387Z	1788678806
 desktop/src/main/window-controls.js	GrandMax#21ca0a9f	lite	master	2026-10-24T00:25:00.876Z	1793060700
 desktop/src/preload/preload.js	GrandMax#21ca0a9f	lite	master	2026-12-16T11:07:31.179Z	1797678451
 desktop/src/renderer/account-dialog.js	GrandMax#21ca0a9f	lite	master	2026-10-24T19:19:25.507Z	1793128765
