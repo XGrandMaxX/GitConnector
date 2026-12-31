@@ -52,13 +52,13 @@ const drive=String.raw`(async()=>{
     search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));out.keyboardLanguage=window.i18n.getLanguage()==='ja'&&$('language-menu').classList.contains('hidden');
     $('language-current').click();search.value='unmatched_language';search.dispatchEvent(new Event('input'));out.emptySearch=languageMatches.length===0&&$('language-options').textContent===t('language.empty');
     search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));out.escapeMenu=$('language-menu').classList.contains('hidden');
-    $('textsize-seg').querySelector('[data-scale="custom"]').click();const slider=$('text-scale-slider');out.scaleRange=slider.min==='15'&&slider.max==='200'&&!$('scale-custom').classList.contains('hidden');
-    slider.value='187';slider.dispatchEvent(new Event('input'));out.liveScale=settingsTextScale===187&&$('text-scale-value').textContent==='187%';
+    $('textsize-seg').querySelector('[data-scale="custom"]').click();const slider=$('text-scale-slider');out.scaleRange=slider.min==='60'&&slider.max==='120'&&!$('scale-custom').classList.contains('hidden');
+    slider.value='117';slider.dispatchEvent(new Event('input'));out.liveScale=settingsTextScale===117&&$('text-scale-value').textContent==='117%';
     $('text-scale-reset').click();out.reset100=settingsTextScale===100&&slider.value==='100';
     closeSettings();out.cancelRestores=settingsTextScale===100&&window.i18n.getLanguage()==='en'&&document.documentElement.dataset.theme===appCfg.theme;
     await openSettings();showSettingsPage('appearance');chooseLanguage('fr');$('theme-seg').querySelector('[data-theme="pink"]').click();
-    $('textsize-seg').querySelector('[data-scale="custom"]').click();slider.value='143';slider.dispatchEvent(new Event('input'));$('set-recent-files').checked=false;
-    await saveSettings();out.savedSettings=patch.textScale===143&&patch.language==='fr'&&patch.theme==='pink'&&patch.recentFileIndicators===false;
+    $('textsize-seg').querySelector('[data-scale="custom"]').click();slider.value='113';slider.dispatchEvent(new Event('input'));$('set-recent-files').checked=false;
+    await saveSettings();out.savedSettings=patch.textScale===113&&patch.language==='fr'&&patch.theme==='pink'&&patch.recentFileIndicators===false;
     out.toggleAppliesImmediately=document.querySelectorAll('.recent-badge').length===0&&$('change-sort').classList.contains('hidden');
     out.presetThree=[...$('textsize-seg').querySelectorAll('[data-scale]')].filter(x=>x.dataset.scale!=='custom').length===3;
     document.dispatchEvent(new KeyboardEvent('keydown',{code:'Digit0',key:'0',ctrlKey:true,bubbles:true}));out.shortcutRecovery=settingsTextScale===100;
@@ -75,7 +75,7 @@ async function run(check,win,execute){
   await require('./renderer-recent-performance-fixture').run(check,win,execute);
   const saved=await execute(`({scale:appCfg.textScale,lang:window.i18n.getLanguage(),theme:document.documentElement.dataset.theme})`);
   try{
-    for(const percent of [15,100,200]){
+    for(const percent of [60,100,120]){
       await execute(`(async()=>{await openSettings();showSettingsPage('appearance');applyTextScale(${percent},{instant:true});$('textsize-seg').querySelector('[data-scale="custom"]').click();return true;})()`);
       await new Promise(r=>setTimeout(r,100));
       const geometry=await execute(`(()=>{
@@ -91,7 +91,7 @@ async function run(check,win,execute){
     const frames=await execute(`(async()=>{
       applyTextScale(100,{instant:true});const samples=[];
       const physicalWidth=innerWidth;
-      applyTextScale(200);
+      applyTextScale(120);
       await new Promise(resolve=>{const sample=()=>{
         const d=document.querySelector('.settings-window').getBoundingClientRect();
         samples.push({scale:Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')),width:d.width*physicalWidth/innerWidth,caption:$('window-controls').getBoundingClientRect().width*physicalWidth/innerWidth});
@@ -99,7 +99,7 @@ async function run(check,win,execute){
       };requestAnimationFrame(sample);});
       return samples;
     })()`);
-    check('appearance: scale eases through multiple frames without jumping',frames.length>=4&&frames.some(x=>x.scale>1&&x.scale<2)&&frames.every((x,i)=>!i||x.scale>=frames[i-1].scale)&&Math.abs(frames.at(-1).scale-2)<.001,JSON.stringify({frames:frames.length}));
+    check('appearance: scale eases through multiple frames without jumping',frames.length>=4&&frames.some(x=>x.scale>1&&x.scale<1.2)&&frames.every((x,i)=>!i||x.scale>=frames[i-1].scale)&&Math.abs(frames.at(-1).scale-1.2)<.001,JSON.stringify({frames:frames.length}));
     check('appearance: Settings stays stationary throughout zoom',frames.every(x=>Math.abs(x.width-880)<4),JSON.stringify({min:Math.min(...frames.map(x=>x.width)),max:Math.max(...frames.map(x=>x.width))}));
     check('caption: controls follow every animation frame without separate IPC resizing',frames.every(x=>Math.abs(x.caption-138*x.scale)<1));
     win.hide();

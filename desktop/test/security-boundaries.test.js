@@ -64,8 +64,8 @@ async function testPreloadAllowlist() {
   assert.strictEqual(listeners.length, 1);
   for(const value of [null,undefined,NaN,Infinity,'200',{},true])assert.strictEqual(api.setTextScale(value),false);
   assert.strictEqual(zooms.length,0,'invalid zoom capability payloads must have no effect');
-  for(const value of [15,175.5,400,-1])assert.strictEqual(api.setTextScale(value),true);
-  assert.deepStrictEqual(zooms,[.25,1.755,2,.25]);
+  for(const value of [15,115.5,400,-1])assert.strictEqual(api.setTextScale(value),true);
+  assert.deepStrictEqual(zooms,[.6,1.155,1.2,.6]);
   assert.strictEqual(styles.length,16,'zoom compensation stays limited to four CSS properties');
 
   // Every literal invoke used by the renderer must remain in the explicit capability list.

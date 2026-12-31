@@ -848,52 +848,50 @@ const repositoryAuthentication = window.gitAuthPrompt.create({
   verified: () => { window.api.pollNow(); refreshActive(); toast(t('auth.success'), 'ok'); },
 });
 window.addEventListener('beforeunload', () => repositoryAuthentication.dispose(), { once: true });
-// Only subscribe while typing sounds are enabled. Synthesize a short key click
-// once per burst, without reading the text or keeping the audio device open.
-let keyAudio, keySamples, keyIdle, lastClick = -Infinity;
+// Keep the tiny decoded buffer while sounds are enabled. Suspend the device
+// between bursts so typing after a pause doesn't rebuild an audio context.
+let keyAudio, keySamples, keyIdle, lastClick = -Infinity, previousKey = -1;
+function prepareKeyAudio() {
+  const audio = keyAudio ||= new AudioContext();
+  keySamples ||= audio.decodeAudioData(window.terminalKeyBytes());
+  clearTimeout(keyIdle);
+  keyIdle = setTimeout(() => {
+    if (audio === keyAudio && audio.state === 'running') audio.suspend().catch(() => {});
+  }, 8000);
+  return audio;
+}
+function warmKeyAudio(e) {
+  if (keyAudio || !e.target.matches('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]')) return;
+  try {
+    const audio = prepareKeyAudio();
+    keySamples.catch(() => { if (audio === keyAudio) releaseKeyAudio(); });
+  } catch { releaseKeyAudio(); }
+}
 function releaseKeyAudio() {
   clearTimeout(keyIdle);
   if (keyAudio) keyAudio.close().catch(() => {});
   keyAudio = keySamples = null;
 }
-// Short, damped key travel, then a much softer return. Filtered noise avoids
-// a pitched beep. Reuse four mono samples without a live effects graph.
-function makeKeySample(audio, depth) {
-  const rate = audio.sampleRate;
-  const buffer = audio.createBuffer(1, Math.ceil(rate * .068), rate);
-  const samples = buffer.getChannelData(0);
-  const filter = hz => 1 - Math.exp(-2 * Math.PI * hz / rate);
-  const fast = filter(2300 * depth), slow = filter(590 * depth), low = filter(145);
-  let tap = 0, body = 0, bass = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const t = i / rate, noise = Math.random() * 2 - 1;
-    tap += fast * (noise - tap);
-    body += slow * (tap - body);
-    bass += low * (body - bass);
-    const strike = Math.min(1, t * 1200) * Math.exp(-105 * t);
-    const lift = t > .039 ? .24 * Math.exp(-210 * (t - .039)) : 0;
-    samples[i] = (body - bass) * .19 * strike + (tap - body) * .042 * (strike + lift);
-  }
-  return buffer;
-}
-function playKeyClick(deep = false) {
+async function playKeyClick(deep = false) {
   const now = performance.now();
   if (now - lastClick < 44 || document.hidden || !window.AudioContext) return;
   lastClick = now;
+  let audio;
   try {
-    if (!keyAudio) {
-      keyAudio = new AudioContext();
-      keySamples = [.9, 1, 1.08, .72].map(depth => makeKeySample(keyAudio, depth));
-    }
-    if (keyAudio.state === 'suspended') keyAudio.resume().catch(() => {});
-    const source = keyAudio.createBufferSource();
-    source.buffer = keySamples[deep ? 3 : Math.floor(Math.random() * 3)];
-    source.playbackRate.value = .96 + Math.random() * .08;
-    source.connect(keyAudio.destination);
-    source.start();
-    clearTimeout(keyIdle);
-    keyIdle = setTimeout(releaseKeyAudio, 8000);
-  } catch { releaseKeyAudio(); } // Audio may be unavailable on this machine.
+    audio = prepareKeyAudio();
+    const decoded = keySamples;
+    if (audio.state === 'suspended') await Promise.all([audio.resume(),decoded]);
+    if (audio !== keyAudio) return;
+    const buffer = await decoded;
+    if (audio !== keyAudio || now !== lastClick || document.hidden || performance.now() - now > 180) return;
+    const key = deep ? 5 : (previousKey + 1 + Math.floor(Math.random() * 4)) % 5;
+    previousKey = key;
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = .975 + Math.random() * .05;
+    source.connect(audio.destination);
+    source.start(0, key * .14, .12);
+  } catch { if (audio === keyAudio) releaseKeyAudio(); }
 }
 function soundOnTyping(e) {
   if (!e.isTrusted || e.isComposing || !e.target.matches('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]')) return;
@@ -907,8 +905,11 @@ function applyTerminalOptions(options) {
   const root = document.documentElement;
   const active = root.dataset.theme === 'terminal';
   root.toggleAttribute('data-terminal-motion', active && options.terminalAnimations !== false);
-  if (active && options.terminalSounds === true) document.addEventListener('input', soundOnTyping, true);
-  else {
+  if (active && options.terminalSounds === true) {
+    document.addEventListener('focusin', warmKeyAudio, true);
+    document.addEventListener('input', soundOnTyping, true);
+  } else {
+    document.removeEventListener('focusin', warmKeyAudio, true);
     document.removeEventListener('input', soundOnTyping, true);
     releaseKeyAudio();
   }
@@ -955,9 +956,14 @@ function paintLanguageOptions() {
     const row=document.createElement('button');row.type='button';row.id=`language-option-${index}`;
     row.setAttribute('role','option');row.setAttribute('aria-selected',String(lang.code===settingsLanguage));row.tabIndex=-1;
     row.className='language-option'+(index===languageIndex?' focused':'');
-    const name=document.createElement('span');name.dir='auto';name.textContent=lang.name;
+    const name=document.createElement('bdi');name.dir='auto';name.lang=lang.code;name.textContent=lang.name;
     const detail=document.createElement('small');detail.dir='auto';detail.textContent=display?.of(lang.code)||lang.english;
-    row.append(name,detail);row.onclick=()=>chooseLanguage(lang.code);options.append(row);
+    row.append(name,detail);
+    if(lang.code!=='en' && lang.code!=='ru'){
+      const badge=document.createElement('span');badge.className='language-partial';
+      badge.textContent=t('language.partial');badge.title=t('ui.languageHint');row.append(badge);
+    }
+    row.onclick=()=>chooseLanguage(lang.code);options.append(row);
   }
   if(!languageMatches.length){const empty=document.createElement('div');empty.className='language-empty';empty.textContent=t('language.empty');options.append(empty);}
   if(languageMatches.length)$('language-search').setAttribute('aria-activedescendant',`language-option-${languageIndex}`);
@@ -9143,10 +9149,11 @@ function connectorIcon(id) {
 
 // A watcher burst can repaint the repository many times. Even a usage cache
 // hit checks local hook files, so gate automatic requests before IPC.
-let nextUsageRead = 0, usagePending = false;
+let nextUsageRead = 0, usagePending = false, usageRetry;
 async function renderClaudeUsage(force = false) {
   if (!$('usage-chips') || !state.repo) return;
   if (!force && (usagePending || performance.now() < nextUsageRead)) return;
+  clearTimeout(usageRetry);
   usagePending = true;
   const repo = state.repo;
   const seq = ++usageRequestSeq;
@@ -9161,7 +9168,11 @@ async function renderClaudeUsage(force = false) {
   if (seq !== usageRequestSeq || repo !== state.repo) return;
   usagePending = false;
   const usage = res?.connectors || [];
-  nextUsageRead = performance.now() + (usage.some(u => u.partial) ? 5000 : 30000);
+  const partial = usage.some(u => u.partial);
+  nextUsageRead = performance.now() + (partial ? 5000 : 30000);
+  if (partial) usageRetry = setTimeout(() => {
+    if (!document.hidden && seq === usageRequestSeq && repo === state.repo) renderClaudeUsage();
+  }, 5050);
   paintUsageChips(KNOWN_CONNECTORS.map(id => usage.find(u => u.id === id) || emptyUsage(id)));
 }
 
@@ -9170,6 +9181,7 @@ function emptyUsage(id) {
   return {id, label:id === 'claude' ? 'Claude Code' : 'Codex', unavailable:true};
 }
 function resetUsageChips() {
+  clearTimeout(usageRetry);
   ++usageRequestSeq;
   nextUsageRead = 0;
   usagePending = false;
@@ -9224,10 +9236,10 @@ function paintUsageChips(list) {
     b.dataset.id = u.id;
     b.dataset.name = u.label;
     b.dataset.usage = u.unavailable ? t('settings.activityNoData') : t(empty ? 'usage.chipEmpty' : 'usage.chipTip',
-      { name: u.label, used: fmtTokens(weekCost(u)) });
+      { name: u.label, used: fmtTokens(tokenTotal(u.week)) });
     b.innerHTML = '<span class="uc-status" aria-hidden="true"></span>' + connectorIcon(u.id) +
       '<span class="uc-name">' + esc(u.id === 'claude' ? 'Claude' : 'Codex') + '</span>' +
-      '<span class="uc-sub">' + (empty ? '—' : esc(fmtTokens(weekCost(u)))) + '</span>';
+      '<span class="uc-sub">' + (empty ? '—' : (u.partial ? '≈' : '') + esc(fmtTokens(tokenTotal(u.week)))) + '</span>';
     b.onclick = (e) => { e.stopPropagation(); toggleUsagePop(u.id); };
     host.appendChild(b);
   }
@@ -9236,8 +9248,8 @@ function paintUsageChips(list) {
 }
 
 /** The one figure the chip, the panel and the prompt bars all quote. */
-function weekCost(u) {
-  return u && u.week ? (u.week.weighted != null ? u.week.weighted : u.week.fresh) : 0;
+function tokenTotal(bucket) {
+  return (Number(bucket?.fresh)||0) + (Number(bucket?.cached)||0);
 }
 
 function currentUsage() {
@@ -9260,17 +9272,15 @@ function paintUsagePop() {
     days += '<option value="' + i + '"' + (i === r.dow ? ' selected' : '') + '>' + esc(nm) + '</option>';
   }
 
-  // No chats for this repository on this machine. Say so, and say where it looked - silence
-  // here reads as a broken feature, and the answer ("you have not used Claude Code in this
-  // project, or you start it somewhere else") is not guessable.
+  // Distinguish an incomplete scan from an empty period.
   if (!u.files) {
     pop.innerHTML =
       '<div class="up-head">' + connectorIcon(u.id) +
         '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
         '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
-      status + '<div class="up-empty">' + esc(u.unavailable ? t('settings.activityNoData') : t('usage.emptyTitle', { name: u.label })) + '</div>' +
-      (u.unavailable ? '' : '<div class="up-note">' + esc(t('usage.emptyWhy', { name: u.label })) + '</div>' +
-      '<div class="up-path">' + esc(u.searched || '') + '</div>');
+      status + '<div class="up-empty">' + esc(u.unavailable ? t('settings.activityNoData') : u.partial ? t('usage.scanning') : t('usage.emptyTitle', { name: u.label })) + '</div>' +
+      (u.unavailable || u.partial ? '' : '<div class="up-note">' + esc(t('usage.emptyWhy', { name: u.label })) + '</div>' +
+      (u.searched ? '<details><summary>' + esc(t('usage.source')) + '</summary><div class="up-path">' + esc(u.searched) + '</div></details>' : ''));
     pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
     return;
   }
@@ -9308,31 +9318,38 @@ function paintUsagePop() {
       '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
       '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
 
-    status +
+    '<div class="up-meta">' + status + '<span>' +
+      esc(u.partial ? t('usage.scanning') : t('usage.sessions',{n:u.files})) + '</span></div>' +
     // Everything below is THIS repository's real spend - other projects are never counted,
     // and no figure is derived from a limit the app cannot read.
     '<div class="up-stats">' +
-      stat(t('usage.weekLbl'), fmtTokens(u.week.weighted != null ? u.week.weighted : u.week.fresh),
+      stat(t('usage.weekLbl'), fmtTokens(tokenTotal(u.week)),
         t('usage.resetsIn', { t: fmtLeft(u.nextResetAt - u.now) })) +
-      stat(t('usage.fiveLbl'), fmtTokens(u.five.weighted != null ? u.five.weighted : u.five.fresh),
-        t('usage.fiveSub'), t('usage.weightedTip')) +
+      stat(t('usage.fiveLbl'), fmtTokens(tokenTotal(u.five)),
+        t('usage.fiveSub')) +
     '</div>' +
+    '<div class="up-parts">' + [
+      ['usage.input',Math.max(0,u.week.fresh-(u.week.out||0))],
+      ['usage.output',u.week.out||0],['usage.readLabel',u.week.cached||0]
+    ].map(([label,value]) => '<div><span>' + esc(t(label)) + '</span><b>' +
+      esc(fmtTokens(value)) + '</b></div>').join('') + '</div>' +
     // Where the weekly figure comes from. Claude Code's own footer reports roughly the reply,
     // while most of the real cost is context written to the cache - so a correct total looks
     // impossible to reconcile with what you just read on screen unless it is broken out.
-    (u.week.out != null
-      ? '<div class="up-split" title="' + esc(t('usage.writeTip')) + '">' +
+    (u.week.weighted != null
+      ? '<details class="up-weight"><summary>' + esc(t('usage.weight',{n:fmtTokens(u.week.weighted)})) +
+        '</summary><div class="up-split" title="' + esc(t('usage.writeTip')) + '">' +
           esc(t('usage.breakdown', {
             out: fmtTokens(u.week.out * 5),
             write: fmtTokens(u.week.write * 1.25),
             read: fmtTokens(u.week.cached * 0.1),
           })) +
-        '</div>'
+        '</div></details>'
       : '') +
 
     (promptRows
-      ? '<div class="up-prompts"><div class="up-ph">' + esc(t('usage.lastPrompts')) + '</div>' +
-          promptRows + '</div>'
+      ? '<details class="up-prompts"><summary class="up-ph">' + esc(t('usage.lastPrompts')) + '</summary>' +
+          promptRows + '</details>'
       : '') +
 
     '<div class="up-setup">' +
@@ -9370,7 +9387,7 @@ function toggleUsagePop(id) {
   const chip = $('usage-chips').querySelector('[data-id="' + id + '"]');
   const r = (chip || $('usage-chips')).getBoundingClientRect();
   pop.style.top = Math.round(r.bottom + 6) + 'px';
-  pop.style.right = Math.max(6, Math.round(window.innerWidth - r.right)) + 'px';
+  pop.style.right = Math.max(6, Math.min(window.innerWidth - 366, Math.round(window.innerWidth - r.right))) + 'px';
   pop.classList.remove('hidden');
 }
 

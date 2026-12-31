@@ -330,7 +330,7 @@ contextBridge.exposeInMainWorld('probe', {
 contextBridge.exposeInMainWorld('api', {
   customWindowControls: true,
   setTextScale: percent => {
-    const n=Math.max(15,Math.min(200,percent)),zoom=Math.max(25,n)/100,style=document.documentElement.style;
+    const n=Math.max(60,Math.min(120,percent)),zoom=Math.max(25,n)/100,style=document.documentElement.style;
     style.setProperty('--fs','1');style.setProperty('--ui-scale',String(zoom));
     style.setProperty('--zoom-inverse',String(100/n));style.setProperty('--shell-scale',String(n/100/zoom));
     webFrame.setZoomFactor(zoom);return true;
@@ -2279,11 +2279,10 @@ const DRIVE = `(() => {
     out.usagePopOpen = !!(pop && !pop.classList.contains('hidden'));
     // Week and five-hour token figures, both this repo's own.
     var bigs = Array.prototype.map.call(pop.querySelectorAll('.up-v'), function (e) { return e.textContent; });
-    out.usageWeekBig = bigs.indexOf('160.5M') >= 0;   // same number as the chip
-    out.usageFiveBig = bigs.indexOf('12.4M') >= 0;
+    out.usageWeekBig = bigs.indexOf('1.09B') >= 0;   // same number as the chip
+    out.usageFiveBig = bigs.indexOf('93.0M') >= 0;
     out.usageNamesRepo = /this repository|репозитори/.test(pop.textContent || '');
-    // The breakdown shows each part ALREADY WEIGHTED, so the four numbers visibly add up to
-    // the headline: 1.05B of re-reads is 105.0M of cost, not 1.05B of it.
+    // The optional weighted estimate is separate from the raw token totals.
     out.usageCacheNamed = /105\\.0M/.test(pop.textContent || '');
     out.usageResetShown = Array.prototype.some.call(pop.querySelectorAll('.up-x2'),
       function (e) { return /\\dd|\\dh|reset|сброс/.test(e.textContent || ''); });
@@ -3561,8 +3560,8 @@ app.whenReady().then(async () => {
   check('...and a disconnected one leaves no chip behind', out.onlyConnectedShown === true);
   // The chip must quote the SAME figure as the panel. 8.9M on the chip beside a panel saying
   // 39.6M is two answers to one question, and the contradiction is what gets noticed first.
-  check('the chip quotes the cost-weighted figure the panel shows',
-    out.usageChipRepoTokens === '160.5M', JSON.stringify(out.usageChipRepoTokens));
+  check('the chip quotes the token total the panel shows',
+    out.usageChipRepoTokens === '1.09B', JSON.stringify(out.usageChipRepoTokens));
   check('...and no ring implying a fraction of an unknowable limit', out.usageNoRing === true);
   check('...still shown at 0 spend, the state right after every weekly reset', out.usageShownAtZero === true);
   check('with no chats for this repo the chip stays instead of vanishing',

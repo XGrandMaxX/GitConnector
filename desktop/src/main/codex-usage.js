@@ -41,7 +41,7 @@ const HEAD = 16 * 1024;
 const SCAN_BUDGET_MS = 400;
 
 function sessionsRoot() {
-  return path.join(os.homedir(), '.codex', 'sessions');
+  return path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
 }
 
 // file -> { size, cwd, buckets: Map<bucketStart, {fresh, cached}> }
@@ -223,7 +223,7 @@ function rolloutFiles(now) {
  */
 function forRepo(repoPath, from, now) {
   let installed = true;
-  try { fs.readdirSync(path.join(os.homedir(), '.codex')); } catch { installed = false; }
+  try { fs.readdirSync(path.dirname(sessionsRoot())); } catch { installed = false; }
   if (!installed) return { ok: false, reason: 'not-installed' };
 
   const at = now || Date.now();
@@ -257,7 +257,7 @@ function forRepo(repoPath, from, now) {
     if (!insideRepo(cwdOf(full), repoPath)) continue;
     // Already-read sessions cost nothing to revisit, so the budget only guards new work.
     if (Date.now() > deadline && !seen.has(full)) { ranOut = true; continue; }
-    readTail(full, from, deadline);
+    readTail(full, Math.min(from, fiveFrom), deadline);
     const rec = seen.get(full);
     if (!rec) continue;
     mine.push(full);
@@ -340,7 +340,7 @@ function promptTurnsForFile(file, st) {
     if (j.type === 'event_msg' && p.type === 'user_message') {
       const said = String(p.message || p.text || p.content || '').trim().replace(/\s+/g, ' ');
       if (!said || said.startsWith('<')) { cur = null; continue; }
-      cur = { at: Date.parse(j.timestamp || '') || 0, text: said, fresh: 0, cached: 0 };
+      cur = { at: Date.parse(j.timestamp || '') || 0, text: said.slice(0,512), fresh: 0, cached: 0 };
       turns.push(cur);
       continue;
     }

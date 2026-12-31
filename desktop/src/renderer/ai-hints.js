@@ -159,7 +159,7 @@ window.createAiHints = function ({$, t, state, online, editing, ask, notify, rep
   function open(p,h = null) {
     if (!enabled) return;
     scopeFile = p || current();
-    scope = scopeFile && count(scopeFile) ? 'file' : 'project';
+    scope = scopeFile ? 'file' : 'project';
     input.value = '';
     expanded = h;
     limit = 30;
@@ -332,7 +332,7 @@ window.createAiHints = function ({$, t, state, online, editing, ask, notify, rep
     if (!hits.length && !failed) {
       const empty = el('div','hint-empty');
       if (!rows.length) empty.append(icon(),el('b','',t('hints.empty')));
-      empty.append(el('p','',t(rows.length ? 'hints.none' : 'hints.guide')));
+      empty.append(el('p','',t(scope === 'file' && !input.value.trim() ? 'hints.noFile' : rows.length ? 'hints.none' : 'hints.guide')));
       frag.append(empty);
     }
     const at = hits.indexOf(expanded);

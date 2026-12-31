@@ -18,7 +18,7 @@
   function scale(value) {
     if(value===null||typeof value==='boolean'||(typeof value==='string'&&!value.trim()))return 100;
     const n = Number(value);
-    return Number.isFinite(n) ? Math.max(15,Math.min(200,Math.round(n))) : 100;
+    return Number.isFinite(n) ? Math.max(60,Math.min(120,Math.round(n))) : 100;
   }
   // One animation owns the live scale. Retargeting starts at the displayed size,
   // never at a stale preset, and Save/Cancel cannot leave a queued frame behind.

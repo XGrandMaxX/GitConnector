@@ -70,7 +70,7 @@ contextBridge.exposeInMainWorld('api', Object.freeze({
   // in the same frame, rather than in two separate main-process IPC turns.
   setTextScale: (percent) => {
     if (typeof percent !== 'number' || !Number.isFinite(percent)) return false;
-    const n = Math.max(15, Math.min(200, percent));
+    const n = Math.max(60, Math.min(120, percent));
     const zoom = Math.max(25, n) / 100;
     const style = document.documentElement.style;
     style.setProperty('--fs', '1');

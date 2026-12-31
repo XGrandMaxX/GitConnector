@@ -24,7 +24,7 @@ Local AI integrations require **Node.js 18+** and the corresponding local tool.
 
 **What is shared?** Lock metadata goes through Git. Working-copy contents stay local unless you explicitly enable previews or use a hand-off.
 
-**AI hints (Beta)** are off by default. Enable them for a project in Settings → AI integrations. New Codex and Claude Code sessions can leave short notes. Use the lightbulb in Local Changes to search locally and jump to a method. Sharing a note publishes its text, example, path, line and file hash to repository readers.
+**AI hints (Beta)** are off by default. Enable them for a project in Settings → AI integrations. Connected Codex and Claude Code chats receive guidance at session start or on the next supported edit. Use the lightbulb in Local Changes to search locally and jump to a method. Sharing a note publishes its text, example, path, line and file hash to repository readers.
 
 **Scope:** protection covers supported AI edit tools. External editors and arbitrary shell commands remain outside it.
 Coordination metadata is publicly readable in a public repository.
@@ -42,7 +42,7 @@ Coordination metadata is publicly readable in a public repository.
 - **Lite** — заняты отдельные строки; в остальных частях файла можно работать параллельно.
 - Новые и изменённые файлы занимаются автоматически, когда свободны.
 - Stage, коммиты, история, Push/Pull/Fetch и LFS доступны в одном приложении.
-- **Подсказки ИИ (Beta)** по умолчанию выключены. Включите их для проекта в «Настройки → ИИ-интеграции». Новые сессии Codex и Claude Code смогут оставлять пояснения к формулам. Лампочка в «Локальных изменениях» открывает локальный поиск. По кнопке «Поделиться» читатели репозитория получат текст подсказки, пример, путь, номер строки и отпечаток файла.
+- **Подсказки ИИ (Beta)** по умолчанию выключены. Включите их для проекта в «Настройки → ИИ-интеграции». Подключённые Codex и Claude Code получают инструкцию при запуске чата или при следующей поддерживаемой правке. Лампочка в «Локальных изменениях» открывает локальный поиск. По кнопке «Поделиться» читатели репозитория получат текст подсказки, пример, путь, номер строки и отпечаток файла.
 
 [Скачайте Windows-версию](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe), откройте общий репозиторий и подключите ИИ в настройках.
 Участникам нужна одна общая ветка и включённая онлайн-координация. Для локальных ИИ-хуков требуется Node.js 18+.

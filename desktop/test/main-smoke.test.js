@@ -327,24 +327,24 @@ Module._load = originalLoad;
     !(await invoke('repo:fileTimes',{repo,paths:['../outside.txt']})).ok,
     'Metadata reads must stay inside a registered repository');
   await invoke('app:setSettings',{recentFileIndicators:false});
-  for(const percent of [15,100,200]){
+  for(const percent of [60,100,120]){
     const result=await invoke('app:textScale',{percent});
     check(result.ok&&result.data.percent===percent&&Math.abs(window.webContents.getZoomFactor()-Math.max(25,percent)/100)<.001,
       'Actual window zoom must follow validated scale '+percent);
   }
   await invoke('app:textScale',{percent:100});
-  check(await window.webContents.executeJavaScript(`window.api.setTextScale(175.5)`)===true&&
-    Math.abs(window.webContents.getZoomFactor()-1.755)<.001,
+  check(await window.webContents.executeJavaScript(`window.api.setTextScale(115.5)`)===true&&
+    Math.abs(window.webContents.getZoomFactor()-1.155)<.001,
     'Real sandboxed preload must synchronously apply fractional animation scale');
   check(await window.webContents.executeJavaScript(`window.api.setTextScale(400)`)===true&&
-    Math.abs(window.webContents.getZoomFactor()-2)<.001,
-    'Real preload must clamp former 400% values to 200%');
+    Math.abs(window.webContents.getZoomFactor()-1.2)<.001,
+    'Real preload must clamp former 400% values to 120%');
   await window.webContents.executeJavaScript(`window.api.setTextScale(100)`);
   if (process.platform === 'win32' || process.platform === 'linux') {
     const caption = await invoke('app:windowState');
     check(caption.ok && caption.data.customControls && caption.data.available,
       'Custom caption state must cross only the trusted preload/IPC');
-    for (const percent of [15,75,100,200]) {
+    for (const percent of [60,75,100,120]) {
       await window.webContents.executeJavaScript(`window.api.setTextScale(${percent})`);
       const geometry = await window.webContents.executeJavaScript(`(()=>{const r=document.getElementById('window-controls').getBoundingClientRect(),h=document.getElementById('tabbar').getBoundingClientRect(),s=Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale'));return{height:r.height*s,width:r.width*s,fits:r.bottom<=h.bottom+1&&Math.abs(r.right-innerWidth)<1,nativeOverlayHeight:navigator.windowControlsOverlay?.getTitlebarAreaRect().height||0};})()`);
       check(Math.abs(geometry.height-38*percent/100)<.8 && Math.abs(geometry.width-138*percent/100)<.8 && geometry.fits && geometry.nativeOverlayHeight === 0,

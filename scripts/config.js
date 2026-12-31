@@ -431,7 +431,12 @@ function saveConfig(root, cfg) {
   // Whatever path changes this installation's owner key, the earlier key stays linked to
   // it. The next sync then redirects the old presence row and moves its locks, instead of
   // teammates seeing the same machine as two people, one holding locks against the other.
-  const previous = readConfigFile(root, { strict: true }).owner;
+  const old = readConfigFile(root, { strict: true });
+  const previous = old.owner;
+  if (saved.aiHints === true) {
+    saved.hintsActivation = old.aiHints === true && old.hintsActivation
+      ? old.hintsActivation : require('crypto').randomUUID();
+  } else delete saved.hintsActivation;
   if (typeof previous === 'string' && previous && saved.owner && previous !== saved.owner) {
     saved.formerOwners = [...new Set([...(Array.isArray(saved.formerOwners) ? saved.formerOwners : []), previous])]
       .filter((owner) => owner !== saved.owner).slice(-16);

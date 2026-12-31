@@ -116,6 +116,34 @@ function publishClaims({ cfg, store }, applied, { now = () => performance.now(),
   return pushed;
 }
 
+function sendGuidance(root, cfg, input) {
+  if (cfg.aiHints !== true || H.applyPatchFailed(input) || input.tool_response?.isError ||
+      input.tool_response?.success === false || input.tool_response?.error) return;
+  const additionalContext = require('./ai-hints').guidance(root,cfg,input);
+  if (additionalContext) process.stdout.write(JSON.stringify({
+    hookSpecificOutput:{hookEventName:'PostToolUse',additionalContext}
+  }));
+}
+
+// A chat started above the checkout has no registry context. Only infer local
+// hint consent for one existing file inside a direct child checkout. Never
+// retarget a lock decision, publish, or execute anything from that directory.
+function childProjectHint(input) {
+  if (require('./coordination-mode').isOffline() || !input.cwd || !input.session_id) return;
+  const path = require('path'), fs = require('fs');
+  const parsed = H.targetPaths(input);
+  if (!parsed.ok || parsed.environmentId || parsed.targets.length !== 1) return;
+  const cwd = fs.realpathSync(input.cwd);
+  const target = path.resolve(cwd,parsed.targets[0].path);
+  const relative = path.relative(cwd,target);
+  if (path.isAbsolute(relative) || relative.startsWith('..'+path.sep)) return;
+  const root = path.join(cwd,relative.split(path.sep)[0]);
+  if (!fs.lstatSync(root).isDirectory() || !fs.existsSync(path.join(root,'.git')) ||
+      !fs.lstatSync(target).isFile() || !H.targetRepoRels(root,input,H.isApplyPatch(input) ? parsed.targets[0].path : target).ok) return;
+  const config = require('./config');
+  if (config.isInitialized(root)) sendGuidance(root,config.loadLocalConfig(root),input);
+}
+
 function main() {
   const started = performance.now();
   const input = H.readInput();
@@ -125,7 +153,10 @@ function main() {
   // not the UI-only remote-move announcement. Keep that extra Git read outside
   // the observation hook's shared recovery budget.
   const ctx = H.activeContext(input, { ensure: false, preflight: true });
-  if (!ctx) process.exit(0);
+  if (!ctx) {
+    try { childProjectHint(input); } catch { /* No verified local project. */ }
+    return;
+  }
   const { root, cfg, store } = ctx;
 
   const parsed = H.targetPaths(input);
@@ -162,6 +193,12 @@ function main() {
     if (!pushed.ok && pushed.reason !== 'offline') unconfirmed(pushed.reason, pushed.detail);
   }
   if (journalEntry && publicationConfirmed && !result.error && !result.skipped.length) patchJournal.remove(root, input);
+  if (cfg.aiHints === true && rels.length && publicationConfirmed && !result.error) {
+    try {
+      sendGuidance(root,cfg,input);
+      return;
+    } catch { /* Optional hints must never change the coordination result. */ }
+  }
   process.exit(0);
 }
 

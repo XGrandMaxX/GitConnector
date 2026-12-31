@@ -937,7 +937,7 @@
                       <span class="settings-option-copy"><b data-i18n="ui.interfaceText">Interface text</b><small data-i18n="ui.textHint">Changes every label and list in the app. Preview is live; Cancel puts it back.</small></span>
                       <div class="scale-controls">
                         <div class="seg" id="textsize-seg"><button data-scale="100" data-i18n="ui.sizeNormal">Normal</button><button data-scale="85" data-i18n="ui.sizeCompact">Compact</button><button data-scale="75" data-i18n="ui.sizeSmall">Small</button><button data-scale="custom" data-i18n="scale.custom">Custom</button></div>
-                        <div id="scale-custom" class="scale-custom hidden"><div class="scale-value-row"><label for="text-scale-slider" data-i18n="scale.value">Interface scale</label><output id="text-scale-value" for="text-scale-slider">100%</output></div><input id="text-scale-slider" type="range" min="15" max="200" step="1" value="100" /><div class="scale-limits"><span>15%</span><button type="button" id="text-scale-reset" data-i18n="scale.reset">Reset to 100%</button><span>200%</span></div></div>
+                        <div id="scale-custom" class="scale-custom hidden"><div class="scale-value-row"><label for="text-scale-slider" data-i18n="scale.value">Interface scale</label><output id="text-scale-value" for="text-scale-slider">100%</output></div><input id="text-scale-slider" type="range" min="60" max="120" step="1" value="100" /><div class="scale-limits"><span>60%</span><button type="button" id="text-scale-reset" data-i18n="scale.reset">Reset to 100%</button><span>120%</span></div></div>
                       </div>
                     </div>
                     <label class="settings-toggle-row"><span class="settings-toggle-copy"><b data-i18n="recent.setting">Recent file indicators</b><small data-i18n="recent.hint">Lightning for the first minute; white clocks 1–4m, yellow 4–7m, red 7–10m. After 10m files leave Recent. Editing resets the timer. Hover for the actual file time.</small></span><span class="settings-switch"><input type="checkbox" id="set-recent-files" /><span aria-hidden="true"></span></span></label>
@@ -1046,7 +1046,7 @@
                       <span class="hint-setting-name"><b data-i18n="hints.setting" id="hint-setting-label">AI hints for this project</b>
                         <span class="hint-beta" tabindex="0" data-i18n-title="hints.beta" data-i18n-aria-label="hints.beta">Beta</span>
                       </span>
-                      <small id="hint-setting-help" data-i18n="hints.settingHelp">New sessions can leave local notes. This uses some tokens.</small>
+                      <small id="hint-setting-help" data-i18n="hints.settingHelp">Connected chats receive instructions on the next supported edit. Hints use some tokens.</small>
                     </span>
                     <span class="settings-switch"><input type="checkbox" id="set-ai-hints" aria-labelledby="hint-setting-label" aria-describedby="hint-setting-help" /><span aria-hidden="true"></span></span>
                   </label>
@@ -1325,6 +1325,7 @@
     <script src="auth-prompt.js"></script>
     <script src="locked-preview.js"></script>
     <script src="ai-hints.js"></script>
+    <script src="terminal-keys.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

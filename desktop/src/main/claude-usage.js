@@ -9,9 +9,8 @@
  * this module measures spend and cannot read a ceiling. See the renderer for how the ceiling
  * is arrived at - the user calibrates it once against the percentage Claude Code shows.
  *
- * SCOPED TO THE ONE REPOSITORY. Only this repo's project folder is read. The weekly allowance
- * is really one account-wide pool, but the team asked to see what THIS project costs and
- * nothing else - so other projects on the machine are never opened, never summed, never shown.
+ * A session launched one level up may continue in this repository. Count only messages
+ * whose recorded working directory belongs here. Never surface prompts from a shared folder.
  *
  * THREE THINGS THIS GETS RIGHT, HAVING GOT THEM WRONG FIRST:
  *
@@ -51,7 +50,7 @@ function slugFor(repoPath) {
 }
 
 function projectsRoot() {
-  return path.join(os.homedir(), '.claude', 'projects');
+  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 }
 
 function projectDir(repoPath) {
@@ -82,8 +81,12 @@ function dirsFor(repoPath) {
   const out = [];
   for (const n of names) {
     const low = n.toLowerCase();
-    // The trailing dash matters: it keeps sibling "App-Other" out of "App".
     if (low === want || low.startsWith(want + '-')) out.push(path.join(projectsRoot(), n));
+  }
+  const parent = path.dirname(path.resolve(repoPath));
+  if (parent !== path.parse(parent).root) {
+    const key = slugFor(parent).toLowerCase();
+    for (const name of names) if (name.toLowerCase() === key) out.push(path.join(projectsRoot(), name));
   }
   return out;
 }
@@ -184,9 +187,13 @@ function addLines(rec, text) {
     if (!line || line.indexOf('"usage"') < 0) continue;
     let j = null;
     try { j = JSON.parse(line); } catch { continue; }
-    // Every record carries the directory the session was started in. That is the authority on
-    // which project a transcript belongs to - the folder name is a lossy slug of it.
-    if (!rec.cwd && j.cwd) rec.cwd = j.cwd;
+    // A session can change cwd mid-chat without changing its transcript folder.
+    if (!j || (j.cwd ? !insideRepo(j.cwd, rec.repo) : !rec.exact)) {
+      rec.mixed = true;
+      const at = Date.parse(j?.timestamp || "");
+      if (Number.isFinite(at)) oldest = Math.min(oldest,at);
+      continue;
+    }
     const u = j && j.message && j.message.usage ? j.message.usage : (j && j.usage);
     const n = tokensOf(u);
     if (!n.fresh && !n.cached) continue;
@@ -227,18 +234,19 @@ function primeBackwards(fd, rec, size, cutoff, deadline) {
  * Truncation or replacement (size smaller than remembered) restarts that file rather than
  * trusting an offset into content that is no longer there.
  */
-function readTail(file, dir, cutoff, deadline) {
+function readTail(file, dir, cutoff, deadline, repo, key) {
   let st;
   try { st = fs.statSync(file); } catch { return; }
-  let rec = seen.get(file);
+  let rec = seen.get(key);
   // A reset setting can move the boundary farther back. The persistent worker keeps this
   // module state alive, so an unchanged file previously scanned only to a newer cutoff must
   // be rebuilt; otherwise the newly included part remains invisible until app restart.
   const expanded = rec && Number.isFinite(rec.cutoff) && cutoff < rec.cutoff;
   const fresh = !rec || st.size < rec.size || expanded;
   if (fresh) rec = { size: st.size, back: st.size, backAtEof: st.size > 0,
-    dir, cutoff, buckets: new Map(), ids: new Set(), idOrder: [], idCursor: 0 };
-  if (!fresh && st.size === rec.size && !rec.back) { rememberSeen(file, rec); return; }
+    repo, exact: normPath(dir) === normPath(projectDir(repo)), dir, cutoff,
+    buckets: new Map(), ids: new Set(), idOrder: [], idCursor: 0 };
+  if (!fresh && st.size === rec.size && !rec.back) { rememberSeen(key, rec); return; }
 
   try {
     const fd = fs.openSync(file, 'r');
@@ -253,25 +261,24 @@ function readTail(file, dir, cutoff, deadline) {
   for (const slot of [...rec.buckets.keys()]) {
     if (slot + BUCKET < cutoff) rec.buckets.delete(slot);
   }
-  rememberSeen(file, rec);
+  rememberSeen(key, rec);
 }
 
 /**
- * ONE project's transcripts - the repository on screen, nothing else.
- *
- * Claude Code files each session under a folder named for the project's path, so this repo's
- * chats and no others live in projectDir(repoPath). Scoping to that folder is the whole point:
- * the team wants to see what THIS project costs, not a machine-wide total that folds in every
- * other thing Claude Code has been used for.
+ * Cache offsets per checkout because siblings can share parent transcripts.
  */
-function scanRepo(dirs, now, cutoff) {
+function scanRepo(repo, dirs, now, cutoff) {
   const read = [];
   const deadline = Date.now() + 400;
   for (const dir of dirs) {
     let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+    try {
+      if (!fs.lstatSync(dir).isDirectory()) continue;
+      files = fs.readdirSync(dir, {withFileTypes:true}).filter(f => f.isFile() && f.name.endsWith('.jsonl'));
+    } catch { continue; }
     for (const f of files) {
-      const full = path.join(dir, f);
+      const full = path.join(dir, f.name);
+      const key = normPath(repo) + '\0' + full;
       // A file untouched since before the window cannot hold anything inside it - and on a
       // first pass that is most of them.
       let st;
@@ -279,13 +286,13 @@ function scanRepo(dirs, now, cutoff) {
       if (now - st.mtimeMs > WEEK) {
         // Once a transcript is wholly outside every possible weekly window, retaining its
         // buckets and message IDs only grows the worker across months of app uptime.
-        seen.delete(full);
-        promptCache.delete(full);
+        seen.delete(key);
+        promptCache.delete(key);
         continue;
       }
-      if (Date.now() > deadline && !seen.has(full)) { read.partial = true; continue; }
-      readTail(full, dir, cutoff, deadline);
-      read.push(full);
+      if (Date.now() > deadline && !seen.has(key)) { read.partial = true; continue; }
+      readTail(full, dir, cutoff, deadline, repo, key);
+      read.push({full, key});
     }
   }
   return read;
@@ -332,24 +339,18 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
   const from = lastReset(now, Number.isFinite(resetDow) ? resetDow : 3,
     Number.isFinite(resetMin) ? resetMin : 17 * 60 + 59);
   const fiveFrom = now - 5 * HOUR;
-  const read = scanRepo(dirsFor(repoPath), now, from);
+  const read = scanRepo(repoPath, dirsFor(repoPath), now, Math.min(from, fiveFrom));
 
   const mine = [];
   const activitySlots = new Set();
   const week = { fresh: 0, cached: 0, out: 0, write: 0 };
   const five = { fresh: 0, cached: 0, out: 0, write: 0 };
   let files = 0;
-  for (const full of read) {
-    const rec = seen.get(full);
+  for (const {full,key} of read) {
+    const rec = seen.get(key);
     if (!rec) continue;
-    // The transcript's own cwd decides. Where it is unknown (a file with no parsed record
-    // yet), only the exactly-named folder is trusted - a prefix match without proof could be
-    // a different project whose path merely slugs the same way.
-    // normPath on the fallback too: Windows paths differ only in case between machines, and a
-    // case-sensitive compare here silently reported "no chats" for the same repository.
-    const isMine = rec.cwd ? insideRepo(rec.cwd, repoPath) : normPath(rec.dir) === normPath(exact);
-    if (!isMine) continue;
-    mine.push(full);
+    if (!rec.buckets.size && (!rec.exact || rec.mixed)) continue;
+    if (!rec.mixed && (rec.exact || normPath(rec.dir).startsWith(normPath(exact)+"-"))) mine.push(full);
     files++;
     for (const [slot, b] of rec.buckets) {
       if (slot + BUCKET > from && slot <= now && (b.fresh || b.cached)) activitySlots.add(slot);
@@ -357,14 +358,12 @@ function forRepo(repoPath, { resetDow = 3, resetMin = 17 * 60 + 59 } = {}) {
       if (slot >= fiveFrom) { five.fresh += b.fresh; five.cached += b.cached; five.out += b.out; five.write += b.write; }
     }
   }
-  // `files` is reported so the interface can say "Claude Code is here, but has never been used
-  // on this repository" instead of vanishing and looking broken.
   weigh(week); weigh(five);
-  const partial = !!read.partial || mine.some((file) => {
-    const rec = seen.get(file);
+  const partial = !!read.partial || read.some(({key}) => {
+    const rec = seen.get(key);
     return !!(rec && (rec.back || rec.pendingAppend));
   });
-  return { ok: true, week, five, files, partial, prompts: recentPrompts(mine, 3),
+  return { ok: true, week, five, files, partial, prompts: recentPrompts(mine, 3, repoPath),
     activity: require('./usage-activity').activityOf(activitySlots, from, now, partial),
     searched: exact, resetAt: from, nextResetAt: from + WEEK, now };
 }
@@ -414,12 +413,13 @@ function rememberPromptTurns(file, st, turns) {
   return turns;
 }
 
-function promptTurnsForFile(file, st) {
-  const cached = promptCache.get(file);
+function promptTurnsForFile(file, st, repo) {
+  const key = normPath(repo) + '\0' + file;
+  const cached = promptCache.get(key);
   if (samePromptFile(cached, st)) {
     // Touch the entry so the bounded map behaves as a tiny LRU across many repositories.
-    promptCache.delete(file);
-    promptCache.set(file, cached);
+    promptCache.delete(key);
+    promptCache.set(key, cached);
     return cached.turns;
   }
 
@@ -433,7 +433,7 @@ function promptTurnsForFile(file, st) {
       if (start > 0) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
     } finally { fs.closeSync(fd); }
   } catch {
-    promptCache.delete(file);
+    promptCache.delete(key);
     return [];
   }
 
@@ -444,9 +444,10 @@ function promptTurnsForFile(file, st) {
     if (!line) continue;
     let j = null;
     try { j = JSON.parse(line); } catch { continue; }
+    if (repo && !insideRepo(j?.cwd,repo)) { cur = null; continue; }
     const p = promptTextOf(j);
     if (p) {
-      cur = { at: Date.parse(j.timestamp || '') || 0, text: p, fresh: 0, cached: 0 };
+      cur = { at: Date.parse(j.timestamp || '') || 0, text: p.slice(0,512), fresh: 0, cached: 0 };
       turns.push(cur);
       continue;
     }
@@ -459,7 +460,7 @@ function promptTurnsForFile(file, st) {
     if (id) { if (ids.has(id)) continue; ids.add(id); }
     cur.fresh += n.fresh; cur.cached += n.cached;
   }
-  return rememberPromptTurns(file, st, turns);
+  return rememberPromptTurns(key, st, turns);
 }
 
 /**
@@ -470,12 +471,12 @@ function promptTurnsForFile(file, st) {
  * showing are by definition at the end of the file. Every prompt found in the tail gets a
  * complete figure, because a prompt's cost is bounded by the next prompt after it.
  */
-function recentPrompts(files, limit) {
+function recentPrompts(files, limit, repo) {
   const turns = [];
   for (const file of files) {
     let st;
     try { st = fs.statSync(file); } catch { continue; }
-    turns.push(...promptTurnsForFile(file, st));
+    turns.push(...promptTurnsForFile(file, st, repo));
   }
   turns.sort((a, b) => a.at - b.at);
   return turns.slice(-Math.max(1, limit || 3)).reverse();

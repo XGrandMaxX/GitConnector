@@ -26,6 +26,30 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.4
+
+<!-- short
+- See weekly and five-hour token totals, including cache reads.
+- Enable AI hints in an active chat. Open hints for the selected file first.
+- New mechanical keyboard sounds, smoother Terminal animations and 60–120% interface scaling.
+-->
+<!-- short-ru
+- Расход токенов за неделю и пять часов с отдельной строкой для кеша.
+- Подсказки ИИ в текущем чате и поиск по выбранному файлу.
+- Звуки механической клавиатуры, более плавный «Терминал» и масштаб от 60 до 120%.
+-->
+<!-- ru
+- ⚡ **Расход токенов.** GitConnector дочитывает большие журналы в фоне. Если Claude Code запущен на папку выше, учитываются сообщения с рабочей папкой внутри проекта. Нажмите на значок помощника, чтобы увидеть оценку за неделю и пять часов. Повторное чтение из кеша показано отдельно.
+- **Подсказки ИИ (Beta).** После включения в настройках проекта подключённый чат получает инструкцию при следующей поддерживаемой правке. Лампочка открывает подсказки выбранного файла. Без выделения поиск охватывает весь проект.
+- **Терминал.** Звуки печати записаны на механической клавиатуре. Анимации сосредоточены на заголовках и элементах управления.
+- **Язык и масштаб.** Названия на арабском, иврите и персидском выровнены, добавлены переводы. Неполные переводы отмечены в списке. Масштаб интерфейса ограничен диапазоном 60–120%.
+-->
+
+- ⚡ **Token usage.** Large logs finish loading in the background. When Claude Code starts one folder above the project, messages with a working directory inside the project count. Click an assistant to see weekly and five-hour estimates with a separate cache read count.
+- **AI hints (Beta).** After enabling hints in project settings, a connected chat receives guidance on the next supported edit. The lightbulb opens hints for the selected file. With no selection it searches the whole project.
+- **Terminal.** Typing sounds use real mechanical keyboard recordings. Animations focus on headers and controls.
+- **Language and scale.** Arabic, Hebrew and Persian names align with their labels and more controls are translated. The picker marks partial translations. Interface scale is limited to 60–120%.
+
 ## 0.46.3
 
 <!-- short

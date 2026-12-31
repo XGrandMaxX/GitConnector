@@ -6,7 +6,7 @@ async function run(check, win, execute) {
   try {
     await execute(`(async()=>{closeSettings();await openSettings();return true;})()`);
     win.setSize(960, 600);
-    for (const theme of ['dark', 'light', 'pink']) for (const percent of [15, 50, 75, 100, 125, 150, 200]) {
+    for (const theme of ['dark', 'light', 'pink']) for (const percent of [60, 65, 75, 90, 100, 110, 120]) {
       const result = await execute(`(()=>{
         applyTheme(${JSON.stringify(theme)});applyTextScale(${percent},{instant:true});
         const host=$('window-controls'),r=host.getBoundingClientRect(),h=$('tabbar').getBoundingClientRect();
@@ -22,7 +22,7 @@ async function run(check, win, execute) {
       check('caption: '+theme+' controls and glyphs fit at '+percent+'%', result.fits && result.buttonsFit && result.usageFits && result.settingsBelowCaption &&
         Math.abs(result.height-38*percent/100)<.8 && Math.abs(result.width-138*percent/100)<.8 && Math.abs(result.icon-12*percent/100)<.5,
       JSON.stringify(result));
-      if (process.env.GC_RENDERER_CAPTION_CAPTURE === '1' && ((theme === 'dark' && percent === 75) || (theme === 'pink' && percent === 200))) {
+      if (process.env.GC_RENDERER_CAPTION_CAPTURE === '1' && ((theme === 'dark' && percent === 75) || (theme === 'pink' && percent === 120))) {
         win.showInactive();
         await new Promise(resolve=>setTimeout(resolve,180));
         const target=path.resolve(__dirname,'../../.cache','caption-'+theme+'-'+percent+'.png');
