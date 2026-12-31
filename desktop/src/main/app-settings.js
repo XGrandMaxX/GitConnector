@@ -21,6 +21,8 @@ function init(userDataDir) {
 function defaults() {
   return {
     theme: 'dark',
+    terminalSounds: false,
+    terminalAnimations: true,
     username: '',
     profileStyle: require('../renderer/profile-style').defaults(),
     notifications: true,
@@ -115,6 +117,8 @@ function get() {
 function normalize() {
   cache.textScale=appearance.scale(cache.textScale);
   cache.theme=appearance.theme(cache.theme);
+  cache.terminalSounds = cache.terminalSounds === true;
+  cache.terminalAnimations = cache.terminalAnimations !== false;
   cache.language=appearance.language(cache.language);
   cache.recentFileIndicators=cache.recentFileIndicators===true;
   cache.changeSort=cache.recentFileIndicators&&cache.changeSort==='recent'?'recent':'path';

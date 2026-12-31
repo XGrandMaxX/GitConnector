@@ -26,6 +26,24 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.2
+
+<!-- short
+- Commit times stay visible down to the second, even in a narrow history panel.
+- The Terminal theme has a redesigned Git console, optional typing sounds and separate animation controls.
+-->
+<!-- short-ru
+- В истории коммитов время видно до секунды даже на узкой панели.
+- В теме «Терминал» обновлена консоль Git. Звуки печати и анимации включаются отдельно.
+-->
+<!-- ru
+- **Время коммитов видно полностью.** В узкой панели остаются часы, минуты и секунды. Наведите указатель на время, чтобы увидеть полную дату.
+- **Обновлённая консоль в теме «Терминал».** Команды и результаты теперь проще различать. В разделе «Внешний вид» под выбором темы можно отдельно включить звуки печати и анимации. По умолчанию звук выключен.
+-->
+
+- **Commit times stay visible.** Narrow history panels show hours, minutes and seconds. Hover over a time to see the full date.
+- **Redesigned Git console in the Terminal theme.** Distinct colours separate commands from output. Under Appearance, use the two switches below the theme picker to control typing sounds and animations independently. Sounds are off by default.
+
 ## 0.46.1
 
 <!-- short

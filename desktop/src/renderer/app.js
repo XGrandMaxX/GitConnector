@@ -848,8 +848,61 @@ const repositoryAuthentication = window.gitAuthPrompt.create({
   verified: () => { window.api.pollNow(); refreshActive(); toast(t('auth.success'), 'ok'); },
 });
 window.addEventListener('beforeunload', () => repositoryAuthentication.dispose(), { once: true });
-function applyTheme(theme) {
+// Only subscribe while typing sounds are enabled. Synthesize a short key click
+// once per burst, without reading the text or keeping the audio device open.
+let keyAudio, keySample, keyIdle, lastClick = -Infinity;
+function releaseKeyAudio() {
+  clearTimeout(keyIdle);
+  if (keyAudio) keyAudio.close().catch(() => {});
+  keyAudio = keySample = null;
+}
+function playKeyClick() {
+  const now = performance.now();
+  if (now - lastClick < 44 || document.hidden || !window.AudioContext) return;
+  lastClick = now;
+  try {
+    if (!keyAudio) {
+      keyAudio = new AudioContext();
+      const rate = keyAudio.sampleRate;
+      keySample = keyAudio.createBuffer(1, Math.ceil(rate * .035), rate);
+      const samples = keySample.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) {
+        const t = i / rate;
+        samples[i] = .055 * Math.exp(-170 * t) *
+          (Math.sin(2 * Math.PI * 760 * t) + .45 * Math.sin(2 * Math.PI * 1930 * t) + Math.random() - .5);
+      }
+    }
+    if (keyAudio.state === 'suspended') keyAudio.resume().catch(() => {});
+    const source = keyAudio.createBufferSource();
+    source.buffer = keySample;
+    source.playbackRate.value = .94 + Math.random() * .12;
+    source.connect(keyAudio.destination);
+    source.start();
+    clearTimeout(keyIdle);
+    keyIdle = setTimeout(releaseKeyAudio, 8000);
+  } catch { releaseKeyAudio(); } // Audio may be unavailable on this machine.
+}
+function soundOnTyping(e) {
+  if (!e.isTrusted || e.isComposing || !e.target.matches('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]')) return;
+  if (/^(insertText|insertLineBreak|insertParagraph|deleteContentBackward|deleteContentForward)$/.test(e.inputType)) playKeyClick();
+}
+function terminalOptions() {
+  return { terminalSounds: $('set-terminal-sounds').checked, terminalAnimations: $('set-terminal-animations').checked };
+}
+function applyTerminalOptions(options) {
+  const root = document.documentElement;
+  const active = root.dataset.theme === 'terminal';
+  root.toggleAttribute('data-terminal-motion', active && options.terminalAnimations !== false);
+  if (active && options.terminalSounds === true) document.addEventListener('input', soundOnTyping, true);
+  else {
+    document.removeEventListener('input', soundOnTyping, true);
+    releaseKeyAudio();
+  }
+}
+window.addEventListener('pagehide', releaseKeyAudio);
+function applyTheme(theme, options = appCfg) {
   document.documentElement.setAttribute('data-theme', window.appearance.theme(theme));
+  applyTerminalOptions(options);
   profileEditor.repaint();
 }
 const textScaleTransition = window.appearance.scaleTransition({
@@ -1058,6 +1111,8 @@ async function openSettings() {
   $('set-avatars').checked = appCfg.avatarsEnabled === true;
   $('set-autostart').checked = appCfg.autoStart !== false;
   $('set-stage-move-highlight').checked = appCfg.stageMoveHighlight !== false;
+  $('set-terminal-sounds').checked = appCfg.terminalSounds === true;
+  $('set-terminal-animations').checked = appCfg.terminalAnimations !== false;
   $('set-recent-files').checked=appCfg.recentFileIndicators===true;
   $('set-offline-mode').checked = appCfg.offlineMode === true;
   // Per-project, so it is only meaningful with a repo open.
@@ -1175,7 +1230,7 @@ async function saveSettings() {
   btn.textContent = t('settings.saving');
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, ...(identityChanged ? { username } : {}), notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
+    appCfg = await invoke('app:setSettings', { theme, ...terminalOptions(), ...(identityChanged ? { username } : {}), notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
     if (!modeChanged) await profileEditor.save();
     else profileEditor.modeChanged();
     if (modeChanged) {
@@ -8189,6 +8244,19 @@ function closeCommitSearch() {
   renderCommitRows(true);
 }
 
+// Preserve local date order, with a fixed eight-character 24-hour clock.
+const historyDate = new Intl.DateTimeFormat(undefined, {
+  calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+function historyTimestamp(ts) {
+  const at = new Date(ts);
+  if (!Number.isFinite(at.getTime())) return '—';
+  const date = esc(historyDate.format(at));
+  const time = String(at.getHours()).padStart(2, '0') + ':' +
+    String(at.getMinutes()).padStart(2, '0') + ':' + String(at.getSeconds()).padStart(2, '0');
+  return `<span title="${date} ${time}"><span class="commit-day">${date}</span> ${time}</span>`;
+}
+
 function commitRowEl(c, i, gw) {
   const tr = document.createElement('tr');
   const isHead = c.refs.some(isHeadRef);
@@ -8210,7 +8278,7 @@ function commitRowEl(c, i, gw) {
     `<td class="c-msg${isHead ? ' head' : ''}">${isHead ? `<span class="current-head-badge">${esc(t('commitView.current'))}</span>` : ''}${reflabelHTML(c.refs)}<span class="c-subj">${subjHtml}</span></td>` +
     `<td class="c-author"><span class="who">${avatarHTML(c.author, c.email)}${profileEditor.nameHTML(c.author, c.email, authHtml)}</span></td>` +
     `<td class="c-sha">${syncDot(c)}${shaHtml}</td>` +
-    `<td class="c-date">${new Date(c.ts).toLocaleString()}</td>`;
+    `<td class="c-date">${historyTimestamp(c.ts)}</td>`;
   // Keyed by sha, not by row index: the day an "Uncommitted changes" pseudo-row is
   // added at the top, index-based lookup would silently select the neighbour.
   tr.dataset.sha = c.sha;
@@ -11699,9 +11767,14 @@ function wire() {
     b.onclick = () => {
       for (const x of document.querySelectorAll('#theme-seg button')) x.classList.remove('active');
       b.classList.add('active');
-      applyTheme(b.dataset.theme); // live preview
+      applyTheme(b.dataset.theme, terminalOptions()); // live preview
     };
   }
+  $('set-terminal-sounds').onchange = () => {
+    applyTerminalOptions(terminalOptions());
+    if ($('set-terminal-sounds').checked) playKeyClick();
+  };
+  $('set-terminal-animations').onchange = () => applyTerminalOptions(terminalOptions());
   for (const b of document.querySelectorAll('#textsize-seg button')) {
     b.onclick = () => {
       settingsCustomScale=b.dataset.scale==='custom';
