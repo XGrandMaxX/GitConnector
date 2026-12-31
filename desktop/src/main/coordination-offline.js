@@ -12,6 +12,7 @@ function result(op, args) {
     case 'incoming': return [];
     case 'unpublishedPaths': return [];
     case 'rulesGet': return '';
+    case 'teamHints': return [];
     case 'invalidateContext': return null;
     case 'getConfig': return eng.config.isInitialized(args[0]) ? eng.config.loadLocalConfig(args[0]) : null;
     case 'setProfile': return eng.config.updateProfile(args[0], args[1]);

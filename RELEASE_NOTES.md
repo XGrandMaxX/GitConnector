@@ -26,6 +26,34 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.3
+
+<!-- short
+- AI hints (Beta) show what to change in a formula. Enable them per project in Settings → AI integrations.
+- Claude Code and Codex connection indicators work even without chat history.
+- Terminal has softer typing sounds and new animations.
+-->
+<!-- short-ru
+- Подсказки ИИ (Beta) показывают, что менять в формуле. Включите их для проекта в «Настройки → ИИ-интеграции».
+- Статус Claude Code и Codex виден даже без истории чатов.
+- В «Терминале» стали мягче звуки печати и появились новые анимации.
+-->
+<!-- ru
+- ⚡ **Меньше фоновых проверок.** При частых изменениях файлов GitConnector повторно использует результаты проверки подключения и статистику ИИ. После подключения или отключения индикатор обновляется сразу.
+- **Подсказки ИИ (Beta).** Включите их для проекта в «Настройки → ИИ-интеграции» и начните новую сессию Codex или Claude Code. ИИ сможет оставлять пояснения при правках. Это расходует дополнительные токены. По умолчанию функция выключена.
+- **Примеры «Было» и «Стало».** Лампочка в «Локальных изменениях» открывает поиск по файлу или проекту. Карточка выделяет изменения в формуле и позволяет перейти к найденному классу или методу. Если файл изменился, пример скрывается.
+- **Вы решаете, чем поделиться.** Поиск работает локально. После подтверждения читатели репозитория увидят текст подсказки, пример, путь, номер строки и отпечаток файла. Проверьте текст перед отправкой.
+- **Индикаторы Claude Code и Codex.** Зелёная точка означает, что локальная интеграция подключена, красная — что она отключена или требует внимания. Прочерк у счётчика означает отсутствие статистики.
+- **Тема «Терминал».** Звуки клавиш стали мягче. При смене вкладок, открытии панелей и вводе появились короткие анимации. Звук и анимации можно отключить отдельно.
+-->
+
+- ⚡ **Fewer background checks.** GitConnector reuses connection and usage results during bursts of file changes. Connecting or disconnecting an agent updates its indicator immediately.
+- **AI hints (Beta).** Enable hints for a project in Settings → AI integrations and start a new Codex or Claude Code session. Agents can leave notes while editing. This uses additional tokens. Hints are off by default.
+- **Before and after examples.** Use the lightbulb in Local Changes to search a file or project. The card highlights changes in a formula and links to detected classes and methods. If the file changes, the example stays hidden.
+- **Choose what to share.** Search runs locally. After confirmation, repository readers can see the note, example, path, line number and file hash. Review the text before sharing.
+- **Claude Code and Codex indicators.** Green means the local integration is connected. Red means it is disconnected or needs attention. A dash means usage data is unavailable.
+- **Terminal theme.** Softer typing sounds and short animations accompany tab switches, opening panels and typing. Sounds and animations have separate controls.
+
 ## 0.46.2
 
 <!-- short

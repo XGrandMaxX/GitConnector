@@ -513,6 +513,27 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
     ? fileRecency.read(repo,paths) : {enabled:false,files:[]});
   // Independent metadata read: never delay the file list or an index mutation.
   handle('repo:changeSizes', ({repo,staged,unstaged}) => changeSizes.measure(repo,{staged,unstaged}));
+  const hintsEnabled = repo => require('./engine').config.loadLocalConfig(repo).aiHints === true;
+  handle('repo:aiHints', ({repo,version}) => hintsEnabled(repo)
+    ? require('./engine').hints.list(repo,version) : {version:'off',rows:[]});
+  handle('repo:hintPreview', async ({repo,file,line,hash}) => {
+    const hints = require('./engine').hints;
+    if (!hintsEnabled(repo) || !hints.safeFile(file) || !Number.isInteger(line) || line < 1 || line > 50000) return {state:'unavailable'};
+    const result = await gitSvc.readWorkingFile(repo,file);
+    if (!result.editable) return {state:'unavailable'};
+    if (hints.digest(result.text) !== hash) return {state:'stale'};
+    return hints.preview(result.text,file,line);
+  });
+  const teamHintsAllowed = repo => !require('./engine').coordinationMode.isOffline() &&
+    !['denied','auth-required'].includes(repoAccess.get(repo).state);
+  handle('lock:teamHints', async ({repo}) => {
+    if (!teamHintsAllowed(repo)) return [];
+    const hints = await LockService.teamHints(repo);
+    return teamHintsAllowed(repo) ? hints : [];
+  });
+  handleCoordinationMut('lock:shareHint', ({repo,id}) =>
+    teamHintsAllowed(repo) && typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)
+      ? LockService.shareHint(repo,id) : {ok:false});
 
   // Explicit and local-only: Conflict Forecast does a few deeper comparisons, so it runs
   // when the person opens/refreshes the forecast rather than on the eight-second poll.

@@ -42,6 +42,7 @@ const INVOKE_CHANNELS = new Set([
   'lock:renameOwner', 'lock:profile', 'lock:rulesGet', 'lock:rulesSet', 'lock:setConfig',
   'lock:setIntegrationBranch', 'lock:summary', 'lock:sync', 'lock:undoReceive',
   'repo:forecast', 'repo:localOverview', 'repo:overview', 'repo:fileTimes', 'repo:changeSizes',
+  'repo:aiHints', 'repo:hintPreview', 'lock:teamHints', 'lock:shareHint',
   'repos:add', 'repos:importFork', 'repos:list', 'repos:radar', 'repos:readFork',
   'repos:remove', 'repos:reorder', 'repos:clone', 'repos:cancelClone', 'repos:connect', 'repos:cancelConnect', 'repos:connectApply', 'repos:connectFile',
   'update:builds', 'update:check', 'update:download', 'update:install',

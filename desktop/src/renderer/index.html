@@ -222,6 +222,10 @@
                 <div class="diff-headrow">
                   <div id="diff-head" class="diff-head" aria-live="polite"></div>
                   <div class="diff-tools" role="toolbar" data-i18n-aria-label="diff.toolsLabel" aria-label="File tools">
+                    <button type="button" id="hints-open" class="hint-trigger hidden" aria-controls="hints-panel" aria-expanded="false" data-i18n-title="hints.name" data-i18n-aria-label="hints.name">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zm0 3h6m-5 3h4m-2-6v-6L9 8m3 3 3-3"/></svg>
+                      <span class="hint-trigger-label" data-i18n="hints.short">Hints</span><span class="hint-count"></span>
+                    </button>
                     <!-- Which colours the code wears. Two buttons rather than a settings entry:
                          it is a preference about reading, worth one click, and the pick is kept. -->
                     <div class="seg" id="code-theme">
@@ -232,6 +236,21 @@
                     <button id="diff-mode" class="hbtn hidden" data-i18n="diff.fullBtn" data-i18n-title="diff.fullTip" title="Show the whole file with the changes highlighted, not just the changed parts">Full file</button>
                   </div>
                 </div>
+                <aside id="hints-panel" class="hints-panel hidden" data-i18n-aria-label="hints.name">
+                  <div class="hints-head">
+                    <b data-i18n="hints.name">AI hints</b>
+                    <button class="hint-close" type="button" data-i18n-aria-label="ui.close">×</button>
+                  </div>
+                  <div class="hints-search">
+                    <input type="search" autocomplete="off" data-i18n-placeholder="hints.search" data-i18n-aria-label="hints.search" />
+                    <div class="hint-scopes">
+                      <button type="button" data-scope="file" data-i18n="hints.file">This file</button>
+                      <button type="button" data-scope="project" data-i18n="hints.project">Project</button>
+                      <span class="hint-total" aria-live="polite"></span>
+                    </div>
+                  </div>
+                  <div class="hint-results"></div>
+                </aside>
                 <!-- Appears only while changed lines are selected in an ordinary unified
                      working-tree diff. It stays above the scrolling diff, close to the
                      existing per-hunk action, so a line-level choice never disappears just
@@ -1022,6 +1041,15 @@
                     <div id="settings-agents" class="setup-agents"></div>
                     <div class="set-hint" data-i18n="ui.aiConnectorsHint">Adds hooks to each agent's own config (reversible, backed up). Nothing is sent anywhere.</div>
                   </div>
+                  <label class="settings-card settings-toggle-row">
+                    <span class="settings-toggle-copy">
+                      <span class="hint-setting-name"><b data-i18n="hints.setting" id="hint-setting-label">AI hints for this project</b>
+                        <span class="hint-beta" tabindex="0" data-i18n-title="hints.beta" data-i18n-aria-label="hints.beta">Beta</span>
+                      </span>
+                      <small id="hint-setting-help" data-i18n="hints.settingHelp">New sessions can leave local notes. This uses some tokens.</small>
+                    </span>
+                    <span class="settings-switch"><input type="checkbox" id="set-ai-hints" aria-labelledby="hint-setting-label" aria-describedby="hint-setting-help" /><span aria-hidden="true"></span></span>
+                  </label>
                 </section>
 
                 <section class="settings-page hidden" data-settings-panel="updates" role="tabpanel">
@@ -1296,6 +1324,7 @@
     <script src="profile-editor.js"></script>
     <script src="auth-prompt.js"></script>
     <script src="locked-preview.js"></script>
+    <script src="ai-hints.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

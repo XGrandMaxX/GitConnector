@@ -546,6 +546,7 @@ const core = {
     // lines - while the whole-file one contributes anything the other lacks.
     const byPath = new Map();
     const publishedRecords = store.publishedRecords();
+    const hintRevision = cfg.aiHints === true ? store.publishedPrefix('hints/', publishedRecords, 512).version : '';
     const presenceOf = new Map();
     const seenOf = l => {
       if (!presenceOf.has(l.owner)) presenceOf.set(l.owner, eng.presence.seenAt(store, l.owner));
@@ -654,6 +655,10 @@ const core = {
       autoClaimNewFiles: true,
       // Content publication remains a separate, explicit consent after upgrading.
       publishWorkingCopy: cfg.publishWorkingCopy === true && cfg.publishWorkingCopyConsent === true,
+      aiHints: cfg.aiHints === true,
+      // The summary already has the published paths. Only request the separate
+      // hint payload when published hints exist and the snapshot changed.
+      hintRevision,
       notifications: cfg.notifications !== false,
       lockIgnore: cfg.lockIgnore || [],
       // Still a plain list of paths for anything reading the summary - the version each
@@ -2233,6 +2238,57 @@ const core = {
         detail: '',
       },
     };
+  },
+
+  teamHints(repo) {
+    if (!isInitialized(repo) || eng.coordinationMode.isOffline() || eng.config.loadLocalConfig(repo).aiHints !== true) return [];
+    const {store} = ctx(repo, false);
+    const published = store.publishedRecords();
+    const rows = [];
+    for (const [name,raw] of store.publishedPrefix('hints/',published,512,true).rows) {
+      if (!/^hints\/[a-f0-9]{64}\.json$/.test(name)) continue;
+      if (!raw || raw.length > 4096) continue;
+      try {
+        const hint = eng.hints.record(JSON.parse(raw));
+        if (hint && eng.hints.sharedPath(hint) === name) rows.push(hint);
+      } catch { /* Ignore malformed metadata, never interpret it as code. */ }
+    }
+    return rows;
+  },
+
+  // Only the exact local entry approved in the UI may be shared. Paths and
+  // text from the renderer are never passed through to the registry.
+  shareHint(repo, id) {
+    if (!isInitialized(repo) || eng.coordinationMode.isOffline() || eng.config.loadLocalConfig(repo).aiHints !== true) return {ok:false};
+    const hint = eng.hints.readLocal(repo).find(h => eng.hints.id(h) === id);
+    if (!hint) return {ok:false};
+    const privacy = require('./wip');
+    if (!privacy.allowedTextPath(hint.file) || privacy.containsLikelySecret(JSON.stringify(hint)) ||
+        !eng.util.runGit(['ls-files','--error-unmatch','--',':(literal)' + hint.file], {cwd:repo}).ok) {
+      return {ok:false, reason:'private'};
+    }
+    const {cfg,store} = ctx(repo);
+    const transport = participantTransport(repo,cfg);
+    if (!transport) return {ok:false};
+    const timeout = interactiveNetTimeout(cfg);
+    store.fetch(timeout,{registryOnly:true});
+    store.reconcile();
+    if (!require(path.join(eng.base,'coordination-safety')).freshness(store).registry ||
+        eng.coordinationMode.isOffline() || transport !== participantTransport(repo,cfg)) return {ok:false};
+    const name = eng.hints.sharedPath(hint);
+    const published = store.publishedRecords();
+    if (!published.has(name) && store.publishedPrefix('hints/',published,512).rows.length >= 512)
+      return {ok:false,reason:'full'};
+    const before = store.readVersioned(name);
+    const source = eng.hints.readSource(repo,hint.file);
+    if (eng.hints.digest(source) !== hint.hash) return {ok:false, reason:'stale'};
+    if (privacy.containsLikelySecret(source)) return {ok:false, reason:'private'};
+    const content = JSON.stringify({...hint,updatedAt:new Date().toISOString()});
+    const write = store.write([{path:name,content,expectedOid:before.oid}], 'connector: share code hint', {details:true});
+    if (!write.applied.includes(name)) return {ok:false};
+    const pushed = store.push(timeout);
+    const ok = pushed.ok === true && store.read(name) === content && store.publishedRecords().has(name);
+    return {ok, pending:!ok};
   },
 
   /** Local read only - never blocks on the network. */

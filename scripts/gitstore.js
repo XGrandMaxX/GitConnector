@@ -1693,6 +1693,23 @@ class GitStore {
     return this._snap ? this._snap.tip : null;
   }
 
+  // Use the snapshot already validated by publishedRecords(). No extra ref
+  // reads per item, and presence or lock traffic cannot invalidate this key.
+  publishedPrefix(prefix, published, limit, includeText = false) {
+    const rows = [];
+    let digest;
+    for (const name of published) {
+      if (!name.startsWith(prefix)) continue;
+      const entry = this._snap?.entries.get(name);
+      if (!entry) continue;
+      digest ||= crypto.createHash('sha256');
+      digest.update(name).update('\0').update(entry.sha);
+      rows.push([name, includeText ? this._snap.map.get(name) : null]);
+      if (rows.length >= limit) break;
+    }
+    return {rows, version:digest ? digest.digest('hex') : ''};
+  }
+
   /**
    * Capture the exact set of JSON records owned by `owner` under the supplied prefixes.
    *

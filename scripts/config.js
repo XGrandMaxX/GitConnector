@@ -163,6 +163,7 @@ function defaults(root, opts = {}) {
     // publishing a claim.  Off by default; a claim remains useful without sharing bytes.
     publishWorkingCopy: false,
     publishWorkingCopyConsent: false,
+    aiHints: false,
     // Glob patterns (a * matches within a path segment, ** across segments; a pattern
     // with no "/" matches the file's basename) that are never auto-claimed.
     lockIgnore: ['*.tmp', '*.TMP', 'TMPText*', '**/Temp/**', '**/obj/**', '*.csproj', '*.sln'],

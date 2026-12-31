@@ -850,32 +850,45 @@ const repositoryAuthentication = window.gitAuthPrompt.create({
 window.addEventListener('beforeunload', () => repositoryAuthentication.dispose(), { once: true });
 // Only subscribe while typing sounds are enabled. Synthesize a short key click
 // once per burst, without reading the text or keeping the audio device open.
-let keyAudio, keySample, keyIdle, lastClick = -Infinity;
+let keyAudio, keySamples, keyIdle, lastClick = -Infinity;
 function releaseKeyAudio() {
   clearTimeout(keyIdle);
   if (keyAudio) keyAudio.close().catch(() => {});
-  keyAudio = keySample = null;
+  keyAudio = keySamples = null;
 }
-function playKeyClick() {
+// Short, damped key travel, then a much softer return. Filtered noise avoids
+// a pitched beep. Reuse four mono samples without a live effects graph.
+function makeKeySample(audio, depth) {
+  const rate = audio.sampleRate;
+  const buffer = audio.createBuffer(1, Math.ceil(rate * .068), rate);
+  const samples = buffer.getChannelData(0);
+  const filter = hz => 1 - Math.exp(-2 * Math.PI * hz / rate);
+  const fast = filter(2300 * depth), slow = filter(590 * depth), low = filter(145);
+  let tap = 0, body = 0, bass = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / rate, noise = Math.random() * 2 - 1;
+    tap += fast * (noise - tap);
+    body += slow * (tap - body);
+    bass += low * (body - bass);
+    const strike = Math.min(1, t * 1200) * Math.exp(-105 * t);
+    const lift = t > .039 ? .24 * Math.exp(-210 * (t - .039)) : 0;
+    samples[i] = (body - bass) * .19 * strike + (tap - body) * .042 * (strike + lift);
+  }
+  return buffer;
+}
+function playKeyClick(deep = false) {
   const now = performance.now();
   if (now - lastClick < 44 || document.hidden || !window.AudioContext) return;
   lastClick = now;
   try {
     if (!keyAudio) {
       keyAudio = new AudioContext();
-      const rate = keyAudio.sampleRate;
-      keySample = keyAudio.createBuffer(1, Math.ceil(rate * .035), rate);
-      const samples = keySample.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) {
-        const t = i / rate;
-        samples[i] = .055 * Math.exp(-170 * t) *
-          (Math.sin(2 * Math.PI * 760 * t) + .45 * Math.sin(2 * Math.PI * 1930 * t) + Math.random() - .5);
-      }
+      keySamples = [.9, 1, 1.08, .72].map(depth => makeKeySample(keyAudio, depth));
     }
     if (keyAudio.state === 'suspended') keyAudio.resume().catch(() => {});
     const source = keyAudio.createBufferSource();
-    source.buffer = keySample;
-    source.playbackRate.value = .94 + Math.random() * .12;
+    source.buffer = keySamples[deep ? 3 : Math.floor(Math.random() * 3)];
+    source.playbackRate.value = .96 + Math.random() * .08;
     source.connect(keyAudio.destination);
     source.start();
     clearTimeout(keyIdle);
@@ -884,7 +897,8 @@ function playKeyClick() {
 }
 function soundOnTyping(e) {
   if (!e.isTrusted || e.isComposing || !e.target.matches('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]')) return;
-  if (/^(insertText|insertLineBreak|insertParagraph|deleteContentBackward|deleteContentForward)$/.test(e.inputType)) playKeyClick();
+  if (/^(insertText|insertLineBreak|insertParagraph|deleteContentBackward|deleteContentForward)$/.test(e.inputType))
+    playKeyClick(e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
 }
 function terminalOptions() {
   return { terminalSounds: $('set-terminal-sounds').checked, terminalAnimations: $('set-terminal-animations').checked };
@@ -1040,6 +1054,7 @@ function showSettingsPage(page, { focus = false } = {}) {
   if (!SETTINGS_PAGES.includes(page)) page = 'general';
   const changed = page !== settingsPage;
   settingsPage = page;
+  if (page === 'integrations') renderSetupAgents(false).catch(() => {});
   for (const button of document.querySelectorAll('.settings-nav-item')) {
     const on = button.dataset.settingsPage === page;
     button.classList.toggle('active', on);
@@ -1096,9 +1111,6 @@ async function openSettings() {
   $('build-list').classList.add('hidden');
   $('build-hint').classList.add('hidden');
   $('build-heading').classList.add('hidden');
-  // Connectors can be changed from another window or another agent's own config, so the rows
-  // are re-read each time Settings opens rather than trusted from the last paint.
-  renderSetupAgents().catch(() => {});
   for (const b of document.querySelectorAll('#channel-seg button')) {
     b.classList.toggle('active', b.dataset.channel === (appCfg.updateChannel || 'stable'));
   }
@@ -1124,7 +1136,10 @@ async function openSettings() {
   ign.disabled = !state.repo || appCfg.offlineMode === true;
   $('set-share-wip').checked = !!(cur && cur.publishWorkingCopy === true);
   $('set-share-wip').disabled = !state.repo || appCfg.offlineMode === true;
+  $('set-ai-hints').checked = cur?.aiHints === true;
+  $('set-ai-hints').disabled = !state.repo || appCfg.offlineMode === true;
   settingsProjectPrivacy = { repo: state.repo, patterns: ign.value.split('\n').map(s => s.trim()).filter(Boolean),
+    aiHints: $('set-ai-hints').checked,
     publishWorkingCopy: $('set-share-wip').checked };
   showSettingsPage(settingsPage);
   $('settings-modal').classList.remove('hidden');
@@ -1223,7 +1238,8 @@ async function saveSettings() {
   const identityChanged = username !== (appCfg.username || '');
   // Cosmetic saves must not enter coordination's Git/network mutation queue.
   // Only changed identity/privacy settings need those operations.
-  const privacyChanged = !offlineMode && projectPrivacyChanges().length > 0;
+  const projectChanges = offlineMode ? [] : projectPrivacyChanges();
+  const privacyChanged = projectChanges.some(change => change.key !== 'aiHints');
   const btn = $('set-save');
   const label = btn.textContent;
   btn.disabled = true;
@@ -1245,7 +1261,7 @@ async function saveSettings() {
     // project-local privacy writes, otherwise a fresh repository can reject all five
     // settings while the dialog still appears to save successfully.
     const changed = identityChanged || privacyChanged ? await applyIdentity() : false;
-    if (privacyChanged) await saveProjectPrivacy({ quiet: true });
+    if (projectChanges.length) await saveProjectPrivacy({ quiet: true });
     applyTheme(theme);
     applyTextScale(textScale);
     applyLanguage(language);
@@ -1263,7 +1279,7 @@ async function saveSettings() {
     } else {
       toast(t('settings.saved'), 'ok');
     }
-    if (changed || modeChanged || privacyChanged) {
+    if (changed || modeChanged || projectChanges.length) {
       if (state.view === 'radar') await loadTeamRadar(true);
       else await refreshActive();
     }
@@ -1716,6 +1732,8 @@ function resetToEmpty() {
   cancelSymbolNavigation();
   const keepRadar = state.view === 'radar';
   state.repo = null;
+  aiHints.reset();
+  resetUsageChips();
   markRepoLoading(null);
   closeHandoff();
   repositoryAuthentication.reconcile();
@@ -1854,6 +1872,7 @@ async function openSelectedRepo(r, seq) {
   overviewFreshness++;
   clearFilePreview();
   state.repo = r.path;
+  aiHints.reset();
   repositoryAuthentication.reconcile();
   const cached = repoModels.get(r.path);
   // Never let a transient first read for repo B reuse repo A's overview. The per-repo
@@ -1861,6 +1880,7 @@ async function openSelectedRepo(r, seq) {
   state.overview = (cached && cached.overview) || null;
   lastRefsSig = null; // a different repo's refs are always "changed"
   state.repoName = r.name;
+  resetUsageChips();
   state.selected = null;
   state.selectedCommit = null;
   historyStateRepo = null;
@@ -2102,6 +2122,7 @@ async function refreshActiveInner({ claim = true, localOnly = false, statusOnly 
   const accessBefore = state.overview && state.overview.repositoryAccess
     ? state.overview.repositoryAccess.state : 'unknown';
   state.overview = overview;
+  if (!useLocal && state.view === 'changes') aiHints.refresh();
   if (!useLocal && handoff?.repo === forRepo) renderHandoffRecipients();
   if (useLocal) {
     const status = overview.status || { staged: [], unstaged: [], untracked: [], conflicted: [] };
@@ -2265,6 +2286,8 @@ function setView(view) {
   const wasRadar = state.view === 'radar';
   const isRadar = view === 'radar';
   state.view = view;
+  if (view === 'changes') aiHints.refresh();
+  else aiHints.close();
   recency.setActive(view==='changes'&&recentWindowVisible&&!document.hidden);
   syncRecentVisibility();closeRecentMenu();
   for (const it of document.querySelectorAll('.nav-item')) it.classList.toggle('active', it.dataset.view === view);
@@ -4016,6 +4039,9 @@ function wireStallWatch() {
 }
 
 function wireTooltips() {
+  const beta = document.querySelector('.hint-beta');
+  beta.onfocus = () => { beta.dataset.tip = t('hints.beta'); showTipFor(beta); };
+  beta.onblur = hideTip;
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest && e.target.closest('[title], [data-tip]');
     if (!el) return;
@@ -4103,7 +4129,7 @@ function filesUnder(dir, staged) {
     ? (st.staged || [])
     : [...(st.unstaged || []), ...(st.conflicted || []), ...(st.untracked || [])];
   const pre = dir.endsWith('/') ? dir : dir + '/';
-  return src.map((f) => (typeof f === 'string' ? f : f.path)).filter((p) => p.startsWith(pre) && window.changeTools.matches(p, changeFilter));
+  return src.map((f) => (typeof f === 'string' ? f : f.path)).filter((p) => p.startsWith(pre) && matchesChangeFilter(p));
 }
 
 /**
@@ -4591,7 +4617,7 @@ function fileRow(f, staged, depth = 0, nested = false, flat = false) {
   const fingerprint = JSON.stringify([
     state.repo, name, code, f && f.from, f && f.untracked, lock,
     isStale(p), coordination.remote, coordination.integrationBranch, window.i18n.getLanguage(),
-    !staged&&appCfg.recentFileIndicators,flat,
+    !staged&&appCfg.recentFileIndicators,flat,aiHints.count(p),
   ]);
   const old = previousChangeRows && previousChangeRows.get(key);
   if (old && old._changeFingerprint === fingerprint) {
@@ -4666,6 +4692,7 @@ function fileRow(f, staged, depth = 0, nested = false, flat = false) {
   li.title = p + (f && f.from ? '\nrenamed from ' + f.from : '') +
     (staged ? '  (double-click to unstage · right-click for actions)' : '  (double-click to stage · right-click for actions)');
   li.onclick = (e) => pickFile(p, staged, e);
+  aiHints.badge(li,p);
   li.dataset.path = p;
   li.dataset.staged = staged ? '1' : '';
   changeRowIndex.set(changeRowKey(p, staged), li);
@@ -4894,7 +4921,12 @@ const FILTER_ICONS = {
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/>',
   assets: '<path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10v10M3 7l9 5 9-5M7 5l9 5"/>',
   images: '<rect x="2" y="3" width="20" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m2 17 6-5 4 3 4-6 6 8"/>',
+  hints: $('hints-open').querySelector('svg').innerHTML,
 };
+function matchesChangeFilter(file) {
+  return changeFilter === 'hints' ? aiHints.count(typeof file === 'string' ? file : file.path) > 0
+    : window.changeTools.matches(file, changeFilter);
+}
 function paintChangeFilters() {
   for (const host of [$('filters-unstaged'), $('filters-staged')]) {
     if (!host) continue;
@@ -4907,6 +4939,14 @@ function paintChangeFilters() {
     }
   }
 }
+const hintFilters = new Map();
+function toggleHintFilters(enabled) {
+  for (const [host,button] of hintFilters) {
+    if (enabled) host.appendChild(button);
+    else button.remove();
+  }
+  if (enabled) paintChangeFilters();
+}
 function wireChangeFilters() {
   for (const host of [$('filters-unstaged'), $('filters-staged')]) {
     for (const [filter, icon] of Object.entries(FILTER_ICONS)) {
@@ -4918,7 +4958,8 @@ function wireChangeFilters() {
         clearPicked(); paintChangeFilters();
         if (state.overview) renderChanges();
       };
-      host.appendChild(button);
+      if (filter === 'hints') hintFilters.set(host,button);
+      else host.appendChild(button);
     }
   }
   paintChangeFilters();
@@ -4927,7 +4968,7 @@ function visibleChangeFiles(staged) {
   const status = state.overview && state.overview.status;
   if (!status) return [];
   const list = staged ? status.staged : [...status.unstaged, ...status.untracked, ...status.conflicted];
-  return [...new Set(list.map(f => typeof f === 'string' ? f : f.path).filter(p => window.changeTools.matches(p, changeFilter)))];
+  return [...new Set(list.map(f => typeof f === 'string' ? f : f.path).filter(matchesChangeFilter))];
 }
 
 function allChangeFiles(staged) {
@@ -5028,10 +5069,10 @@ function renderChanges() {
     // and it rendered as an unstyled grey glyph next to properly coloured M and D rows.
     ...status.untracked.map((p) => ({ path: p, code: 'A', untracked: true })),
   ];
-  const visibleStaged = status.staged.filter(f => window.changeTools.matches(f, changeFilter));
+  const visibleStaged = status.staged.filter(matchesChangeFilter);
   const recentMode=appCfg.recentFileIndicators&&appCfg.changeSort==='recent';
   recency.sync(state.repo,appCfg.recentFileIndicators===true,changed);
-  const visibleChanged = changed.filter(f => window.changeTools.matches(f, changeFilter)&&(!recentMode||window.appearance.matchesRecent(f,recency.times,appCfg.recentFilter)));
+  const visibleChanged = changed.filter(f => matchesChangeFilter(f)&&(!recentMode||window.appearance.matchesRecent(f,recency.times,appCfg.recentFilter)));
   paintChangeSort();
   try {
     renderChangeTree(stagedTree, visibleStaged.map(asItem), true);
@@ -5070,11 +5111,11 @@ function renderChanges() {
   const emptyU = $('empty-unstaged');
   if (emptyS) {
     emptyS.classList.toggle('hidden', visibleStaged.length > 0);
-    emptyS.textContent = t(status.staged.length && changeFilter !== 'all' ? 'filter.empty' : 'ui.nothingStaged');
+    emptyS.textContent = t(status.staged.length && changeFilter !== 'all' ? changeFilter === 'hints' ? 'hints.filterEmpty' : 'filter.empty' : 'ui.nothingStaged');
   }
   if (emptyU) {
     emptyU.classList.toggle('hidden', visibleChanged.length > 0);
-    emptyU.textContent = t(recentMode?'recent.empty':changed.length && changeFilter !== 'all' ? 'filter.empty' : 'ui.noLocalChanges');
+    emptyU.textContent = t(recentMode?'recent.empty':changed.length && changeFilter !== 'all' ? changeFilter === 'hints' ? 'hints.filterEmpty' : 'filter.empty' : 'ui.noLocalChanges');
   }
   paintPendingStageMoveHighlights();
   // Preserve both axes if replacement heights/font rounding clamped a viewport.
@@ -5093,7 +5134,8 @@ function renderChanges() {
     // A background status event must not erase text being typed. The stale-token guard will
     // decide whether it can still be saved; until then the buffer remains visible and owned
     // by the person, not by the poller.
-    if (!(fileEditorState.open && (fileEditorState.dirty || fileEditorState.saving))) clearFilePreview();
+    if (!(fileEditorState.open && (fileEditorState.dirty || fileEditorState.saving ||
+        (state.selected.fromHint && fileEditorState.file === state.selected.file)))) clearFilePreview();
   } else if (state.selected && diffSigFor(state.selected.file) !== shownDiffSig) {
     // Re-open the selected file's diff only when something about IT changed. This runs on
     // every poll and after every stage; re-fetching the open diff unconditionally meant
@@ -5122,6 +5164,7 @@ function clearFilePreview() {
   cancelSymbolNavigation();
   state.selected = null;
   shownDiffSig = null;
+  aiHints.selection();
   if (fileEditorState.open) closeFileEditorSurface();
   clearDiffLineSelection(true);
   previewSeq++;   // cancel any preview still reading from disk
@@ -6113,6 +6156,7 @@ async function selectFile(file, staged, keep) {
   }
   if (selectionSeq !== fileSelectionSeq || repo !== state.repo) return false;
   state.selected = { file, staged };
+  aiHints.selection();
   // Record what is now on screen, so the poll's renderChanges leaves it alone until this
   // file's own status changes. Set here rather than only in renderChanges so a click and a
   // background refresh cannot both draw the same diff.
@@ -6322,7 +6366,7 @@ async function applySelectedDiffLines(saved = null) {
 function wireDiffLineSelection() {
   const pane = $('diff');
   pane.addEventListener('pointerdown', (e) => {
-    if (!diffLineSelection.enabled || e.button !== 0) return;
+    if (!diffLineSelection.enabled || e.button !== 0 || e.target.closest('.hint-mark')) return;
     // Ctrl/Cmd+click on a method is navigation, even when the token sits on a stageable
     // +/- line. Do not consume its pointerdown as additive line selection.
     if ((e.ctrlKey || e.metaKey) && e.target.closest('.tk-fn[data-symbol]')) return;
@@ -6479,10 +6523,8 @@ async function setCodeTheme(v) {
   if (codeTheme() === v) return;
   appCfg = { ...appCfg, codeTheme: v };
   paintCodeThemeButtons();
-  // Redraw what is on screen, so the button shows its effect rather than applying to whatever
-  // gets opened next.
-  const sel = state.selected;
-  if (sel && sel.file) await selectFile(sel.file, sel.staged, true);
+  // All token colours inherit the body palette, including open hint cards.
+  // Switching it needs neither a Git diff nor a fresh working-file read.
   invoke('app:setSettings', { codeTheme: v }).catch(() => {});
 }
 
@@ -6947,6 +6989,7 @@ function renderDiff(container, text, hunkAction, claim) {
     if (!pane.isConnected || job.repo !== state.repo || job.selection !== fileSelectionSeq) cancelProgressiveDiff(pane);
   }
   cancelProgressiveDiff(container);
+  if (container === $('diff')) aiHints.startLines();
   if (container === $('diff')) configureDiffLineSelection(hunkAction && hunkAction.lineSelection);
   container.innerHTML = '';
   if (!text) { container.innerHTML = '<span class="ln meta">(no changes)</span>'; return; }
@@ -7064,6 +7107,7 @@ function renderDiff(container, text, hunkAction, claim) {
       if (selectable) span.dataset.selectionKey = `${hunkIdx}:${hunkBodyIdx}`;
       span.appendChild(num('lno', o));
       span.appendChild(num('lnn', n));
+      if (n && container.id === 'diff') aiHints.line(span,n);
       const body = document.createElement('span');
       body.className = 'lc';
       if (meta || !lang) body.textContent = line || ' ';
@@ -9097,8 +9141,13 @@ function connectorIcon(id) {
   return '';
 }
 
-async function renderClaudeUsage() {
+// A watcher burst can repaint the repository many times. Even a usage cache
+// hit checks local hook files, so gate automatic requests before IPC.
+let nextUsageRead = 0, usagePending = false;
+async function renderClaudeUsage(force = false) {
   if (!$('usage-chips') || !state.repo) return;
+  if (!force && (usagePending || performance.now() < nextUsageRead)) return;
+  usagePending = true;
   const repo = state.repo;
   const seq = ++usageRequestSeq;
   // One reset per connector, not one for all of them. Sending Claude's to everybody meant
@@ -9110,7 +9159,50 @@ async function renderClaudeUsage() {
   // Repo switches and reset edits can overtake an older worker request. Last request wins;
   // never paint prompts or spend from repository A into the already-selected repository B.
   if (seq !== usageRequestSeq || repo !== state.repo) return;
-  paintUsageChips(res && res.connectors ? res.connectors : []);
+  usagePending = false;
+  const usage = res?.connectors || [];
+  nextUsageRead = performance.now() + (usage.some(u => u.partial) ? 5000 : 30000);
+  paintUsageChips(KNOWN_CONNECTORS.map(id => usage.find(u => u.id === id) || emptyUsage(id)));
+}
+
+let connectorStatus = new Map();
+function emptyUsage(id) {
+  return {id, label:id === 'claude' ? 'Claude Code' : 'Codex', unavailable:true};
+}
+function resetUsageChips() {
+  ++usageRequestSeq;
+  nextUsageRead = 0;
+  usagePending = false;
+  closeUsagePop();
+  paintUsageChips(KNOWN_CONNECTORS.map(emptyUsage));
+}
+function connectionFor(id) {
+  const a = connectorStatus.get(id);
+  if (!a) return {status:'unknown', label:t('integration.statusUnknown')};
+  const check = integrationChecks.get(id);
+  const configured = a.configured ?? a.installed;
+  const ready = configured && a.installed && a.detected && (!check || (check.ok && check.code === 'ready'));
+  return {status:ready ? 'on' : 'off', label:t(ready ? 'integration.connected' :
+    configured ? 'integration.attention' : 'integration.disconnected')};
+}
+function updateConnectionChips() {
+  for (const chip of document.querySelectorAll('#usage-chips .usage-chip')) {
+    const {status,label} = connectionFor(chip.dataset.id);
+    chip.dataset.status = status;
+    chip.title = chip.dataset.name + ' · ' + label + '\n' + chip.dataset.usage;
+    chip.setAttribute('aria-label',chip.title);
+  }
+  const info = $('usage-pop')?.querySelector('.up-connection');
+  if (info) {
+    const {status,label} = connectionFor(state.usagePopFor);
+    info.dataset.status = status;
+    info.textContent = label;
+  }
+}
+function rememberConnections(list) {
+  connectorStatus = new Map((list || []).map(a => [a.id,a]));
+  if (!$('usage-chips').childElementCount) resetUsageChips();
+  else updateConnectionChips();
 }
 
 /** The painting half, kept apart from the fetch so it can be driven directly. */
@@ -9125,20 +9217,21 @@ function paintUsageChips(list) {
     // This repository's real token spend this week - the whole of it. No ring, because a ring
     // implies a fraction of something, and there is no honest denominator to draw it against.
     //
-    // With no chats for this repository the chip stays, greyed, showing a dash. It used to
-    // disappear, which is indistinguishable from the feature being broken - exactly how a
-    // teammate ended up with no panel and no way to tell why. Now clicking it explains.
+    // Only the spend is blank when there is no usage history.
     const empty = !u.files;
     const b = document.createElement('button');
     b.className = 'usage-chip' + (empty ? ' empty' : '');
     b.dataset.id = u.id;
-    b.title = t(empty ? 'usage.chipEmpty' : 'usage.chipTip',
+    b.dataset.name = u.label;
+    b.dataset.usage = u.unavailable ? t('settings.activityNoData') : t(empty ? 'usage.chipEmpty' : 'usage.chipTip',
       { name: u.label, used: fmtTokens(weekCost(u)) });
-    b.innerHTML = connectorIcon(u.id) +
+    b.innerHTML = '<span class="uc-status" aria-hidden="true"></span>' + connectorIcon(u.id) +
+      '<span class="uc-name">' + esc(u.id === 'claude' ? 'Claude' : 'Codex') + '</span>' +
       '<span class="uc-sub">' + (empty ? '—' : esc(fmtTokens(weekCost(u)))) + '</span>';
     b.onclick = (e) => { e.stopPropagation(); toggleUsagePop(u.id); };
     host.appendChild(b);
   }
+  updateConnectionChips();
   if (!$('usage-pop').classList.contains('hidden')) paintUsagePop();
 }
 
@@ -9155,6 +9248,8 @@ function paintUsagePop() {
   const u = currentUsage();
   const pop = $('usage-pop');
   if (!u) { pop.classList.add('hidden'); return; }
+  const connection = connectionFor(u.id);
+  const status = '<div class="up-connection" data-status="' + connection.status + '">' + esc(connection.label) + '</div>';
   const r = resetOf(u.id);
   const hh = String(Math.floor(r.min / 60)).padStart(2, '0') + ':' + String(r.min % 60).padStart(2, '0');
   // Weekday names come from the platform in the app's own language rather than seven more
@@ -9173,9 +9268,9 @@ function paintUsagePop() {
       '<div class="up-head">' + connectorIcon(u.id) +
         '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
         '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
-      '<div class="up-empty">' + esc(t('usage.emptyTitle', { name: u.label })) + '</div>' +
-      '<div class="up-note">' + esc(t('usage.emptyWhy', { name: u.label })) + '</div>' +
-      '<div class="up-path">' + esc(u.searched || '') + '</div>';
+      status + '<div class="up-empty">' + esc(u.unavailable ? t('settings.activityNoData') : t('usage.emptyTitle', { name: u.label })) + '</div>' +
+      (u.unavailable ? '' : '<div class="up-note">' + esc(t('usage.emptyWhy', { name: u.label })) + '</div>' +
+      '<div class="up-path">' + esc(u.searched || '') + '</div>');
     pop.querySelector('#up-close').onclick = (e) => { e.stopPropagation(); closeUsagePop(); };
     return;
   }
@@ -9213,6 +9308,7 @@ function paintUsagePop() {
       '<span>' + esc(u.label) + ' · ' + esc(state.repoName || '') + '</span>' +
       '<button class="up-x" id="up-close" title="Close">✕</button></div>' +
 
+    status +
     // Everything below is THIS repository's real spend - other projects are never counted,
     // and no figure is derived from a limit the app cannot read.
     '<div class="up-stats">' +
@@ -9256,7 +9352,7 @@ function saveReset(id) {
   const m = /^(\d{1,2}):(\d{2})$/.exec($('usage-pop').querySelector('#up-time').value || '');
   const min = m ? (+m[1] * 60 + +m[2]) : DEFAULT_RESET.min;
   try { localStorage.setItem(usageKey(id, 'reset'), dow + '|' + min); } catch {}
-  renderClaudeUsage().catch(() => {});
+  renderClaudeUsage(true).catch(() => {});
 }
 
 function closeUsagePop() {
@@ -9597,6 +9693,27 @@ async function autoInstallHook() {
  * is ChatGPT?" has no answer on screen.
  */
 let agentStatusRequest = 0;
+let lastConnectionRefresh = -Infinity;
+let statusPending = null;
+async function readConnections(force = false) {
+  if (!force && statusPending) return statusPending;
+  if (!force && connectorStatus.size && performance.now() - lastConnectionRefresh < 60000)
+    return [...connectorStatus.values()];
+  lastConnectionRefresh = performance.now();
+  const request = ++agentStatusRequest;
+  const job = invoke('agents:status').catch(() => null).then(list => {
+    if (request !== agentStatusRequest) return statusPending || [...connectorStatus.values()];
+    if (Array.isArray(list)) rememberConnections(list);
+    return Array.isArray(list) ? list : null;
+  }).finally(() => { if (statusPending === job) statusPending = null; });
+  statusPending = job;
+  return job;
+}
+window.addEventListener('focus', async () => {
+  if (document.hidden || performance.now() - lastConnectionRefresh < 60000 ||
+      !$('settings-modal').classList.contains('hidden')) return;
+  await readConnections();
+});
 const integrationChecks = new Map();
 const integrationPending = new Set();
 const INTEGRATION_CHECK_KEYS = {
@@ -9608,10 +9725,9 @@ const INTEGRATION_CHECK_KEYS = {
   checkTimeout: 'integration.checkTimeout', checkFailed: 'integration.checkFailed',
   unknownAgent: 'integration.unknownAgent', ready: 'integration.ready',
 };
-async function renderSetupAgents() {
-  const request = ++agentStatusRequest;
-  const list = (await invoke('agents:status').catch(() => null)) || [];
-  if (request === agentStatusRequest) paintSetupAgents(list);
+async function renderSetupAgents(force = true) {
+  const list = await readConnections(force);
+  if (list && !integrationPending.size) paintSetupAgents(list);
   return list;
 }
 
@@ -9623,6 +9739,7 @@ async function renderSetupAgents() {
  * means the two can never drift into disagreeing about what is connected.
  */
 function paintSetupAgents(list) {
+  rememberConnections(list);
   for (const hostId of ['setup-agents', 'settings-agents']) paintAgentRows(hostId, list);
 }
 
@@ -9652,9 +9769,9 @@ function paintAgentRows(hostId, list) {
       if (!r || r.ok === false) { toast((r && r.error) || t('setup.failed'), 'err'); return; }
       integrationChecks.delete(a.id);
       toast(t(configured ? 'setup.disconnected' : 'setup.connectedToast', { name: a.label }), 'ok');
-      await renderSetupAgents();
-      await enforceGate();
-      renderClaudeUsage().catch(() => {});
+      const list = await renderSetupAgents(true);
+      await enforceGate(list);
+      renderClaudeUsage(true).catch(() => {});
     });
     row.appendChild(b);
     if (hostId === 'settings-agents') {
@@ -9681,7 +9798,11 @@ function paintAgentRows(hostId, list) {
           const result = await invoke('agents:check', { id: a.id });
           integrationChecks.set(a.id, result || { ok: false, code: 'checkFailed' });
         } catch { integrationChecks.set(a.id, { ok: false, code: 'checkFailed' }); }
-        finally { integrationPending.delete(a.id); paintIntegrationDetails(); }
+        finally {
+          integrationPending.delete(a.id);
+          paintIntegrationDetails();
+          await renderSetupAgents(true);
+        }
       };
       actions.appendChild(check);
       const result = document.createElement('div'); result.className = 'sa-check-result hidden'; result.setAttribute('role', 'status');
@@ -9695,6 +9816,7 @@ function paintAgentRows(hostId, list) {
 /** Uses the existing incremental worker result, not another transcript scan or UI timer. */
 function paintIntegrationDetails() {
   if (typeof integrationChecks === 'undefined') return;
+  updateConnectionChips();
   for (const row of document.querySelectorAll('#settings-agents [data-agent-id]')) {
     const id = row.dataset.agentId;
     const usage = state.usageRepo === state.repo ? (state.usage || []).find(item => item.id === id) : null;
@@ -9744,12 +9866,12 @@ function setupSkipped() {
  *
  * Connecting an agent later, from Settings, turns it straight back on.
  */
-async function enforceGate() {
-  const list = (await invoke('agents:status').catch(() => null));
+async function enforceGate(list = undefined) {
+  if (list === undefined) list = await readConnections();
   // An error must not lock the user out of their own repositories.
   const any = list ? list.some((a) => a.installed) : true;
   $('setup-gate').classList.toggle('hidden', any || setupSkipped());
-  if (!any) await renderSetupAgents();
+  if (!any) paintSetupAgents(list);
   applyCoordAvailability(any);
   return any;
 }
@@ -9769,6 +9891,7 @@ function projectPrivacyChanges() {
   const patterns = $('ignore-text').value.split('\n').map((s) => s.trim()).filter(Boolean);
   const publishWorkingCopy = $('set-share-wip').checked;
   const changes = [];
+  if ($('set-ai-hints').checked !== settingsProjectPrivacy.aiHints) changes.push({key:'aiHints', value:$('set-ai-hints').checked});
   if (JSON.stringify(patterns) !== JSON.stringify(settingsProjectPrivacy.patterns)) changes.push({ key: 'lockIgnore', value: patterns });
   if (publishWorkingCopy !== settingsProjectPrivacy.publishWorkingCopy) changes.push(
     { key: 'publishWorkingCopy', value: publishWorkingCopy }, { key: 'publishWorkingCopyConsent', value: publishWorkingCopy });
@@ -9780,6 +9903,11 @@ async function saveProjectPrivacy({ quiet = false } = {}) {
     await invoke('lock:setConfig', { repo, ...patch });
     if (state.repo !== repo) throw new Error(t('settings.projectOpenFirst'));
     if (patch.key === 'lockIgnore') settingsProjectPrivacy.patterns = patch.value;
+    if (patch.key === 'aiHints') {
+      settingsProjectPrivacy.aiHints = patch.value;
+      if (state.overview?.coordination) state.overview.coordination.aiHints = patch.value;
+      if (!patch.value || state.view === 'changes') aiHints.refresh();
+    }
     // Consent and value are a pair: retry both if the second write fails.
     if (patch.key === 'publishWorkingCopyConsent') settingsProjectPrivacy.publishWorkingCopy = patch.value;
   }
@@ -11334,7 +11462,7 @@ function wire() {
     const disabled = $('set-offline-mode').checked || !state.repo;
     $('settings-project-notice').textContent = !state.repo ? t('settings.projectOpenFirst')
       : $('set-offline-mode').checked ? t('settings.projectOffline') : '';
-    for (const id of ['set-share-wip', 'ignore-text']) $(id).disabled = disabled;
+    for (const id of ['set-share-wip', 'set-ai-hints', 'ignore-text']) $(id).disabled = disabled;
   };
   $('btn-radar').onclick = () => setView('radar');
   $('radar-refresh').onclick = () => { loadTeamRadar(true); };
@@ -11907,6 +12035,7 @@ function wire() {
     if (synchronized) noteCoordSync(repo, { ok: true });
     if (takenAway && takenAway.length) reportTakenAway(takenAway);
     if (repo !== state.repo) return;
+    aiHints.invalidate(changedPaths);
     if(localOnly){recency.invalidate(changedPaths);changeSizeMeter.invalidate(repo);}
     if (discardingRepo === repo) return;
     refreshActive({ localOnly: !!localOnly });
@@ -11915,6 +12044,36 @@ function wire() {
 
 // Splitters wait for the saved sizes to arrive, otherwise the first paint would use
 // defaults and then jump.
+const aiHints = window.createAiHints({
+  toggleHintFilters,
+  paint: (node,text,file,budget) => paintCode(node,text,langOf(file),budget),
+  $, t, state, online: () => appCfg.offlineMode !== true && !repositoryAccessDenied() && !repositoryAuthenticationRequired(),
+  editing: file => fileEditorState.open && fileEditorState.file === file && fileEditorState.dirty,
+  ask: confirmDialog, notify: toast,
+  repaint: () => { if (state.view === 'changes' && state.overview?.status) renderChanges(); },
+  navigate: async (file, line, hash) => {
+    const repo = state.repo;
+    if (!repo || fileEditorState.dirty || fileEditorState.saving) return false;
+    const staged = actualStageSide(file,false);
+    if (state.selected?.file !== file) {
+      clearPicked();
+      if (fileStillListed(file)) bucket(staged).add(file);
+      if (await selectFile(file,staged) === false) return false;
+    }
+    if (repo !== state.repo || state.selected?.file !== file || fileEditorState.dirty) return false;
+    state.selected.fromHint = !fileStillListed(file);
+    if (!fileEditorState.open) await openFileEditor();
+    if (repo !== state.repo || fileEditorState.file !== file || fileEditorState.dirty) return false;
+    const text = $('file-editor-text').value;
+    const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text.replace(/^\uFEFF/,'')));
+    if (repo !== state.repo || fileEditorState.file !== file || fileEditorState.dirty ||
+        Array.from(new Uint8Array(digest),x => x.toString(16).padStart(2,'0')).join('') !== hash) return false;
+    const start = editorOffsetAt(text,line,1);
+    const end = text.indexOf('\n',start);
+    return focusEditorMatch({file,line},text.slice(start,end < 0 ? undefined : end));
+  },
+  clearFilter: () => { if (changeFilter === 'hints') { changeFilter = 'all'; paintChangeFilters(); } },
+});
 wireTitlebar(); // Caption controls must not wait on settings, Git or network work.
 appSettingsReady = loadAppSettings();
 appSettingsReady.then(() => {

@@ -82,8 +82,7 @@ function usageAll(repoPath, opts) {
     try {
       // Incomplete/disconnected hooks cannot be installed, regardless of Node health.
       // Even the worker need not start an external process for unused connectors.
-      if (!setup.configuredStatusOf(c.id).complete) continue;
-      connected = !!setup.statusOf(c.id).installed;
+      connected = setup.connectedForUsage(c.id);
     } catch { connected = false; }
     if (!connected) continue;
     let u = null;

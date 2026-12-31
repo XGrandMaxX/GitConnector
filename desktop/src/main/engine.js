@@ -30,6 +30,7 @@ const base = resolveBase();
 
 module.exports = {
   base,
+  hints: require(path.join(base, 'ai-hints')),
   coordinationMode: require(path.join(base, 'coordination-mode')),
   connector: require(path.join(base, 'connector')),
   config: require(path.join(base, 'config')),

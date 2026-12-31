@@ -236,6 +236,12 @@ function statusOf(id) {
   return targetOf(id) ? withRuntime(status, nodeRuntimeStatus()) : status;
 }
 
+// Only the usage worker needs this yes/no answer. Read each hook file once,
+// and never start a runtime probe for an incomplete integration.
+function connectedForUsage(id) {
+  return configuredStatusOf(id).complete === true && nodeRuntimeStatus().ok === true;
+}
+
 function configuredStatusAll() {
   return TARGETS.map((target) => configuredStatusOf(target.id));
 }
@@ -417,5 +423,5 @@ function uninstallFor(id) {
   }
 }
 
-module.exports = { statusOf, statusAll, statusOfAsync, statusAllAsync, configuredStatusOf, expectedHooks: hookConfig,
+module.exports = { statusOf, statusAll, statusOfAsync, statusAllAsync, configuredStatusOf, connectedForUsage, expectedHooks: hookConfig,
   configuredStatusAll, cachedNodeRuntimeStatus, installFor, uninstallFor, refreshEngine, TARGETS };
