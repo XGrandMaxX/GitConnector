@@ -1,17 +1,24 @@
 # GitConnector
 
-### A Git client for teams coding with AI
+### See who’s editing before your AI writes
 
-**See who is editing. Keep local AI tools away from occupied files and conflicting lines.**
+GitConnector is a Windows Git client for teams using Claude Code and Codex. It checks shared file and line locks before supported AI edits.
 
 **[Download for Windows](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe)** · [Get started](INSTALL.md) · [По-русски](#по-русски) · [What's new](RELEASE_NOTES.md)
 
-![GitConnector: a teammate reserves a whole asset or lines of code; your local AI can work on the free parts](docs/images/desktop-overview.svg)
+![Two developers coordinate an asset and separate lines of code](docs/images/desktop-overview.svg)
 
-- **Full locks:** reserve an entire scene, design file or other asset.
-- **Lite locks:** coordinate code by line range, so teammates can edit different parts.
-- **One Git workflow:** changes, staging, commits, history, Push/Pull/Fetch and Git LFS.
-- **Your existing remote:** shared coordination without an additional server.
+### Two developers, one file
+
+| Alex | Sam and Codex |
+| --- | --- |
+| Edits lines 40–58 of `Movement.cs` with a line lock. | Sees Alex’s lock after sync. |
+| Keeps working on acceleration. | A supported edit to line 47 pauses. Sam can wait or explicitly take over. |
+| Keeps the lock on lines 40–58. | A separate edit to line 92 can proceed if that line is free. |
+
+If Sam chooses to wait, the assistant skips the file after ten minutes. [How the lock check works](INSTALL.md)
+
+Use a whole-file lock for scenes and other assets. GitConnector also handles staging, commits, history, Push, Pull, Fetch and Git LFS. Lock metadata travels through your existing Git remote.
 
 ## Start in 3 steps
 
@@ -37,6 +44,8 @@ Coordination metadata is publicly readable in a public repository.
 <summary><strong>Кратко о GitConnector</strong></summary>
 
 **Git-клиент для разработчиков и их локальных ИИ.** Показывает, кто занял файл, и помогает избежать одновременных конфликтующих правок.
+
+Например, Алекс занимает строки 40–58 в `Movement.cs`. После синхронизации Сэм видит замок. Если Codex попытается изменить строку 47 через поддерживаемый инструмент, проверка остановит запись. Отдельную правку свободной строки 92 можно выполнить сразу.
 
 - **Full** — файл занят целиком: удобно для сцен, дизайна и других ассетов.
 - **Lite** — заняты отдельные строки; в остальных частях файла можно работать параллельно.

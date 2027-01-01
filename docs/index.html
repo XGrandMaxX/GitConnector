@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="A Windows Git client that helps teammates, Claude Code and Codex coordinate edits through file and line locks on your existing Git remote.">
+  <title>GitConnector · Git for teams working with AI</title>
+  <style>
+    :root{color-scheme:dark;--fg:#f4f7ff;--muted:#afbed6;--edge:#27354b;--blue:#83baff;--mint:#69e0ba}
+    *{box-sizing:border-box}body{margin:0;color:var(--fg);background:radial-gradient(ellipse at 76% 22%,#112948 0,transparent 48%),#080f1c;font:16px/1.6 system-ui,sans-serif}
+    a{color:var(--blue);text-underline-offset:4px}a:hover{color:white}a:focus-visible,button:focus-visible{outline:3px solid #f8c977;outline-offset:4px}
+    main,header,footer{width:min(1160px,91%);margin:auto}
+    header,nav,footer,.title,.controls,.actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+    header,footer{justify-content:space-between;padding:23px 0}header{border-bottom:1px solid var(--edge)}
+    header a,footer a{color:var(--muted);text-decoration:none;font-size:14px}.brand{display:flex;gap:11px;align-items:center;font-size:21px;font-weight:700;letter-spacing:-.7px}
+    .hero{display:grid;grid-template-columns:1fr 1.03fr;align-items:center;gap:5%;padding:clamp(55px,8vw,112px) 0}
+    h1,h2,h3,p{margin:0}h1{font-size:clamp(46px,5.2vw,74px);line-height:1.03;letter-spacing:-.055em;margin:20px 0 24px}
+    h1 span{color:var(--blue)}.eyebrow{color:var(--mint);font:bold 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1.4px}
+    p,footer{color:var(--muted)}.intro{font-size:18px;max-width:47ch}.actions{margin:30px 0 11px;gap:18px}.actions a{font-weight:600;font-size:15px}
+    .download{background:#2669e6;border-radius:9px;color:white;text-decoration:none;padding:13px 20px}.download:hover{background:#387cf6}small{color:var(--muted)}
+    .demo{background:#0d1829;border:1px solid #354c68;border-radius:18px;box-shadow:0 22px 65px #02081366;overflow:hidden;min-width:0}
+    .title{padding:18px 22px;justify-content:space-between;background:#15243a;font:14px ui-monospace,monospace}.title span{color:var(--muted);font-size:12px}
+    .stage{padding:23px 23px 20px}.stage h2{font-size:22px;line-height:1.32;margin:8px 0 20px;letter-spacing:-.5px}
+    .code{background:#08111f;border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+    .line{display:flex;align-items:center;gap:14px;padding:11px 13px;font:clamp(12px,1.1vw,15px) ui-monospace,monospace}
+    .line span{color:#94a8c2;width:23px;flex:none;text-align:right}.line b{margin-left:auto;font:600 11px system-ui;color:var(--muted)}
+    .line.locked{background:#49352366;color:#ffd28f}.line.locked b{color:#ffd28f}.line.free{color:var(--mint);background:#133c39}.line.free b{color:var(--mint)}
+    .pause .target{background:#552f2d;color:#ffbaa5}.pause .target b{color:#ffbaa5}
+    #explain{min-height:5em;margin:20px 0 10px;font-size:15px}.controls{justify-content:space-between;gap:10px;border-top:1px solid var(--edge);padding-top:17px}
+    button{font:600 14px system-ui;border:1px solid #405374;border-radius:7px;background:transparent;color:var(--fg);cursor:pointer;padding:9px 14px}
+    button:hover{background:#223958}button:disabled{opacity:.45;cursor:default}#next{background:#dbeaff;color:#102442;border:none}
+    .features{display:grid;grid-template-columns:repeat(3,1fr);gap:5%;padding:40px 0;border-block:1px solid var(--edge)}h3{font-size:18px;margin-bottom:7px}.features p,footer{font-size:14px}
+    @media(max-width:850px){.hero,.features{grid-template-columns:1fr;gap:32px}.hero{padding:48px 0}.stage{padding:18px}header,nav{gap:14px}#explain{min-height:0;margin-bottom:22px}}
+    @media(max-width:460px){.line{gap:6px;padding:10px 6px;font-size:11px}.line b{font-size:10px}.controls button{font-size:12px;padding:10px}.title{padding:16px;font-size:13px}.intro{font-size:16px}.stage h2{font-size:20px}.actions{gap:12px}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#3479ef"/><g stroke="white" stroke-width="2" fill="none"><path d="M11 11v12m0-4c0-6 12-2 12-9"/><circle cx="11" cy="8" r="2.7"/><circle cx="23" cy="8" r="2.7"/><circle cx="11" cy="26" r="2.7"/></g></svg>GitConnector</div>
+    <nav><a href="#demo">Try the demo</a><a href="https://github.com/XGrandMaxX/GitConnector">GitHub ↗</a><a href="https://gitlab.com/XGrandMaxX/gitconnector">GitLab ↗</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Git for Windows · Claude Code &amp; Codex</div>
+        <h1>See who’s editing<br><span>before your<br>AI writes.</span></h1>
+        <p class="intro">Alex is tuning movement. Sam asks Codex to change the same lines. GitConnector checks the team’s locks before a supported edit touches the file.</p>
+        <div class="actions"><a class="download" href="https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe">↓ Download for Windows</a><a href="https://github.com/XGrandMaxX/GitConnector/blob/master/INSTALL.md">Setup guide</a></div>
+        <small>Windows x64 · AI integrations require Node.js 18+</small>
+      </div>
+      <section id="demo" class="demo" aria-label="Interactive example with sample data">
+        <div class="title"><strong>Movement.cs</strong><span>Interactive example</span></div>
+        <div class="stage">
+          <div aria-live="polite" aria-atomic="true"><div class="eyebrow" id="step">Step 1 of 3 · Alex</div><h2 id="heading">Alex locks lines 40–58</h2></div>
+          <div class="code">
+            <div class="line locked"><span>40</span>void Move() {<b>Alex</b></div>
+            <div class="line locked target"><span>47</span>speed += accel * dt;<b id="overlap">Locked</b></div>
+            <div class="line locked"><span>58</span>}</div>
+            <div class="line" id="free"><span>92</span><span style="width:auto;text-align:left;color:inherit" id="turn">turnRate = 3f;</span><b id="available">Free</b></div>
+          </div>
+          <p id="explain" aria-live="polite">Sam sees the lock after sync. Try asking Codex to change acceleration on line 47.</p>
+          <div class="controls"><button id="back" disabled>Back</button><button id="next">Try editing line 47 →</button></div>
+        </div>
+      </section>
+    </section>
+    <section class="features">
+      <div><h3>Reserve a file or a few lines</h3><p>Claim an entire scene or asset. For code, line locks let teammates work on separate parts of the same file.</p></div>
+      <div><h3>Keep your Git remote</h3><p>Coordination shares lock metadata through Git. Public repository metadata is public. Sharing working files requires a preview opt-in or a hand-off.</p></div>
+      <div><h3>Know what the guard covers</h3><p>Connected hooks check supported AI edits. External editors and arbitrary shell commands can still change files. <a href="https://github.com/XGrandMaxX/GitConnector/blob/master/SECURITY.md">Read the limits</a>.</p></div>
+    </section>
+  </main>
+  <footer><span>GitConnector · Source-available, proprietary software</span><nav><a href="https://github.com/XGrandMaxX/GitConnector/blob/master/LICENSE">License</a><a href="https://gitlab.com/XGrandMaxX/gitconnector/-/releases">Releases</a></nav></footer>
+  <script>
+    const el = id => document.getElementById(id);
+    const steps = [
+      [el('heading').textContent, el('explain').textContent, el('next').textContent],
+      ['Codex pauses before writing','The hook blocks the overlapping edit. Sam can wait up to ten minutes or explicitly take over the file. Here, Sam leaves Alex’s work alone and requests a separate change.','Try line 92 instead →'],
+      ['Sam changes a free line','The separate edit passes the lock check. Sam updates the turn rate on line 92 while Alex keeps working on acceleration.','Replay demo ↻']
+    ];
+    let index=0;
+    function show(i) {
+      index=i;
+      el('step').textContent='Step '+(i+1)+' of 3 · '+(i?'Sam + Codex':'Alex');
+      [el('heading').textContent,el('explain').textContent,el('next').textContent]=steps[i];
+      el('demo').classList.toggle('pause',i===1);
+      el('overlap').textContent=i===1?'Blocked':'Locked';
+      el('free').classList.toggle('free',i===2);
+      el('available').textContent=i===2?'Sam':'Free';
+      el('turn').textContent=i===2?'turnRate = 6f;':'turnRate = 3f;';
+      el('back').disabled=i===0;
+    }
+    el('back').onclick=()=>show(Math.max(0,index-1));
+    el('next').onclick=()=>show((index+1)%steps.length);
+  </script>
+</body>
+</html>
