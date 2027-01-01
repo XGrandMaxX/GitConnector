@@ -205,7 +205,8 @@ async function invoke(channel, payload) {
       throw error;
     }
     const modelFailure = r && /^GIT_MODEL_READ_(?:FAILED|TRANSIENT)$/.test(r.errorCode || '');
-    const message = r?.errorCode === 'HIDDEN_METADATA_UNAVAILABLE' ? t('hidden.metadataUnavailable') : localReadTimeout ? t('coord.localReadTimeout') : modelFailure ? t('git.modelReadFailed') : (r && r.error) || 'Operation failed';
+    const modelMessage = r?.memoryPressure ? 'git.memoryPressure' : 'git.modelReadFailed';
+    const message = r?.errorCode === 'HIDDEN_METADATA_UNAVAILABLE' ? t('hidden.metadataUnavailable') : localReadTimeout ? t('coord.localReadTimeout') : modelFailure ? t(modelMessage) : (r && r.error) || 'Operation failed';
     // A read cancelled by the repository write barrier carries no user-actionable failure.
     // A timeout is different: preserve the model, but keep its diagnosis visible instead
     // of silently serving stale data forever. Identical toast text is deduplicated.
@@ -224,7 +225,7 @@ async function invoke(channel, payload) {
           readDiagnostics.delete(key); readDiagnostics.set(key, { detail, at: Date.now() });
           while (readDiagnostics.size > 64) readDiagnostics.delete(readDiagnostics.keys().next().value);
           const entry = termWrite(detail, 'err');
-          toast(message, 'err', {messageKey:'git.modelReadFailed', logMessage:detail,
+          toast(message, 'err', {messageKey:modelMessage, logMessage:detail,
             actions:[{label:t('operation.openConsole'), labelKey:'operation.openConsole',
               run:() => {openOperationDiagnostic(entry,detail); return KEEP_TOAST_OPEN;}}]}, {critical:true});
         }

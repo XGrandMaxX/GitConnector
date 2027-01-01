@@ -234,6 +234,7 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
         if (err && (err.code === 'GIT_MODEL_READ_TRANSIENT' || err.code === 'GIT_MODEL_READ_FAILED')) {
           failure.errorCode = err.code;
           failure.transient = err.transient === true;
+          if (err.memoryPressure === true) failure.memoryPressure = true;
           failure.aborted = err.aborted === true;
           failure.timedOut = err.timedOut === true;
           failure.command = String(err.command || 'Git').slice(0,64);

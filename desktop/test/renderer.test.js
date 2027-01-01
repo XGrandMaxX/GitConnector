@@ -124,7 +124,8 @@ check('Commit refreshes status and ahead directly without waiting for coordinati
 check('transient Git model errors are silent, structured and retried',
   /quietBarrierAbort[\s\S]{0,160}?r\.aborted[\s\S]{0,80}?!r\.timedOut/.test(APP) &&
   APP.includes("if (!quietBarrierAbort && !(r && r._timeoutShown) && !/^(?:team|profile|account):/.test(channel)) {") &&
-  APP.includes("messageKey:'git.modelReadFailed'") && APP.includes('openOperationDiagnostic(entry,detail)') &&
+  APP.includes("const modelMessage = r?.memoryPressure ? 'git.memoryPressure' : 'git.modelReadFailed'") &&
+  APP.includes("messageKey:modelMessage") && APP.includes('openOperationDiagnostic(entry,detail)') &&
   /err\.transient = !!\(r && r\.transient\)/.test(APP) &&
   /catch \(err\) \{[\s\S]{0,100}?if \(!\(err && err\.transient\)\) throw err/.test(APP) &&
   /errorCode = err\.code[\s\S]{0,160}?failure\.transient/.test(IPC));

@@ -32,21 +32,25 @@ why you would restart now", not "this mentions performance".
 - Send a test notification from General settings.
 - Hear the quiet chime even after closing the window to the tray.
 - See the project and branch in Windows notifications for new commits.
+- Retry repository reads if Windows cannot start Git.
 -->
 <!-- short-ru
 - Проверьте уведомления Windows кнопкой в общих настройках.
 - Тихий звук работает и после закрытия окна в трей.
 - В баннере о новых коммитах видны проект и ветка.
+- Повтор чтения при сбое запуска Git в Windows.
 -->
 <!-- ru
 - **Проверка уведомлений.** В общих настройках включите уведомления Windows и нажмите «Отправить тестовое уведомление». Проверка работает до сохранения настроек и не требует нового коммита.
 - **Звук в трее.** Если тихий звук включён, он воспроизводится даже после закрытия главного окна. Нажатие на баннер открывает GitConnector.
 - **Новые коммиты.** Баннер показывает проект и обновлённые ветки. Если изменилась одна ветка, виден и короткий идентификатор коммита.
+- **Запуск Git.** При временном сбое запуска Git в Windows приложение повторяет чтение состояния. Если Windows сообщает о нехватке памяти, появляется подсказка.
 -->
 
 - **Test notifications.** Enable Windows notifications in General settings and click “Send test notification”. You can check delivery before saving settings without creating a commit.
 - **Sound in the tray.** The optional quiet chime now plays even after closing the main window. Click the banner to open GitConnector.
 - **New commits.** The banner shows the project and updated branches. For a single branch it also shows the short commit ID.
+- **Git startup.** GitConnector retries repository reads after a Windows Git launcher failure. If memory appears low, a message explains what to try.
 
 ## 0.46.5
 

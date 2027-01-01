@@ -8,6 +8,13 @@ function processFailure(error, stderr, reason, timeoutMs, launchDiagnostic = '')
   const signal = /^SIG[A-Z0-9]{1,16}$/.test(error?.signal || '') ? error.signal : null;
   const abnormalExit = exitCode !== null && (exitCode < -65535 || exitCode >= 0x80000000);
   let detail = String(stderr || '').trim();
+  // The Windows Git launcher can fail before Git starts and print the
+  // localized FormatMessage text with every non-ASCII character replaced.
+  const launch = !reason && exitCode !== null && exitCode !== 0 && !signal &&
+    /^error launching git:\s*([^\r\n]+)$/i.exec(detail);
+  const memoryPressure = !!launch && /^(?:\?{4} \?{8} \?{7} \?{3} \?{3} \?{10} \?{8}|Файл подкачки слишком мал для завершения операции|The paging file is too small for this operation to complete)\.?$/i.test(launch[1].trim());
+  if (memoryPressure) detail = 'Windows could not start Git. Possible memory or paging file limit (1455). Free up memory and refresh.';
+  else if (launch && /\?{3}/.test(detail)) detail = 'Windows could not start Git. The launcher returned an unreadable system message.';
   let cause = '';
   if (reason === 'timeout') cause = `git command timed out after ${timeoutMs} ms`;
   else if (reason === 'abort') cause = 'git command cancelled';
@@ -24,9 +31,9 @@ function processFailure(error, stderr, reason, timeoutMs, launchDiagnostic = '')
   }
   // Retry only READS after a temporary launch/resource error or abnormal termination.
   // A normal Git rejection, user cancellation, deadline, or output cap is not retried.
-  const retryable = !!error && !reason && (['EAGAIN', 'ENOMEM', 'EBUSY'].includes(processErrorCode) ||
+  const retryable = !!error && !reason && (!!launch || ['EAGAIN', 'ENOMEM', 'EBUSY'].includes(processErrorCode) ||
     ['SIGKILL', 'SIGSEGV', 'SIGABRT'].includes(signal) || abnormalExit);
-  return {stderr: detail, exitCode, processErrorCode, signal, retryable};
+  return {stderr: detail, exitCode, processErrorCode, signal, retryable, memoryPressure};
 }
 
 function modelReadError(args, result) {
@@ -35,7 +42,7 @@ function modelReadError(args, result) {
   const detail = String(result?.stderr || 'Git did not provide diagnostic output.').trim();
   const err = new Error(`Git repository model read ${reason}: git ${(args || []).join(' ')} (${detail})`);
   Object.assign(err, {name:'GitModelReadError', code:transient ? 'GIT_MODEL_READ_TRANSIENT' : 'GIT_MODEL_READ_FAILED',
-    transient, aborted:!!result?.aborted, timedOut:!!result?.timedOut,
+    transient, aborted:!!result?.aborted, timedOut:!!result?.timedOut, memoryPressure:!!result?.memoryPressure,
     command:String(args?.[0] || 'Git').slice(0,64), detail});
   return err;
 }
@@ -46,7 +53,7 @@ function createModelReader({run, wait, writeActive, signal}) {
     let result = await run(repo, args, readOptions);
     if (!result.ok && result.retryable && !writeActive(repo)) {
       const abort = signal(opts.signal);
-      if (await wait(120, abort)) result = await run(repo, args, readOptions);
+      if (await wait(result.memoryPressure ? 750 : 120, abort) && !writeActive(repo)) result = await run(repo, args, readOptions);
       else result = {ok:false, aborted:true, stderr:'git command cancelled'};
     }
     if (result.ok) return result.stdout;
