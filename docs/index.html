@@ -10,28 +10,87 @@
     *{box-sizing:border-box}body{margin:0;color:var(--fg);background:radial-gradient(ellipse at 76% 22%,#112948 0,transparent 48%),#080f1c;font:16px/1.6 system-ui,sans-serif}
     a{color:var(--blue);text-underline-offset:4px}a:hover{color:white}a:focus-visible,button:focus-visible{outline:3px solid #f8c977;outline-offset:4px}
     main,header,footer{width:min(1160px,91%);margin:auto}
-    header,nav,footer,.title,.controls,.actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+    header,nav,footer,.actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
     header,footer{justify-content:space-between;padding:23px 0}header{border-bottom:1px solid var(--edge)}
     header a,footer a{color:var(--muted);text-decoration:none;font-size:14px}.brand{display:flex;gap:11px;align-items:center;font-size:21px;font-weight:700;letter-spacing:-.7px}
-    .hero{display:grid;grid-template-columns:1fr 1.03fr;align-items:center;gap:5%;padding:clamp(55px,8vw,112px) 0}
+    .hero{display:grid;grid-template-columns:1fr 1.03fr;align-items:center;gap:5%;padding:clamp(42px,6vw,86px) 0}
     h1,h2,h3,p{margin:0}h1{font-size:clamp(46px,5.2vw,74px);line-height:1.03;letter-spacing:-.055em;margin:20px 0 24px}
     h1 span{color:var(--blue)}.eyebrow{color:var(--mint);font:bold 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1.4px}
     p,footer{color:var(--muted)}.intro{font-size:18px;max-width:47ch}.actions{margin:30px 0 11px;gap:18px}.actions a{font-weight:600;font-size:15px}
     .download{background:#2669e6;border-radius:9px;color:white;text-decoration:none;padding:13px 20px}.download:hover{background:#387cf6}small{color:var(--muted)}
-    .demo{background:#0d1829;border:1px solid #354c68;border-radius:18px;box-shadow:0 22px 65px #02081366;overflow:hidden;min-width:0}
-    .title{padding:18px 22px;justify-content:space-between;background:#15243a;font:14px ui-monospace,monospace}.title span{color:var(--muted);font-size:12px}
-    .stage{padding:23px 23px 20px}.stage h2{font-size:22px;line-height:1.32;margin:8px 0 20px;letter-spacing:-.5px}
-    .code{background:#08111f;border:1px solid var(--edge);border-radius:10px;overflow:hidden}
-    .line{display:flex;align-items:center;gap:14px;padding:11px 13px;font:clamp(12px,1.1vw,15px) ui-monospace,monospace}
-    .line span{color:#94a8c2;width:23px;flex:none;text-align:right}.line b{margin-left:auto;font:600 11px system-ui;color:var(--muted)}
-    .line.locked{background:#49352366;color:#ffd28f}.line.locked b{color:#ffd28f}.line.free{color:var(--mint);background:#133c39}.line.free b{color:var(--mint)}
-    .pause .target{background:#552f2d;color:#ffbaa5}.pause .target b{color:#ffbaa5}
-    #explain{min-height:5em;margin:20px 0 10px;font-size:15px}.controls{justify-content:space-between;gap:10px;border-top:1px solid var(--edge);padding-top:17px}
-    button{font:600 14px system-ui;border:1px solid #405374;border-radius:7px;background:transparent;color:var(--fg);cursor:pointer;padding:9px 14px}
-    button:hover{background:#223958}button:disabled{opacity:.45;cursor:default}#next{background:#dbeaff;color:#102442;border:none}
+    .demo{min-width:0;overflow:hidden;border:1px solid #375170;border-radius:18px;background:#101c30;box-shadow:0 22px 65px #02081366}
+    .demo svg{display:block;flex:none}
+    .topbar,.file,.owner,.choice,.code-line,.response{display:flex;align-items:center;gap:9px}
+    .topbar{padding:10px 18px;justify-content:space-between;background:#15253d}
+    .file{font:600 15px ui-monospace,monospace}
+    .file svg{color:#89bcff}
+    .demo-label{margin-left:auto;color:#bfd0e7;font-size:12px}
+    button{color:inherit;cursor:pointer;background:none;border:none;font:inherit}
+    #reset{padding:8px;border-radius:7px;color:#bfd0e7}
+    #reset:hover{background:#263d5b;color:white}
+    .scene{background:#0b1631;overflow:hidden}
+    .scene>svg{width:100%;height:auto}
+    .path{fill:none;stroke-width:2.5;stroke-dasharray:1 8;stroke-linecap:round;stroke:#c2defc}
+    #higher,.prior,.trail{display:none}
+    .demo[data-jumped] #higher{display:inline;stroke:var(--mint)}
+    .demo[data-jumped] #normal{opacity:.22}
+    .demo[data-fast] .trail,.edited .prior{display:inline}
+    #collectible.collected{opacity:0;transition:opacity .15s}
+    .pace{font:700 13px system-ui;letter-spacing:.4px;fill:#ddedff}
+    .demo[data-fast] .pace{fill:var(--mint)}
+    .editor{background:#0a1424;border-block:1px solid #304360}
+    .code-line{position:relative;display:grid;grid-template-columns:36px minmax(0,1fr) 144px;
+      align-items:center;gap:10px;padding:14px 18px 14px 4px;border-left:3px solid var(--accent)}
+    .code-line+.code-line{border-top:1px solid #26344b}
+    .ln{color:#94a9c5;text-align:center;font:13px Consolas,monospace;align-self:start;padding-top:3px}
+    .code-line code{display:block;font:15px/1.4 Consolas,ui-monospace,monospace;white-space:nowrap}
+    .type{color:#89bfff}.num{color:#a2ecd7}.prior{color:#fca8ab;text-decoration:line-through}
+    .owner{color:var(--accent);font-size:12px;line-height:1.5;font-weight:600;gap:5px;margin-top:5px}
+    .speed{--accent:#ffcb7f;background:#ffb3410b}
+    .jump,.speed[data-state="ready"]{--accent:#8dc1ff;background:#4b92ff0a}
+    .code-line.edited{--accent:var(--mint);background:#2fd5af0d}
+    .choice{position:relative;justify-content:center;min-height:44px;gap:7px;overflow:hidden;
+      background:#1b3252;border:1px solid #41638d;border-radius:9px;font-size:14px;font-weight:650}
+    .choice:hover{filter:brightness(1.2)}
+    .choice:active{transform:translateY(1px)}
+    .speed:not(.edited):not([data-state="ready"]) .choice{color:#ffda9d;background:#3b3025;border-color:#936f42}
+    .speed[data-state="blocked"] .choice{color:#291d0b;background:#ffcd82}
+    .speed[data-state="waiting"] .choice{color:#becce0;background:transparent;border-color:#3c4d66}
+    .speed[data-state="waiting"]+.jump:not(.edited) .choice,
+    .speed[data-state="ready"] .choice{background:#2669e6;border-color:#659dff}
+    .edited .choice{background:#123d3b;border-color:#37806e;color:#93efd2}
+    .speed[data-state="waiting"]::after{content:"";position:absolute;inset:auto 0 0;height:2px;
+      background:#ffd08a;transform-origin:left;animation:countdown var(--wait) linear forwards}
+    @keyframes countdown{to{transform:scaleX(0)}}
+    .response{align-items:flex-start;gap:13px;min-height:123px;padding:20px 22px}
+    .avatar{background:#244784;color:#c6ddff;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:16px;font-weight:700}
+    .response h2{font-size:18px;line-height:1.3;letter-spacing:-.4px;margin:2px 0 5px}
+    .response p{font-size:14px;line-height:1.45}
+    .demo{container-type:inline-size}
+    @container (max-width:485px){
+      .code-line{grid-template-columns:25px minmax(0,1fr) 120px;gap:5px;padding:13px 11px 13px 2px}
+      .type{display:none}.code-line code{font-size:14px}.choice{font-size:13px;gap:5px}
+      .response{padding:17px 14px;gap:9px;min-height:133px}.response h2{font-size:17px}
+      .avatar{width:28px;height:28px}.owner{font-size:11px}
+    }
+    @container (max-width:370px){
+      .topbar{padding:8px 10px}.demo-label{font-size:11px}.file{font-size:13px}
+      .code-line{grid-template-columns:21px minmax(0,1fr) 102px;padding-right:8px;gap:4px}
+      .code-line code{font-size:13px}.ln{font-size:11px}
+      .choice{font-size:12px;padding:4px}.choice svg,.avatar{display:none}
+      .response{min-height:125px}.response h2{font-size:16px}.response p{font-size:13px}
+    }
+    @container (max-width:312px){
+      .code-line{grid-template-columns:19px minmax(0,1fr) 94px}
+      .code-line code{font-size:12px}.owner{font-size:10px;gap:3px}.response{min-height:134px}
+    }
+    @media(prefers-reduced-motion:reduce){
+      #collectible.collected{transition:none}.choice:active{transform:none}
+      .speed[data-state="waiting"]::after{display:none}
+    }
     .features{display:grid;grid-template-columns:repeat(3,1fr);gap:5%;padding:40px 0;border-block:1px solid var(--edge)}h3{font-size:18px;margin-bottom:7px}.features p,footer{font-size:14px}
-    @media(max-width:850px){.hero,.features{grid-template-columns:1fr;gap:32px}.hero{padding:48px 0}.stage{padding:18px}header,nav{gap:14px}#explain{min-height:0;margin-bottom:22px}}
-    @media(max-width:460px){.line{gap:6px;padding:10px 6px;font-size:11px}.line b{font-size:10px}.controls button{font-size:12px;padding:10px}.title{padding:16px;font-size:13px}.intro{font-size:16px}.stage h2{font-size:20px}.actions{gap:12px}}
+    @media(max-width:850px){.hero,.features{grid-template-columns:1fr;gap:32px}.hero{padding:48px 0}header,nav{gap:14px}}
+    @media(max-width:460px){.intro{font-size:16px}.actions{gap:12px}}
   </style>
 </head>
 <body>
@@ -44,22 +103,102 @@
       <div>
         <div class="eyebrow">Git for Windows · Claude Code &amp; Codex</div>
         <h1>See who’s editing<br><span>before your<br>AI writes.</span></h1>
-        <p class="intro">Alex is tuning movement. Sam asks Codex to change the same lines. GitConnector checks the team’s locks before a supported edit touches the file.</p>
+        <p class="intro">Two developers. Two AI agents. One file. GitConnector checks team locks before a supported AI edit can overwrite a teammate’s work.</p>
         <div class="actions"><a class="download" href="https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe">↓ Download for Windows</a><a href="https://github.com/XGrandMaxX/GitConnector/blob/master/INSTALL.md">Setup guide</a></div>
         <small>Windows x64 · AI integrations require Node.js 18+</small>
       </div>
-      <section id="demo" class="demo" aria-label="Interactive example with sample data">
-        <div class="title"><strong>Movement.cs</strong><span>Interactive example</span></div>
-        <div class="stage">
-          <div aria-live="polite" aria-atomic="true"><div class="eyebrow" id="step">Step 1 of 3 · Alex</div><h2 id="heading">Alex locks lines 40–58</h2></div>
-          <div class="code">
-            <div class="line locked"><span>40</span>void Move() {<b>Alex</b></div>
-            <div class="line locked target"><span>47</span>speed += accel * dt;<b id="overlap">Locked</b></div>
-            <div class="line locked"><span>58</span>}</div>
-            <div class="line" id="free"><span>92</span><span style="width:auto;text-align:left;color:inherit" id="turn">turnRate = 3f;</span><b id="available">Free</b></div>
+      <section id="demo" class="demo" aria-label="Interactive demo of two developers editing the same file">
+        <div class="topbar">
+          <strong class="file">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3h9l5 5v13H5Z M14 3v6h5M8 13h8M8 17h5"/></svg>
+            Movement.cs
+          </strong>
+          <span class="demo-label">Interactive demo</span>
+          <button type="button" id="reset" aria-label="Reset demo" title="Reset demo">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 1 6"/></svg>
+          </button>
+        </div>
+        <div class="scene" aria-hidden="true">
+          <svg viewBox="0 0 560 166" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="sky" x2="0" y2="1">
+                <stop stop-color="#101937"/><stop offset="1" stop-color="#4652a7"/>
+              </linearGradient>
+              <linearGradient id="land" x2="0" y2="1">
+                <stop stop-color="#193964"/><stop offset="1" stop-color="#0b172d"/>
+              </linearGradient>
+              <pattern id="stars" width="127" height="77" patternUnits="userSpaceOnUse">
+                <path fill="#bbdfff" opacity=".6" d="M10 25h2v2h-2zM82 43h2v2h-2zM48 5h2v2h-2zM116 68h2v2h-2z"/>
+              </pattern>
+              <g id="pine"><path fill="currentColor" d="M-3 0v-8h-14l10-14h-7l10-16h-6L0-56l10 18H4l10 16H7L17-8H3v8z"/></g>
+              <path id="spark" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1Z" fill="#d3eeff"/>
+              <g id="ledge">
+                <path fill="url(#land)" d="M0 128H189V142H175V154H167V166H0Z"/>
+                <path fill="#207995" d="M0 128H189V136H173V141H158V135H104V139H90V135H70V143H59V136H0Z"/>
+                <path fill="#63e1d8" d="M0 126H189V131H0Z"/>
+                <path fill="#85f9e1" d="M0 126H189V128H0Z"/>
+                <path fill="#284971" d="M10 142h22v7H10zM74 146h13v6H74zM117 140h15v4h-15zM148 152h16v6h-16z"/>
+              </g>
+            </defs>
+            <rect width="560" height="166" fill="url(#sky)"/>
+            <rect width="560" height="166" fill="url(#stars)"/>
+            <use href="#spark" x="188" y="28"/><use href="#spark" x="354" y="47"/><use href="#spark" x="40" y="56"/>
+            <circle cx="479" cy="40" r="32" fill="#779bf7" opacity=".08"/>
+            <circle cx="479" cy="40" r="24" fill="#779bf7" opacity=".12"/>
+            <path d="M488 24a18 18 0 1 0 8 25 18 18 0 0 1-8-25" fill="#deeeff"/>
+            <path fill="#394486" d="M0 106 76 48 125 93 147 78 216 130 309 91 345 114 409 60 498 106 560 71V166H0Z"/>
+            <path fill="#253768" d="M0 90 45 75 120 118 177 93 257 138 346 114 414 127 514 74 560 96V166H0Z"/>
+            <path fill="#17264d" d="M0 109 119 115 247 148 335 143 471 108H560V166H0Z"/>
+            <g color="#17264d"><use href="#pine" x="15" y="127"/><use href="#pine" transform="translate(44 126) scale(.72)"/><use href="#pine" x="544" y="128"/><use href="#pine" transform="translate(515 127) scale(.6)"/></g>
+            <use href="#ledge"/><use href="#ledge" transform="translate(560 0) scale(-1 1)"/>
+            <path id="normal" class="path" d="M96 110 Q280 20 464 110"/>
+            <path id="higher" class="path" d="M96 110 Q280 -60 464 110"/>
+            <circle cx="464" cy="110" r="4" fill="#dff8ff"/>
+            <g id="collectible" transform="translate(280 25)">
+              <circle r="22" fill="#fcb648" opacity=".09"/><circle r="16" fill="#ffe26d" opacity=".14"/>
+              <path d="M0-13 10 0 0 13-10 0Z" fill="#ffb128" stroke="#ffeb8d" stroke-width="2"/>
+              <path d="M0-12V0H-9Z" fill="#fff7c0"/><path d="M0 12V0H9Z" fill="#ed8118"/>
+              <use href="#spark" x="14" y="-9"/>
+            </g>
+            <text id="pace" class="pace" x="19" y="27">1× SPEED</text>
+            <g id="runner" transform="translate(96 110)">
+              <path class="trail" stroke="#9cffe0" stroke-width="2.5" stroke-linecap="round" d="M-20-10h-23M-35 0h-24M-18 10h-21"/>
+              <path fill="#63bfff" d="M-8-4h16v15H-8zM-10 10h7v6h-7zM4 10h8v6H4z"/>
+              <path fill="#eff7ff" d="M-11-16H10v3h4V-1h-4v3h-21v-3h-3v-12h3zM-7 4h12v6H-7z"/>
+              <rect x="-6" y="-12" width="18" height="10" rx="3" fill="#0a214a"/>
+              <path fill="#6af2ff" d="M-2-10h3v5h-3zM6-10h3v5H6z"/>
+              <path fill="#ff8851" d="M-10 1h18v4h-18zM-10 0h-8v-4h-9l4 4-4 4h10v1h7z"/>
+            </g>
+          </svg>
+        </div>
+        <div class="editor">
+          <div class="code-line speed" id="speedRow" data-state="locked">
+            <span class="ln">47</span>
+            <div>
+              <code><span class="type">float </span>runSpeed = <span class="prior">5f </span><span class="num" id="speed">5f;</span></code>
+              <div class="owner"><svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true"><path id="speedIcon" d="M3 7h10v8H3z M5 7V4a3 3 0 0 1 6 0v3M8 10v2"/></svg><span id="speedOwner">Alex · Claude Code</span><span id="seconds" aria-hidden="true"></span></div>
+            </div>
+            <button id="run" type="button" class="choice" aria-describedby="speedOwner">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path id="runIcon" d="m2 3 5 5-5 5M9 3l5 5-5 5"/></svg>
+              <span id="runText">Run faster</span>
+            </button>
           </div>
-          <p id="explain" aria-live="polite">Sam sees the lock after sync. Try asking Codex to change acceleration on line 47.</p>
-          <div class="controls"><button id="back" disabled>Back</button><button id="next">Try editing line 47 →</button></div>
+          <div class="code-line jump" id="jumpRow">
+            <span class="ln">48</span>
+            <div>
+              <code><span class="type">float </span>jumpHeight = <span class="prior">2f </span><span class="num" id="height">2f;</span></code>
+              <div class="owner"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path id="jumpState" d="M3 7h10v8H3z M5 7V4a3 3 0 0 1 6 0M8 10v2"/></svg><span id="jumpOwner">Free to edit</span></div>
+            </div>
+            <button id="jump" type="button" class="choice" aria-describedby="jumpOwner">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 15V2M2 8l6-6 6 6"/></svg>
+              <span id="jumpText">Jump higher</span>
+            </button>
+          </div>
+        </div>
+        <div class="response" role="status" aria-atomic="true">
+          <div class="avatar" aria-hidden="true">S</div>
+          <div><h2 id="heading">One file. Only line 47 is locked.</h2>
+          <p id="explain">You’re Sam. Alex is editing run speed. Ask Codex to run faster, then try a higher jump in the same file.</p></div>
         </div>
       </section>
     </section>
@@ -72,25 +211,127 @@
   <footer><span>GitConnector · Source-available, proprietary software</span><nav><a href="https://github.com/XGrandMaxX/GitConnector/blob/master/LICENSE">License</a><a href="https://gitlab.com/XGrandMaxX/gitconnector/-/releases">Releases</a></nav></footer>
   <script>
     const el = id => document.getElementById(id);
-    const steps = [
-      [el('heading').textContent, el('explain').textContent, el('next').textContent],
-      ['Codex pauses before writing','The hook blocks the overlapping edit. Sam can wait up to ten minutes or explicitly take over the file. Here, Sam leaves Alex’s work alone and requests a separate change.','Try line 92 instead →'],
-      ['Sam changes a free line','The separate edit passes the lock check. Sam updates the turn rate on line 92 while Alex keeps working on acceleration.','Replay demo ↻']
-    ];
-    let index=0;
-    function show(i) {
-      index=i;
-      el('step').textContent='Step '+(i+1)+' of 3 · '+(i?'Sam + Codex':'Alex');
-      [el('heading').textContent,el('explain').textContent,el('next').textContent]=steps[i];
-      el('demo').classList.toggle('pause',i===1);
-      el('overlap').textContent=i===1?'Blocked':'Locked';
-      el('free').classList.toggle('free',i===2);
-      el('available').textContent=i===2?'Sam':'Free';
-      el('turn').textContent=i===2?'turnRate = 6f;':'turnRate = 3f;';
-      el('back').disabled=i===0;
+    const demo = el('demo');
+    const heading = el('heading'), explanation = el('explain');
+    const initial = [heading.textContent, explanation.textContent];
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const locked = el('speedIcon').getAttribute('d');
+    const free = el('jumpState').getAttribute('d');
+    const check = 'm2 8 4 4 8-8';
+    const arrows = el('runIcon').getAttribute('d');
+    const queue = 'M1 3h14M1 8h8M1 13h6M12 8v7M9 11.5h6';
+    const cancel = 'm3 3 10 10M13 3 3 13';
+    const waitMs = 5000;
+    demo.style.setProperty('--wait', waitMs + 'ms');
+    let state = 'locked', jumped = false;
+    let timer, animation;
+
+    function render() {
+      const fast = state === 'fast';
+      const [owner, icon, label, action] = {
+        locked: ['Alex · Claude Code', locked, 'Run faster', arrows],
+        blocked: ['Alex · Claude Code', locked, 'Join queue', queue],
+        waiting: ['Alex · You’re next', locked, 'Leave queue', cancel],
+        ready: ['Your turn · Sam', free, 'Run faster', arrows],
+        fast: ['Sam · Codex', check, 'Replay run', arrows]
+      }[state];
+      el('speedRow').dataset.state = state;
+      el('speedRow').classList.toggle('edited', fast);
+      el('speedOwner').textContent = owner;
+      if (state !== 'waiting') el('seconds').textContent = '';
+      el('speedIcon').setAttribute('d', icon);
+      el('speed').textContent = fast ? '10f;' : '5f;';
+      el('runText').textContent = label;
+      el('runIcon').setAttribute('d', action);
+      el('jumpRow').classList.toggle('edited', jumped);
+      el('jumpOwner').textContent = jumped ? 'Sam · Codex' : 'Free to edit';
+      el('jumpState').setAttribute('d', jumped ? check : free);
+      el('height').textContent = jumped ? '4f;' : '2f;';
+      el('jumpText').textContent = jumped ? 'Replay jump' : 'Jump higher';
+      demo.toggleAttribute('data-jumped', jumped);
+      demo.toggleAttribute('data-fast', fast);
+      el('pace').textContent = fast ? '2× SPEED' : '1× SPEED';
+
+      const messages = {
+        locked: jumped ? ['Two people, one file',
+          'Codex changed line 48 while Alex kept line 47 locked. Try Run faster to see how the queue works.'] : initial,
+        blocked: ['Codex paused at line 47', jumped
+          ? 'Alex still holds this line. Your jump edit is safe. Join the queue to get the next turn.'
+          : 'Alex locked run speed. Join the queue, then change the jump on line 48 while you wait.'],
+        waiting: ['You’re next for line 47', jumped
+          ? 'Line 48 is yours. Alex releases line 47 after five seconds in this demo.'
+          : 'Alex releases line 47 after five seconds in this demo. Try Jump higher while you wait.'],
+        ready: ['Your turn on line 47', jumped
+          ? 'Alex released the speed lock. Your jump edit is still here. Click Run faster to double the speed.'
+          : 'Alex released the speed lock. Click Run faster to change line 47. Line 48 is still free.'],
+        fast: jumped ? ['Both changes are in Movement.cs',
+          'You doubled the speed and jump height. Codex changed line 47 only after Alex released it.']
+          : ['Speed doubled on line 47',
+          'Codex changed the speed after Alex released the lock. Try Jump higher to reach the gem.']
+      };
+      [heading.textContent, explanation.textContent] = messages[state];
     }
-    el('back').onclick=()=>show(Math.max(0,index-1));
-    el('next').onclick=()=>show((index+1)%steps.length);
+
+    function play() {
+      cancelAnimationFrame(animation);
+      const runner = el('runner'), gem = el('collectible');
+      const place = (x, y) => runner.setAttribute('transform', 'translate(' + x + ' ' + y + ')');
+      gem.classList.toggle('collected', jumped && reducedMotion.matches);
+      if (reducedMotion.matches) return place(464, 110);
+      place(96, 110);
+      const start = performance.now();
+      const duration = state === 'fast' ? 650 : 1300;
+      function frame(now) {
+        const t = Math.min(1, Math.max(0, (now - start) / duration));
+        place(96 + 368 * t, 110 - (jumped ? 85 : 45) * 4 * t * (1 - t));
+        if (jumped && t >= .48) gem.classList.add('collected');
+        if (t < 1) animation = requestAnimationFrame(frame);
+      }
+      animation = requestAnimationFrame(frame);
+    }
+
+    function joinQueue() {
+      state = 'waiting';
+      const deadline = performance.now() + waitMs;
+      function tick() {
+        const left = Math.ceil((deadline - performance.now()) / 1000);
+        if (left <= 0) {
+          state = 'ready';
+          render();
+          return;
+        }
+        el('seconds').textContent = '· ' + left + 's';
+        timer = setTimeout(tick, Math.max(1, deadline - performance.now() - (left - 1) * 1000));
+      }
+      render();
+      tick();
+    }
+
+    el('run').onclick = () => {
+      switch (state) {
+        case 'locked': state = 'blocked'; break;
+        case 'blocked': return joinQueue();
+        case 'waiting': clearTimeout(timer); state = 'blocked'; break;
+        case 'ready':
+        case 'fast': state = 'fast'; break;
+      }
+      render();
+      if (state === 'fast') play();
+    };
+    el('jump').onclick = () => {
+      jumped = true;
+      render();
+      play();
+    };
+    el('reset').onclick = () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(animation);
+      state = 'locked';
+      jumped = false;
+      el('runner').setAttribute('transform', 'translate(96 110)');
+      el('collectible').classList.remove('collected');
+      render();
+    };
   </script>
 </body>
 </html>
