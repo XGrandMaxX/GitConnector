@@ -3,7 +3,7 @@
 ## Windows desktop
 
 1. [Download the latest Windows installer](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe).
-2. Run it, then open GitConnector.
+2. Run it, then open GitConnector. Starting with 0.46.7, read and accept the terms before opening projects. Declining closes the app.
 3. Use **+** to open an existing repository or clone one by URL. Choose its local destination folder.
 4. Sign in to your Git host when prompted.
 
@@ -13,7 +13,7 @@ The desktop build includes Git and Git LFS. Teammates need access to the same re
 
 Individuals and organizations can use official builds for paid work, commercial games and internal projects. You can deploy GitConnector to your team without a subscription or separate approval. You need written permission to resell GitConnector or incorporate its code into another product.
 
-The [Free-1.0 license](LICENSE) also covers official builds through 0.46.6 and builds supplied under NC-1.0. You may choose Free-1.0 even if your installed `LICENSE.txt` still shows the earlier terms. No reinstall is needed.
+The [Free-1.1 license](LICENSE) also offers a choice for earlier releases without revoking their original terms. Acceptance is saved locally per desktop profile and text. The same terms do not prompt again on update. Read the full agreement in `LICENSE.txt` next to the executable. Optional future paid features require separate agreement.
 
 ## Connect a local AI tool
 
@@ -109,7 +109,7 @@ Keep the engine files together and use the same current protocol across the team
 
 GitConnector бесплатен для личной и коммерческой работы, включая заказы, проекты компаний и продажу игр. Отдельное разрешение на такую работу не требуется. Для перепродажи самого приложения или включения его кода в другой продукт нужно письменное разрешение.
 
-Для официальных версий до 0.46.6 включительно и сборок с лицензией NC-1.0 можно выбрать [условия Free-1.0](LICENSE), даже если в установленном `LICENSE.txt` указан прежний текст. Переустановка не нужна.
+Начиная с версии 0.46.7 перед открытием проектов нужно принять [условия Free-1.1](LICENSE). При отказе приложение закроется. Согласие сохраняется локально для профиля и текста условий. При обычном обновлении с тем же текстом повторного запроса не будет. Полный текст есть в `LICENSE.txt` рядом с приложением. Будущие платные функции потребуют отдельного согласия.
 
 Git и Git LFS уже входят в приложение. Для локального ИИ нужен Node.js 18+;
 подключение находится в **Настройки → AI-интеграции**.

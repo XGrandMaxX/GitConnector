@@ -1,6 +1,6 @@
 GitConnector Proprietary License - Free Use
 Copyright (c) 2026 Максим Алексеев. All rights reserved.
-Terms version Free-1.0
+Terms version Free-1.1
 
 1. Scope
 
@@ -9,6 +9,12 @@ integrations, scripts, assets and documentation supplied with this release.
 "You" means an individual or an organization using GitConnector.
 The copyright holder retains ownership of GitConnector.
 Third-party components are governed by their own licenses.
+
+By selecting "Accept and continue" you agree to these terms. If you
+accept for an organization, you confirm you are authorized to do so.
+If you do not agree, close the application. Acceptance is recorded
+locally for this user profile and this text. A new version of the
+app with the same terms does not require a new acceptance.
 
 2. Free personal and commercial use
 
@@ -46,11 +52,17 @@ under applicable third-party licenses, or rights granted under the terms
 of a hosting platform, including viewing and forking public repositories
 through the platform as permitted by those terms.
 
+You may not bypass paid access controls or enable paid features
+without entitlement, share access credentials without authorization,
+or distribute a modified version that removes those controls. The
+same exceptions above apply. Public availability of the source does
+not grant permission to build or distribute modified copies.
+
 5. Versions and optional paid features
 
-These terms apply to releases supplied under Free-1.0. You may also
+These terms apply to releases supplied under Free-1.1. You may also
 choose to use official releases up to and including 0.46.6 and any
-release supplied under NC-1.0 under these terms instead. This additional
+release supplied under NC-1.0 or Free-1.0 under these terms instead. This additional
 choice does not revoke any rights previously granted to you.
 
 You may continue using covered versions free of charge under these
@@ -58,9 +70,28 @@ terms while you comply with them. Future releases, optional paid features,
 hosted services or support may be offered under separate terms. Such
 terms do not retroactively change your rights to covered versions.
 This license does not start a subscription or authorize any charge.
+Access to an optional paid feature requires a separate agreement on
+its price and conditions. No payment is required to use the free
+features covered by these terms in commercial work.
+
+6. Responsibility and termination
+
+Only connect repositories and accounts you are authorized to use.
+Review changes made by agents and maintain backups. File coordination
+depends on connectivity and participating tools. It cannot guarantee
+that conflicts, unauthorized edits or data loss will never occur.
+
+If you materially breach these terms, the copyright holder may
+terminate the rights granted by this license by giving you notice,
+subject to applicable law. This does not affect your rights in your
+own projects, third-party components or separately licensed versions.
 
 Contributions are not accepted. Submitting code neither transfers rights to the
 copyright holder nor obliges anyone to use it; see CONTRIBUTING.md.
+
+The following exclusions apply only to the extent permitted by
+applicable law. Nothing here excludes mandatory consumer rights or
+liability that cannot lawfully be excluded.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

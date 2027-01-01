@@ -26,6 +26,29 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.7
+
+<!-- short
+- Review the license once before opening projects. Personal and commercial use remain free.
+- Pick projects and branches for commit notifications in a separate panel.
+- Restore the GitConnector taskbar icon on Windows.
+-->
+<!-- short-ru
+- Перед открытием проектов примите соглашение один раз. Личная и коммерческая работа остаётся бесплатной.
+- Выбирайте проекты и ветки для уведомлений в отдельной панели.
+- На панели задач Windows снова используется значок GitConnector.
+-->
+<!-- ru
+- **Соглашение при первом запуске.** После установки или обновления откройте условия и подтвердите согласие. До этого приложение не открывает проекты и не запускает синхронизацию. Если текст не изменится, повторно принимать его не потребуется.
+- **Бесплатно для коммерческой работы.** Можно разрабатывать игры для продажи, выполнять заказы и работать в компании. Согласие сохраняется локально и не оформляет подписку.
+- **Выбор веток для уведомлений.** В общих настройках откройте отдельную панель, найдите проект или ветку и проверьте выбранные подписки.
+- **Значок на панели задач.** В Windows окно использует значок GitConnector вместо стандартного значка Electron.
+-->
+- **First launch agreement.** Review the terms after installation or upgrade. Projects and synchronization stay paused until you accept. Updates with unchanged terms do not ask again.
+- **Free commercial use.** Use GitConnector for games you sell, paid client work and company projects. Acceptance is stored locally and starts no subscription.
+- **Branch notifications.** Find projects and branches in a dedicated picker in General settings. Review your selections before saving.
+- **Taskbar icon.** The Windows application window uses the GitConnector icon instead of the default Electron icon.
+
 ## 0.46.6
 
 <!-- short

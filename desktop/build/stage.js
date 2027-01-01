@@ -303,6 +303,11 @@ function main() {
     // The coordination engine ships as extraResources and must be obfuscated too.
     copyTree(path.join(DESKTOP, '..', 'scripts'), path.join(STAGE, 'scripts'), { obfuscate: OBFUSCATE });
   }
+  // Keep the displayed agreement inside app.asar, independent of editable sidecar files.
+  const terms = TRACKED_ONLY
+    ? execFileSync('git', ['show', SOURCE_COMMIT + ':LICENSE'], { cwd: ROOT, env: gitEnv() })
+    : fs.readFileSync(path.join(ROOT, 'LICENSE'));
+  fs.writeFileSync(path.join(STAGE, 'src', 'main', 'terms.txt'), terms);
   // Bundle third-party updater modules from the frozen staged entry, not live source.
   // A single CommonJS file avoids hundreds of expensive ASAR module-resolution probes.
   const updaterBundle = require('./bundle-updater').bundleUpdater(path.join(STAGE, 'src', 'main'));

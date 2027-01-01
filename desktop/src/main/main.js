@@ -32,6 +32,10 @@ const {
   trustedRendererEvent,
 } = require('./ipc-security');
 
+// Match the AppUserModelID written by the NSIS installer, including tray launches.
+const windowsAppId = 'com.gitconnector.desktop';
+if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId(windowsAppId);
+
 // This is a lightweight local git UI - it needs no GPU acceleration or HTTP disk
 // cache. Disabling them avoids the noisy Chromium "Unable to create/move cache"
 // and "Gpu Cache Creation failed" errors seen on some Windows setups (0x5 = access
@@ -43,13 +47,16 @@ app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 // One instance only. The installer launches the app on finish, and it is easy to end up
 // with a second copy from a shortcut or a leftover tray icon - two copies poll the same
 // repositories and fight over the same git locks, which reads as the app being slow.
-if (!app.requestSingleInstanceLock()) {
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) {
   app.quit();
 } else {
   app.on('second-instance', () => showWindow());
 }
 
 let win = null;
+let agreementWindow = null;
+let desktopEnabled = false;
 let tray = null;
 const RENDERER_FILE = path.join(__dirname, '..', 'renderer', 'index.html');
 const RENDERER_URL = pathToFileURL(RENDERER_FILE).toString();
@@ -75,7 +82,7 @@ function onTrusted(channel, handler) {
 // Launched by Windows at login carries --autostart, and then the window starts in the
 // tray rather than in front of whatever the person is doing. A launch from the Start
 // menu or the installer has no such arg and opens normally.
-const startHidden = process.argv.includes('--autostart');
+let startHidden = process.argv.includes('--autostart');
 
 /**
  * Register (or clear) the "launch at login" entry.
@@ -190,6 +197,15 @@ function createWindow() {
       sandbox: true,
     },
   });
+  if (process.platform === 'win32' && app.isPackaged) {
+    // Use the actual executable resource for taskbar pinning. The .ico inside
+    // app.asar is available to Electron, but not directly to Windows Explorer.
+    try {
+      win.setAppDetails({appId:windowsAppId, appIconPath:process.execPath, appIconIndex:0,
+        relaunchCommand:'"'+process.execPath+'"', relaunchDisplayName:'GitConnector Desktop'});
+      win.setIcon(ICON);
+    } catch { /* Keep the constructor icon if Explorer is unavailable. */ }
+  }
   win.setMenuBarVisibility(false);
   const visibilityWindow=win;
   const publishVisibility=()=>{
@@ -284,6 +300,14 @@ function createTray() {
 }
 
 function showWindow() {
+  if (!desktopEnabled) {
+    if (agreementWindow && !agreementWindow.isDestroyed()) {
+      agreementWindow.restore();
+      agreementWindow.show();
+      agreementWindow.focus();
+    }
+    return;
+  }
   if (!win) createWindow();
   if (win.isMinimized()) win.restore();
   win.show();
@@ -712,7 +736,33 @@ async function pollActiveRepo() {
   }
 }
 
-app.whenReady().then(() => {
+if (primaryInstance) app.whenReady().then(() => {
+  try {
+    const { agreement, openAgreement } = require('./terms');
+    const profile = app.getPath('userData');
+    const terms = agreement(app.isPackaged, profile);
+    if (terms.accepted) return startDesktop();
+    let prefs = {};
+    try { prefs = JSON.parse(fs.readFileSync(path.join(profile, 'app-settings.json'), 'utf8')) || {}; }
+    catch { /* Use the system locale on first launch. */ }
+    agreementWindow = openAgreement({
+      terms, icon: ICON, theme: prefs.theme,
+      language: prefs.language || app.getLocale(),
+      proceed(accepted) {
+        if (!accepted || !agreementWindow || agreementWindow.isDestroyed()) return app.quit();
+        startHidden = false;
+        startDesktop();
+        if (!agreementWindow.isDestroyed()) agreementWindow.destroy();
+        agreementWindow = null;
+      }
+    });
+  } catch {
+    dialog.showErrorBox('GitConnector', 'Could not open the license agreement. Please reinstall GitConnector.');
+    app.quit();
+  }
+});
+
+function startDesktop() {
   try {
     require('./git-runtime').activateBundledGit({ packaged: app.isPackaged });
     require('./git-lfs-runtime').activateBundledLfs({ packaged: app.isPackaged });
@@ -721,6 +771,7 @@ app.whenReady().then(() => {
     app.quit();
     return;
   }
+  desktopEnabled = true;
   appSettings.init(app.getPath('userData'));
   // The atomically saved shared preference is authoritative even if the app-only
   // settings file could not be saved last time. A fresh installation defaults online.
@@ -1094,7 +1145,7 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
+}
 
 app.on('window-all-closed', () => {
   // Keep running in the tray on Windows/Linux; standard behaviour on macOS.

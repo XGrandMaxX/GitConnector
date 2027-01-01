@@ -117,12 +117,35 @@ if (process.env.GC_MAIN_SMOKE_PROFILE) {
 }
 let windowCreatedMs = 0;
 const windowReady = new Promise((resolve, reject) => {
-  app.once('browser-window-created', (_event, window) => {
+  let consentSeen = false;
+  app.on('browser-window-created', (_event, window) => {
     windowCreatedMs = Math.round(performance.now() - started);
     if (process.env.GC_MAIN_SMOKE_PROFILE) console.log(`main smoke: window-created ${windowCreatedMs} ms`);
     window.webContents.once('did-fail-load', (_event, code, reason) => reject(new Error(`Renderer load failed ${code}: ${reason}`)));
     window.webContents.once('render-process-gone', (_event, details) => reject(new Error(`Renderer stopped: ${details.reason}`)));
-    window.webContents.once('did-finish-load', () => resolve(window));
+    window.webContents.once('did-finish-load', async () => {
+      try {
+        if (window.webContents.getURL().endsWith('/terms.html')) {
+          check(!consentSeen, 'agreement shown twice');
+          consentSeen = true;
+          const expected = fs.readFileSync(process.env.GC_MAIN_SMOKE_PACKAGE
+            ? path.join(process.env.GC_MAIN_SMOKE_PACKAGE, 'LICENSE.txt')
+            : path.resolve(__dirname, '../../LICENSE'), 'utf8').replace(/\r\n/g, '\n');
+          const shown = await window.webContents.executeJavaScript(`(async () => {
+            const box = document.getElementById('agree');
+            while (box.disabled) await new Promise(r => setTimeout(r, 20));
+            const button = document.getElementById('accept');
+            if (window.api || box.checked || !button.disabled) throw Error('agreement not isolated');
+            return document.getElementById('license').textContent;
+          })()`);
+          check(shown === expected && BrowserWindow.getAllWindows().length === 1, 'incorrect agreement or premature desktop');
+          await window.webContents.executeJavaScript("document.getElementById('agree').click(); document.getElementById('accept').click(); true");
+          return;
+        }
+        check(consentSeen && fs.existsSync(path.join(userData, 'terms-acceptance.json')), 'desktop opened without consent');
+        resolve(window);
+      } catch (error) { reject(error); }
+    });
   });
 });
 // Load the actual obfuscated ASAR with real preload/IPC when requested. Only

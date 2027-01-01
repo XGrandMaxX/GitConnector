@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitConnector</title>
+  <link rel="stylesheet" href="terms.css">
+  <script src="terms.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <rect width="32" height="32" fill="#286ce5" rx="8"/>
+        <g fill="none" stroke="white" stroke-width="2"><path d="M10 10v12m0-4c1-5 12-2 12-8"/><circle cx="10" cy="8" r="2.5"/><circle cx="22" cy="8" r="2.5"/><circle cx="10" cy="24" r="2.5"/></g>
+      </svg>
+      <strong>GitConnector</strong>
+      <div class="languages"><button id="en" lang="en">EN</button><button id="ru" lang="ru">RU</button></div>
+    </header>
+    <h1 id="title">License agreement</h1>
+    <div class="summary">
+      <strong id="use"></strong>
+      <p id="restrictions"></p>
+      <p id="paid"></p>
+    </div>
+    <div class="bar"><span id="full"></span><span id="version"></span></div>
+    <pre id="license" lang="en" tabindex="0" aria-labelledby="full"></pre>
+    <footer>
+      <label><input id="agree" type="checkbox" disabled><span id="statement"></span></label>
+      <div id="error" role="alert" hidden></div>
+      <div class="actions">
+        <small id="local"></small>
+        <button id="decline">Exit</button>
+        <button id="accept" disabled>Accept and continue</button>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

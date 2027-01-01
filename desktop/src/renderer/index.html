@@ -898,9 +898,8 @@
                         <span class="settings-switch"><input type="checkbox" id="notify-commits" aria-controls="notify-targets" /><span aria-hidden="true"></span></span>
                       </label>
                       <div id="notify-targets" class="hidden">
-                        <div class="notify-heading"><b data-i18n="notify.targets">Projects and branches</b><span id="notify-count"></span></div>
-                        <div id="notify-projects"></div>
-                        <div id="notify-none" role="status" data-i18n="notify.none">Select at least one branch.</div>
+                        <span id="notify-count"></span>
+                        <button type="button" id="notify-edit" aria-haspopup="dialog" data-i18n="notify.edit">Choose branches</button>
                       </div>
                       <label class="settings-toggle-row">
                         <span class="settings-toggle-copy"><b data-i18n="notify.queue">File queue</b><small data-i18n="notify.queueHelp">Your turn or a teammate waiting for your file.</small></span>
@@ -1111,6 +1110,30 @@
           </div>
         </div>
       </div>
+
+      <dialog id="notify-picker" aria-labelledby="notify-title">
+        <header class="modal-head">
+          <strong id="notify-title" data-i18n="notify.targets">Projects and branches</strong>
+          <button type="button" class="x" id="notify-close" data-i18n-aria-label="ui.close" aria-label="Close">✕</button>
+        </header>
+        <div class="notify-columns">
+          <section>
+            <h3 data-i18n="notify.projects">Projects</h3>
+            <input type="search" id="notify-project-search" data-i18n-placeholder="notify.findProject" data-i18n-aria-label="notify.findProject">
+            <div id="notify-projects"></div>
+          </section>
+          <section>
+            <h3><span id="notify-project-name"></span><label><input type="checkbox" id="notify-selected"><span data-i18n="notify.only">Selected only</span></label></h3>
+            <input type="search" id="notify-search" data-i18n-placeholder="notify.search" data-i18n-aria-label="notify.search">
+            <div id="notify-branches" aria-busy="false"></div>
+          </section>
+        </div>
+        <footer class="modal-foot">
+          <span id="notify-total" role="status"></span>
+          <button type="button" id="notify-cancel" data-i18n="common.cancel">Cancel</button>
+          <button type="button" id="notify-done" class="accent" data-i18n="notify.done">Done</button>
+        </footer>
+      </dialog>
 
       <!-- Pull dialog. Same shape as Push: pick where from, see where it lands. -->
       <div id="pull-modal" class="modal-backdrop hidden">

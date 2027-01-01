@@ -1233,7 +1233,7 @@ async function saveSettings() {
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
   const notificationOptions = notificationSettings.read();
-  if (!notificationOptions) { showSettingsPage('general'); $('notify-commits').focus(); return; }
+  if (!notificationOptions) { showSettingsPage('general'); $('notify-edit').focus(); return; }
   const avatarsEnabled = $('set-avatars').checked;
   const autoStart = $('set-autostart').checked;
   const stageMoveHighlight = $('set-stage-move-highlight').checked;

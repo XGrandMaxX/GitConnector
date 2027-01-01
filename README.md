@@ -9,6 +9,8 @@ GitConnector is a Windows Git client for teams using Claude Code and Codex. It c
 **Free for personal and commercial use.** Use GitConnector for paid client work, company projects and games you sell on Steam. No separate permission or subscription is required.
 The [proprietary license](LICENSE) lets you sell your own work. Reselling GitConnector or building another product from its code requires written permission.
 
+Starting with desktop 0.46.7, review the agreement before opening projects, including after an upgrade. Your acceptance stays on this device. Updates with unchanged terms do not ask again. Any future paid features require separate consent.
+
 ![Two developers coordinate an asset and separate lines of code](docs/images/desktop-overview.svg)
 
 ### Two developers, one file
@@ -60,6 +62,8 @@ Coordination metadata is publicly readable in a public repository.
 
 **Бесплатно для личной и коммерческой работы.** Можно выпускать игры в Steam, выполнять платные заказы и работать в компании без подписки и отдельного разрешения.
 Для перепродажи самого GitConnector или использования его кода в другом продукте нужно письменное разрешение правообладателя. [Условия использования](LICENSE).
+
+С версии 0.46.7 при первом запуске приложения, в том числе после обновления, нужно принять соглашение. Согласие сохраняется на устройстве. Если текст не меняется, повторно принимать его не нужно. Будущие платные функции потребуют отдельного согласия.
 
 Участникам нужна одна общая ветка и включённая онлайн-координация. Для локальных ИИ-хуков требуется Node.js 18+.
 
