@@ -148,7 +148,7 @@ function userGitCanBypassMutationGate(argv) {
   return USER_GIT_READ_OR_NETWORK.has(userGitSubcommand(argv));
 }
 
-function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, pickProjectFolder, onAuthenticationVerified = () => {} }) {
+function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender = () => false, gitlabMembers, profiles, accountAuth, pickCloneParent, pickProjectFolder, onAuthenticationVerified = () => {}, onPushed = () => {} }) {
   const gateRepo = Symbol('validated physical repository');
   const previewCapability = Symbol('owned preview request');
   const previewReaders = new WeakMap();
@@ -772,7 +772,10 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
     const r = await gitSvc.push(repo, { remote, branch, remoteBranch, force, tags, setUpstream, mergeRequest, mrTarget, mrTitle, mrRemoveSource, lfsProof:lfs.pushProof });
     // Success proves access. A push-only 403 can be branch protection rather than loss of
     // repository access, so failures are left for Fetch/Sync to classify.
-    if (r && r.ok) repoAccess.grant(repo);
+    if (r && r.ok) {
+      repoAccess.grant(repo);
+      onPushed(repo, remote || 'origin', mergeRequest ? branch : remoteBranch || branch, source);
+    }
     return r;
   });
   // Free-form Git typed in the console. Known reads and network-only commands stay outside

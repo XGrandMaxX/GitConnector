@@ -820,6 +820,27 @@ function matchesIgnore(p, patterns) {
 // ---- App settings (theme / name / notifications) - GitConnector-only ----
 let appCfg = { theme: 'dark', username: '', notifications: true, stageMoveHighlight: true, recentFileIndicators:false, changeSort:'path', recentFilter:'all', installId: '', textScale: 100 };
 let settingsTextScale=100,settingsCustomScale=false,settingsLanguage='en';
+const notificationSettings = window.createNotificationSettings({$,state,t});
+async function quietChime() {
+  if (!window.AudioContext) return;
+  let audio;
+  try {
+    audio = new AudioContext();
+    const tone = audio.createOscillator(), gain = audio.createGain();
+    tone.connect(gain).connect(audio.destination);
+    const start = audio.currentTime;
+    tone.frequency.value = 740;
+    gain.gain.setValueAtTime(0,start);
+    gain.gain.linearRampToValueAtTime(.024,start+.012);
+    gain.gain.exponentialRampToValueAtTime(.0001,start+.23);
+    // A suspended context may never emit "ended" before the first user gesture.
+    const timeout = setTimeout(()=>audio.close().catch(()=>{}),2000);
+    tone.onended = () => { clearTimeout(timeout); audio.close().catch(()=>{}); };
+    tone.start(start);
+    tone.stop(start+.24);
+    if (audio.state==='suspended') await audio.resume();
+  } catch { audio?.close().catch(()=>{}); }
+}
 let languageMatches=[],languageIndex=0;
 const recency=window.recentFiles.create({
   fetchTimes:(repo,paths)=>invoke('repo:fileTimes',{repo,paths}),
@@ -920,13 +941,7 @@ function applyTheme(theme, options = appCfg) {
   applyTerminalOptions(options);
   profileEditor.repaint();
 }
-const textScaleTransition = window.appearance.scaleTransition({
-  apply: n => window.api.setTextScale(n),
-  request: cb => requestAnimationFrame(cb), cancel: id => cancelAnimationFrame(id),
-  now: () => performance.now(),
-  reduced: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
-});
-window.addEventListener('pagehide', () => textScaleTransition.stop(), {once:true});
+const textScaleTransition = window.appearance.scaleTransition({apply:n=>window.api.setTextScale(n)});
 function applyTextScale(pct, options) {
   const n = window.appearance.scale(pct);settingsTextScale=n;
   textScaleTransition.set(n, options);
@@ -1020,7 +1035,7 @@ function applyLanguage(lang) {
   window.i18n.applyI18n();
   paintCaptionLabels();
   document.documentElement.lang=window.i18n.getLanguage();
-  paintLanguagePicker();paintChangeSort();paintRecentFileIcons();
+  paintLanguagePicker();paintChangeSort();paintRecentFileIcons();notificationSettings.update();
   paintChangeFilters();
   paintOperationTime();
   for (const date of document.querySelectorAll('[data-release-date]')) date.textContent = buildDateText(date.dataset.releaseDate);
@@ -1126,6 +1141,7 @@ async function openSettings() {
   profileEditor.open(appCfg.profileStyle);
   paintSettingsProject();
   $('set-notif').checked = appCfg.notifications !== false;
+  notificationSettings.open(appCfg);
   $('set-avatars').checked = appCfg.avatarsEnabled === true;
   $('set-autostart').checked = appCfg.autoStart !== false;
   $('set-stage-move-highlight').checked = appCfg.stageMoveHighlight !== false;
@@ -1235,6 +1251,8 @@ async function saveSettings() {
   const updateChannel = chanBtn ? chanBtn.dataset.channel : 'stable';
   const username = $('set-username').value.trim();
   const notifications = $('set-notif').checked;
+  const notificationOptions = notificationSettings.read();
+  if (!notificationOptions) { showSettingsPage('general'); $('notify-commits').focus(); return; }
   const avatarsEnabled = $('set-avatars').checked;
   const autoStart = $('set-autostart').checked;
   const stageMoveHighlight = $('set-stage-move-highlight').checked;
@@ -1252,7 +1270,7 @@ async function saveSettings() {
   btn.textContent = t('settings.saving');
   $('set-cancel').disabled = true;
   try {
-    appCfg = await invoke('app:setSettings', { theme, ...terminalOptions(), ...(identityChanged ? { username } : {}), notifications, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
+    appCfg = await invoke('app:setSettings', { theme, ...terminalOptions(), ...(identityChanged ? { username } : {}), notifications, notificationOptions, avatarsEnabled, autoStart, stageMoveHighlight, recentFileIndicators, textScale, language, updateChannel, offlineMode });
     if (!modeChanged) await profileEditor.save();
     else profileEditor.modeChanged();
     if (modeChanged) {
@@ -3718,18 +3736,11 @@ function wireSplitters() {
   // Shrinking the window can put a saved size out of range; pull it back.
   // Zoom animation also emits viewport resize events. Do not repeatedly clamp and
   // persist splitters while a scale preview is moving through intermediate sizes.
-  let resizeFrame=null;
   window.addEventListener('resize', () => {
     closeSuggestions();
-    if(resizeFrame!==null)cancelAnimationFrame(resizeFrame);
-    if(!textScaleTransition.active){resizeFrame=null;apply();save();return;}
-    const settle=()=>{
-      if(textScaleTransition.active){resizeFrame=requestAnimationFrame(settle);return;}
-      resizeFrame=null;apply();save();
-    };
-    resizeFrame=requestAnimationFrame(settle);
+    apply();
+    save();
   });
-  window.addEventListener('pagehide',()=>{if(resizeFrame!==null)cancelAnimationFrame(resizeFrame);},{once:true});
 }
 
 function wireCommitDock(layout, save, fitLayout) {
@@ -11926,7 +11937,15 @@ function wire() {
       if(!settingsCustomScale)applyTextScale(b.dataset.scale);else paintScaleControls();
     };
   }
-  $('text-scale-slider').oninput=()=>{settingsCustomScale=true;applyTextScale($('text-scale-slider').value);};
+  $('notify-sound').onchange=()=>{ if ($('notify-sound').checked) quietChime(); };
+  window.api.on('app:notificationSound',quietChime);
+  $('text-scale-slider').oninput=()=>{
+    settingsCustomScale=true;
+    settingsTextScale=window.appearance.scale($('text-scale-slider').value);
+    $('text-scale-value').textContent=settingsTextScale+'%';
+    $('text-scale-slider').setAttribute('aria-valuetext',settingsTextScale+'%');
+  };
+  $('text-scale-slider').onchange=()=>applyTextScale($('text-scale-slider').value);
   $('text-scale-reset').onclick=()=>applyTextScale(100);
   $('change-sort').onclick=()=>{
     const menu=$('recent-menu'),open=menu.classList.contains('hidden');menu.classList.toggle('hidden',!open);

@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.5
+
+<!-- short
+- Get Windows notifications for updates to selected branches across projects.
+- Choose which file alerts to receive and turn the quiet sound on or off.
+- Interface zoom applies when you release the slider.
+-->
+<!-- short-ru
+- Уведомления Windows об обновлениях выбранных веток в нескольких проектах.
+- Отдельные переключатели для событий с файлами и тихого звука.
+- Масштаб интерфейса меняется при отпускании ползунка.
+-->
+<!-- ru
+- **Обновления веток.** В общих настройках включите уведомления Windows и выберите проекты и ветки. GitConnector проверяет их примерно раз в минуту без загрузки файлов. При первой проверке и после собственного Push из приложения уведомления не приходят.
+- **Уведомления о файлах.** Можно отдельно включить сообщения об очереди, снятии вашего замка и занятии файлов коллегами. Последние по умолчанию выключены. Для активного проекта они приходят не чаще раза в минуту. Тихий звук можно отключить.
+- **Масштаб интерфейса.** При перетаскивании ползунка меняется только процент. Текст и панели меняют размер один раз, когда вы отпускаете ползунок.
+-->
+
+- **Branch updates.** Turn on Windows notifications in General settings and select projects and branches. GitConnector checks about once a minute without downloading files. The first check and your own pushes from the app are silent.
+- **File notifications.** Choose alerts for queue changes, removal of your locks and files locked by teammates. Teammate lock alerts are off by default and limited to once a minute for the active project. You can mute the quiet chime.
+- **Interface scale.** Only the percentage changes as you drag the slider. Text and panels resize once when you release it.
+
 ## 0.46.4
 
 <!-- short

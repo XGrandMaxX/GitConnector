@@ -85,21 +85,27 @@ async function run(check,win,execute){
       })()`);
       check('appearance: recoverable at '+percent+'%',geometry.fits&&geometry.reachable,JSON.stringify(geometry));
     }
-    // Hidden Windows windows may produce one compositor frame per second, which
-    // cannot measure a visible 260ms transition. Show without stealing focus.
     win.showInactive();
     const frames=await execute(`(async()=>{
-      applyTextScale(100,{instant:true});const samples=[];
-      const physicalWidth=innerWidth;
-      applyTextScale(120);
-      await new Promise(resolve=>{const sample=()=>{
+      applyTextScale(100,{instant:true});
+      // Chromium updates innerWidth asynchronously after webFrame.setZoomFactor.
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const samples=[],physicalWidth=innerWidth;
+      const sample=()=>{
         const d=document.querySelector('.settings-window').getBoundingClientRect();
         samples.push({scale:Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')),width:d.width*physicalWidth/innerWidth,caption:$('window-controls').getBoundingClientRect().width*physicalWidth/innerWidth});
-        if(textScaleTransition.active)requestAnimationFrame(sample);else resolve();
-      };requestAnimationFrame(sample);});
+      };
+      const slider=$('text-scale-slider');
+      for(const value of [107,114,120]){
+        slider.value=value;slider.dispatchEvent(new Event('input'));sample();
+      }
+      slider.dispatchEvent(new Event('change'));
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);sample();
       return samples;
     })()`);
-    check('appearance: scale eases through multiple frames without jumping',frames.length>=4&&frames.some(x=>x.scale>1&&x.scale<1.2)&&frames.every((x,i)=>!i||x.scale>=frames[i-1].scale)&&Math.abs(frames.at(-1).scale-1.2)<.001,JSON.stringify({frames:frames.length}));
+    check('appearance: drag updates percentage without intermediate zoom frames',frames.length===4&&frames.slice(0,3).every(x=>x.scale===1)&&Math.abs(frames[3].scale-1.2)<.001,JSON.stringify({frames:frames.length}));
     check('appearance: Settings stays stationary throughout zoom',frames.every(x=>Math.abs(x.width-880)<4),JSON.stringify({min:Math.min(...frames.map(x=>x.width)),max:Math.max(...frames.map(x=>x.width))}));
     check('caption: controls follow every animation frame without separate IPC resizing',frames.every(x=>Math.abs(x.caption-138*x.scale)<1));
     win.hide();

@@ -20,30 +20,17 @@
     const n = Number(value);
     return Number.isFinite(n) ? Math.max(60,Math.min(120,Math.round(n))) : 100;
   }
-  // One animation owns the live scale. Retargeting starts at the displayed size,
-  // never at a stale preset, and Save/Cancel cannot leave a queued frame behind.
-  function scaleTransition({apply,request,cancel,now,reduced,duration=260}) {
-    let current=100,target=100,frame=null,started=0,from=100,initialized=false;
-    const stop=()=>{if(frame!==null)cancel(frame);frame=null;};
-    const tick=time=>{
-      frame=null;
-      const t=Math.min(1,Math.max(0,(time-started)/duration));
-      current=from+(target-from)*t*t*(3-2*t);
-      apply(current);
-      if(t<1)frame=request(tick);
-    };
+  // Fractional zoom frames re-rasterize every glyph and move the slider under
+  // the pointer. Commit a whole percentage once, on the control's change event.
+  function scaleTransition({apply}) {
+    let current;
     return Object.freeze({
       set(value,{instant=false}={}) {
         const next=scale(value);
-        if(initialized&&next===target&&!instant)return;
-        stop();target=next;
-        if(!initialized||instant||reduced()||Math.abs(current-target)<.01){
-          initialized=true;current=target;apply(current);return;
-        }
-        from=current;started=now();frame=request(tick);
+        if(next===current&&!instant)return;
+        current=next;
+        apply(next);
       },
-      get active(){return frame!==null;},
-      stop,
     });
   }
   function language(value) { return codes.has(value) ? value : 'en'; }

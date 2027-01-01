@@ -115,6 +115,8 @@ function get() {
 }
 
 function normalize() {
+  cache.notifications = cache.notifications !== false;
+  cache.notificationOptions = require('./branch-notifications').normalize(cache.notificationOptions);
   cache.textScale=appearance.scale(cache.textScale);
   cache.theme=appearance.theme(cache.theme);
   cache.terminalSounds = cache.terminalSounds === true;

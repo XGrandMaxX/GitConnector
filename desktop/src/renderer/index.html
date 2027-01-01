@@ -885,9 +885,36 @@
                   </header>
                   <div class="settings-card settings-toggle-list">
                     <label class="settings-toggle-row">
-                      <span class="settings-toggle-copy"><b data-i18n="ui.notifications">Desktop notifications</b><small data-i18n="ui.notificationsHint">Batched Windows notifications when teammates lock files.</small></span>
-                      <span class="settings-switch"><input type="checkbox" id="set-notif" /><span aria-hidden="true"></span></span>
+                      <span class="settings-toggle-copy"><b data-i18n="ui.notifications">Desktop notifications</b><small data-i18n="ui.notificationsHint">Choose which team events to show on this computer.</small></span>
+                      <span class="settings-switch"><input type="checkbox" id="set-notif" aria-controls="notification-options" /><span aria-hidden="true"></span></span>
                     </label>
+                    <div class="notification-options hidden" id="notification-options">
+                      <label class="settings-toggle-row">
+                        <span class="settings-toggle-copy"><b data-i18n="notify.commits">Branch updates</b><small data-i18n="notify.commitsHelp">Check selected remote branches for pushes.</small></span>
+                        <span class="settings-switch"><input type="checkbox" id="notify-commits" aria-controls="notify-targets" /><span aria-hidden="true"></span></span>
+                      </label>
+                      <div id="notify-targets" class="hidden">
+                        <div class="notify-heading"><b data-i18n="notify.targets">Projects and branches</b><span id="notify-count"></span></div>
+                        <div id="notify-projects"></div>
+                        <div id="notify-none" role="status" data-i18n="notify.none">Select at least one branch.</div>
+                      </div>
+                      <label class="settings-toggle-row">
+                        <span class="settings-toggle-copy"><b data-i18n="notify.queue">File queue</b><small data-i18n="notify.queueHelp">Your turn or a teammate waiting for your file.</small></span>
+                        <span class="settings-switch"><input type="checkbox" id="notify-queue" /><span aria-hidden="true"></span></span>
+                      </label>
+                      <label class="settings-toggle-row">
+                        <span class="settings-toggle-copy"><b data-i18n="notify.removed">Your lock was removed</b><small data-i18n="notify.removedHelp">Another person released a file you are editing.</small></span>
+                        <span class="settings-switch"><input type="checkbox" id="notify-removed" /><span aria-hidden="true"></span></span>
+                      </label>
+                      <label class="settings-toggle-row">
+                        <span class="settings-toggle-copy"><b data-i18n="notify.locks">Files locked by teammates</b><small data-i18n="notify.locksHelp">At most once a minute per active project.</small></span>
+                        <span class="settings-switch"><input type="checkbox" id="notify-locks" /><span aria-hidden="true"></span></span>
+                      </label>
+                      <label class="settings-toggle-row">
+                        <span class="settings-toggle-copy"><b data-i18n="notify.sound">Quiet notification sound</b></span>
+                        <span class="settings-switch"><input type="checkbox" id="notify-sound" /><span aria-hidden="true"></span></span>
+                      </label>
+                    </div>
                     <label class="settings-toggle-row">
                       <span class="settings-toggle-copy"><b data-i18n="ui.avatars">Load GitLab avatars</b><small data-i18n="ui.avatarsHint">Off by default. Sends commit author emails only to the GitLab host of the open repository.</small></span>
                       <span class="settings-switch"><input type="checkbox" id="set-avatars" /><span aria-hidden="true"></span></span>
@@ -1326,6 +1353,7 @@
     <script src="locked-preview.js"></script>
     <script src="ai-hints.js"></script>
     <script src="terminal-keys.js"></script>
+    <script src="notification-settings.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

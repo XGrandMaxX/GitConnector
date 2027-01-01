@@ -117,7 +117,7 @@ let previewPublishTimer = null;
 // True while somebody is waiting on a file - us, or a teammate on us. The poll runs much
 // faster during that, and only during that.
 let waitingOnSomething = false;
-const knownOthers = new Map(); // repo -> Set of "owner:path" of others' locks (for notifications)
+const knownOthers = new Map(); // repo -> last lock snapshot and notification time
 
 // Icons live in assets/ because build/ is excluded from the packaged app - an icon
 // left there resolves to nothing at runtime and the tray silently shows a blank stub.
@@ -291,9 +291,36 @@ function showWindow() {
   }
 }
 
+let lastChime = 0;
 function notify(title, body) {
-  if (Notification.isSupported()) new Notification({ title, body, icon: ICON }).show();
+  const settings = appSettings.get();
+  if (!settings.notifications || settings.offlineMode || !Notification.isSupported()) return;
+  try {
+    const toast = new Notification({title, body, icon:ICON, silent:true});
+    toast.on('click',showWindow);
+    toast.show();
+    if (settings.notificationOptions.sound && Date.now()-lastChime > 5000 && win && !win.isDestroyed()) {
+      lastChime = Date.now();
+      win.webContents.send('app:notificationSound');
+    }
+  } catch { /* Desktop alerts must not interrupt sync. */ }
 }
+
+const branchAlerts = require('./branch-notifications').createWatcher({
+  settings: appSettings.get,
+  saved: () => (repoManager?.repos || []).map(r => r.path),
+  ready: repo => !shuttingDown && !require('./engine').coordinationMode.isOffline() &&
+    !['denied','auth-required'].includes(repoAccess.get(repo).state) && netReady(repo),
+  git: gitSvc.runGit,
+  changed(repo,remote,updates) {
+    const ru = appSettings.get().language === 'ru';
+    const name = repoManager.repos.find(r => r.path === repo)?.name || path.basename(repo);
+    const names = updates.slice(0,3).map(x=>remote+'/'+x.branch).join(', ');
+    const more = updates.length > 3 ? ' +' + (updates.length-3) : '';
+    const tip = updates.length === 1 ? ' · ' + updates[0].tip.slice(0,8) : '';
+    notify(name + (ru ? ' · Обновление ветки' : ' · Branch update'), names + more + tip);
+  },
+});
 
 /**
  * The app had no way to report its own version, which makes every support
@@ -322,41 +349,30 @@ function showAbout() {
 const notifiedGrants = new Map(); // repo -> Set<path>
 const knownWaiters = new Map(); // repo -> Map<path, count>
 function notifyQueue(repo, granted, summary) {
-  if (!summary || !summary.initialized || appSettings.get().notifications === false) return;
+  if (!summary || !summary.initialized || !appSettings.get().notifications || !appSettings.get().notificationOptions.queue) return;
+  const ru = appSettings.get().language === 'ru';
   const seen = notifiedGrants.get(repo) || new Set();
-  const fresh = granted.filter((p) => !seen.has(p));
-  for (const p of fresh) seen.add(p);
-  notifiedGrants.set(repo, seen);
-  // A claim is permission, not content: the work behind it is on the server until it is
-  // pulled. Saying "it is yours now" and stopping there is what produced a file that
-  // existed in Coordination and nowhere else.
-  const andPull = ' - pull if their work is not here yet';
-  if (fresh.length === 1) notify('Your turn', `${fresh[0]} is yours now${andPull}`);
-  else if (fresh.length > 1) notify('Your turn', `${fresh.length} files are yours now${andPull}`);
-
-  // Someone joined the line behind one of your locks: worth knowing, once.
+  const fresh = granted.filter(p => !seen.has(p));
+  notifiedGrants.set(repo,new Set([...(summary.grantedToMe || []), ...granted]));
+  const fileList = paths => path.basename(paths[0]) + (paths.length > 1 ? ' +' + (paths.length-1) : '');
+  if (fresh.length) notify(ru ? 'Ваша очередь' : 'Your turn', fileList(fresh) +
+    (ru ? ' · Если у вас нет последних правок, выполните Pull.' : ' · Pull if their changes are missing.'));
   const prev = knownWaiters.get(repo);
   const now = new Map(Object.entries(summary.waitersByPath || {}).map(([p, w]) => [p, w.length]));
   if (prev) {
-    const by = summary.waitersByPath || {};
-    for (const [p, count] of now) {
-      if (count > (prev.get(p) || 0)) {
-        // Name them. "1 person(s) queued" is a number to act on later; "Dani is waiting"
-        // is a person to answer, and answering is the whole point of the queue.
-        const who = (by[p] || []).map((w) => String(w.owner || '').split(/[@#]/)[0]).filter(Boolean);
-        const wait = who.length === 1 ? `${who[0]} is waiting for`
-          : who.length ? `${who.slice(0, 2).join(' and ')}${who.length > 2 ? ` +${who.length - 2}` : ''} are waiting for`
-            : `${count} waiting for`;
-        notify('Someone is waiting', `${wait} ${p.split('/').pop()} - hand it over when you can`);
-      }
+    const joined = [...now.keys()].filter(p => now.get(p) > (prev.get(p) || 0));
+    if (joined.length) {
+      const first = summary.waitersByPath[joined[0]].at(-1);
+      const who = first?.displayName || String(first?.owner || '').split(/[@#]/)[0];
+      notify(ru ? 'Коллеги ждут файлы' : 'Waiting for your files', [who,fileList(joined)].filter(Boolean).join(' · '));
     }
   }
   knownWaiters.set(repo, now);
 }
 
-/** A teammate unlocked or took a file that is being edited here. Never silent: it changes who may edit. */
+/** The foreground UI already reports changes in ownership. */
 function notifyTakenAway(rows) {
-  if (!rows.length || appSettings.get().notifications === false || win && !win.isDestroyed() && win.isFocused()) return;
+  if (!rows.length || !appSettings.get().notificationOptions.removed || win && !win.isDestroyed() && win.isFocused()) return;
   const ru = appSettings.get().language === 'ru', { byName, by, path: file } = rows[0];
   const who = byName || String(by || '').split(/[@#]/)[0], name = file.split('/').pop() + (rows.length > 1 ? ` +${rows.length - 1}` : '');
   notify(ru ? 'Замок снят' : 'Lock removed', ru ? `${name}: теперь этим файлом распоряжается ${who}. Ваши правки на месте.`
@@ -543,8 +559,14 @@ const backgroundCoordination = require('./background-coordination').createBackgr
   },
 });
 
+let watchedProjects;
 function reconcileBackgroundProjects() {
   const repos = (repoManager?.listSaved() || []).map(entry => entry.path);
+  const signature = JSON.stringify(repos);
+  if (signature !== watchedProjects) {
+    watchedProjects = signature;
+    branchAlerts.refresh();
+  }
   for (const repo of backgroundAcquisitions.keys()) if (repo === activeRepo || !repos.includes(repo)) backgroundAcquisitions.delete(repo);
   backgroundCoordination.setRepos(repos);
   backgroundCoordination.setActive(activeRepo);
@@ -660,28 +682,26 @@ async function pollActiveRepo() {
       Object.keys(summary.waitersByPath || {}).length > 0 ||
       (summary.grantedToMe || []).length > 0;
     notifyQueue(repo, granted, summary);
-    // Notify about newly-appeared locks by others - BATCHED per owner, and never on the
-    // first poll (otherwise every pre-existing lock would fire a separate notification).
-    if (summary.initialized) {
-      const now = new Set(summary.others.map((l) => `${l.owner}:${l.path}`));
-      const first = !knownOthers.has(repo);
-      if (!first && appSettings.get().notifications !== false) {
-        const prev = knownOthers.get(repo) || new Set();
-        const newByOwner = new Map();
-        for (const key of now) {
-          if (prev.has(key)) continue;
-          const sep = key.indexOf(':');
-          const owner = key.slice(0, sep);
-          const p = key.slice(sep + 1);
-          if (!newByOwner.has(owner)) newByOwner.set(owner, []);
-          newByOwner.get(owner).push(p);
-        }
-        for (const [owner, paths] of newByOwner) {
-          if (paths.length === 1) notify('File locked', `${paths[0]} - by ${owner}`);
-          else notify('Files locked', `${paths.length} files now locked by ${owner}`);
-        }
+    // One quiet digest for a burst, never replay the existing locks on first sync.
+    const cfg = appSettings.get();
+    if (summary.initialized && synchronized && cfg.notifications && cfg.notificationOptions.locks) {
+      const prev = knownOthers.get(repo);
+      const now = new Set();
+      const added = [];
+      for (const row of summary.others) {
+        const key = JSON.stringify([row.owner,row.path]);
+        now.add(key);
+        if (prev && !prev.keys.has(key)) added.push(row);
       }
-      knownOthers.set(repo, now);
+      let last = prev?.last || 0;
+      if (added.length && Date.now()-last >= 60000) {
+        last = Date.now();
+        const first = added[0], ru = cfg.language === 'ru';
+        const who = first.displayName || String(first.owner || '').split(/[@#]/)[0];
+        notify(path.basename(repo) + (ru ? ' · Заняты файлы' : ' · Files locked'),
+          [who,path.basename(first.path)].filter(Boolean).join(' · ') + (added.length>1 ? ' +' + (added.length-1) : ''));
+      }
+      knownOthers.set(repo,{keys:now,last});
     }
     if (win && !win.isDestroyed()) win.webContents.send('repo:changed', { repo, synchronized, takenAway });
     // Network success alone cannot clear a repeating local-read timeout. Reset only
@@ -814,6 +834,7 @@ app.whenReady().then(() => {
       coordinationRecovery.success(repo);
       if (repo === activeRepo) pollActiveRepo();
     },
+    onPushed: branchAlerts.pushed,
   });
 
   // No renderer-provided window ID, method name or arbitrary Electron invocation.
@@ -886,6 +907,11 @@ app.whenReady().then(() => {
       require('./live-preview').setOffline(safe.offlineMode);
     }
     appSettings.set(safe);
+    if ('notifications' in safe || 'notificationOptions' in safe || 'offlineMode' in safe) {
+      if (!appSettings.get().notifications || !appSettings.get().notificationOptions.locks) knownOthers.clear();
+      if (!appSettings.get().notifications || !appSettings.get().notificationOptions.queue) knownWaiters.clear();
+      branchAlerts.refresh();
+    }
     if (identityChanged) profiles.clear();
     if (identityChanged) {
       const profile = appSettings.get();
@@ -1159,6 +1185,7 @@ function reapGitChildren(pid = process.pid) {
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  branchAlerts.stop();
   require('./ipc').cancelAuthentication();
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
   if (previewPublishTimer) clearTimeout(previewPublishTimer);
