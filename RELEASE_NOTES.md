@@ -26,6 +26,28 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.6
+
+<!-- short
+- Send a test notification from General settings.
+- Hear the quiet chime even after closing the window to the tray.
+- See the project and branch in Windows notifications for new commits.
+-->
+<!-- short-ru
+- Проверьте уведомления Windows кнопкой в общих настройках.
+- Тихий звук работает и после закрытия окна в трей.
+- В баннере о новых коммитах видны проект и ветка.
+-->
+<!-- ru
+- **Проверка уведомлений.** В общих настройках включите уведомления Windows и нажмите «Отправить тестовое уведомление». Проверка работает до сохранения настроек и не требует нового коммита.
+- **Звук в трее.** Если тихий звук включён, он воспроизводится даже после закрытия главного окна. Нажатие на баннер открывает GitConnector.
+- **Новые коммиты.** Баннер показывает проект и обновлённые ветки. Если изменилась одна ветка, виден и короткий идентификатор коммита.
+-->
+
+- **Test notifications.** Enable Windows notifications in General settings and click “Send test notification”. You can check delivery before saving settings without creating a commit.
+- **Sound in the tray.** The optional quiet chime now plays even after closing the main window. Click the banner to open GitConnector.
+- **New commits.** The banner shows the project and updated branches. For a single branch it also shows the short commit ID.
+
 ## 0.46.5
 
 <!-- short

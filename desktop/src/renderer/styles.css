@@ -1579,6 +1579,11 @@ button.big { width: 100%; padding: 11px; font-size: calc(14px * var(--fs)); bord
 .notification-options { margin:0 16px 12px; background:var(--panel); border:1px solid var(--line-2); border-radius:var(--radius); overflow:hidden; }
 .notification-options .settings-toggle-row { min-height:44px; padding:10px 13px; }
 .notification-options .settings-toggle-copy small { color:var(--text-dim); }
+.notify-test-row { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:11px 13px; border-bottom:1px solid var(--line); }
+.notify-test-row button { white-space:normal; height:auto; min-height:28px; }
+.notify-test-row small { flex:1 1 190px; line-height:1.45; color:var(--text-dim); }
+.notify-test-row small:empty { display:none; }
+.notify-test-row small.invalid { color:var(--red); }
 .notification-options + .settings-toggle-row, #notify-targets + .settings-toggle-row { border-top:1px solid var(--line); }
 #notify-targets { margin:0 13px 12px; padding:10px 12px; border:1px solid var(--line-2); border-radius:var(--radius); background:var(--bg); }
 .notify-heading, .notify-project { display:flex; align-items:center; justify-content:space-between; gap:8px; }

@@ -7,6 +7,32 @@ window.createNotificationSettings = function ({$,state,t}) {
   const host = $('notify-projects');
   const counts = new Map();
   const control = name => $('notify-'+name);
+  const test = control('test'), result = control('result');
+  let generation = 0, feedback = '';
+  function renderFeedback() {
+    result.textContent = feedback ? t('notify.'+feedback) : '';
+    result.classList.toggle('invalid',['error','unsupported','unknown'].includes(feedback));
+  }
+  test.onclick = async () => {
+    const current = generation;
+    test.disabled = true;
+    feedback = 'sending';
+    renderFeedback();
+    try {
+      const response = await window.api.invoke('app:testNotification',{
+        sound:control('sound').checked, language:window.i18n.getLanguage(),
+      });
+      if (generation !== current) return;
+      feedback = response?.ok && ['sent','unsupported','unknown','busy'].includes(response.data)
+        ? response.data : 'error';
+    } catch { if (generation === current) feedback = 'error'; }
+    finally {
+      if (generation === current) {
+        test.disabled = false;
+        renderFeedback();
+      }
+    }
+  };
   function element(tag,cls,text) {
     const el = document.createElement(tag);
     el.className = cls;
@@ -14,6 +40,7 @@ window.createNotificationSettings = function ({$,state,t}) {
     return el;
   }
   function update() {
+    renderFeedback();
     const enabled = $('set-notif').checked;
     $('notification-options').classList.toggle('hidden',!enabled);
     $('notify-targets').classList.toggle('hidden',!control('commits').checked);
@@ -80,6 +107,9 @@ window.createNotificationSettings = function ({$,state,t}) {
     draw();
   }
   function open(cfg) {
+    generation++;
+    feedback = '';
+    test.disabled = false;
     const opts = cfg.notificationOptions || {};
     for (const name of switches) control(name).checked = ['commits','locks'].includes(name) ? opts[name]===true : opts[name]!==false;
     choices.clear();

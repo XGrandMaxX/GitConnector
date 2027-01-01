@@ -11,7 +11,7 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron');
 // reach a newly added or Electron-internal handler merely by knowing its string name.
 const INVOKE_CHANNELS = new Set([
   'agents:install', 'agents:status', 'agents:check', 'agents:uninstall', 'ai:usage',
-  'app:avatars', 'app:getSettings', 'app:openExternal', 'app:readFile', 'app:reveal',
+  'app:avatars', 'app:getSettings', 'app:openExternal', 'app:readFile', 'app:reveal', 'app:testNotification',
   'app:setSettings', 'app:textScale', 'app:version', 'app:whatsNew', 'app:windowState', 'app:windowAction',
   'claude:install', 'claude:status', 'claude:uninstall',
   'git:addRemote', 'git:aheadBehind', 'git:apply', 'git:applyLines', 'git:blobBase64',

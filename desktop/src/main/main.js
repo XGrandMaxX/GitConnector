@@ -5,7 +5,7 @@
  * Owns the window, the tray, the background lock poller, and wires up IPC.
  */
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -285,26 +285,15 @@ function createTray() {
 
 function showWindow() {
   if (!win) createWindow();
-  else {
-    win.show();
-    win.focus();
-  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
-let lastChime = 0;
-function notify(title, body) {
-  const settings = appSettings.get();
-  if (!settings.notifications || settings.offlineMode || !Notification.isSupported()) return;
-  try {
-    const toast = new Notification({title, body, icon:ICON, silent:true});
-    toast.on('click',showWindow);
-    toast.show();
-    if (settings.notificationOptions.sound && Date.now()-lastChime > 5000 && win && !win.isDestroyed()) {
-      lastChime = Date.now();
-      win.webContents.send('app:notificationSound');
-    }
-  } catch { /* Desktop alerts must not interrupt sync. */ }
-}
+const desktopAlerts = require('./desktop-alerts').createDesktopAlerts({
+  getWindow: () => win, settings:appSettings.get, showWindow, icon:ICON,
+});
+const {notify} = desktopAlerts;
 
 const branchAlerts = require('./branch-notifications').createWatcher({
   settings: appSettings.get,
@@ -318,7 +307,8 @@ const branchAlerts = require('./branch-notifications').createWatcher({
     const names = updates.slice(0,3).map(x=>remote+'/'+x.branch).join(', ');
     const more = updates.length > 3 ? ' +' + (updates.length-3) : '';
     const tip = updates.length === 1 ? ' · ' + updates[0].tip.slice(0,8) : '';
-    notify(name + (ru ? ' · Обновление ветки' : ' · Branch update'), names + more + tip);
+    notify(name + (ru ? ' · Новые коммиты на сервере' : ' · New commits on remote'),
+      (ru ? (updates.length === 1 ? 'Ветка ' : 'Ветки ') : '') + names + more + tip);
   },
 });
 
@@ -896,6 +886,9 @@ app.whenReady().then(() => {
   });
 
   handleTrusted('app:getSettings', () => ({ ok: true, data: appSettings.getPublic() }));
+  handleTrusted('app:testNotification', async (_event, options) => ({
+    ok:true, data:await desktopAlerts.test(options),
+  }));
   handleTrusted('app:setSettings', async (_e, patch) => {
     // Still stripped rather than trusted: a stored token from an older install is dropped
     // by getPublic, and a bulk patch must not be able to put one back.
@@ -1186,6 +1179,7 @@ function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   branchAlerts.stop();
+  desktopAlerts.dispose();
   require('./ipc').cancelAuthentication();
   if (pollTimer) clearTimeout(pollTimer); // the poll loop self-schedules with setTimeout
   if (previewPublishTimer) clearTimeout(previewPublishTimer);

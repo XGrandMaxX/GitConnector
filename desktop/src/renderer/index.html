@@ -889,6 +889,10 @@
                       <span class="settings-switch"><input type="checkbox" id="set-notif" aria-controls="notification-options" /><span aria-hidden="true"></span></span>
                     </label>
                     <div class="notification-options hidden" id="notification-options">
+                      <div class="notify-test-row">
+                        <button type="button" id="notify-test" class="btn" data-i18n="notify.test">Send test notification</button>
+                        <small id="notify-result" role="status" aria-live="polite"></small>
+                      </div>
                       <label class="settings-toggle-row">
                         <span class="settings-toggle-copy"><b data-i18n="notify.commits">Branch updates</b><small data-i18n="notify.commitsHelp">Check selected remote branches for pushes.</small></span>
                         <span class="settings-switch"><input type="checkbox" id="notify-commits" aria-controls="notify-targets" /><span aria-hidden="true"></span></span>
@@ -1353,6 +1357,7 @@
     <script src="locked-preview.js"></script>
     <script src="ai-hints.js"></script>
     <script src="terminal-keys.js"></script>
+    <script src="notification-chime.js"></script>
     <script src="notification-settings.js"></script>
     <script src="app.js"></script>
   </body>
