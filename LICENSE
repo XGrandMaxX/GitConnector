@@ -1,27 +1,63 @@
-GitConnector - Proprietary Software License
+GitConnector Proprietary License - Free Use
 Copyright (c) 2026 Максим Алексеев. All rights reserved.
+Terms version Free-1.0
 
-This software, including its source code, binaries, assets, and documentation
-(the "Software"), is proprietary.
+1. Scope
 
-The source code is published for inspection: so that the people running the
-Software can read what executes on their machines and check the statements made
-about it. Publication grants no other right, and does not place the Software in
-the public domain.
+These terms cover the GitConnector desktop app, its first-party agent
+integrations, scripts, assets and documentation supplied with this release.
+"You" means an individual or an organization using GitConnector.
+The copyright holder retains ownership of GitConnector.
+Third-party components are governed by their own licenses.
 
-You may:
-  - read the source code;
-  - run the Software as permitted by a separate written agreement with the
-    copyright holder, or by the terms under which a build was supplied to you;
-  - keep a backup copy of a build you were supplied with.
+2. Free personal and commercial use
 
-You may NOT, without the prior written permission of the copyright holder:
-  - copy, reproduce, or republish the Software or its source code;
-  - fork the repository, or modify, adapt, translate, or create derivative works;
-  - distribute, sublicense, sell, rent, lease, or lend the Software;
-  - remove or alter any copyright, licence, or attribution notice;
-  - reverse engineer, decompile, or disassemble any part of the Software,
-    except to the extent such restriction is prohibited by applicable law.
+The copyright holder grants you a non-exclusive, worldwide, royalty-free
+license to download, install and run official copies of GitConnector for
+personal, educational, non-commercial and commercial purposes. No separate
+permission, paid license or subscription is required for these uses.
+
+You may use GitConnector alone or in teams of any size, on public or
+private repositories, for paid client work, internal company projects
+and products you sell or monetize, including games sold on Steam.
+You may deploy official copies internally to employees and contractors
+working on your behalf, use the included integrations, keep backups and
+make the copies technically necessary for these permitted uses.
+You may inspect the published source code.
+
+3. Your work and GitConnector
+
+You may sell, license and distribute your own work created using
+GitConnector without owing the copyright holder fees or royalties.
+Using GitConnector gives its copyright holder no rights in your work.
+This permission does not include reselling or bundling GitConnector
+itself, or using its code or assets to build another product.
+
+4. Restrictions and exceptions
+
+Unless expressly allowed by these terms or by separate written permission
+from the copyright holder, you may not copy, redistribute, publish, sell,
+resell, rent, lend, sublicense or modify GitConnector or any part of it,
+incorporate its code or assets into another product, create derivative
+works of GitConnector, remove rights notices, or reverse engineer,
+decompile or disassemble it. These restrictions do not limit
+rights that applicable law does not allow us to restrict, rights granted
+under applicable third-party licenses, or rights granted under the terms
+of a hosting platform, including viewing and forking public repositories
+through the platform as permitted by those terms.
+
+5. Versions and optional paid features
+
+These terms apply to releases supplied under Free-1.0. You may also
+choose to use official releases up to and including 0.46.6 and any
+release supplied under NC-1.0 under these terms instead. This additional
+choice does not revoke any rights previously granted to you.
+
+You may continue using covered versions free of charge under these
+terms while you comply with them. Future releases, optional paid features,
+hosted services or support may be offered under separate terms. Such
+terms do not retroactively change your rights to covered versions.
+This license does not start a subscription or authorize any charge.
 
 Contributions are not accepted. Submitting code neither transfers rights to the
 copyright holder nor obliges anyone to use it; see CONTRIBUTING.md.
@@ -37,6 +73,8 @@ THIRD-PARTY COMPONENTS
 The Software bundles components that are NOT covered by this licence. Each is
 distributed under its own terms and remains the property of its owners:
 
+  - Git for Windows and Git LFS - see the license notices provided
+    with each bundled runtime;
   - Electron and Chromium - notices supplied beside the executable as
     LICENSE.electron.txt and LICENSES.chromium.html;
   - npm packages bundled into the application - reproduced in full in

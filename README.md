@@ -6,6 +6,9 @@ GitConnector is a Windows Git client for teams using Claude Code and Codex. It c
 
 **[Download for Windows](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe)** · [Get started](INSTALL.md) · [По-русски](#по-русски) · [What's new](RELEASE_NOTES.md)
 
+**Free for personal and commercial use.** Use GitConnector for paid client work, company projects and games you sell on Steam. No separate permission or subscription is required.
+The [proprietary license](LICENSE) lets you sell your own work. Reselling GitConnector or building another product from its code requires written permission.
+
 ![Two developers coordinate an asset and separate lines of code](docs/images/desktop-overview.svg)
 
 ### Two developers, one file
@@ -54,6 +57,10 @@ Coordination metadata is publicly readable in a public repository.
 - **Подсказки ИИ (Beta)** по умолчанию выключены. Включите их для проекта в «Настройки → ИИ-интеграции». Подключённые Codex и Claude Code получают инструкцию при запуске чата или при следующей поддерживаемой правке. Лампочка в «Локальных изменениях» открывает локальный поиск. По кнопке «Поделиться» читатели репозитория получат текст подсказки, пример, путь, номер строки и отпечаток файла.
 
 [Скачайте Windows-версию](https://gitlab.com/XGrandMaxX/gitconnector/-/releases/permalink/latest/downloads/GitConnector-Setup.exe), откройте общий репозиторий и подключите ИИ в настройках.
+
+**Бесплатно для личной и коммерческой работы.** Можно выпускать игры в Steam, выполнять платные заказы и работать в компании без подписки и отдельного разрешения.
+Для перепродажи самого GitConnector или использования его кода в другом продукте нужно письменное разрешение правообладателя. [Условия использования](LICENSE).
+
 Участникам нужна одна общая ветка и включённая онлайн-координация. Для локальных ИИ-хуков требуется Node.js 18+.
 
 Синхронизация замков передаёт метаданные; предпросмотр содержимого включается отдельно.

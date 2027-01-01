@@ -714,7 +714,7 @@ async function main() {
   run(process.execPath, [path.join(ROOT, 'tools', 'repository-privacy.cjs'), '--tracked', '--identity', '--history', 'HEAD'], {
     cwd: ROOT, env: sanitizedChildEnv(),
   });
-  assertReleaseLicense();
+  const releaseLicense = assertReleaseLicense();
   const token = process.env.GITLAB_DIST_TOKEN;
   const readToken = ''; // The official public build must work anonymously.
   // Check the SHAPE before spending a network call on it: the most common failure is
@@ -965,6 +965,11 @@ async function main() {
     return checkpoints.run(id, command, args, settings);
   };
   step(8, 'Smoke test the built app (completed checks survive an interrupted release)');
+  // Check both fresh and resumed packages, including the file beside the executable.
+  const packagedLicense = path.join(OUT, 'win-unpacked', 'LICENSE.txt');
+  if (!fs.existsSync(packagedLicense) || fs.readFileSync(packagedLicense, 'utf8') !== releaseLicense) {
+    die('Packaged LICENSE.txt is missing or differs from the release LICENSE. Rebuild before publishing.');
+  }
   // This replaces "install it and click around", and it replaces it because that step
   // failed: 0.4.8 shipped with every row of Local Changes reading "false", and whoever
   // ran the manual check happened to have no local changes at that moment, so the list

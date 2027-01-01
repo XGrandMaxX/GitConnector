@@ -8,7 +8,12 @@
 4. Sign in to your Git host when prompted.
 
 The desktop build includes Git and Git LFS. Teammates need access to the same remote repository.
-Downloads are supplied under the included [proprietary license](LICENSE).
+
+### Free personal and commercial use
+
+Individuals and organizations can use official builds for paid work, commercial games and internal projects. You can deploy GitConnector to your team without a subscription or separate approval. You need written permission to resell GitConnector or incorporate its code into another product.
+
+The [Free-1.0 license](LICENSE) also covers official builds through 0.46.6 and builds supplied under NC-1.0. You may choose Free-1.0 even if your installed `LICENSE.txt` still shows the earlier terms. No reinstall is needed.
 
 ## Connect a local AI tool
 
@@ -101,6 +106,11 @@ Keep the engine files together and use the same current protocol across the team
 ## По-русски
 
 Скачайте Windows-установщик, откройте репозиторий или клонируйте его по ссылке через **+**.
+
+GitConnector бесплатен для личной и коммерческой работы, включая заказы, проекты компаний и продажу игр. Отдельное разрешение на такую работу не требуется. Для перепродажи самого приложения или включения его кода в другой продукт нужно письменное разрешение.
+
+Для официальных версий до 0.46.6 включительно и сборок с лицензией NC-1.0 можно выбрать [условия Free-1.0](LICENSE), даже если в установленном `LICENSE.txt` указан прежний текст. Переустановка не нужна.
+
 Git и Git LFS уже входят в приложение. Для локального ИИ нужен Node.js 18+;
 подключение находится в **Настройки → AI-интеграции**.
 
