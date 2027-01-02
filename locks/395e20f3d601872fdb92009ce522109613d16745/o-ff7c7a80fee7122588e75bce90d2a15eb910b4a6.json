@@ -1,0 +1,75 @@
+{
+  "path": "desktop/src/renderer/notification-settings.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 41,
+      "e": 41
+    },
+    {
+      "s": 44,
+      "e": 49
+    },
+    {
+      "s": 51,
+      "e": 51
+    },
+    {
+      "s": 53,
+      "e": 54
+    },
+    {
+      "s": 56,
+      "e": 66
+    },
+    {
+      "s": 68,
+      "e": 102
+    },
+    {
+      "s": 104,
+      "e": 104
+    },
+    {
+      "s": 106,
+      "e": 106
+    },
+    {
+      "s": 108,
+      "e": 108
+    },
+    {
+      "s": 109,
+      "e": 109
+    },
+    {
+      "s": 116,
+      "e": 118
+    },
+    {
+      "s": 121,
+      "e": 148
+    },
+    {
+      "s": 154,
+      "e": 155
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "a1fa3db31a5902fd1f8cd744ae1dceebf52ac38d",
+  "baselineBlob": "83a601f6ea421d5495fe03c3b62ef97a21df8401",
+  "baseBlob": "83a601f6ea421d5495fe03c3b62ef97a21df8401",
+  "workingHash": "b7934435e4b0e22ca3939343f5f3ca143a98648b",
+  "divergedBlob": "b7934435e4b0e22ca3939343f5f3ca143a98648b",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-01T11:21:21.488Z",
+  "updatedAt": "2027-01-01T16:23:26.351Z",
+  "ttlHours": 72
+}

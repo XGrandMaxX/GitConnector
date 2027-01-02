@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/git-service-advanced.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 366,
+      "e": 366
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "8b1bbdfc207e7167d884d083436579551197063b",
+  "baselineBlob": "d55af796e5523fac0e99ac41e0eb6704f72d73c5",
+  "baseBlob": "d55af796e5523fac0e99ac41e0eb6704f72d73c5",
+  "workingHash": "92585d9efae42a7ce8b9fc28d413188457f8b6eb",
+  "divergedBlob": "92585d9efae42a7ce8b9fc28d413188457f8b6eb",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-02T09:52:11.024Z",
+  "updatedAt": "2027-01-02T09:58:31.175Z",
+  "ttlHours": 72
+}

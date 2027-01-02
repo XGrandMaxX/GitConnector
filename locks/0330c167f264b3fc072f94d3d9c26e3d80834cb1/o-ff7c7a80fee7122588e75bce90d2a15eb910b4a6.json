@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/branch-notifications.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "3a4b41683440db85bc03fa164696f2c220720c92",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "7488761278f01d85c464677a9b8f0e89f742e7e4",
+  "divergedBlob": "7488761278f01d85c464677a9b8f0e89f742e7e4",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-01T11:18:44.623Z",
+  "updatedAt": "2027-01-01T11:26:58.129Z",
+  "ttlHours": 72
+}

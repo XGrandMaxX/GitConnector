@@ -1,0 +1,75 @@
+{
+  "path": "scripts/ai-hints.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 96,
+      "e": 96
+    },
+    {
+      "s": 99,
+      "e": 99
+    },
+    {
+      "s": 103,
+      "e": 109
+    },
+    {
+      "s": 120,
+      "e": 120
+    },
+    {
+      "s": 122,
+      "e": 122
+    },
+    {
+      "s": 124,
+      "e": 124
+    },
+    {
+      "s": 134,
+      "e": 140
+    },
+    {
+      "s": 141,
+      "e": 141
+    },
+    {
+      "s": 146,
+      "e": 146
+    },
+    {
+      "s": 228,
+      "e": 228
+    },
+    {
+      "s": 239,
+      "e": 240
+    },
+    {
+      "s": 242,
+      "e": 242
+    },
+    {
+      "s": 264,
+      "e": 264
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "8b1bbdfc207e7167d884d083436579551197063b",
+  "baselineBlob": "e44041d9f5711872a2a0051e7cd04ee0840a9091",
+  "baseBlob": "e44041d9f5711872a2a0051e7cd04ee0840a9091",
+  "workingHash": "165bd737d9d549870cce8d2c3ac017f5aa96f6e0",
+  "divergedBlob": "165bd737d9d549870cce8d2c3ac017f5aa96f6e0",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-31T10:48:38.649Z",
+  "updatedAt": "2027-01-02T09:46:33.570Z",
+  "ttlHours": 72
+}

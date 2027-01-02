@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/renderer/notification-chime.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "8186323ddcde56183ce9a4d8a09081d624c8a368",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "9cf8bc427d27e47c0cb64b4e20f5a85c4d8d6761",
+  "divergedBlob": "9cf8bc427d27e47c0cb64b4e20f5a85c4d8d6761",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-01T15:22:38.988Z",
+  "updatedAt": "2027-01-01T15:22:38.988Z",
+  "ttlHours": 72
+}

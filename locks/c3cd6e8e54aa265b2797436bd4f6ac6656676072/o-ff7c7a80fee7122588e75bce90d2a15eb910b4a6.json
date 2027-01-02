@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/main/desktop-alerts.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "8186323ddcde56183ce9a4d8a09081d624c8a368",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "e7272e59218d721691a185ee92dc40091bd1586b",
+  "divergedBlob": "e7272e59218d721691a185ee92dc40091bd1586b",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-01T15:22:38.760Z",
+  "updatedAt": "2027-01-01T15:22:38.760Z",
+  "ttlHours": 72
+}

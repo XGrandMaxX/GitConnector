@@ -4,20 +4,24 @@
   "mode": "lite",
   "regions": [
     {
-      "s": 56,
-      "e": 56
-    },
-    {
-      "s": 58,
-      "e": 58
+      "s": 85,
+      "e": 86
     }
   ],
   "branch": "master",
   "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "723fd67a3030ccffbdecfe8d4b52cd732f0fb355",
+  "baselineBlob": "3ec29a579ec7c06cbe8d831f234f95fa9b6c5b3e",
+  "baseBlob": "3ec29a579ec7c06cbe8d831f234f95fa9b6c5b3e",
+  "workingHash": "538d4503e3bed2bca0aac7feeb0ab13008181bac",
+  "divergedBlob": "538d4503e3bed2bca0aac7feeb0ab13008181bac",
+  "everDiverged": true,
+  "workBranch": "master",
   "note": "",
-  "origin": "auto-edit",
-  "status": "released",
-  "createdAt": "2026-07-29T19:19:22.526Z",
-  "updatedAt": "2026-07-31T10:25:47.360Z",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-31T15:30:39.275Z",
+  "updatedAt": "2026-12-31T15:30:39.275Z",
   "ttlHours": 72
 }

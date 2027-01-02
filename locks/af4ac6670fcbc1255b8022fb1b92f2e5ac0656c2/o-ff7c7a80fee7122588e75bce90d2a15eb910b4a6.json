@@ -1,0 +1,31 @@
+{
+  "path": "desktop/test/packaged-lfs.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 24,
+      "e": 24
+    },
+    {
+      "s": 30,
+      "e": 30
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "df8d7a1fb3643ecfd52305443a82701d08211b97",
+  "baselineBlob": "2fca30af2d93ebe238d32267cc3b58bc9f8b4139",
+  "baseBlob": "2fca30af2d93ebe238d32267cc3b58bc9f8b4139",
+  "workingHash": "a9da34f3ead119cb34b0cf0b587df22d7612d803",
+  "divergedBlob": "a9da34f3ead119cb34b0cf0b587df22d7612d803",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-02T09:15:50.679Z",
+  "updatedAt": "2027-01-02T09:15:50.679Z",
+  "ttlHours": 72
+}

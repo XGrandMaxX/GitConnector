@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/text-scale.test.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 4,
+      "e": 22
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "3a4b41683440db85bc03fa164696f2c220720c92",
+  "baselineBlob": "66961be565970a0e9478da17c891aad239b08830",
+  "baseBlob": "66961be565970a0e9478da17c891aad239b08830",
+  "workingHash": "6fe4eb4f26d0f3f8f70fa591d935c53e5a7a06aa",
+  "divergedBlob": "6fe4eb4f26d0f3f8f70fa591d935c53e5a7a06aa",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-01T11:21:54.781Z",
+  "updatedAt": "2027-01-01T11:21:54.781Z",
+  "ttlHours": 72
+}

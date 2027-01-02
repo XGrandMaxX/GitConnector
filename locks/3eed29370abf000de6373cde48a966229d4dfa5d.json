@@ -1,0 +1,21 @@
+{
+  "path": "desktop/src/renderer/notification-chime.html",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "85f6cb1db989828682e32262481b2f4191cad3e8",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "85f6cb1db989828682e32262481b2f4191cad3e8",
+  "note": "local change",
+  "origin": "auto-desktop",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2027-01-01T15:22:38.988Z",
+  "updatedAt": "2027-01-01T15:22:38.988Z",
+  "ttlHours": 72
+}

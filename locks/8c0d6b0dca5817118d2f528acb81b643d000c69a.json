@@ -1,0 +1,21 @@
+{
+  "path": "docs/index.html",
+  "owner": "GrandMax#21ca0a9f",
+  "sessionId": null,
+  "branch": "master",
+  "integrationBranch": "main",
+  "headBlob": null,
+  "baseBlob": null,
+  "workingHash": "986992d05a31f8b2a3809242095d459da93e0751",
+  "everDiverged": true,
+  "workBranch": "master",
+  "divergedBlob": "986992d05a31f8b2a3809242095d459da93e0751",
+  "note": "local change",
+  "origin": "auto-desktop",
+  "mode": "file",
+  "escalated": false,
+  "status": "active",
+  "createdAt": "2027-01-01T17:09:13.575Z",
+  "updatedAt": "2027-01-01T17:09:13.575Z",
+  "ttlHours": 72
+}

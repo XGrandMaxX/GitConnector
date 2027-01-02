@@ -1,0 +1,27 @@
+{
+  "path": "desktop/test/renderer-change-tools-fixture.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 94,
+      "e": 94
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "8b1bbdfc207e7167d884d083436579551197063b",
+  "baselineBlob": "d04267964dd673167c6c3a138694e6176993ccd3",
+  "baseBlob": "d04267964dd673167c6c3a138694e6176993ccd3",
+  "workingHash": "81ca09e64fc3ae2582f90a2e93ed6f5412f65a97",
+  "divergedBlob": "81ca09e64fc3ae2582f90a2e93ed6f5412f65a97",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-02T09:46:33.396Z",
+  "updatedAt": "2027-01-02T09:46:33.396Z",
+  "ttlHours": 72
+}

@@ -1,0 +1,31 @@
+{
+  "path": "package-lock.json",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 3,
+      "e": 3
+    },
+    {
+      "s": 9,
+      "e": 9
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "8b1bbdfc207e7167d884d083436579551197063b",
+  "baselineBlob": "cec57e8e1e277e0f996e4a38fc723c4237a59350",
+  "baseBlob": "cec57e8e1e277e0f996e4a38fc723c4237a59350",
+  "workingHash": "4a9354cbdb6426776a2c4f75c3694b2f25ddc934",
+  "divergedBlob": "4a9354cbdb6426776a2c4f75c3694b2f25ddc934",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2027-01-01T21:53:26.279Z",
+  "updatedAt": "2027-01-02T10:01:58.800Z",
+  "ttlHours": 72
+}

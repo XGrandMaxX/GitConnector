@@ -1,0 +1,27 @@
+{
+  "path": "desktop/src/renderer/ai-hints.js",
+  "owner": "GrandMax#21ca0a9f",
+  "mode": "lite",
+  "regions": [
+    {
+      "s": 1,
+      "e": 1000000000
+    }
+  ],
+  "branch": "master",
+  "integrationBranch": "main",
+  "baselineRef": "HEAD",
+  "baselineSha": "723fd67a3030ccffbdecfe8d4b52cd732f0fb355",
+  "baselineBlob": null,
+  "baseBlob": null,
+  "workingHash": "9fbcae7811752867030ff8ae7f311a95b496ebe7",
+  "divergedBlob": "9fbcae7811752867030ff8ae7f311a95b496ebe7",
+  "everDiverged": true,
+  "workBranch": "master",
+  "note": "",
+  "origin": "auto-desktop",
+  "status": "active",
+  "createdAt": "2026-12-31T10:53:22.314Z",
+  "updatedAt": "2026-12-31T15:39:07.898Z",
+  "ttlHours": 72
+}
