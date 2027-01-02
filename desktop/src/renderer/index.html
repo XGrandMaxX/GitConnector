@@ -15,6 +15,19 @@
       <header id="tabbar">
         <div class="brand" id="brand" role="button" tabindex="0" title="What's new - recent versions and what changed" data-i18n-title="tip.whatsNew">Git<span>Connector</span><em id="brand-version"></em></div>
         <ul id="repo-tabs" class="repo-tabs"></ul>
+        <div id="repo-switcher" class="hidden">
+          <button id="repo-more" aria-haspopup="dialog" aria-controls="repo-picker" aria-expanded="false" data-i18n-title="repos.all">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <path d="M2 4h12M2 8h12M2 12h12"/>
+            </svg><span data-i18n="repos.more">More</span><b id="repo-extra"></b>
+          </button>
+          <div id="repo-picker" class="hidden" role="dialog" data-i18n-aria-label="repos.all">
+            <div class="repo-picker-head"><strong data-i18n="repos.all">All projects</strong><span id="repo-total"></span></div>
+            <input id="repo-filter" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="repos.search" data-i18n-aria-label="repos.search">
+            <div id="repo-options"></div>
+            <div id="repo-empty" class="hidden" data-i18n="repos.empty">No projects found</div>
+          </div>
+        </div>
         <div id="repo-add-actions">
           <button id="btn-add" class="tab-add" title="Add repository" data-i18n-title="repoAdd.title" aria-haspopup="menu" aria-expanded="false" aria-controls="repo-add-menu">＋</button>
           <div id="repo-add-menu" class="hidden" role="menu" aria-label="Add repository" data-i18n-aria-label="repoAdd.title">

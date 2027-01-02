@@ -603,7 +603,7 @@ function registerIpc(ipcMain, { repoManager, engineReady = null, isTrustedSender
   handleMut('hidden:ignore', ({ repo, files }) => hidden.ignore(repo, files, gitSvc.out, gitSvc.runGit));
   handle('git:log', ({ repo, limit }) => gitSvc.log(repo, limit));
   handle('git:subjects', ({ repo, limit }) => gitSvc.subjects(repo, limit));
-  handle('git:branches', ({ repo }) => gitSvc.branches(repo));
+  handle('git:branches', ({ repo, includePush }) => gitSvc.branches(repo, {includePush: includePush === true}));
   handle('git:tags', ({ repo }) => gitSvc.tags(repo));
   handle('git:stashes', ({ repo }) => gitSvc.stashes(repo));
   handle('git:diff', ({ repo, file, staged, full }) => gitSvc.diff(repo, file, { staged, full }));

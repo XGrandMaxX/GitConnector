@@ -813,13 +813,17 @@ run(async ({ tmp, remote, repo }) => {
   // Stash on a change that does NOT collide: carried across and put back, nothing left
   // in the stash.
   git(coBase, ["checkout", "-q", "--", "."]);
+  write(path.join(coBase, "mine.txt"), "staged part\n");
+  git(coBase, ["add", "mine.txt"]);
   write(path.join(coBase, "mine.txt"), "stash me" + String.fromCharCode(10));
   await gitSvc.checkout(coBase, "other", { localChanges: "stash" });
   check("stash: switches, restores the change, leaves no stash behind",
+    git(coBase, ["show", ":mine.txt"]) === "staged part" &&
     git(coBase, ["rev-parse", "--abbrev-ref", "HEAD"]) === "other" &&
     fs.readFileSync(path.join(coBase, "mine.txt"), "utf8").trim() === "stash me" &&
     git(coBase, ["stash", "list"]).length === 0);
 
+  git(coBase, ["restore", "--source=HEAD", "--staged", "--worktree", "mine.txt"]);
   // Stash on a change that DOES collide: the switch happens, reapplying conflicts, and
   // the work must be reported as parked rather than silently lost.
   git(coBase, ["checkout", "-q", "--", "."]);

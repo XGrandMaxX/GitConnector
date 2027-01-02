@@ -1127,17 +1127,16 @@ async function statusAndBranch(repo) {
  */
 async function syncState(repo) {
   const empty = { unpushed: new Set(), incoming: new Set() };
-  const remotes = await modelOut(repo, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
-  if (!remotes) return empty;
+  // One small read, including the common case where origin/HEAD sorts first.
+  const remotes = await modelOut(repo, ['for-each-ref', '--format=%(refname)', 'refs/remotes']);
+  if (!remotes.split('\n').some(ref => ref && !/^refs\/remotes\/[^/]+\/(?:HEAD|claude-connector)$/.test(ref))) return empty;
   const toSet = (raw) => new Set(raw ? raw.split('\n').map((s) => s.trim()).filter(Boolean) : []);
+  // Exclusions for --remotes/--branches are relative to their namespaces.
+  const local = ['--exclude=claude-connector', '--branches'];
+  const remote = ['--exclude=*/claude-connector', '--exclude=*/HEAD', '--remotes'];
   const [mine, theirs] = await Promise.all([
-    modelOut(repo, ['rev-list', '--branches', '--not', '--remotes']),
-    // The registry branch is our own bookkeeping and is excluded from the graph, so it
-    // must not be counted as something waiting to be pulled either.
-    // `--exclude` applies to the NEXT pseudo-ref option, so it has to precede
-    // `--remotes`; after it, Git silently ignored the exclusion.
-    modelOut(repo, ['rev-list', '--exclude=refs/remotes/*/claude-connector',
-      '--remotes', '--not', '--branches']),
+    modelOut(repo, ['rev-list', ...local, '--not', ...remote]),
+    modelOut(repo, ['rev-list', ...remote, '--not', ...local]),
   ]);
   return { unpushed: toSet(mine), incoming: toSet(theirs) };
 }
@@ -1237,7 +1236,7 @@ async function log(repo, limit = 200) {
 /** A cheap fingerprint of every branch ref and its tip - one git call, no per-branch work. */
 async function refsSignature(repo) {
   const raw = (await modelOut(repo, [
-    'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes',
+    'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags', 'refs/stash',
   ])) || '';
   // The coordination registry advances for presence heartbeats even when no source ref
   // moved. Including it invalidated the branch sidebar, history and commit-count caches on
@@ -1245,12 +1244,12 @@ async function refsSignature(repo) {
   return raw.split('\n').filter((line) => {
     const ref = line.split(' ', 1)[0];
     return !/^refs\/heads\/claude-connector$/.test(ref) &&
-      !/^refs\/remotes\/[^/]+\/claude-connector$/.test(ref) &&
+      !/^refs\/remotes\/[^/]+\/(?:HEAD|claude-connector)$/.test(ref) &&
       !/^refs\/claude-connector\//.test(ref);
   }).join('\n');
 }
 
-async function branches(repo) {
+async function branches(repo, {includePush = false} = {}) {
   const parse = (raw) =>
     (raw || '')
       .split('\n')
@@ -1272,7 +1271,7 @@ async function branches(repo) {
   const remoteUrls = {};
   for (const line of (remoteVerbose || '').split('\n').filter(Boolean)) {
     const [name, rest] = line.split('\t');
-    if (name && rest && !(name in remoteUrls)) remoteUrls[name] = rest.replace(/\s+\(\w+\)$/, '');
+    if (name && rest && !(name in remoteUrls)) remoteUrls[name] = displayRemoteUrl(rest);
   }
   const refs = parse(refsRaw);
   const local = refs.filter(([ref]) => ref.startsWith('refs/heads/'))
@@ -1293,7 +1292,7 @@ async function branches(repo) {
     // coordination registry branch: it is our own bookkeeping, nobody should check it
     // out or push to it, and `log` already excludes it from the graph.
     .filter((b) => b.name.includes('/') && !b.name.endsWith('/HEAD') && !b.name.endsWith('/claude-connector'));
-  return { local, remote, remoteUrls };
+  return { local, remote, remoteUrls, ...(includePush ? {pushRemotes: pushRemoteInfo(remoteVerbose)} : {}) };
 }
 
 async function diff(repo, file, { staged = false, full = false } = {}) {
@@ -3249,20 +3248,9 @@ async function pull(repo, opts = {}) {
       'locks on - it is not project history and must never be merged into your work. Pick a ' +
       'real branch, such as the one this branch tracks.' };
   }
-  let stashed = '';
-  if (stash) {
-    const st = await status(repo);
-    const dirty = st.staged.length || st.unstaged.length || st.untracked.length;
-    if (dirty) {
-      const saved = await runGitMut(repo, ['stash', 'push', '-u', '-m', 'GitConnector: before pull']);
-      // Do not continue to Pull or pop somebody's pre-existing stash when saving
-      // these changes failed (including index.lock contention). Preserve recovery data.
-      if (!saved.ok) return saved;
-      if (!/No local changes to save/i.test(saved.stdout || '')) {
-        stashed = ((await out(repo, ['rev-parse', 'refs/stash'])) || '').trim();
-      }
-    }
-  }
+  const saved = stash ? await parkWork(repo, 'GitConnector: before pull') : { ok: true, sha: '' };
+  if (!saved.ok) return saved;
+  let stashed = saved.sha;
   try {
     const res = await runGitMut(repo, buildPullArgs(opts), { interactive: true });
     const stopped = res.ok ? '' : pendingOperation(repo);
@@ -3272,16 +3260,17 @@ async function pull(repo, opts = {}) {
       return { ...res, pendingOperation: stopped, stashKept: !!stashed };
     }
     if (stashed) {
-      const pop = await runGitMut(repo, ['stash', 'pop']).catch((e) => ({ ok: false, error: String(e) }));
+      const pop = await restoreSnapshot(repo, stashed);
       if (pop && pop.ok === false && !res.ok) {
         rememberParked(repo, stashed);
         return { ...res, stashKept: true };
       }
       if (pop && pop.ok === false) {
         return { ...res, stashConflict: true, out: (res.stdout || '') +
-          '\n\nPull succeeded, but reapplying your changes hit a conflict. They are safe in ' +
-          'the stash - resolve the conflict, or run: git stash pop' };
+          '\n\nPull succeeded. Check local changes and the saved stash before continuing. ' + (pop.stderr || '') };
       }
+      stashed = ''; // A later status error must never restore this snapshot a second time.
+      if (pop.dropWarning) res.dropWarning = pop.dropWarning;
     }
     if (res.ok) {
       const safety = await conflictChecks.inspect(repo);
@@ -3292,7 +3281,7 @@ async function pull(repo, opts = {}) {
   } catch (e) {
     // Never leave the user's work parked in a stash they do not know about.
     if (stashed) {
-      const pop = pendingOperation(repo) ? null : await runGitMut(repo, ['stash', 'pop']).catch(() => null);
+      const pop = pendingOperation(repo) ? null : await restoreSnapshot(repo, stashed);
       if (!pop || !pop.ok) rememberParked(repo, stashed);
     }
     throw e;
@@ -3364,7 +3353,7 @@ async function restoreParked(repo) {
   if (pendingOperation(repo)) return { ok: false, stderr: 'finish or cancel the operation in progress first' };
   const [sha] = await parkedStashes(repo);
   if (!sha) return { ok: true, restored: false };
-  const applied = await runGitMut(repo, ['stash', 'apply', sha]);
+  const applied = await restoreSnapshot(repo, sha);
   if (!applied.ok) {
     // Conflicts in the files: the work is there to resolve and the entry stays as a copy.
     // Anything else changed nothing, so the offer to bring it back has to stay as well.
@@ -3373,8 +3362,7 @@ async function restoreParked(repo) {
     return { ok: true, restored: false, stashConflict: true };
   }
   writeParked(repo, readParked(repo).filter((x) => x !== sha));
-  const dropped = await stashDrop(repo, sha);
-  return { ok: true, restored: true, dropWarning: dropped.ok ? '' : dropped.stderr || '' };
+  return { ok: true, restored: true, dropWarning: applied.dropWarning || '' };
 }
 /** The operation is over; a failure to restore is reported beside it, never instead of it. */
 async function operationFinished(repo, result) {
@@ -3403,8 +3391,8 @@ async function abortOperation(repo) {
 }
 /** Is the last commit already on a remote? Amending it then rewrites shared history. */
 async function headPushed(repo) {
-  const own = await out(repo, ['rev-list', '--max-count=1', 'HEAD', '--not', '--remotes']);
-  return own !== null && !own.trim();
+  const own = await modelOut(repo, ['rev-list', '--max-count=1', 'HEAD', '--not', '--remotes']);
+  return !own.trim();
 }
 /** Split out from push() so the argument shaping can be tested without a remote. */
 function buildPushArgs(opts = {}) {
@@ -3504,12 +3492,18 @@ function mergeRequestCreateUrl(remoteUrl, sourceBranch, targetBranch, title = ''
 async function push(repo, opts = {}) {
   const sourceRef = opts.branch ? 'refs/heads/'+opts.branch : 'HEAD';
   const source = await out(repo, ['rev-parse','--verify',sourceRef]);
+  if (!source) return {ok:false, code:'PUSH_UNCONFIRMED', stderr:'Cannot read the local branch. Check the branch and its first commit.'};
   const safety = await conflictChecks.checkRevision(repo, source);
   if (!safety.ok) return safety;
   const destination = opts.mergeRequest ? opts.branch : opts.remoteBranch || opts.branch;
   const remote = opts.remote || 'origin';
-  const urls = (await out(repo, ['remote','get-url','--push','--all',remote])).split('\n').filter(Boolean);
-  const expectedTags = opts.tags ? await out(repo, ['for-each-ref','--format=%(objectname) %(refname)','refs/tags']) : '';
+  const [endpoints, expectedTags] = await Promise.all([
+    out(repo, ['remote','get-url','--push','--all',remote]),
+    opts.tags ? out(repo, ['for-each-ref','--format=%(objectname) %(refname)','refs/tags']) : '',
+  ]);
+  if (!endpoints || expectedTags == null) return {ok:false,code:'PUSH_UNCONFIRMED',
+    stderr: !endpoints ? 'Cannot read the push destination. Check the selected remote.' : 'Cannot read local tags.'};
+  const urls = endpoints.split('\n').filter(Boolean);
   if(opts.lfsProof&&(source!==opts.lfsProof.source||urls.length!==1||urls[0]!==opts.lfsProof.url||
       (opts.lfsProof.tags!==null&&expectedTags!==opts.lfsProof.tags)))
     return {ok:false,code:'LFS_PLAN_CHANGED',stderr:'LFS_PLAN_CHANGED'};
@@ -3555,11 +3549,8 @@ async function push(repo, opts = {}) {
   let mrUrl = mergeRequestUrl(pushOutput);
   let mrUrlFallback = false;
   if (r.ok !== false && !mrUrl && opts.mergeRequest) {
-    // A remote name is what the UI sends. Resolve it after the successful push so a bad
-    // config cannot turn a successful push into a reported failure just because the
-    // optional browser fallback could not be built.
-    const remoteName = String(opts.remote || 'origin');
-    const remoteUrl = await out(repo, ['remote', 'get-url', remoteName]).catch(() => '');
+    // A fork can fetch from upstream but publish to a different project.
+    const remoteUrl = urls[0];
     mrUrl = mergeRequestCreateUrl(
       remoteUrl,
       opts.branch,
@@ -3582,14 +3573,25 @@ async function remotes(repo) {
   const raw = await modelOut(repo, ['remote']);
   return raw ? raw.split('\n').filter(Boolean) : [];
 }
-/** Remote names with their fetch URL, for a dropdown that shows where you are pushing. */
+function displayRemoteUrl(rest) {
+  const url = rest.replace(/\s+\(\w+\)$/, '');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.username = parsed.password = parsed.search = parsed.hash = '';
+    return parsed.href;
+  } catch { return ''; }
+}
 async function remoteInfo(repo) {
-  const raw = await modelOut(repo, ['remote', '-v']);
+  return pushRemoteInfo(await modelOut(repo, ['remote', '-v']));
+}
+function pushRemoteInfo(raw) {
   const seen = new Map();
   for (const line of (raw || '').split('\n').filter(Boolean)) {
     const [name, rest] = line.split('\t');
     if (!name || !rest) continue;
-    if (!seen.has(name)) seen.set(name, rest.replace(/\s+\(\w+\)$/, ''));
+    if (seen.has(name) && !/\s+\(push\)$/.test(rest)) continue;
+    seen.set(name, displayRemoteUrl(rest));
   }
   return [...seen].map(([name, url]) => ({ name, url }));
 }
@@ -3706,25 +3708,20 @@ async function checkout(repo, branch, opts = {}) {
 
   // Only stash when something is actually there: `stash push` on a clean tree stores
   // nothing, and the `pop` afterwards would then restore somebody else's stash.
-  const st = await status(repo);
-  const dirty = st.staged.length || st.unstaged.length || st.untracked.length;
-  if (!dirty) return runGitMut(repo, ['checkout', branch]);
-
-  const pushed = await runGitMut(repo, ['stash', 'push', '-u', '-m', `GitConnector: switching to ${branch}`]);
-  if (!pushed.ok) return pushed;
+  const saved = await parkWork(repo, 'GitConnector: switching to ' + branch);
+  if (!saved.ok) return saved;
+  if (!saved.sha) return runGitMut(repo, ['checkout', branch]);
   const co = await runGitMut(repo, ['checkout', branch]);
+  const pop = await restoreSnapshot(repo, saved.sha);
   if (!co.ok) {
-    // Never leave the work parked in a stash the user does not know about.
-    await runGitMut(repo, ['stash', 'pop']).catch(() => {});
+    if (!pop.ok) return { ...co, stashKept:true, stderr: [co.stderr, 'Local work remains in the stash.', pop.stderr].filter(Boolean).join('\n') };
     return co;
   }
-  const pop = await runGitMut(repo, ['stash', 'pop']);
   if (!pop.ok) {
     return { ...co, stashConflict: true,
-      out: 'Switched to ' + branch + ', but reapplying your changes hit a conflict. ' +
-        'They are safe in the stash - resolve it, or run: git stash pop' };
+      out: 'Switched to ' + branch + '. Check local changes and the saved stash. ' + (pop.stderr || '') };
   }
-  return co;
+  return pop.dropWarning ? { ...co, dropWarning: pop.dropWarning } : co;
 }
 /** `checkout: false` creates the branch without leaving the current one. */
 function createBranch(repo, name, { checkout: co = true, from = '' } = {}) {
@@ -3797,9 +3794,16 @@ async function checkoutRemote(repo, remoteRef) {
   const slash = remoteRef.indexOf('/');
   const local = slash >= 0 ? remoteRef.slice(slash + 1) : '';
   if (!local) return { ok: false, stderr: `"${remoteRef}" is not a remote branch (expected remote/branch).` };
-  // If the local branch already exists, just switch to it.
-  const exists = await runGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${local}`], { readOnly: true });
-  if (exists.ok) return runGitMut(repo, ['checkout', local]);
+  const localRef = 'refs/heads/' + local;
+  const remoteName = 'refs/remotes/' + remoteRef;
+  const rows = await modelOut(repo, ['for-each-ref','--format=%(refname)%09%(upstream)', localRef, remoteName]);
+  const refs = new Map(rows.split('\n').map(line => line.split('\t')));
+  if (!refs.has(remoteName)) return {ok:false, stderr:'Remote branch not found. Fetch and try again.'};
+  if (refs.has(localRef)) {
+    if (refs.get(localRef) !== remoteName) return {ok:false, code:'TRACKING_MISMATCH',
+      stderr:'The local branch has a different upstream or none. Create a new local branch from the selected remote branch.'};
+    return runGitMut(repo, ['checkout', local]);
+  }
   return runGitMut(repo, ['checkout', '-b', local, '--track', remoteRef]);
 }
 
@@ -3837,11 +3841,21 @@ async function dirtyTree(repo) {
 /** Park anything uncommitted in an app-owned stash; '' when there was nothing to park. */
 async function parkWork(repo, message) {
   if (!await dirtyTree(repo)) return { ok: true, sha: '' };
-  const r = await runGitMut(repo, ['stash', 'push', '-u', '-m', message]);
+  const marker = crypto.randomUUID();
+  const r = await runGitMut(repo, ['stash', 'push', '-u', '-m', message + ' [' + marker + ']']);
   if (!r.ok) return { ok: false, stderr: r.stderr || 'could not put local changes aside' };
   if (/No local changes to save/i.test(r.stdout || '')) return { ok: true, sha: '' };
-  const sha = await out(repo, ['rev-parse', 'refs/stash']);
-  return sha ? { ok: true, sha: sha.trim() } : { ok: false, stderr: 'could not read the new stash entry' };
+  const recent = await out(repo, ['stash','list','-n','10','--format=%H %gs']);
+  const sha = (recent || '').split('\n').find(line => line.endsWith('[' + marker + ']'))?.split(' ')[0];
+  return sha ? { ok: true, sha } : { ok: false, stderr: 'Could not identify the new stash. Check the stash list before continuing.' };
+}
+// The stack can move during a network operation. Restore only our own entry,
+// including the distinction between staged and unstaged edits to the same file.
+async function restoreSnapshot(repo, sha) {
+  const applied = await runGitMut(repo, ['stash', 'apply', '--index', sha]).catch(e => ({ok:false, stderr:String(e)}));
+  if (!applied.ok) return applied;
+  const dropped = await stashDrop(repo, sha).catch(e => ({ok:false, stderr:String(e)}));
+  return {ok:true, dropWarning: dropped.ok ? '' : dropped.stderr || 'A backup remains in the stash.'};
 }
 async function commitView(repo) {
   const view = await readCommitView(repo);
@@ -3879,16 +3893,18 @@ async function checkoutCommit(repo, sha) {
   const file = await commitViewPath(repo);
   try { fs.writeFileSync(file, JSON.stringify(view, null, 2)); }
   catch (e) {
-    if (!existing && view.stash) await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+    const restore = existing ? keptAside : view.stash;
+    if (restore) await restoreSnapshot(repo, restore);
     return { ok: false, stderr: 'could not record the way back: ' + String(e.message || e) };
   }
   const co = await runGitMut(repo, ['checkout', '--detach', target]);
   if (!co.ok) {
     if (!existing) {
       try { fs.rmSync(file, { force: true }); } catch { /* best effort */ }
-      if (view.stash) await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
-    } else if (keptAside) {
-      await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+      if (view.stash) await restoreSnapshot(repo, view.stash);
+    } else {
+      try { fs.writeFileSync(file, JSON.stringify(existing, null, 2)); } catch { /* keep return metadata */ }
+      if (keptAside) await restoreSnapshot(repo, keptAside);
     }
     return co;
   }
@@ -3904,7 +3920,7 @@ async function returnFromCommit(repo) {
   const back = view.branch ? ['checkout', view.branch] : ['checkout', '--detach', view.returnTo || 'HEAD'];
   const co = await runGitMut(repo, back);
   if (!co.ok) {
-    if (parked.sha) await runGitMut(repo, ['stash', 'pop', '--index']).catch(() => {});
+    if (parked.sha) await restoreSnapshot(repo, parked.sha);
     return co;
   }
   const file = await commitViewPath(repo);

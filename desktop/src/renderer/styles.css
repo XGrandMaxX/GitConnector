@@ -226,7 +226,40 @@ textarea { resize: none; }
 /* Version next to the name: makes "did the update actually apply?" answerable at a
    glance, and turns every support question about versions into a screenshot. */
 .brand em { font-style: normal; font-weight: 500; font-size: calc(10px * var(--fs)); color: var(--text-faint); margin-left: 6px; }
-.repo-tabs { display: flex; list-style: none; margin: 0; padding: 0; overflow-x: auto; align-items: stretch; }
+.repo-tabs { display: flex; list-style: none; margin: 0; padding: 0; overflow: hidden; align-items: stretch; }
+.repo-tabs li { min-width: 0; }
+.repo-tabs li.active { flex-shrink: .25; }
+.repo-tabs .x { flex: none; }
+#repo-switcher { display: flex; align-items: center; position: relative; flex: none; -webkit-app-region: no-drag; }
+#repo-more { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px; background: transparent; color: var(--text-dim); border: 1px solid transparent; border-radius: 7px; }
+#repo-more b, #repo-total { font-size: calc(11px * var(--fs)); padding: 1px 5px; border-radius: 5px; background: var(--panel-2); color: var(--text); font-variant-numeric: tabular-nums; }
+#repo-more:hover, #repo-more[aria-expanded="true"] { border-color: var(--line-2); background: var(--hover); color: var(--text); }
+#repo-picker { position: absolute; z-index: 210; top: calc(100% + 4px); right: 0; width: min(354px, 76vw); padding: 10px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 12px 32px #0005; }
+.repo-picker-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 10px; }
+#repo-filter { width: 100%; padding: 8px 10px; }
+#repo-options { max-height: min(365px, 52vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin-top: 7px; }
+#repo-options button { display: grid; width: 100%; grid-template-columns: 17px minmax(0, 1fr) 16px; gap: 4px 8px; align-items: center;
+  border: 0; border-radius: 7px; text-align: start; padding: 9px; background: transparent; color: var(--text); }
+#repo-options button[aria-current="true"] { background: var(--sel); color: var(--accent); }
+#repo-options button:hover, #repo-options button:focus-visible { background: var(--hover); outline: 1px solid var(--line-2); outline-offset: -1px; }
+#repo-options button:focus-visible { outline-color: var(--accent); }
+#repo-options svg { width: 15px; height: 15px; }
+#repo-options strong, #repo-options small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; grid-column: 2; }
+#repo-options small { color: var(--text-dim); font-size: calc(11px * var(--fs)); direction: rtl; text-align: left; }
+#repo-options .missing strong { color: var(--red); }
+#repo-empty { padding: 22px 8px; text-align: center; color: var(--text-dim); }
+#tabbar.compact-projects #repo-more span, #tabbar.compact-projects .tab-radar > [data-i18n="radar.title"],
+#tabbar.compact-projects .uc-name, #tabbar.tight-projects .uc-sub, #tabbar.tight-projects .brand em { display: none; }
+#tabbar.tight-projects .repo-tabs li { padding: 0 6px; gap: 4px; }
+#tabbar.tight-projects .brand { padding: 0 7px; }
+#tabbar.tight-projects .usage-chip { padding: 3px 5px; gap: 3px; }
+#tabbar.mini-projects .repo-tabs .hico, #tabbar.mini-projects .repo-tabs .x { display: none; }
+#tabbar.mini-projects .tab-radar { padding: 0 4px; }
+#tabbar.mini-projects .usage-chips { margin-right: 0; gap: 2px; }
+#tabbar.mini-projects #repo-more { padding: 0 4px; gap: 2px; }
+#tabbar:not(.tight-projects) .repo-tabs li { padding: 0 7px; gap: 5px; }
+#tabbar .usage-chips { overflow: hidden; flex: none; }
 .repo-tabs li { padding: 0 16px; cursor: pointer; color: var(--text-dim); white-space: nowrap; border-right: 1px solid var(--line); display: flex; align-items: center; gap: 7px; max-width: 210px; font-size: calc(12.5px * var(--fs)); }
 .repo-tabs li:hover { background: var(--hover); }
 .repo-tabs li.active { background: var(--panel); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }

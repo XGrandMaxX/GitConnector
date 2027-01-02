@@ -1307,8 +1307,12 @@ async function applyIdentity() {
 }
 
 // ---- Repositories (tabs) -------------------------------------------------
+let repoListSeq = 0;
 async function loadRepos() {
-  state.repos = await invoke('repos:list');
+  const seq = ++repoListSeq;
+  const repos = await invoke('repos:list');
+  if (seq !== repoListSeq) return;
+  state.repos = repos;
   renderTabs();
   if (state.view === 'radar') renderTeamRadar();
 }
@@ -1646,7 +1650,7 @@ function pickLastRepo(cfg) {
 // Small host badges shown on each repo tab, based on the repo's origin remote.
 function hostIcon(host) {
   if (host === 'github')
-    return '<svg class="hico" viewBox="0 0 16 16" fill="#24292f"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
+    return '<svg class="hico" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
   if (host === 'gitlab')
     return '<svg class="hico" viewBox="0 0 24 24" fill="#e24329"><path d="m23.6 9.6-.03-.09-3.3-8.6a.86.86 0 0 0-.86-.55.85.85 0 0 0-.5.2.86.86 0 0 0-.28.42l-2.23 6.8H7.6L5.37 1a.85.85 0 0 0-.28-.43.86.86 0 0 0-1.36.35L.43 9.5l-.04.1a6.13 6.13 0 0 0 2.03 7.07l.03.02 5.02 3.76 2.48 1.88 1.51 1.14a1 1 0 0 0 1.22 0l1.51-1.14 2.48-1.88 5.05-3.78.01-.01A6.13 6.13 0 0 0 23.6 9.6Z"/></svg>';
   if (host === 'bitbucket')
@@ -1656,11 +1660,111 @@ function hostIcon(host) {
   return '';
 }
 
+let projectTabLimit = 5;
+function sizeProjectTabs(width) {
+  const bar = $('tabbar');
+  bar.classList.toggle('mini-projects', width < 540);
+  bar.classList.toggle('compact-projects', width < 1130);
+  bar.classList.toggle('tight-projects', width < 820);
+  const limit = width < 550 ? 1 : width < 680 ? 2 : width < 820 ? 3 : width < 1010 ? 4 : 5;
+  if (limit !== projectTabLimit) {
+    projectTabLimit = limit;
+    renderTabs();
+  }
+}
+function showProjectPicker(open, returnFocus = false) {
+  const menu = $('repo-picker');
+  const button = $('repo-more');
+  button.setAttribute('aria-expanded', String(open));
+  menu.classList.toggle('hidden', !open);
+  if (open) {
+    setRepoAddMenu(false);
+    closeUsagePop();
+    $('repo-filter').value = '';
+    filterProjects();
+    menu.style.right = '0px';
+    const box = menu.getBoundingClientRect();
+    const scale = box.width / menu.offsetWidth || 1;
+    menu.style.right = Math.min(0, box.left - 8) / scale + 'px';
+    $('repo-filter').focus();
+  } else {
+    $('repo-options').replaceChildren();
+    if (returnFocus) button.focus();
+  }
+}
+function filterProjects() {
+  const query = $('repo-filter').value.trim().toLowerCase();
+  const list = $('repo-options');
+  const rows = document.createDocumentFragment();
+  for (const repo of state.repos) {
+    if (query && !(repo.name + ' ' + repo.path).toLowerCase().includes(query)) continue;
+    const item = document.createElement('button');
+    const active = repo.path === state.repo;
+    item.setAttribute('aria-current', String(active));
+    item.classList.toggle('missing', repo.exists === false);
+    item.title = repo.path;
+    item.innerHTML = hostIcon(repo.host) + '<strong></strong><span>' + (active ? '✓' : '') + '</span><small><bdi dir="ltr"></bdi></small>';
+    item.querySelector('strong').textContent = repo.name;
+    item.querySelector('bdi').textContent = repo.path;
+    item.onclick = () => { showProjectPicker(false, true); selectRepo(repo); };
+    if (active) rows.prepend(item);
+    else rows.append(item);
+  }
+  $('repo-empty').classList.toggle('hidden', !!rows.childElementCount);
+  list.replaceChildren(rows);
+  list.scrollTop = 0;
+}
+function wireProjectPicker() {
+  const picker = $('repo-switcher');
+  const open = () => !$('repo-picker').classList.contains('hidden');
+  $('repo-more').onclick = () => showProjectPicker(!open());
+  $('repo-filter').oninput = filterProjects;
+  picker.onkeydown = event => {
+    if (!open()) return;
+    event.stopPropagation();
+    if (event.key === 'Escape') { event.preventDefault(); showProjectPicker(false, true); return; }
+    const rows = $('repo-options');
+    if (event.key === 'Enter' && event.target === $('repo-filter')) {
+      event.preventDefault();
+      rows.firstElementChild?.click();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const next = event.key === 'ArrowDown';
+      const onRow = rows.contains(event.target);
+      const row = onRow ? (next ? event.target.nextElementSibling : event.target.previousElementSibling)
+        : (next ? rows.firstElementChild : rows.lastElementChild);
+      (row || $('repo-filter')).focus();
+    }
+  };
+  const outside = e => { if (open() && !picker.contains(e.target)) showProjectPicker(false); };
+  document.addEventListener('pointerdown', outside);
+  document.addEventListener('focusin', outside);
+  new ResizeObserver(([entry]) => {
+    if (open()) showProjectPicker(false);
+    sizeProjectTabs(entry.contentRect.width);
+  }).observe($('tabbar'));
+}
+
 let dragPath = null;
 function renderTabs() {
   const ul = $('repo-tabs');
-  ul.innerHTML = '';
-  for (const r of state.repos) {
+  ul.replaceChildren();
+  const tabs = state.repos.slice(0, projectTabLimit);
+  const active = repoLoading || state.repo;
+  if (state.repos.length > tabs.length && !tabs.some(r => r.path === active)) {
+    const selected = state.repos.find(r => r.path === active);
+    if (selected) tabs[tabs.length - 1] = selected;
+  }
+  const extra = state.repos.length - tabs.length;
+  $('repo-switcher').classList.toggle('hidden', !extra);
+  $('repo-extra').textContent = '+' + extra;
+  $('repo-total').textContent = state.repos.length;
+  $('repo-more').setAttribute('aria-label', t('repos.all') + ' · ' + state.repos.length);
+  if (!$('repo-picker').classList.contains('hidden')) {
+    if (!extra || repoLoading) showProjectPicker(false);
+    else filterProjects();
+  }
+  for (const r of tabs) {
     const li = document.createElement('li');
     li.className = (r.path === state.repo && state.view !== 'radar' ? 'active' : '') + (r.exists === false ? ' missing' : '') +
       (r.path === repoLoading ? ' loading' : '');
@@ -2337,23 +2441,23 @@ function setView(view) {
  */
 const COORD_SYNC_MS = 120000;
 let coordTimer = null;
-let coordSyncing = false;
+const coordSyncing = new Set();
 
 async function coordSyncNow() {
-  if (appCfg.offlineMode === true || coordSyncing || !state.repo) return;
-  coordSyncing = true;
+  if (appCfg.offlineMode === true || coordSyncing.has(state.repo) || !state.repo) return;
   const repo = state.repo;
+  coordSyncing.add(repo);
   paintCoordStatus();
   try {
     noteCoordSync(repo, await invoke('lock:sync', { repo }));
     // Only paint if the tab is still the one being looked at.
-    if (state.view === 'coord') await refreshActive({ claim: false });
+    if (state.repo === repo && state.view === 'coord') await refreshActive({ claim: false });
   } catch {
     // A failed sync is the poller's problem to report; this one is in the background and
     // silence is better than a toast every two minutes on a machine that is offline.
   } finally {
-    coordSyncing = false;
-    paintCoordStatus();
+    coordSyncing.delete(repo);
+    if (state.repo === repo) paintCoordStatus();
   }
 }
 
@@ -2809,6 +2913,7 @@ async function checkout(branch) {
   $('co-hint').textContent = dirty === 1
     ? 'You have 1 uncommitted change.'
     : `You have ${dirty} uncommitted changes.`;
+  $('checkout-modal').dataset.repo = state.repo;
   $('checkout-modal').dataset.branch = branch;
   $('checkout-modal').classList.remove('hidden');
 }
@@ -2934,7 +3039,10 @@ async function runOperation(channel, doneKey, params) {
 
 async function doCheckout(branch, localChanges) {
   await withBusy(async () => {
-    const r = await invoke('git:checkout', { repo: state.repo, branch, localChanges });
+    const repo = state.repo;
+    const r = await invoke('git:checkout', { repo, branch, localChanges });
+    if (repo !== state.repo) return;
+    if (r?.dropWarning) toast(r.dropWarning, 'warn');
     if (r && r.ok === false) {
       toast(r.stderr || r.error || 'Could not switch branch', 'err');
       return;
@@ -2993,13 +3101,21 @@ async function addRemote() {
   await renderSidebarBranches();
 }
 async function checkoutRemote(remoteRef) {
+  const repo = state.repo;
   const local = remoteRef.includes('/') ? remoteRef.slice(remoteRef.indexOf('/') + 1) : remoteRef;
   if (!(await confirmDialog(`Check out remote branch "${remoteRef}"?\n\nThis creates/switches to a local tracking branch "${local}".`))) return;
   await withBusy(async () => {
-    if (await gitMut('git:checkoutRemote', { repo: state.repo, remoteRef }, 'Checked out ' + remoteRef)) {
-      await refreshActive({ waitForResult: true });
-      await renderSidebarBranches();
+    if (repo !== state.repo) return;
+    const result = await invoke('git:checkoutRemote', { repo, remoteRef });
+    if (state.repo !== repo) return;
+    if (result?.code === 'TRACKING_MISMATCH') {
+      if (await confirmDialog(t('git.trackingMismatch', {local, remoteRef})) && repo === state.repo) openBranchDialog(remoteRef);
+      return;
     }
+    if (!result?.ok) return showGitFailure(result, null, {repo});
+    toastCompleted('Checked out ' + remoteRef, result);
+    await refreshActive({ waitForResult: true });
+    if (repo === state.repo) await renderSidebarBranches();
   });
 }
 /**
@@ -7211,16 +7327,19 @@ async function refreshGitAfterCommit(repo) {
 
 async function doCommit() {
   // Git convention: short subject, blank line, then the free-form description.
-  const subject = $('commit-subject').value.trim();
-  const body = $('commit-msg').value.trim();
+  const draft = {subject: $('commit-subject').value, body: $('commit-msg').value};
+  const subject = draft.subject.trim();
+  const body = draft.body.trim();
   if (!subject) return toast('Enter a commit subject', 'warn');
   const msg = body ? `${subject}\n\n${body}` : subject;
   const amend = $('amend').checked;
   const repo = state.repo;
-  if (amend && await invoke('git:headPushed', { repo }).catch(() => false) === true) {
+  if (amend && await invoke('git:headPushed', { repo }).catch(() => true) === true) {
+    if (state.repo !== repo) return;
     const go = await confirmDialog(t('git.amendPushedAsk'), { danger: true, ok: t('git.amendPushedOk') });
     if (!go || state.repo !== repo) return;
   }
+  if (!repo || state.repo !== repo) return;
   await withBusy(async () => {
     overviewFreshness++;
     let committed = false;
@@ -7232,14 +7351,26 @@ async function doCommit() {
       overviewFreshness++;
     }
     if (committed) {
-      $('commit-subject').value = '';
-      $('commit-msg').value = '';
-      $('amend').checked = false;
-      saveDraft(); // the draft is spent - it is a commit now
-      $('subject-hint').classList.add('hidden');
-      $('subject-badge').classList.add('hidden');
-      subjectHintSeq++;
-      closeSuggestions();
+      // A hook can take long enough for a new draft or another tab to be active.
+      if (state.repo !== repo) {
+        try {
+          if (localStorage.getItem(draftKey(repo)) === JSON.stringify(draft)) localStorage.removeItem(draftKey(repo));
+        } catch { /* storage is optional */ }
+        invalidateSubjects(repo);
+        repoModels.delete(repo);
+        historyLoadedSig.delete(repo);
+        return;
+      }
+      if ($('commit-subject').value === draft.subject && $('commit-msg').value === draft.body) {
+        $('commit-subject').value = '';
+        $('commit-msg').value = '';
+        $('amend').checked = false;
+        saveDraft();
+        $('subject-hint').classList.add('hidden');
+        $('subject-badge').classList.add('hidden');
+        subjectHintSeq++;
+        closeSuggestions();
+      }
       // The name just used is now taken; the next one must be checked against it.
       invalidateSubjects(repo);
       let refreshed = null;
@@ -7533,6 +7664,7 @@ async function loadHistory(showLoad) {
   if (job && ((historyJobLimits.get(repo) || 0) < wantedLimit || historyJobSignatures.get(repo) !== refsSig)) {
     historySeq++; // an older graph cannot paint after its source refs moved
     try { await job; } catch { /* the retry below reports its own error */ }
+    if (state.repo !== repo || state.view !== 'history') return;
     return loadHistory(showLoad);
   }
   const ownsJob = !job;
@@ -9567,7 +9699,7 @@ function paintCoordStatus() {
   if (state.view !== 'coord') return;
   const c = state.overview?.coordination || {}, known = coordSyncState.get(state.repo) || {};
   const waiting = [...(c.mine || []), ...(c.published || [])].filter(rec => rec.publicationPending).length;
-  const [tone, text] = coordSyncing ? ['busy', t('board.syncing')]
+  const [tone, text] = coordSyncing.has(state.repo) ? ['busy', t('board.syncing')]
     : !c.initialized ? ['', t('board.starting')]
       : known.trouble ? ['bad', t('board.trouble')]
         : waiting ? ['wait', t('board.pending', { n: waiting })]
@@ -10900,7 +11032,19 @@ async function refreshVersionRow() {
  * questions Fork asks - remote, branch, and what it merges into - plus the two options
  * that decide how the incoming commits land.
  */
+// Bind a toolbar request to the selection that started it. A late reply
+// from another tab or an earlier click must not reconfigure a live dialog.
+let toolbarRequest = 0;
+function toolbarContext() {
+  const repo = state.repo, seq = switchSeq, request = ++toolbarRequest;
+  return {repo, current: () => !!repo && state.repo === repo && seq === switchSeq && request === toolbarRequest};
+}
+let pullContext, pushContext, fetchContext;
+
 async function openPullDialog() {
+  const context = toolbarContext();
+  const {repo, current} = context;
+  if (!current()) return;
   const ov = state.overview || {};
   const cur = (ov.branch && ov.branch.branch) || '';
   if (pendingOp) { toast(t('operation.noPull', { name: pendingOp }), 'warn'); return; }
@@ -10910,49 +11054,61 @@ async function openPullDialog() {
   $('pull-rebase').checked = false;
   $('pull-stash').checked = false;
 
-  const remotes = await invoke('git:remotes', { repo: state.repo }).catch(() => []);
+  const remotes = await invoke('git:remotes', { repo }).catch(() => null);
+  if (!current() || !remotes) return;
   const names = (remotes || []).map((r) => (typeof r === 'string' ? r : r.name)).filter(Boolean);
   const rSel = $('pull-remote');
   rSel.innerHTML = (names.length ? names : ['origin'])
     .map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   // Default to the remote this branch already tracks.
-  if (upstream && upstream.includes('/')) rSel.value = upstream.slice(0, upstream.indexOf('/'));
+  if (names.includes(upstream.split('/')[0]) && upstream.includes('/')) rSel.value = upstream.slice(0, upstream.indexOf('/'));
 
+  let branchRequest = 0;
   const fillBranches = async () => {
-    const remote = rSel.value;
-    const list = await invoke('git:remoteBranches', { repo: state.repo, remote }).catch(() => []);
-    const bs = (list || []).map((b) => (typeof b === 'string' ? b : b.name)).filter(Boolean);
-    $('pull-branch').innerHTML = bs.length
-      ? bs.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')
-      : `<option value="${esc(remote + '/' + cur)}">${esc(remote + '/' + cur)}</option>`;
-    // The list comes back WITHOUT the remote prefix, so the wanted name has to lose it
-    // too: matching "origin/dev" against an entry called "dev" never succeeded, and the
-    // select quietly fell back to whatever sorted first.
-    const strip = (n) => String(n || '').replace(new RegExp('^' + remote + '/'), '');
-    const want = strip(upstream) || cur;
-    if (bs.includes(want)) $('pull-branch').value = want;
+    const remote = rSel.value, request = ++branchRequest;
+    const pick = $('pull-branch');
+    pick.replaceChildren();
+    pick.disabled = $('pull-go').disabled = true;
     pullHint();
+    const list = await invoke('git:remoteBranches', {repo, remote}).catch(() => null);
+    if (!list) return false;
+    if (!current() || request !== branchRequest || rSel.value !== remote) return false;
+    const names = (list || []).map(b => typeof b === 'string' ? b : b.name).filter(Boolean);
+    const wanted = upstream.startsWith(remote + '/') ? upstream.slice(remote.length + 1) : cur;
+    // Never silently pull the alphabetically first unrelated branch.
+    if (!names.length && wanted) names.push(wanted);
+    if (!names.includes(wanted)) pick.add(new Option(t('git.pickBranch'), ''));
+    for (const name of names) pick.add(new Option(name, name));
+    pick.value = names.includes(wanted) ? wanted : '';
+    pick.disabled = !names.length;
+    pullHint();
+    return true;
   };
   const pullHint = () => {
     const src = $('pull-branch').value || '';
-    const how = $('pull-rebase').checked ? 'rebased onto' : 'merged into';
-    $('pull-hint').textContent = src ? `${src} will be ${how} ${cur}` : '';
+    $('pull-go').disabled = !src || $('pull-branch').disabled;
+    $('pull-hint').textContent = !src ? '' : $('pull-rebase').checked
+      ? cur + ' → ' + rSel.value + '/' + src + ' (rebase)'
+      : rSel.value + '/' + src + ' → ' + cur + ' (merge)';
   };
   rSel.onchange = fillBranches;
   $('pull-branch').onchange = pullHint;
   $('pull-rebase').onchange = pullHint;
-  await fillBranches();
+  if (!await fillBranches() || !current()) return;
+  pullContext = context;
   $('pull-modal').classList.remove('hidden');
 }
 async function runPull() {
+  if (!pullContext?.current() || $('pull-go').disabled || !$('pull-branch').value) return;
   const request = {
-    repo: state.repo,
+    repo: pullContext.repo,
     remote: $('pull-remote').value,
     branch: $('pull-branch').value,
     rebase: $('pull-rebase').checked,
     stash: $('pull-stash').checked,
   };
   $('pull-modal').classList.add('hidden');
+  pullContext = null;
   return runPullRequest(request);
 }
 
@@ -10967,6 +11123,7 @@ async function runPullRequest(payload) {
   }
   return withBusy(async () => {
     const r = await invoke('git:pull', request);
+    if (r?.dropWarning) toast(r.dropWarning, 'warn');
     if (r && r.ok === false) {
       const err = String(r.stderr || r.error || '');
       // Pull includes Fetch's progress before the lock error. Keep that output in
@@ -11031,10 +11188,16 @@ async function runPullRequest(payload) {
 }
 
 async function openPushDialog() {
-  if (!state.repo) return;
-  const bi = state.overview ? state.overview.branch : await invoke('git:branchInfo', { repo: state.repo });
-  const br = (await invoke('git:branches', { repo: state.repo })) || { local: [], remote: [] };
-  const info = (await invoke('git:remoteInfo', { repo: state.repo })) || [];
+  const context = toolbarContext();
+  const {repo, current} = context;
+  if (!current()) return;
+  const [bi, br] = await Promise.all([
+    state.overview?.branch || invoke('git:branchInfo', {repo}),
+    invoke('git:branches', {repo, includePush:true}),
+  ]).catch(() => []);
+  if (!current() || !bi || !br) return;
+  const info = br.pushRemotes || [];
+  pushContext = context;
   state.pushRemotes = info.length ? info : [{ name: 'origin', url: '' }];
   state.pushLocal = br.local && br.local.length ? br.local : [{ name: bi.branch, upstream: bi.upstream }];
   state.pushRemoteBranches = (br.remote || []).map((b) => b.name);
@@ -11061,8 +11224,7 @@ async function openPushDialog() {
   $('push-tags').checked = false;
   $('push-force').checked = false;
 
-  // Merge-request options. GitLab creates the MR as part of the push, so this needs no
-  // API token; on a non-GitLab host the options are simply ignored by the server.
+  // GitLab push options require server support. A server can reject an unsupported request.
   $('push-mr').checked = false;
   $('push-mr-target').value = '';
   $('push-mr-title').value = '';
@@ -11106,9 +11268,10 @@ function fillPushMrTargets() {
   const input = $('push-mr-target');
   const list = $('push-mr-target-list');
   if (!input || !list) return;
-  const previous = input.value.trim();
   const source = $('push-branch').value;
   const { remote } = selectedPushDestination();
+  const previous = input.dataset.remote === remote ? input.value.trim() : '';
+  input.dataset.remote = remote;
   const prefix = `${remote}/`;
   const tracked = (state.pushRemoteBranches || [])
     .filter((full) => full.startsWith(prefix))
@@ -11141,7 +11304,8 @@ function fillPushTargets() {
   const up = pushUpstream();
   const defTarget = up || `${(state.pushRemotes[0] || {}).name || 'origin'}/${branch}`;
   const sel = $('push-to');
-  const prev = sel.value;
+  // Changing source branches also changes the default destination.
+  $('push-remote-branch').value = '';
   sel.innerHTML = '';
   const add = (value, label) => {
     const o = document.createElement('option');
@@ -11156,8 +11320,7 @@ function fillPushTargets() {
     add(rb, rb);
   }
   add('__custom__', 'Custom…');
-  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
-  fillPushMrTargets();
+  sel.value = defTarget;
   onPushTargetChange();
 }
 
@@ -11254,8 +11417,10 @@ function splitTarget(v) {
     ? { remote: v, remoteBranch: $('push-branch').value }
     : { remote: v.slice(0, i), remoteBranch: v.slice(i + 1) };
 }
-function closePush() { $('push-modal').classList.add('hidden'); }
+function closePush() { pushContext = null; $('push-modal').classList.add('hidden'); }
 async function doPush() {
+  if (!pushContext?.current()) return closePush();
+  const repo = pushContext.repo;
   const branch = $('push-branch').value;
   const target = $('push-to').value;
   const custom = target === '__custom__';
@@ -11290,16 +11455,17 @@ async function doPush() {
   const setUpstream = !pushUpstream();
   closePush();
   await withBusy(async () => {
-    const repo = state.repo;
     const plan = await invoke('git:inspectLargePush', {repo, remote, branch, remoteBranch, force, tags});
+    if (state.repo !== repo) return;
     if (!plan?.ok) {showPushFailure(plan, branch, remote, remoteBranch); return;}
     if (plan.count) {
       const accepted = await confirmDialog(t('push.largeConfirm', {count:plan.count,
         size:(plan.largestBytes / (1024 * 1024)).toFixed(1)}),
         {title:t('push.largeTitle'), ok:t('push.prepareLfs'), danger:true});
-      if (!accepted) return;
+      if (!accepted || state.repo !== repo) return;
       const prepared = await invoke('git:prepareLargePush', {repo, token:plan.token});
       await refreshPushModel(repo);
+      if (state.repo !== repo) return;
       if (!prepared?.ok) {showPushFailure(prepared, branch, remote, remoteBranch); return;}
       toast(t('push.lfsPrepared'), 'ok');
     }
@@ -11348,6 +11514,8 @@ async function doPush() {
           logMessage: `${t('push.mrBrowserFailed')} ${url}`,
         });
       }
+    } else if (mergeRequest) {
+      toast(t('push.mrUnconfirmed'), 'warn', null, { messageKey: 'push.mrUnconfirmed' });
     } else {
       // The link is still worth keeping where it can be found, just not acted on.
       if (r.mrUrl) termWrite(`merge request (if you want one): ${r.mrUrl}`, '');
@@ -11363,7 +11531,6 @@ async function doPush() {
         .then(() => state.repo === repo && refreshActive({ claim: false }))
         .catch(() => {});
     }
-    if (state.repo === repo) await refreshActive({waitForResult:true,claim:false});
   });
 }
 
@@ -11383,20 +11550,25 @@ async function refreshPushModel(repo) {
  * question has one possible answer, and asking it is a click for nothing.
  */
 async function openFetchDialog() {
-  const names = [...new Set(((state.branches && state.branches.remote) || [])
-    .map((b) => String(b.name).split('/')[0]).filter(Boolean))];
-  if (names.length < 2) return runFetch({});
+  const context = toolbarContext();
+  if (!context.current()) return;
+  // A newly added remote has no remote-tracking refs until its first fetch.
+  const names = await invoke('git:remotes', {repo:context.repo}).catch(() => null);
+  if (!context.current() || !names) return;
+  if (names.length < 2) return runFetch({repo:context.repo, remote:names[0] || 'origin'});
+  fetchContext = context;
   const sel = $('fetch-remote');
   sel.innerHTML = names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
   const up = (state.overview && state.overview.branch && state.overview.branch.upstream) || '';
-  if (up.includes('/')) sel.value = up.slice(0, up.indexOf('/'));
+  if (up.includes('/') && names.includes(up.split('/')[0])) sel.value = up.slice(0, up.indexOf('/'));
   $('fetch-all').checked = false;
   $('fetch-modal').classList.remove('hidden');
 }
 
-async function runFetch({ remote = '', all = false } = {}) {
+async function runFetch({ repo, remote = '', all = false } = {}) {
+  if (!repo || repo !== state.repo || (!all && !remote)) return;
   await withBusy(async () => {
-    if (!await gitMut('git:fetch', { repo: state.repo, remote, all }, t('git.fetched'), { messageKey: 'git.fetched' })) return;
+    if (!await gitMut('git:fetch', { repo, remote, all }, t('git.fetched'), { messageKey: 'git.fetched' }) || repo !== state.repo) return;
     $('sb-updated').textContent = 'updated ' + new Date().toLocaleTimeString();
     await refreshActive();
     await renderSidebarBranches();
@@ -11410,8 +11582,10 @@ async function toolbar(act) {
   if (act === 'fetch') return openFetchDialog();
   await withBusy(async () => {
     if (act === 'sync') {
-      const r = await invoke('lock:sync', { repo: state.repo });
-      noteCoordSync(state.repo, r);
+      const repo = state.repo;
+      const r = await invoke('lock:sync', { repo });
+      noteCoordSync(repo, r);
+      if (repo !== state.repo) return;
       if (r && r.takenAway && r.takenAway.length) reportTakenAway(r.takenAway);
       if (r && r.access && r.access.state === 'denied') {
         toast(t('access.noRepository'), 'err');
@@ -11465,6 +11639,7 @@ function wire() {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
+  wireProjectPicker();
   wireDiffLineSelection();
   wireOfflineStatus();
   $('set-offline-mode').onchange = () => {
@@ -11542,14 +11717,15 @@ function wire() {
     const remote = $('fetch-remote').value;
     const all = $('fetch-all').checked;
     $('fetch-modal').classList.add('hidden');
-    runFetch({ remote, all });
+    if (fetchContext?.current()) runFetch({repo:fetchContext.repo, remote, all});
+    fetchContext = null;
   };
   $('co-close').onclick = $('co-cancel').onclick = () => $('checkout-modal').classList.add('hidden');
   $('co-go').onclick = () => {
     const picked = document.querySelector('#co-choices input[name="co-mode"]:checked');
     const branch = $('checkout-modal').dataset.branch;
     $('checkout-modal').classList.add('hidden');
-    if (branch) doCheckout(branch, picked ? picked.value : 'keep');
+    if (branch && $('checkout-modal').dataset.repo === state.repo) doCheckout(branch, picked ? picked.value : 'keep');
   };
   $('branch-close').onclick = closeBranchDialog;
   $('branch-cancel').onclick = closeBranchDialog;

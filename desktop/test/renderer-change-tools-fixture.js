@@ -91,7 +91,7 @@ const drive = String.raw`(async () => {
     // These are the real UI handlers through the test preload, not calls to the toast helper.
     const timed = key => [...$('toast-stack').children].some(box => box._messageKey === key && Number.isFinite(box._durationMs) && box.textContent.includes(' · '));
     [...$('toast-stack').children].forEach(dismissToast);
-    await runFetch({remote: 'origin'}); out.fetchTimed = timed('git.fetched');
+    await runFetch({repo: state.repo, remote: 'origin'}); out.fetchTimed = timed('git.fetched');
     await runPullRequest({repo: state.repo, remote: 'origin', branch: 'dev', stash: false, rebase: false}); out.pullTimed = timed('git.pulled');
     await openPushDialog(); $('push-mr').checked = false; window.probe.setPushResult({ok: true});
     const syncBefore = window.probe.syncCalls(); await doPush(); out.pushTimed = timed('git.pushed');

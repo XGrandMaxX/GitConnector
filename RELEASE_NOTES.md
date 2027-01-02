@@ -26,6 +26,32 @@ then the full English entries as `- **Lead.** Explanation.` bullets.
 at the top of its version in the What's new panel. Mark deliberately: it means "this is
 why you would restart now", not "this mentions performance".
 
+## 0.46.8
+
+<!-- short
+- Switch between up to five visible tabs and search all projects under More.
+- Keep staged and unstaged edits separate through Pull and Checkout.
+- Get fewer AI hints, with examples of how to change a method.
+-->
+<!-- short-ru
+- До пяти вкладок сверху. Остальные проекты доступны через поиск в меню «Ещё».
+- Pull и Checkout сохраняют разделение правок в индексе и рабочей копии.
+- Подсказки ИИ появляются реже и показывают, как изменить логику метода.
+-->
+<!-- ru
+- **Вкладки проектов.** Активный проект остаётся на панели. В меню «Ещё» можно искать проекты по названию и пути и переключаться стрелками.
+- **Pull и Checkout.** При временном сохранении правок GitConnector восстанавливает индекс и рабочую копию из своего снимка. Если одноимённая ветка связана с другим сервером, можно создать отдельную локальную ветку.
+- **Push, Fetch и Merge Request.** При смене исходной ветки обновляется назначение Push. Ссылка на форму Merge Request учитывает адрес отправки. В списке Fetch видны новые серверы до первой загрузки веток.
+- **Синхронизация и история.** Синхронизация одного проекта не задерживает другой. История учитывает новые теги и пропускает служебные обновления замков. Завершение коммита сохраняет новый черновик.
+- **Подсказки ИИ.** Агенту предложено выбирать один важный алгоритм и объяснять замену на примере. Простые замены чисел и повторные записи в течение минуты пропускаются.
+-->
+
+- **Project tabs.** The active project stays visible. Search by name or folder under More and navigate with the arrow keys.
+- **Pull and Checkout.** When temporarily stashing changes, GitConnector restores the index and working tree from its own snapshot. If a local branch tracks a different remote, you can create a separate branch.
+- **Push, Fetch and merge requests.** Changing the source branch resets the push destination. The merge request form uses the push address. Fetch lists newly added remotes before their first fetch.
+- **Sync and history.** Projects can sync independently. History picks up new tags and ignores coordination heartbeats. Finishing a commit preserves a new draft.
+- **AI hints.** Agents are asked to explain one useful algorithm change with an example. Simple number swaps and repeated saves within a minute are skipped.
+
 ## 0.46.7
 
 <!-- short

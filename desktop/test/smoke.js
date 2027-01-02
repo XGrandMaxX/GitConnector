@@ -183,7 +183,10 @@ const CANNED = {
   'git:branches': {
     local: [{ name: 'dev', current: true, upstream: 'origin/dev' }],
     remote: [{ name: 'origin/dev' }, { name: 'origin/main' }],
+    pushRemotes: [{name: 'origin', url:'https://gitlab.example.test/team/demo.git'}],
   },
+  'git:remotes': ['origin', 'other'],
+  'git:remoteBranches': ['dev', 'main'],
   'git:remoteInfo': [{ name: 'origin', url: 'https://gitlab.com/ashen-depths/ashen-swarm.git' }],
   'git:aheadBehind': { ref: 'origin/dev', behind: 3, ahead: 2 },
   'git:stashPush': { ok: true, sha: 'abc1234' },
@@ -1413,8 +1416,10 @@ const DRIVE_FOCUS = `(async () => {
   window.probe.resetPullProbe();
   window.probe.resetIndexLockRecovery();
   window.probe.setIndexLockRecoveryResult({ ok: true, removed: true, state: 'quarantined' });
-  document.getElementById('pull-remote').innerHTML = '<option>origin</option><option>other</option>';
-  document.getElementById('pull-branch').innerHTML = '<option>dev</option><option>main</option>';
+  await openPullDialog();
+  document.getElementById('pull-remote').value = 'origin';
+  document.getElementById('pull-branch').value = 'dev';
+  document.getElementById('pull-branch').dispatchEvent(new Event('change'));
   document.getElementById('pull-rebase').checked = true;
   document.getElementById('pull-stash').checked = false;
   window.probe.setPullResults([pullLockFailure]);

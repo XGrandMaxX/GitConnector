@@ -406,7 +406,8 @@ check('the browser IPC accepts only HTTP(S) MR links',
 
 check('a no-link MR push resolves the remote and builds a fallback from source, target and title',
   /!mrUrl\s*&&\s*opts\.mergeRequest/.test(gitPushCode) &&
-    /\['remote',\s*'get-url',\s*remoteName\]/.test(gitPushCode) &&
+    /\['remote',\s*'get-url',\s*'--push',\s*'--all',\s*remote\]/.test(gitPushCode) &&
+    /const remoteUrl = urls\[0\]/.test(gitPushCode) &&
     /mergeRequestCreateUrl\(\s*remoteUrl,\s*opts\.branch,\s*opts\.mrTarget,\s*opts\.mrTitle,?\s*\)/.test(gitPushCode) &&
     /mrUrlFallback\s*=\s*!!mrUrl/.test(gitPushCode),
   gitPushCode.slice(0, 260));

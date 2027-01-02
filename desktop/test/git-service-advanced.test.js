@@ -364,6 +364,21 @@ async function testModelReadsNeverPublishCancelledEmpties(repo, tempRoot) {
   assert.notStrictEqual(secondHead, firstHead);
   assert.strictEqual(await gitService.refsSignature(detached), refs);
   assert.strictEqual((await gitService.log(detached)).find(commit => commit.refs.includes('HEAD'))?.sha, secondHead);
+  git(detached, ['tag', 'demo-tag']);
+  const tagged = await gitService.refsSignature(detached);
+  assert.notStrictEqual(tagged, refs);
+  git(detached, ['update-ref', 'refs/remotes/origin/claude-connector', firstHead]);
+  git(detached, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/claude-connector']);
+  assert.strictEqual(await gitService.refsSignature(detached), tagged);
+  git(detached, ['remote', 'add', 'origin', 'https://gitlab.example.test/team/upstream.git']);
+  git(detached, ['remote', 'set-url', '--push', 'origin', 'https://gitlab.example.test/team/fork.git']);
+  const push = await gitService.branches(detached, {includePush:true});
+  assert(push.remoteUrls.origin.endsWith('/upstream.git'));
+  assert(push.pushRemotes[0].url.endsWith('/fork.git'));
+  git(detached, ['update-ref', 'refs/remotes/origin/main', firstHead]);
+  assert.strictEqual((await gitService.checkoutRemote(detached, 'origin/main')).code, 'TRACKING_MISMATCH');
+  const missing = await gitService.push(detached, {branch:'main',remote:'absent'});
+  assert(!missing.ok && missing.code === 'PUSH_UNCONFIRMED');
 }
 
 async function main() {
