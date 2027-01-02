@@ -21,13 +21,18 @@ async function main(){
       const rel=path.posix.join(relative,entry.name),file=path.join(directory,entry.name);
       if(entry.isSymbolicLink())throw Error('Unsafe staged LFS module');
       if(entry.isDirectory()){await extractDirectory(kind,file,rel);continue;}
-      if(!entry.isFile()||!/\.(?:js|json|cjs)$/.test(entry.name))throw Error('Unexpected staged LFS dependency');
+      const terms=kind==='main'&&rel==='terms.txt';
+      if(!entry.isFile()||(!terms&&!/\.(?:js|json|cjs)$/.test(entry.name)))throw Error('Unexpected staged LFS dependency');
       const stat=fs.statSync(file);totalBytes+=stat.size;modules++;
       if(stat.size>8*1024*1024||totalBytes>32*1024*1024||modules>512)throw Error('Packaged LFS dependency budget exceeded');
       const archive=path.join('src',kind,...rel.split('/')),info=asar.statFile(path.join(build,'resources','app.asar'),archive);
       if(info.size!==stat.size)throw Error('Staged LFS dependency size differs from packaged ASAR');
       const bundled=await asar.extractFile(path.join(build,'resources','app.asar'),archive);
       if(hash(bundled)!==hash(fs.readFileSync(file)))throw Error('Staged LFS dependency differs from packaged ASAR');
+      if(terms){
+        const normalize=bytes=>bytes.toString('utf8').replace(/\r\n/g,'\n');
+        if(normalize(bundled)!==normalize(fs.readFileSync(path.join(root,'LICENSE'))))throw Error('Packaged terms differ from LICENSE');
+      }
       const destination=path.join(extracted,kind,rel);fs.mkdirSync(path.dirname(destination),{recursive:true});fs.writeFileSync(destination,bundled);
     }
   }
